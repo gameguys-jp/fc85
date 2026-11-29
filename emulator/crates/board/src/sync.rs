@@ -39,6 +39,26 @@ pub const QUIET: Time = 1024;
 /// 基板はこの間だけ FF を 1 つずつ見る（速くするための近道）。
 pub const SETTLE: Time = 5670;
 
+/// 同期化の段がどれも入力と同じ値に落ち着き、どの判定点からも離れた後の最初の縁の時刻（速くするための覚え。
+/// DR-133）。入力が変わったら `Time::MAX`（分からない）に戻す。状態に入れず（読み込んだ後も分からない）、
+/// 比べない（あってもなくても振る舞いは同じ）。
+#[derive(Clone, Copy, Debug)]
+pub struct CalmHint(pub Time);
+
+impl Default for CalmHint {
+    fn default() -> Self {
+        Self(Time::MAX)
+    }
+}
+
+impl PartialEq for CalmHint {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for CalmHint {}
+
 /// 時刻つきの線。メタステーブルの出力は `from` から `at` まで値が決まらない。保存の形に `from` がなければ
 /// `at` と同じ（DR-088 の前の形）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

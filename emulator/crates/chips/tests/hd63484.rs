@@ -1757,6 +1757,22 @@ impl Screen {
     }
 }
 
+/// 表示だけのときの近道（DR-133）：`tick_display_only` は `tick` と同じ状態になる。1 フレーム分の 2CLK
+/// （表示の読出し、リフレッシュ、属性のサイクルを含む）で確かめる。コマンドを書けば表示だけではなくなる。
+#[test]
+fn display_only_tick_matches_tick() {
+    let mut s = Screen::plan_b();
+    for _ in 0..LINE * RASTERS + 5 {
+        assert!(s.a.display_only());
+        let mut b = s.a.clone();
+        s.tick();
+        b.tick_display_only();
+        assert_eq!(b, s.a);
+    }
+    s.put(&[ORG, 0, 0]);
+    assert!(!s.a.display_only());
+}
+
 /// ラスタ `raster` で読んだ語番地を、読んだ 2CLK の順に。
 fn fetches(f: &[DisplayOut], raster: usize) -> Vec<(usize, u32)> {
     (0..LINE)

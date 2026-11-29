@@ -967,22 +967,7 @@ impl Hd63484 {
             && self.busy == 0
             && (!matches!(self.exec, Exec::Idle) || !self.wfifo.is_empty())
         {
-            let mut ops = std::mem::take(&mut self.ops);
-            let mut overlay = std::mem::take(&mut self.overlay);
-            let cost = {
-                let mut rec = Recorder {
-                    vram: &mut *vram,
-                    ops: &mut ops,
-                    overlay: &mut overlay,
-                };
-                self.step(&mut rec).max(1)
-            };
-            if !overlay.is_empty() {
-                overlay.clear();
-            }
-            self.overlay = overlay;
-            self.busy = schedule(&mut ops, cost);
-            self.ops = ops;
+            self.next_step(vram);
         }
         let used = self.draw_cycle(vram, free);
         if used && self.disp.plan.steal && self.disp.out.fetch.is_some() {
@@ -993,6 +978,66 @@ impl Hd63484 {
         if self.busy == 0 && self.ops.is_empty() && matches!(self.exec, Exec::Done) {
             self.complete();
         }
+    }
+
+    /// 描画の次の段階を実行し、そのメモリサイクルの列を作る。2CLK ごとではなく段階ごとに呼ぶので、`tick` の
+    /// 外に置く（DR-133）。
+    #[inline(never)]
+    fn next_step(&mut self, vram: &mut impl Vram) {
+        let mut ops = std::mem::take(&mut self.ops);
+        let mut overlay = std::mem::take(&mut self.overlay);
+        let cost = {
+            let mut rec = Recorder {
+                vram: &mut *vram,
+                ops: &mut ops,
+                overlay: &mut overlay,
+            };
+            self.step(&mut rec).max(1)
+        };
+        if !overlay.is_empty() {
+            // 表は大きな段階（広い CLR など）の後も大きいままで、`clear` は表の全体を掃く。書いた語が
+            // 表に比べて少なければ、その番地だけを消す（写しはどの書込みも `ops` に残る。DR-133）
+            if overlay.len() * 16 < overlay.capacity() {
+                for op in ops.iter().filter(|o| o.write) {
+                    overlay.remove(&op.addr);
+                }
+            } else {
+                overlay.clear();
+            }
+        }
+        self.overlay = overlay;
+        self.busy = schedule(&mut ops, cost);
+        self.ops = ops;
+    }
+
+    /// 表示だけが動いているか：コマンドを実行しておらず（段階もメモリサイクルも残らず、書込み FIFO が空）、
+    /// DMA のバスのサイクルがなく、DACK も入っていない。このとき `tick` は表示を進めるだけで、DREQ・DTACK・DONE も
+    /// 変わらない（`tick_display_only` が同じことをする）。
+    #[inline]
+    pub fn display_only(&self) -> bool {
+        matches!(self.exec, Exec::Idle)
+            && self.busy == 0
+            && self.ops.is_empty()
+            && self.wfifo.is_empty()
+            && self.dma.cycle == DmaCycle::Idle
+            && !self.dma.dack
+    }
+
+    /// DMA のピンが変わらないか：DMA のバスのサイクルがなく、DACK も入っておらず、コマンドの DMA もデータの
+    /// DMA も設定していない（CDM＝0、DDM＝0）。このとき `tick` で描画が進んでも（DWT・DMOD・DRD を始めても、
+    /// DDM＝0 なら語の数は 0）、DREQ は L にならず、DTACK・DONE も出ない（DACK が入らないかぎり。CCR は
+    /// ホストの書込みでしか変わらない）。
+    #[inline]
+    pub fn dma_inert(&self) -> bool {
+        self.dma.cycle == DmaCycle::Idle && !self.dma.dack && self.ccr & (CCR_CDM | CCR_DDM) == 0
+    }
+
+    /// `display_only` のときの `tick`（同じ状態になる。DR-133）。
+    #[inline]
+    pub fn tick_display_only(&mut self) {
+        debug_assert!(self.display_only());
+        self.cycles += 1;
+        self.display_tick();
     }
 
     /// 描画の 2CLK を 1 つ進める。`free` はバスが空いているか。バスを使ったら true。

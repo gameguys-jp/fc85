@@ -36,7 +36,7 @@
 use crate::access::{AccessTime, Path};
 use crate::dram::{Dram, DramEnv};
 use crate::fabric::{Access, Dir, PortReply};
-use crate::sync::{Family, Line, Reg, SETTLE, Span, SyncFf};
+use crate::sync::{CalmHint, Family, Line, Reg, SETTLE, Span, SyncFf};
 use crate::vclock::{self, TrackedVram};
 use crate::video::Video;
 use fc85_chips::hd63484::{Hd63484, Vram};
@@ -173,6 +173,9 @@ pub struct AcrtcBridge {
     /// ACRTC のピンが最後に変わってから `SETTLE` 後。これより後の縁では、どの段もピンと同じ値。
     #[serde(default = "busy_default")]
     busy_until: Time,
+    /// どの段もピンと同じ値に落ち着いた後の最初の縁（`busy_until` より早いことが多い。DR-133）。
+    #[serde(skip)]
+    calm_from: CalmHint,
     rdy1: bool,
     /// P1A が DACK を出している。
     active: bool,
@@ -235,6 +238,7 @@ impl AcrtcBridge {
             stages: 2,
             span: bridge_span(),
             busy_until: 0,
+            calm_from: CalmHint::default(),
             rdy1: false,
             active: false,
             reply: None,
@@ -358,6 +362,9 @@ impl AcrtcBridge {
         }
         if self.active {
             self.dack_slots += 1;
+        } else if self.quiet(t0) {
+            self.run_quiet(end);
+            return;
         }
         // 16 MHz の 4 つの縁と 2CLK の立上りを時刻の順に。同じ時刻なら 16 MHz の縁を先にする。止まった 2CLK の
         // 次の立上りは `Time::MAX`
@@ -366,7 +373,7 @@ impl AcrtcBridge {
             while self.clk.next() < f {
                 self.acrtc_edge();
             }
-            if !self.active && f >= self.busy_until {
+            if !self.active && self.calm(f) {
                 // `ff_edge` の落ち着いた道で、P1A が何もしていないとき
                 if q == 2 {
                     self.rdy1 = self.dreq.level;
@@ -378,6 +385,59 @@ impl AcrtcBridge {
         while self.clk.next() < end {
             self.acrtc_edge();
         }
+        self.now = end;
+    }
+
+    /// 縁 `t` で、どの段もピンと同じ値に落ち着いているか：ピンが変わってから `SETTLE` が過ぎたか、段がピンに
+    /// 追いついて判定点から離れた（`calm_from`、DR-133）。このとき `ff_edge` は FF ごとに見ても値を変えず、
+    /// 取る側はピンの値を取る。
+    #[inline]
+    fn calm(&self, t: Time) -> bool {
+        t >= self.busy_until || t >= self.calm_from.0
+    }
+
+    /// ピンが変わらないスロットか（DR-133）：P1A が何もしておらず、どの段も落ち着き（`calm`）、
+    /// どの 2CLK でも DACK＝H に見え（tDAKS）、ACRTC は表示だけか DMA を設定しておらず（`dma_inert`）、
+    /// DREQ・DTACK・DONE の線が出力と同じ。このスロットでは、16 MHz の縁は RDY1 を取るだけで、2CLK は
+    /// ACRTC と出力段を進めるだけになる。
+    #[inline]
+    fn quiet(&self, t0: Time) -> bool {
+        self.calm(t0)
+            && !self.dack.level
+            && t0 >= self.dack.at.saturating_add(T_DAKS)
+            && (self.acrtc.display_only() || self.acrtc.dma_inert())
+            && !self.dtack.level
+            && !self.done.level
+            && self.dreq.level == self.acrtc.dreq()
+    }
+
+    /// `quiet` のスロット：`run_slot` の手順と同じ状態にする。DACK の入力は、2CLK があれば最初の立上りで
+    /// 入れる値（どの立上りでも同じ）。RDY1 は q2 で取る DREQ（変わらない）。表示だけの ACRTC は、スロットの
+    /// 間に描画を始めない（コマンドはホストが書く）。2CLK の手順は `acrtc_edge` と同じものを選ぶ。
+    fn run_quiet(&mut self, end: Time) {
+        if self.clk.next() < end {
+            self.acrtc.set_dack(false, self.bus_write, self.bus_data);
+        }
+        if self.dram.tracking() || self.vram_read.bits() | self.vram_write.bits() != 0 {
+            while let Some(e) = self.clk.take_before(end) {
+                self.tick_tracked(e);
+                self.video
+                    .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
+            }
+        } else if self.acrtc.display_only() {
+            while let Some(e) = self.clk.take_before(end) {
+                self.acrtc.tick_display_only();
+                self.video
+                    .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
+            }
+        } else {
+            while let Some(e) = self.clk.take_before(end) {
+                self.acrtc.tick(&mut self.vram);
+                self.video
+                    .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
+            }
+        }
+        self.rdy1 = self.dreq.level;
         self.now = end;
     }
 
@@ -396,6 +456,7 @@ impl AcrtcBridge {
             r.set_env(env);
         }
         self.stages = stages.min(2);
+        self.calm_from = CalmHint::default();
         self.span = Span::of(
             self.dreq_ffs
                 .iter()
@@ -420,7 +481,7 @@ impl AcrtcBridge {
     fn ff_edge(&mut self, t: Time, q: Time) {
         // ピンが変わってから `SETTLE` の後は、どの段もピンと同じ値で、取る側はピンの値を取る。その前も、
         // どの線の変わり目も判定点から離れていれば、FF ごとに落ち着いた値で進める
-        let (dtack2, done) = if t >= self.busy_until {
+        let (dtack2, done) = if self.calm(t) {
             if q == 2 {
                 self.rdy1 = self.dreq.level;
             }
@@ -465,7 +526,32 @@ impl AcrtcBridge {
         self.dreq_ffs[0].take(t, r0);
         self.dtack_ffs[0].take(t, d0);
         self.done_ffs.take(t, n0);
+        if self.calm_from.0 == Time::MAX {
+            self.note_calm();
+        }
         ([d0, d1, d2][n], if n == 0 { n0 } else { n1 })
+    }
+
+    /// どの段もピンと同じ値になったら、どの線の変わり目も判定点（遠い方）から離れる縁を `calm_from` に覚える
+    /// （DR-133）。その後の縁で `Span::clean` はどれもピンの値を返し、段は同じ値を取るだけになる。
+    fn note_calm(&mut self) {
+        let r = [self.dreq_ffs[0].q(), self.dreq_ffs[1].q()];
+        let d = [self.dtack_ffs[0].q(), self.dtack_ffs[1].q()];
+        let n = self.done_ffs.q();
+        let (pr, pd, pn) = (self.dreq, self.dtack, self.done);
+        if r.iter().all(|l| l.level == pr.level)
+            && d.iter().all(|l| l.level == pd.level)
+            && n.level == pn.level
+        {
+            let at = [
+                pr.at, r[0].at, r[1].at, pd.at, d[0].at, d[1].at, pn.at, n.at,
+            ]
+            .into_iter()
+            .max()
+            .unwrap_or(0);
+            // `Span::clean` は `at + hi + 1 < t` で落ち着いた値を返す
+            self.calm_from = CalmHint(at + self.span.hi + 2);
+        }
     }
 
     /// 同期化の FF の縁：取る側（P1A）の見た DTACK と DONE を返し、RDY1 を取る（q2）。
@@ -517,6 +603,7 @@ impl AcrtcBridge {
             | self.done.set(self.acrtc.done(), e + T_DND);
         if changed {
             self.busy_until = e + T_DDTZL + SETTLE;
+            self.calm_from = CalmHint::default();
         }
     }
 
