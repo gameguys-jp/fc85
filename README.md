@@ -61,6 +61,7 @@ py sdk/samples/raster/build.py      # C のサンプル。68000 の GCC が要�
 py sdk/samples/echo/build.py        # 同じく C
 py sdk/samples/midi/build.py        # 同じく C
 py sdk/samples/sampler/build.py     # 同じく C
+py sdk/samples/dspwave/build.py     # 同じく C（DSP の側は dspasm）
 cd emulator
 cargo run --release -p fc85-host                                              # Boot ROM の内蔵のデモ
 cargo run --release -p fc85-host -- --cart ../sdk/samples/game/build/game.bin  # サンプルのカートリッジ
@@ -73,6 +74,7 @@ cargo run --release -p fc85-host -- --cart ../sdk/samples/raster/build/raster.bi
 cargo run --release -p fc85-host -- --cart ../sdk/samples/echo/build/echo.bin          # C で書いた Temporal RAM の残像（上下で遅れ、A で HOLD）
 cargo run --release -p fc85-host -- --cart ../sdk/samples/midi/build/midi.bin --midi-in 0  # C で書いた MIDI で弾く DOC のシンセ（A で弾く、C で音色）
 cargo run --release -p fc85-host -- --cart ../sdk/samples/sampler/build/sampler.bin --audio-in-device default  # C で書いた Audio IN のサンプラー（B で録る、A で弾く）
+cargo run --release -p fc85-host -- --cart ../sdk/samples/dspwave/build/dspwave.bin    # DSP が作り続ける波形を DOC が鳴らす（A で作り方、B で掃引）
 ```
 
 | キー | 働き |

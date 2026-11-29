@@ -172,7 +172,7 @@ fn deferring_the_doc_board_matches_running_it_every_slot() {
             }
         }
     };
-    let cases: [(&str, Option<&str>, &[&str], Feed); 9] = [
+    let cases: [(&str, Option<&str>, &[&str], Feed); 10] = [
         ("bios", None, &[], none),
         ("doc irq", None, &[], doc_irq),
         ("docbus", None, &["docbus A0=1", "mode bend"], none),
@@ -186,6 +186,12 @@ fn deferring_the_doc_board_matches_running_it_every_slot() {
             Some("sdk/samples/sampler/build/sampler.bin"),
             &[],
             line_in,
+        ),
+        (
+            "dspwave",
+            Some("sdk/samples/dspwave/build/dspwave.bin"),
+            &[],
+            none,
         ),
     ];
     for (name, cart, bends, feed) in cases {

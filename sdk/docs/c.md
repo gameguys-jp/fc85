@@ -1,7 +1,7 @@
 # C で ROM を書く
 
-**v0.10**  
-2026年11月28日
+**v0.11**  
+2026年11月29日
 
 > fc85 のカートリッジを C で書くための手引き（DR-103）。GCC は外の道具として使い、SDK には入れない（DR-092 (3)）。SDK が持つのは、起動のコード、リンカの設定、小さな実行時ライブラリ、BIOS を呼ぶ関数、ACRTC・Data Fabric・DOC・ADPCM を使う関数（§09、DR-106）、パレットと HBlank の割込み・DSP を使う関数（§09、DR-109）、組立ての道具。番地とレジスタは `sdk/include/fc85.h`（生成物。DR-100）、BIOS は `sdk/c/include/bios.h`、BIOS の約束は `bios-abi.md`、ROM が守ることは `guarantees.md` が正。アセンブラ（m68kasm）で書く ROM もそのまま使える。
 
@@ -285,6 +285,7 @@ C で書いた手本は SAMPLE 7（`sdk/samples/raster`。8 ラスタごとの�
 
 - 手順はサンプル（`sdk/samples/dsp/main.s`）と同じ（DR-029）。PRGBUS＝0 の間にプログラム窓に触るとバスエラーなので、`dsp_load` が待つ。音や値の流れは Data Fabric の port 3（入力 FIFO）と port 4（出力 FIFO）で、`fabric.h` で組む。
 - DSP のプログラムは dspasm で組み、`--c-array 名前` で C の見出しにする：`py sdk/dspasm/dspasm.py prog.dsp -o prog.h --c-array prog -I sdk/include` は `static const uint16_t prog[]` と語数 `prog_WORDS` を書く。`#include "prog.h"` して `dsp_load(prog, prog_WORDS, 1)`。
+- C で書いた手本は SAMPLE 11（`sdk/samples/dspwave`。DR-135）：DSP が作り続ける波形を、Fabric で DOC の波形 RAM の 1 頁へ輪のように運び、DOC の 6 声で鳴らす。68000 と DSP の約束（メールボックスのコマンド）を `.inc` に 1 か所置いて C の見出しに写す形、BIO＝出力 FIFO に空き の歩調、子基板がないときに本体 DAC へ回す道を含む。
 - メールボックスの約束（コマンドと応答の意味）は ROM と DSP のプログラムで決める。DSP の側は `IN x,DSP_PA_MAILBOX` で読み、`OUT x,DSP_PA_RESPONSE` で答える（`sdk/include/dsp.inc`。試験の `sdk/c/tests/echo.dsp` が小さな例）。
 
 ### MIDI（`midi.h`）
@@ -332,6 +333,6 @@ C で書いた手本は SAMPLE 7（`sdk/samples/raster`。8 ラスタごとの�
 ## 12　まだないもの
 
 - 浮動小数点、`printf` 相当、ヒープ [O]。
-- 周辺の関数は §09 でひととおりそろった（パレットと HBlank の割込み・DIRECT、DSP は v0.3、DR-109。ACRTC の矩形の読み書きと DMA は v0.5、DR-112。Temporal RAM は v0.6、DR-113）。Capture RAM（port 8）は機械の側が [O]（仕様書 §05）なので、関数もない。MIDI は v0.9 で足した（DR-127）。音声の入力はまだ扱わない（機械の側が決まっていない。OI-105）。
-- C で書いた、DSP の音を見せるサンプル [O]。C で書いたサンプルは、v0.4 で HBlank のラスタのパレットと DIRECT の SAMPLE 7（`sdk/samples/raster`、DR-111）を、v0.7 で ACRTC の DMA と Temporal RAM の残像の SAMPLE 8（`sdk/samples/echo`、DR-114）を、v0.9 で MIDI で弾く DOC のシンセの SAMPLE 9（`sdk/samples/midi`、DR-128）を、v0.10 で DOC の A/D の関数（`doc_adc`・`doc_adc_record`）と Audio IN を録って弾くサンプラーの SAMPLE 10（`sdk/samples/sampler`、DR-131）を足した。
+- 周辺の関数は §09 でひととおりそろった（パレットと HBlank の割込み・DIRECT、DSP は v0.3、DR-109。ACRTC の矩形の読み書きと DMA は v0.5、DR-112。Temporal RAM は v0.6、DR-113）。Capture RAM（port 8）は機械の側が [O]（仕様書 §05）なので、関数もない。MIDI は v0.9 で、音声の入力（DOC の A/D）は v0.10 で足した（DR-127、DR-131）。
+- C で書いたサンプルは、v0.4 で HBlank のラスタのパレットと DIRECT の SAMPLE 7（`sdk/samples/raster`、DR-111）を、v0.7 で ACRTC の DMA と Temporal RAM の残像の SAMPLE 8（`sdk/samples/echo`、DR-114）を、v0.9 で MIDI で弾く DOC のシンセの SAMPLE 9（`sdk/samples/midi`、DR-128）を、v0.10 で DOC の A/D の関数（`doc_adc`・`doc_adc_record`）と Audio IN を録って弾くサンプラーの SAMPLE 10（`sdk/samples/sampler`、DR-131）を、v0.11 で DSP が DOC の波形を作り続ける SAMPLE 11（`sdk/samples/dspwave`、DR-135）を足した。
 - エミュレータを C から使う窓口（C の ABI。DR-092 (4)）は別のもの。

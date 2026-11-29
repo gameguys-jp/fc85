@@ -86,7 +86,7 @@ cd emulator && cargo build --release -p fc85-api -p fc85-host
 | `sdk/docs/emulator-api.md` | エミュレータの窓口の手順 |
 | `sdk/include/fc85.h`・`fc85.inc` | 番地とビットの名前（`docs/spec/registers.toml` から生成） |
 | `docs/spec/hardware.md` | 機械の仕様（§05 メモリ、§06 Data Fabric、§07 クロックと映像、§11 ベンド） |
-| `sdk/samples/*/README.md` | サンプル：game（SAMPLE 1：ACRTC の XOR の動く物、ADPCM の効果音、DOC か本体 DAC の音楽）、dsp（SAMPLE 2：DSP で音を加工）、patches（SAMPLE 3：実験パッチ）、video（SAMPLE 4：ACRTC の分割画面・ウィンドウ・ズーム・スクロール）、bend（SAMPLE 5：ベンド点の試験信号）、showcase（SAMPLE 6：ラスタのパレット、DSP と ACRTC の線画、ソフトのスプライト、漢字、描画の予算）、raster（SAMPLE 7：C で書いた HBlank のラスタのパレットと DIRECT。C の ROM の手本）、echo（SAMPLE 8：C で書いた Temporal RAM の残像。ACRTC の DMA と Fabric）、midi（SAMPLE 9：C で書いた MIDI で弾く DOC のシンセ。同期と AM のモード、声ごとの CA）、sampler（SAMPLE 10：C で書いた Audio IN のサンプラー。DOC の A/D で録り、波形 RAM で弾く） |
+| `sdk/samples/*/README.md` | サンプル：game（SAMPLE 1：ACRTC の XOR の動く物、ADPCM の効果音、DOC か本体 DAC の音楽）、dsp（SAMPLE 2：DSP で音を加工）、patches（SAMPLE 3：実験パッチ）、video（SAMPLE 4：ACRTC の分割画面・ウィンドウ・ズーム・スクロール）、bend（SAMPLE 5：ベンド点の試験信号）、showcase（SAMPLE 6：ラスタのパレット、DSP と ACRTC の線画、ソフトのスプライト、漢字、描画の予算）、raster（SAMPLE 7：C で書いた HBlank のラスタのパレットと DIRECT。C の ROM の手本）、echo（SAMPLE 8：C で書いた Temporal RAM の残像。ACRTC の DMA と Fabric）、midi（SAMPLE 9：C で書いた MIDI で弾く DOC のシンセ。同期と AM のモード、声ごとの CA）、sampler（SAMPLE 10：C で書いた Audio IN のサンプラー。DOC の A/D で録り、波形 RAM で弾く）、dspwave（SAMPLE 11：C と dspasm で書いた、DSP が作り続ける波形を Fabric で波形 RAM に運び DOC で鳴らす手本。68000 と DSP の約束の置き方） |
 
 ## 07　しないこと
 
