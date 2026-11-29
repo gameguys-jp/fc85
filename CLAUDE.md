@@ -5,8 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 前提
 
 - ユーザーとの会話は日本語で行う。
-- fc85は、Fictional Machinesの第一世代（1985年）架空コンソールの実装プロジェクト。
-- エミュレータ（`emulator/`、Rust）は段階 3（本体で自作の ROM とカートリッジが動く）まで来た（DR-040）。BIOS とサンプルは `firmware/` と `sdk/`。ビルドと試験のコマンドは「エミュレータの実装方針」の節。
+- fc85は、Fictional Machinesの第一世代（1985年）架空コンソールの実装プロジェクト。エミュレータ（`emulator/`、Rust）は段階 3（本体で自作の ROM とカートリッジが動く）まで来た（DR-040）。BIOS とサンプルは `firmware/` と `sdk/`。
 - このリポジトリの外（親ディレクトリ）に関連文書がある。
   - `../fictional-machines/Fictional_Machines.md`：全体の基本構想・分類体系（最上位文書。分類記号の定義はここ。公開版は https://github.com/gameguys-jp/fictional-machines ）
   - `../Fictional_Console_Hardware_v0.1.md`：旧版（1989〜93年想定）。第二世代の資産。**fc85へICやクロックを移植しない**。2つの仕様はIC構成もアドレスマップも異なる（例：Data Fabricは旧版がDMA 4ch、1985年版は初期2ch実装＋4ch分の窓を予約）
@@ -41,35 +40,36 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 |---|---|
 | `docs/spec/hardware.md` | 仕様書（以下「仕様書」）。機械が何であるか。正となる仕様 |
 | `docs/spec/board.md` | 基板の分け方と外形の見積り（最終試作機と量産計画）。筐体の設計の条件。配置図は `docs/spec/img/` |
-| `docs/spec/fabric.md` | Data Fabric（最終試作機）の回路と部品表。PAL の式は `tools/fabric/pal/*.pal`（fabric.md の式と同じ）、PROM の中身は `tools/fabric/fabric_logic.py` で作り、仕様と突き合わせ、エミュレータの `fabric_pal.rs` を生成する（DR-084） |
-| `docs/spec/registers.toml` | 68000 から見た番地とレジスタ（窓、メモリ、MMIO のレジスタ、ビット、定数）の正。`tools/regmap/regmap.py` が fc85.inc・fc85.h・regmap.rs と人が読む表 `registers.md` を作る（DR-100） |
+| `docs/spec/fabric.md` | Data Fabric（最終試作機）の回路と部品表。PAL の式は `tools/fabric/pal/*.pal`、PROM の中身は `tools/fabric/fabric_logic.py`（DR-084。下の「エミュレータの実装方針」） |
+| `docs/spec/registers.toml` | 68000 から見た番地とレジスタの正（DR-100。下の「フォルダ構成」） |
 | `docs/story/` | 開発史・メーカーの出自・音源の差し替えなど。なぜそうなったか |
 | `docs/parts/` | 実在部品の台帳と供給調査。事実だけを書き、本機での使い方は仕様書に書く |
 | `docs/decisions.md` | 決定記録（DR-xxx）。理由と却下した案 |
 | `docs/open-issues.md` | 課題台帳（OI-xxx） |
-| `docs/design-log.md` | 設計の経緯（LOG-xx）。ハードウェアの試行錯誤（見積りの外れ、あふれ、時間が閉じない、不具合、構成や部品の変更）を、DR をまたいだ流れとして残す。あとで開発史などに拾うための記録で、作中の事実ではない |
+| `docs/design-log.md` | 設計の経緯（LOG-xx）。ハードウェアの試行錯誤を、DR をまたいだ流れとして残す。あとで開発史などに拾うための記録で、作中の事実ではない |
 | `docs/sources.md` | 部品以外の史実（JIS 改正、キャプテンシステム、Commodore など）の出典台帳 |
-| `docs/design/` | 製品デザイン。書体（`main.md`、文字 ROM の字形の試案 v0.1）と字形データ `glyphs-v0.1.tsv`、筐体の外観の大枠（`enclosure.md`。構成と外寸は確定、意匠は未定。DR-038、DR-047）。製品名・ロゴ・UI・意匠の規則は未確定 |
+| `docs/design/` | 製品デザイン。書体（`main.md`、字形データ `glyphs-v0.1.tsv`）、筐体の外観の大枠（`enclosure.md`。構成と外寸は確定、意匠は未定。DR-038、DR-047）。製品名・ロゴ・UI・意匠の規則は未確定 |
 | `docs/impl/` | 実装ごとの文書。`emulator.md`：構成、仕様との差、テストと判定基準 |
+
+- **台帳の行は短く**：OI への追記は 1〜2 文にとどめ、測った値や経緯は DR に書いて番号で指す。表の 1 行が長いと、検索で当たるたびに全部読まれる。
 
 分類：F1／T2:1985（適合は未検証）、D5・D6・D7、Machine/System、L2〜L7、E3目標、M1先行、S2〜S4重視、V2→V3/V4、N3〜4。
 
-## フォルダ構成（実装を始めたら作る）
+## フォルダ構成
 
-`../fictional-machines/Documentation_Rules.md` §10 に従う。フォルダは必要になってから作る。仕様書§12 の層構成との対応は次のとおり。
+`../fictional-machines/Documentation_Rules.md` §10 に従い、フォルダは必要になってから作る。仕様書§12 の層構成との対応は次のとおり。
 
 | フォルダ | 中身 |
 |---|---|
 | `emulator/` | §12 の core・chips・board・host と、その単体テスト |
 | `firmware/` | Boot ROM（BIOS）、漢字 ROM の生成元。作中の機械に載る中身 |
-| `sdk/` | §12 の SDK：m68k・DSP のアセンブラ設定、リンカ、ROM builder、MMIO ヘッダ、BIOS ABI の文書、サンプル |
-| `hardware/fpga/`・`hardware/pcb/` | 段階5以降。PCB は基板ごと（メイン、DOC 子基板、映像入力基板など）に分ける。ライセンスは CERN-OHL-P v2（DR-045） |
+| `sdk/` | §12 の SDK：アセンブラ、C の SDK、ROM builder、MMIO ヘッダ、BIOS ABI の文書、サンプル |
+| `hardware/fpga/`・`hardware/pcb/` | 段階5以降。PCB は基板ごとに分ける。ライセンスは CERN-OHL-P v2（DR-045） |
 | `tests/` | §12 の独立参照モデル・ゴールデンデータ・テスト ROM。エミュレータと FPGA で共通に使う |
 | `tools/`・`third_party/` | 補助スクリプト。外部のコード（MAME、fx68k など）は元のライセンスのまま置く |
 
-- アドレスマップとレジスタ表は、機械が読める形で `docs/spec/registers.toml` に1か所置き、エミュレータ・SDK・ハードウェアはそこから生成する（DR-100）。`py tools/regmap/regmap.py` で `sdk/include/fc85.inc`・`fc85.h`、`emulator/crates/board/src/regmap.rs`、`docs/spec/registers.md` を作り、`--check` で生成物が古くないかを確かめる。`fc85.inc` を含む生成物は手で直さない（直すのは registers.toml）。dsp.inc と bios.inc は手で書く。
+- アドレスマップとレジスタ表は `docs/spec/registers.toml` に1か所置き、エミュレータ・SDK・ハードウェアはそこから生成する（DR-100）。`py tools/regmap/regmap.py` で `sdk/include/fc85.inc`・`fc85.h`、`emulator/crates/board/src/regmap.rs`、`docs/spec/registers.md` を作り、`--check` で生成物が古くないかを確かめる。生成物は手で直さない（直すのは registers.toml）。dsp.inc と bios.inc は手で書く。
 - 実装ごとに `docs/impl/<名前>.md` を置く。
-- ライセンスは「リポジトリ」の節のとおり（ソフトと文書は MIT、ハードウェアは CERN-OHL-P v2、外部のコードは元のライセンス）。
 
 ## 仕様書を書くときのルール
 
@@ -96,15 +96,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## エミュレータの実装方針（仕様書§12、DR-040）
 
-- Rust（edition 2024）の cargo workspace。仕様書§12 の層ごとに crate を分ける（core 層の `fc85-core`、chips 層の `fc85-chips`、board 層の `fc85-board`、host 層の `fc85-host`）。ホスト（`crates/host`、実行ファイル `fc85`）は minifb と cpal（DR-055）、ゲームパッドは gilrs（DR-132）。動かすときは `cargo run --release -p fc85-host`。外から動かす窓口は `fc85-api`（`crates/api`。DR-092 (4)、DR-097）：JSON の手順（標準入出力に 1 行 1 つ）と MCP サーバー（`--mcp`）と Web の GUI（`--http`。DR-101）。ツールやエージェントからエミュレータを使うときはこちらで、手順は `sdk/docs/emulator-api.md`。ほかのソフトの中で回すときは、C の ABI（`crates/capi`、出力 `fc85emu`、見出し `crates/capi/include/fc85emu.h`）、それを wasm32 に組んだ WebAssembly（糊と試しの頁は `emulator/embed/`。`py emulator/embed/build.py`。binaryen の wasm-opt があれば -O3 をかける（DR-108。PATH か環境変数 WASM_OPT）。頁は仮想機を Web Worker で回し、音を AudioWorklet で鳴らし、音の時計で進める。DR-107）、libretro のコア（`crates/libretro`）（DR-104。emulator-api.md §08）。MIDI の byte には線の時刻（ACIA の刻み）が付き、窓口の `midi` の手順・C の ABI・頁の Web MIDI・libretro の MIDI の口に通る（DR-126）。背面の Audio IN は、窓口の `audio_in`・C の ABI の `fc85_audio_in`・ホストの `--audio-in`（WAV）と `--audio-in-device`（録音の装置）から入り、ミキサと DOC の A/D（0xE2）に届く（DR-129）。頁の「Audio IN」の欄（マイクかファイル）と libretro の選択肢 `fc85_audio_in`（マイクの口）からも入る（DR-130）。
-- コマンドは `emulator/` で実行する：`cargo test`（全部）、`cargo test -p fc85-chips --test <IC> <名前>`（1 件。例：`--test tms32010`。board 層は `cargo test -p fc85-board --test fabric <名前>`）、`cargo fmt --all`、`cargo clippy --all-targets -- -D warnings`。コミットの前に fmt・clippy・test を通す。速さのための変更は、リポジトリの根で `cargo run --release --manifest-path emulator/Cargo.toml -p fc85-api --example fingerprint -- 240 3` を前後で回し、全体のハッシュが同じことを確かめる（DR-105。ハッシュは ROM とサンプルの組立てで変わるので、同じ組立てで比べる）。
+- Rust（edition 2024）の cargo workspace。仕様書§12 の層ごとに crate を分ける：`fc85-core`（時刻・イベント・バス・信号線・IRQ・trace・snapshot）、`fc85-chips`、`fc85-board`（アドレスマップ・Data Fabric・ポートアダプタ・映像音響経路）、`fc85-host`（`crates/host`、実行ファイル `fc85`。minifb・cpal・gilrs。DR-055、DR-132。`cargo run --release -p fc85-host`）。
+- ツールやエージェントからエミュレータを使うときは窓口 `fc85-api`（`crates/api`。JSON の手順、MCP サーバー `--mcp`、Web の GUI `--http`。DR-097、DR-101）で、手順は `sdk/docs/emulator-api.md`。ほかのソフトに組み込む口は、C の ABI（`crates/capi`）、WebAssembly（`emulator/embed/`。`py emulator/embed/build.py`。binaryen の wasm-opt を PATH か WASM_OPT で見つければ -O3 をかける。DR-107、DR-108）、libretro（`crates/libretro`）（DR-104）。MIDI と Audio IN の入口を含め、詳しくは `docs/impl/emulator.md` §02 と emulator-api.md §08。
+- コマンドは `emulator/` で実行する：`cargo test`（全部）、`cargo test -p fc85-chips --test <IC> <名前>`（1 件。例：`--test tms32010`。board 層は `cargo test -p fc85-board --test fabric <名前>`）、`cargo fmt --all`、`cargo clippy --all-targets -- -D warnings`。コミットの前に fmt・clippy・test を通す。速さのための変更は、リポジトリの根で `cargo run --release --manifest-path emulator/Cargo.toml -p fc85-api --example fingerprint -- 240 3` を前後で回し、全体のハッシュが同じことを確かめる（DR-105。ハッシュは ROM とサンプルの組立てで変わるので、同じ組立てで比べる。C のサンプルは含まないので、DR-134 の試験のように突き合わせを足す）。
 - IC のコアは `crates/chips/src/<IC>.rs`、試験は `crates/chips/tests/<IC>.rs`。コアは IC のクロック 1 つを `tick` の 1 回とし（TMS32010 は命令サイクル＝CLKOUT の 1 周期、ES5503 は DOC サイクル＝E の 1 周期、HD63484 は 2CLK の 1 周期）、外部ピンの入出力だけを見せる。IC の外のメモリ（波形 RAM、VRAM）はトレイトの向こうに置く。状態は serde で保存・復元できるようにする。
-- board 層の Data Fabric は `crates/board/src/fabric.rs`。`step_slot` の 1 回を 1 スロット（250 ns）とし、ポートの外側は `Ports` トレイトの向こうに置く。ポートの向こうの回路（ACRTC のつなぎ `acrtc.rs`、音声 `audio.rs`、ADPCM `adpcm.rs`、DSP `dsp.rs`、DOC 子基板と 68000 からのブリッジ `doc.rs`）は `Ports::run_slot` で毎スロット進め、トリガのレベルは `Ports::trigger_levels` で渡す（`run_frame`・`run_until` の間は、何もしていない DOC 子基板と RESET の間の DSP をまとめて進める。DR-134。DOC や DSP の状態を読む所・変える所を足したら、先に `FabricPorts` の `catch_up_doc`・`touch_doc`・`catch_up_dsp` を呼ぶ）。変換部・RDY・ATR は、PAL の式と PROM の中身から生成した `fabric_pal.rs`（`py tools/fabric/fabric_logic.py --rust`。手で直さない。DR-084）を通す。スロットの列（`SlotRecord`）は、fabric.md の PAL の式を書くときの基準になるので、変えるときは fabric.md と emulator.md §03 も直す。試験の側の `tests/fabric_gate/` は PAL の式から生成した関数（`fabric_pal.rs`）をつないだ門の模型で、試験 `fabric_lockstep` が `fabric.rs` とスロットごとに突き合わせる。lib には入れず、本番は `fabric.rs` のまま（DR-085）。本体のバス（68000 から見たアドレスマップ、待ち、バスエラー、割込み、ACIA、入力）は `crates/board/src/console.rs` の `System`（`Bus` を実装）で、CPU と合わせた全体が `Console`。HD63484 の表示から先（パレット、画面の配列、映像の割込み）は `video.rs`。
+- board 層の Data Fabric は `crates/board/src/fabric.rs`。`step_slot` の 1 回を 1 スロット（250 ns）とし、ポートの外側は `Ports` トレイトの向こうに置く。ポートの向こうの回路（ACRTC のつなぎ `acrtc.rs`、音声 `audio.rs`、ADPCM `adpcm.rs`、DSP `dsp.rs`、DOC 子基板と 68000 からのブリッジ `doc.rs`）は `Ports::run_slot` で毎スロット進め、トリガのレベルは `Ports::trigger_levels` で渡す（`run_frame`・`run_until` の間は、何もしていない DOC 子基板と RESET の間の DSP をまとめて進める。DR-134。DOC や DSP の状態を読む所・変える所を足したら、先に `FabricPorts` の `catch_up_doc`・`touch_doc`・`catch_up_dsp` を呼ぶ）。変換部・RDY・ATR は、PAL の式と PROM の中身から生成した `fabric_pal.rs`（`py tools/fabric/fabric_logic.py --rust`。手で直さない。DR-084）を通す。スロットの列（`SlotRecord`）は、fabric.md の PAL の式を書くときの基準になるので、変えるときは fabric.md と emulator.md §03 も直す。試験の側の `tests/fabric_gate/` は PAL の式から生成した関数をつないだ門の模型で、試験 `fabric_lockstep` が `fabric.rs` とスロットごとに突き合わせる（lib には入れない。DR-085）。本体のバス（アドレスマップ、待ち、バスエラー、割込み、ACIA、入力）は `crates/board/src/console.rs` の `System`（`Bus` を実装）で、CPU と合わせた全体が `Console`。HD63484 の表示から先（パレット、画面の配列、映像の割込み）は `video.rs`。
 - 試験の期待値は台帳（`docs/parts/`）の計算から取り、どの節の値かを書く。台帳で [V] の動作の扱いは `docs/impl/emulator.md` §03 に書く。
-- 層構成：`core`（時刻・イベント・バス・信号線・IRQ・trace・snapshot）／`chips`／`board`（アドレスマップ・Data Fabric・ポートアダプタ・映像音響経路）／`host`／`SDK`／`tests`。
 - 各クロック領域は整数または有理数の時刻で独立に管理する。core 層の `time` の単位（1/15.12 GHz）で、4 つの発振源の周期がすべて整数になる。ホスト出力の表示レートと音声レートは仕様書§12に従う（仮想機のフレームは約 59.92 Hz）。
 - MAMEの既存実装（68000、HD63484、TMS32010、ES5503、MSM5205、ACIA）を参照してよい。コードは写さず、台帳に書き起こした式とタイミングから書く（V3 の独立性のため、DR-040）。
-- ファームウェアと SDK（Python 3 の標準ライブラリだけ）：`py firmware/charrom/build.py`（文字 ROM）、`py firmware/boot/build.py`（Boot ROM と、BIOS の約束を試すカートリッジ `build/abitest.bin`。DR-094）。ビルドの結果は `firmware/*/build/` でリポジトリに入れない。ホストと board 層の起動の試験（`console_boot.rs`）はこれを読み、なければ飛ばす。サンプルのカートリッジは `py sdk/samples/game/build.py`（`--cart sdk/samples/game/build/game.bin` で動かす）と、DSP の `py sdk/samples/dsp/build.py`（TMS32010 のアセンブラは `sdk/dspasm`。DR-062）と、仕様書 §11 の実験パッチの `py sdk/samples/patches/build.py`（SAMPLE 3）と、ACRTC の表示の `py sdk/samples/video/build.py`（SAMPLE 4）と、仕様書 §11 のベンド点を試す試験信号の `py sdk/samples/bend/build.py`（SAMPLE 5。`emulator/` で `--cart ../sdk/samples/bend/build/bend.bin`）と、通常モードの映像と描画の予算を見せる `py sdk/samples/showcase/build.py`（SAMPLE 6。`--cart ../sdk/samples/showcase/build/showcase.bin`）、C で書いた HBlank のラスタのパレットと DIRECT（Bend）の `py sdk/samples/raster/build.py`（SAMPLE 7。GCC が要る。なければ組まずに 2 を返す。`--cart ../sdk/samples/raster/build/raster.bin`。DR-111）、C で書いた Temporal RAM の残像の `py sdk/samples/echo/build.py`（SAMPLE 8。同じく GCC が要る。`--cart ../sdk/samples/echo/build/echo.bin`。DR-114）、C で書いた MIDI で弾く DOC のシンセの `py sdk/samples/midi/build.py`（SAMPLE 9。同じく GCC が要る。`--cart ../sdk/samples/midi/build/midi.bin --midi-in N`。DR-128）、C で書いた Audio IN を DOC の A/D で録って弾くサンプラーの `py sdk/samples/sampler/build.py`（SAMPLE 10。同じく GCC が要る。`--cart ../sdk/samples/sampler/build/sampler.bin --audio-in-device default`。DR-131）。新しい ROM は `py sdk/tools/new_rom.py <フォルダ> [--title 題] [--lang c|asm]` でひな形（`sdk/template/`。組立て・試験・エージェントの手引き `AGENTS.md`・`.mcp.json`）から作る。C の ROM（既定）は外の GCC で組む（`sdk/c/` の起動・リンカの設定・実行時の関数・`bios.h`、組立ての道具 `sdk/tools/m68kgcc.py`、手引き `sdk/docs/c.md`。DR-103）。ACRTC・Data Fabric・DOC・ADPCM を C から使う関数は `sdk/c/include/acrtc.h`・`fabric.h`・`doc.h`・`adpcm.h`（DR-106。規約の手順を関数の中で守る。試験は `sdk/c/test_devices.py`）、パレットと HBlank の割込み・DSP は `video.h`・`dsp.h`（DR-109。DSP のプログラムは `dspasm --c-array` で C の見出しに）、ACRTC の矩形の DMA は `acrtc.h`（DR-112）、Temporal RAM は `temporal.h`（DR-113）、MIDI は `midi.h`（DR-127。GCC の読出しのまとめを `-fdisable-tree-bswap` で止める）、DOC の A/D で Audio IN を録るのは `doc.h` の `doc_adc`・`doc_adc_record`（DR-131）。Ubuntu・WSL なら `gcc-m68k-linux-gnu`。ROM が守ること・頼ってよいことは `sdk/docs/guarantees.md`（保証の手引き。出典の要約で、出典が正）。Python から窓口を使う道具は `sdk/tools/fc85emu.py`（DR-102）。試験は `py -m unittest discover -s <dir>` を `sdk/m68kasm`・`sdk/dspasm`・`sdk/c`・`sdk/tools`・`sdk/template`・`sdk/samples/game`・`sdk/samples/dsp`・`sdk/samples/patches`・`sdk/samples/video`・`sdk/samples/bend`・`sdk/samples/showcase`・`sdk/samples/raster`・`sdk/samples/echo`・`sdk/samples/midi`・`sdk/samples/sampler`・`firmware`・`tools/fabric`・`tools/regmap`・`emulator/embed` で（`emulator/embed` は cargo で release を組み、Node と wasm32 の target があれば WebAssembly も突き合わせる）。BIOS が約束することは `sdk/docs/bios-abi.md`（DR-057。版 2 は DR-094・DR-095。保証しないことは §11）。
+- ファームウェアと SDK は Python 3 の標準ライブラリだけ。`py firmware/charrom/build.py`（文字 ROM）、`py firmware/boot/build.py`（Boot ROM と、BIOS の約束を試すカートリッジ `build/abitest.bin`。DR-094）。ROM のイメージ（`build/`）はリポジトリに入れない。起動の試験（`console_boot.rs`）はこれを読み、なければ飛ばす。68000 と TMS32010 のアセンブラは `sdk/m68kasm`・`sdk/dspasm`（DR-062）。
+- サンプル（`sdk/samples/`）：SAMPLE 1 `game`、2 `dsp`、3 `patches`、4 `video`、5 `bend`、6 `showcase`、7 `raster`、8 `echo`、9 `midi`、10 `sampler`。7〜10 は C で、GCC がなければ組まずに 2 を返す。組み方と動かし方は `README.md` の「動かし方」。
+- 新しい ROM は `py sdk/tools/new_rom.py <フォルダ> [--title 題] [--lang c|asm]`（ひな形 `sdk/template/`）。C の ROM（既定）は外の GCC で組む（Ubuntu・WSL なら `gcc-m68k-linux-gnu`。DR-103）。C の手引きと周辺の見出し（`acrtc.h` など）は `sdk/docs/c.md`、ROM が守ること・頼ってよいことは `sdk/docs/guarantees.md`（出典の要約で、出典が正）、BIOS の約束は `sdk/docs/bios-abi.md`（DR-057。版 2 は DR-094・DR-095。保証しないことは §11）。Python から窓口を使う道具は `sdk/tools/fc85emu.py`（DR-102）。
+- Python の試験は `py -m unittest discover -s <dir>` を、`sdk/m68kasm`・`sdk/dspasm`・`sdk/c`・`sdk/tools`・`sdk/template`・`sdk/samples/` の各サンプル・`firmware`・`tools/fabric`・`tools/regmap`・`emulator/embed` で（`emulator/embed` は cargo で release を組み、Node と wasm32 の target があれば WebAssembly も突き合わせる）。
 - 仮想機が停止するのは許容するが、PCアプリは停止させない。ホスト側の安全層（音声リミッタ、DC除去、表示保持）は仮想機の挙動を変えない別層にする。
 - 開発段階：0 仕様・資料 → 1 Chip sandbox → 2 Data Fabric → 3 Console → 4 AV/HCI → 5 PCB/拡張。各段階の合格条件は仕様書§12の表を参照。
 - 検証目標：正常系はビット列一致（V2）と独立実装との比較（V3）。
