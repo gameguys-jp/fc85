@@ -4,6 +4,7 @@
 
 use fc85_board::console::{BOOT_ROM_BYTES, Console};
 use fc85_chips::hd68000::RunState;
+use fc85_core::time::PERIOD_21M;
 
 fn rom(rel: &str) -> Option<Vec<u8>> {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -96,6 +97,129 @@ fn a_snapshot_of_the_running_bios_resumes_identically() {
     assert_eq!(a.sys.line_out, b.sys.line_out);
     assert!(!a.sys.line_out.is_empty());
     assert!(a == b, "保存して戻した後の状態が違う");
+}
+
+/// `Console::run_frame` と同じ区切りで 1 フレーム。ただし `run_until` を使わず、DOC 子基板を毎スロット
+/// 進める（DR-134 の近道を使わない）。
+fn run_frame_every_slot(c: &mut Console) {
+    const FRAME: u64 = 8_000_000 / 60;
+    let f = c.sys.ports.acrtc.video.frames;
+    let start = c.cpu.clock;
+    let p21 = c.sys.ports.acrtc.video_period();
+    let slow = p21 == 0 || p21 > 2 * PERIOD_21M;
+    while c.sys.ports.acrtc.video.frames == f {
+        let limit = if c.sys.ports.acrtc.acrtc.display_running() && !slow {
+            start + 2 * FRAME
+        } else {
+            start + FRAME
+        };
+        if c.cpu.clock >= limit {
+            break;
+        }
+        let to = (c.cpu.clock + 64).min(limit);
+        while c.cpu.clock < to {
+            c.step();
+        }
+        c.sys.sync(to);
+    }
+}
+
+#[test]
+fn deferring_the_doc_board_matches_running_it_every_slot() {
+    // DR-134：`run_frame` は、何もしていない DOC 子基板と RESET の間の DSP を、見られる前にまとめて進める。
+    // 毎スロット進めたものと、フレームごとに状態全体（音と LINE OUT の標本を含む）が同じ。フレームの途中で
+    // 立つ DOC の割込み、DOC の割込みが立つ線のベンド（DR-073）、レジスタが崩れるほど遅い CLK（DR-074）、
+    // カートリッジ（ADPCM、DSP、Temporal RAM、MIDI、Audio IN の A/D）でも
+    type Feed = fn(&mut Console, u32);
+    let none: Feed = |_, _| {};
+    let midi: Feed = |c, f| {
+        if f % 6 == 2 {
+            let at = c.cpu.clock + 2000;
+            let note = 48 + (f / 6 % 12) as u8;
+            c.sys.midi_receive(at, &[0x90, note, 100]);
+        }
+        if f % 6 == 5 {
+            let at = c.cpu.clock + 500;
+            c.sys
+                .midi_receive(at, &[0x80, 48 + ((f - 3) / 6 % 12) as u8, 0]);
+        }
+    };
+    let line_in: Feed = |c, f| {
+        let s: Vec<(i16, i16)> = (0..800)
+            .map(|i| {
+                let v = (((f * 800 + i) % 109) as i16 - 54) * 400;
+                (v, -v)
+            })
+            .collect();
+        c.sys.audio_in(&s);
+    };
+    // オシレータ 31 をフリーランで IE＝1 にする。表を回るたびに割込みを出し、BIOS の既定の処理が要求を
+    // 取って IE を落とす（bios-abi.md）。フレームの途中で割込みが立つ
+    let doc_irq: Feed = |c, f| {
+        if f >= 3 {
+            let d = &mut c.sys.ports.doc_board;
+            d.wave[0x7F00..0x8000].fill(0x80);
+            for (reg, v) in [
+                (0xE1, 31 << 1),
+                (0x1F, 0x00),
+                (0x3F, 0x02 + (f % 3) as u8),
+                (0x5F, 0x00),
+                (0x9F, 0x7F),
+                (0xDF, 0x00),
+                (0xBF, 0x08),
+            ] {
+                d.doc.write(reg, v);
+            }
+        }
+    };
+    let cases: [(&str, Option<&str>, &[&str], Feed); 9] = [
+        ("bios", None, &[], none),
+        ("doc irq", None, &[], doc_irq),
+        ("docbus", None, &["docbus A0=1", "mode bend"], none),
+        ("slow doc", None, &["clock doc 10e3", "mode bend"], none),
+        ("game", Some("sdk/samples/game/build/game.bin"), &[], none),
+        ("dsp", Some("sdk/samples/dsp/build/dsp.bin"), &[], none),
+        ("echo", Some("sdk/samples/echo/build/echo.bin"), &[], none),
+        ("midi", Some("sdk/samples/midi/build/midi.bin"), &[], midi),
+        (
+            "sampler",
+            Some("sdk/samples/sampler/build/sampler.bin"),
+            &[],
+            line_in,
+        ),
+    ];
+    for (name, cart, bends, feed) in cases {
+        let Some(mut a) = boot(true) else {
+            eprintln!("firmware/boot/build/boot.bin がないので飛ばす");
+            return;
+        };
+        if let Some(p) = cart {
+            let Some(rom) = rom(p) else {
+                eprintln!("{p} がないので飛ばす");
+                continue;
+            };
+            a.sys.cart = Some(rom);
+            a.power_on();
+        }
+        for b in bends {
+            a.sys.bend(b).unwrap();
+        }
+        let mut b = a.clone();
+        for f in 0..40u32 {
+            let pad = match f % 10 {
+                3 => 0x0080, // START
+                5 | 6 => 0x0010,
+                _ => 0,
+            };
+            for c in [&mut a, &mut b] {
+                c.sys.set_ports(pad, 0);
+                feed(c, f);
+            }
+            a.run_frame();
+            run_frame_every_slot(&mut b);
+            assert!(a == b, "{name}：フレーム {f} で状態が違う");
+        }
+    }
 }
 
 #[test]

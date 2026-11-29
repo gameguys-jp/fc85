@@ -477,6 +477,28 @@ impl Es5503 {
     pub fn irq(&self) -> bool {
         self.irq_active
     }
+
+    /// レジスタを読み書きせず、RES も変えずに `tick` を続けても、`irq` が変わらないか（速くするための判定。
+    /// 外の回路が DOC をまとめて進めるときに使う）。提示していれば 0xE0 を読むまで続く。提示していなければ、
+    /// この先に訪れるオシレータに IE も要求もなく、崩れて立つこともない（前に訪れてからの経過も、走査の
+    /// 1 周の長さも、選別の最短より十分短い）とき。
+    pub fn irq_settled(&self) -> bool {
+        if self.irq_active || self.reset_low || self.scan_off {
+            return true;
+        }
+        // 有効数を書いた後で、カウンタがすでに N−1 を過ぎていれば 31 まで回る
+        let n = if self.idle == 0 && self.scan >= self.enabled {
+            OSCILLATORS
+        } else {
+            usize::from(self.enabled)
+        };
+        let lap = (OSCILLATORS as Time + 2) * self.cycle_time;
+        self.osc[..n].iter().zip(&self.visited[..n]).all(|(o, &v)| {
+            !o.ie()
+                && !o.irqpend
+                && (!self.decays || self.now.saturating_sub(v).saturating_add(lap) < self.safe)
+        })
+    }
     pub fn accumulator(&self, n: usize) -> u32 {
         self.osc[n].acc
     }

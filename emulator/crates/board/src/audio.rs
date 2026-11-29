@@ -89,11 +89,11 @@ impl AudioClock {
             return 0;
         }
         let p = self.clk.period();
-        // 384 kHz の周期はスロットより長く、ふつうは 1 つ（割り算は WebAssembly では重いので避ける）
-        let k = if end - next <= p {
-            1
-        } else {
-            (end - 1 - next) / p + 1
+        // 8 MHz の入力はスロット（250 ns）に 2 つ（割り算は WebAssembly では重いので避ける）
+        let k = match end - next {
+            d if d <= p => 1,
+            d if d <= 2 * p => 2,
+            _ => (end - 1 - next) / p + 1,
         };
         if u64::from(self.count) + k < u64::from(self.divisor()) {
             self.count += k as u32;

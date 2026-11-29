@@ -256,33 +256,47 @@ impl DspPort {
         self.prgbus
     }
 
+    /// RESET の間で、RS が Low になり PRGBUS が 1 になった後か。この間 DSP は何もせず、ピンも変わらない
+    /// （`run` は `run_idle` の道）。
+    #[inline]
+    pub fn idling(&self) -> bool {
+        self.ctrl.reset && self.rs_low && self.reset_cycles >= PRGBUS_DELAY
+    }
+
+    /// `idling` の間の、`end` より前の CLKOUT をまとめて進める。CLKOUT ごとに進めたのと同じ状態になる。
+    /// 何スロット分でもよい（DR-134）：その間、音声クロックの最後の拍が `beat` のままで、入力・出力の FIFO と
+    /// メールボックスも変わらなければ、スロットごとに `run` を呼んだのと同じ状態になる（拍のラッチは、拍の
+    /// 後の CLKOUT で取り、BIO の FF は最後の CLKOUT の条件）。
+    #[inline]
+    pub fn run_idle(&mut self, end: Time, beat: Option<Time>, input: &Fifo, output: &Fifo) {
+        let next = self.clk.next();
+        if next >= end {
+            return;
+        }
+        let p = self.clk.period();
+        // スロット（250 ns）の中の CLKOUT（200 ns）は 1 つか 2 つ。割り算は WebAssembly では重いので避ける
+        let k = match end - next {
+            d if d <= p => 1,
+            d if d <= 2 * p => 2,
+            _ => (end - 1 - next) / p + 1,
+        };
+        let last = next + (k - 1) * p;
+        self.cycles += k;
+        self.dsp.set_int(!self.io.command);
+        if let Some(b) = beat
+            && b <= last
+        {
+            self.tick_seen = Some(b);
+        }
+        self.io.tick = false;
+        self.bio_ff = self.bio_input(input, output);
+        self.clk.set_next(next + k * p);
+    }
+
     /// `end` より前の CLKOUT を進める。
     pub fn run(&mut self, end: Time, input: &mut Fifo, output: &mut Fifo, audio: &AudioClock) {
-        // RESET の間（RS が Low になり PRGBUS が 1 になった後）は、DSP は何もせず、ピンも変わらない。
-        // CLKOUT ごとに進めたのと同じ状態になるよう、まとめて進める
-        if self.ctrl.reset && self.rs_low && self.reset_cycles >= PRGBUS_DELAY {
-            let next = self.clk.next();
-            if next >= end {
-                return;
-            }
-            let p = self.clk.period();
-            // スロット（250 ns）の中の CLKOUT（200 ns）は 1 つか 2 つ。割り算は WebAssembly では重いので避ける
-            let k = match end - next {
-                d if d <= p => 1,
-                d if d <= 2 * p => 2,
-                _ => (end - 1 - next) / p + 1,
-            };
-            let last = next + (k - 1) * p;
-            self.cycles += k;
-            self.dsp.set_int(!self.io.command);
-            if let Some(b) = audio.beat_at()
-                && b <= last
-            {
-                self.tick_seen = Some(b);
-            }
-            self.io.tick = false;
-            self.bio_ff = self.bio_input(input, output);
-            self.clk.set_next(next + k * p);
+        if self.idling() {
+            self.run_idle(end, audio.beat_at(), input, output);
             return;
         }
         while let Some(t) = self.clk.take_before(end) {

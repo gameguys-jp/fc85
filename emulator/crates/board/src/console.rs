@@ -577,6 +577,7 @@ impl System {
             0x27_0000..=0x27_003F => self.video_regs(at, addr, size, write),
             0x28_0000..=0x28_1FFF => {
                 self.sync(at);
+                self.ports.catch_up_dsp();
                 if size == Size::Byte {
                     return None;
                 }
@@ -690,6 +691,7 @@ impl System {
     /// DSP bridge（DR-029、DR-049、DR-053）。
     fn dsp_bridge(&mut self, at: u64, addr: u32, size: Size, write: Option<u16>) -> Access {
         self.sync(at);
+        self.ports.catch_up_dsp();
         if size == Size::Byte {
             return None;
         }
@@ -1034,6 +1036,7 @@ impl System {
         let p = &mut self.ports;
         let (mut l, mut r) = (0i32, 0i32);
         if p.doc {
+            p.catch_up_doc();
             let ch = p.doc_board.take_channel_average();
             for (c, v) in ch.iter().enumerate() {
                 if c % 2 == 0 {
@@ -1062,6 +1065,7 @@ impl System {
     #[inline(never)]
     fn line(&mut self) {
         let now = self.ports.now();
+        self.ports.catch_up_doc();
         loop {
             let t = self.analog.next_tick(self.next_sample);
             if t >= now {
@@ -1124,6 +1128,8 @@ impl System {
     pub fn apply_bends(&mut self) {
         let on = self.bends.mode == Mode::Bend;
         let p = &mut self.ports;
+        p.touch_doc();
+        p.catch_up_dsp();
         p.char_lines = if on {
             self.bends.char_lines.clone()
         } else {
@@ -1194,6 +1200,8 @@ impl System {
     /// 入力の割込みの許可、DOC（子基板の RESET）。ACIA には RESET の端子がない。Fabric は扱わない [V]。
     pub fn peripheral_reset(&mut self) {
         let p = &mut self.ports;
+        p.touch_doc();
+        p.catch_up_dsp();
         p.acrtc.acrtc.reset();
         p.dsp.set_ctrl(DspCtrl::default());
         p.adpcm_port.set_ctrl(AdpcmCtrl::default());
@@ -1233,6 +1241,7 @@ impl Bus for System {
 
     fn ipl(&mut self, at: u64) -> u8 {
         self.sync(at);
+        self.ports.settle_doc_irq();
         self.ipl_level()
     }
 
@@ -1280,6 +1289,14 @@ impl Console {
 
     /// CPU クロック `clock` まで命令を実行し、基板もそこまで進める。
     pub fn run_until(&mut self, clock: u64) {
+        self.sys.ports.defer(true);
+        self.run_to(clock);
+        self.sys.ports.defer(false);
+    }
+
+    /// `run_until` の中身。何もしていない DOC 子基板と RESET の間の DSP は、スロットごとに進めず、見られる前に
+    /// まとめて進める（DR-134。`FabricPorts::defer`）。使う側は、返る前に `defer(false)` で追いつかせる。
+    fn run_to(&mut self, clock: u64) {
         while self.cpu.clock < clock {
             self.step();
         }
@@ -1308,6 +1325,7 @@ impl Console {
         let start = self.cpu.clock;
         let p21 = self.sys.ports.acrtc.video_period();
         let slow = p21 == 0 || p21 > 2 * PERIOD_21M;
+        self.sys.ports.defer(true);
         while self.sys.ports.acrtc.video.frames == f {
             let limit = if self.sys.ports.acrtc.acrtc.display_running() && !slow {
                 start + 2 * FRAME
@@ -1317,7 +1335,8 @@ impl Console {
             if self.cpu.clock >= limit {
                 break;
             }
-            self.run_until((self.cpu.clock + 64).min(limit));
+            self.run_to((self.cpu.clock + 64).min(limit));
         }
+        self.sys.ports.defer(false);
     }
 }

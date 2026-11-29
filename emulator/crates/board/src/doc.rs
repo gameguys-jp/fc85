@@ -774,6 +774,56 @@ impl DocBoard {
         }
     }
 
+    /// 後でまとめて進めてよいか（DR-134）：P2A もブリッジも何も持たず、Fabric への答えも残っていない。この間、
+    /// `starting` のないスロットの `run_slot` は外の何も見ず、外から見えるものも変えない（DOC の割込みと
+    /// 出力の段を除く。それは見る側が先に進める）。
+    #[inline]
+    pub fn can_defer(&self) -> bool {
+        self.idle() && self.reply.is_none()
+    }
+
+    /// `can_defer` の間の、`from` から `to` の前までのスロット（頭が SLOT の倍数ずつ）を、`starting` なしの
+    /// `run_slot` と同じに進める。スロットに分けず、16 MHz の縁と E の縁を時刻の順に見る：E の縁は、それより
+    /// 後の最初の 16 MHz の縁の前に処理する（`run_slot` がスロットの終わりに処理するものも、次の縁の前）。
+    /// 何も持っていないので、16 MHz の縁で変わるのは同期化の FF だけで、FF が E に追いついた後は次の E の縁の
+    /// 後まで飛ばす。
+    pub fn run_idle(&mut self, from: Time, to: Time) {
+        debug_assert!(self.can_defer());
+        if from >= to {
+            return;
+        }
+        // 1 つ目のスロットはそのまま（子基板を後から挿したときの飛ばし）。その後は E の縁がスロットの頭より
+        // 前に残らない
+        self.run_slot(from, None);
+        let mut f = from + SLOT;
+        let mut e = self.next_e_edge();
+        while f < to {
+            if self.calm_at(f) {
+                // 次の E の縁までの 16 MHz の縁はどれも何もしない
+                if e.0 >= to {
+                    break;
+                }
+                f = f.max(e.0.div_ceil(PERIOD_16M) * PERIOD_16M);
+                if f >= to {
+                    break;
+                }
+            }
+            while e.0 <= f {
+                self.e_edge(e.0, e.1);
+                e = self.next_e_edge();
+            }
+            // P2A もブリッジも何も持っていないので、`ff_edge` の残り（立下りで動く段）は何もしない
+            if !self.quiet_at(f) {
+                self.sync_step(f);
+            }
+            f += PERIOD_16M;
+        }
+        while e.0 < to {
+            self.e_edge(e.0, e.1);
+            e = self.next_e_edge();
+        }
+    }
+
     /// P2A もブリッジも、持っているアクセスも待たせているアクセスもない（窓を取っていなければ `owned` もない）。
     #[inline]
     fn idle(&self) -> bool {
@@ -1020,24 +1070,30 @@ impl DocBoard {
             && q0.at.max(q1.at) + sp.hi + 1 < t
     }
 
+    /// 16 MHz の立上りの E の同期化（`quiet_at` でないとき）：どの線の変わり目も判定点から離れていれば、どの
+    /// 登録も同じ値を取る。そうでなければ FF を 1 つずつ見る。使う登録ごとに見た立下りを返す。
+    #[inline]
+    fn sync_step(&mut self, t: Time) -> [bool; 3] {
+        let sp = self.span;
+        let (e, q0, q1) = (self.e, self.syn[0].q(), self.syn[1].q());
+        match (sp.clean(t, &e), sp.clean(t, &q0), sp.clean(t, &q1)) {
+            (Some(ev), Some(v0), Some(v1)) => {
+                let s1 = if self.skip_first { ev } else { v0 };
+                self.syn[1].take(t, s1);
+                self.syn[0].take(t, ev);
+                [v1 && !s1; 3]
+            }
+            _ => self.sync_edge(t),
+        }
+    }
+
     /// 16 MHz の立上り：E の同期化と、P2A・ブリッジの段。
     fn ff_edge(&mut self, t: Time) {
-        // E が変わってから `SETTLE` の後は、どの段も E と同じ値で、立下りはない。その前も、どの線の変わり目も
-        // 判定点から離れていれば、どの登録も同じ値を取る。どちらでもなければ FF を 1 つずつ見る
+        // E が変わってから `SETTLE` の後は、どの段も E と同じ値で、立下りはない
         let fell = if self.quiet_at(t) {
             [false; 3]
         } else {
-            let sp = self.span;
-            let (e, q0, q1) = (self.e, self.syn[0].q(), self.syn[1].q());
-            match (sp.clean(t, &e), sp.clean(t, &q0), sp.clean(t, &q1)) {
-                (Some(ev), Some(v0), Some(v1)) => {
-                    let s1 = if self.skip_first { ev } else { v0 };
-                    self.syn[1].take(t, s1);
-                    self.syn[0].take(t, ev);
-                    [v1 && !s1; 3]
-                }
-                _ => self.sync_edge(t),
-            }
+            self.sync_step(t)
         };
         // 68000 の窓が終わった：DTACK を出す
         let b = &mut self.bridge;

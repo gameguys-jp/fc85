@@ -111,6 +111,28 @@ impl Default for TemporalRam {
     }
 }
 
+/// 何もしていない DOC 子基板と、RESET の間の DSP を、スロットごとに進めず、見られる前にまとめて進める
+/// （速くするための近道。DR-134）。`Console::run_frame` の間だけ使う。状態に入れず（読み込んだ後は
+/// 使わない）、比べない（まとめて進めた後の状態は、スロットごとに進めたものと同じ）。
+#[derive(Clone, Copy, Debug, Default)]
+struct Defer {
+    on: bool,
+    /// DOC 子基板をまだ進めていないスロットの頭（`on` のときだけ意味がある）。
+    doc_from: Time,
+    /// 進めていない間に、DOC の割込みが変わりえないか（DOC を進めたら分からなくなる）。
+    irq_settled: Option<bool>,
+    /// DSP をまだ進めていないスロットの頭（`on` のときだけ意味がある）。
+    dsp_from: Time,
+}
+
+impl PartialEq for Defer {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Defer {}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FabricPorts {
     /// Staging RAM（port 0）。添字が byte 番地。
@@ -151,6 +173,9 @@ pub struct FabricPorts {
     pub doc_board: DocBoard,
     /// 次のスロットの頭の時刻。
     now: Time,
+    /// DOC 子基板と DSP を後でまとめて進める（DR-134）。
+    #[serde(skip)]
+    defer: Defer,
 }
 
 impl FabricPorts {
@@ -175,6 +200,83 @@ impl FabricPorts {
             dsp: DspPort::new(),
             doc_board: DocBoard::new(),
             now: 0,
+            defer: Defer::default(),
+        }
+    }
+
+    /// 何もしていない DOC 子基板と RESET の間の DSP を、スロットごとに進めず、見られる前にまとめて進めるか
+    /// （DR-134）。やめるときは今の時刻まで進める。使う側は、DOC を見る前に `catch_up_doc` か
+    /// `settle_doc_irq` を、DSP を見る前に `catch_up_dsp` を呼ぶ（Fabric の port 2〜4 の側はここで呼ぶ）。
+    pub fn defer(&mut self, on: bool) {
+        if on {
+            if !self.defer.on {
+                self.defer = Defer {
+                    on: true,
+                    doc_from: self.now,
+                    irq_settled: None,
+                    dsp_from: self.now,
+                };
+            }
+        } else {
+            self.catch_up_doc();
+            self.catch_up_dsp();
+            self.defer.on = false;
+        }
+    }
+
+    /// DOC 子基板を今の時刻（次に進めるスロットの頭）まで進める。
+    #[inline]
+    pub fn catch_up_doc(&mut self) {
+        if self.defer.on && self.defer.doc_from < self.now {
+            self.run_doc_behind();
+        }
+    }
+
+    #[inline(never)]
+    fn run_doc_behind(&mut self) {
+        self.doc_board.run_idle(self.defer.doc_from, self.now);
+        self.defer.doc_from = self.now;
+        self.forget_doc_irq(false);
+    }
+
+    /// DOC を進めた後、割込みが変わりえないかの覚えを捨てる。変わりえないと分かったものは、DOC を進めても
+    /// そのまま（提示は 0xE0 を読むまで続き、IE も要求もないオシレータは訪れても要求を出さず、走査が続けば
+    /// 崩れない）。`all` なら、それも捨てる（68000 がレジスタに触れる、RES、ベンド）。
+    #[inline]
+    fn forget_doc_irq(&mut self, all: bool) {
+        if all || self.defer.irq_settled == Some(false) {
+            self.defer.irq_settled = None;
+        }
+    }
+
+    /// DOC 子基板の外から、レジスタや設定を変える前に（68000 の RESET 命令、ベンド）：今の時刻まで進める。
+    pub fn touch_doc(&mut self) {
+        self.catch_up_doc();
+        self.forget_doc_irq(true);
+    }
+
+    /// DOC の割込みを見る前に：進めていない間に割込みが変わりうるなら、今の時刻まで進める。
+    #[inline]
+    pub fn settle_doc_irq(&mut self) {
+        let d = &mut self.defer;
+        if d.on && d.doc_from < self.now {
+            let settled = *d
+                .irq_settled
+                .get_or_insert_with(|| self.doc_board.doc.irq_settled());
+            if !settled {
+                self.run_doc_behind();
+            }
+        }
+    }
+
+    /// DSP を今の時刻まで進める。進めていないスロットには音声クロックの拍がなかった（拍のあったスロットは
+    /// その場で進める）ので、最後の拍は今のもの。
+    #[inline]
+    pub fn catch_up_dsp(&mut self) {
+        if self.defer.on && self.defer.dsp_from < self.now {
+            self.dsp
+                .run_idle(self.now, self.audio.beat_at(), &self.dsp_in, &self.dsp_out);
+            self.defer.dsp_from = self.now;
         }
     }
 
@@ -216,6 +318,8 @@ impl FabricPorts {
     ) -> HostReply {
         match doc::host_register(addr, uds, lds) {
             Some(reg) if self.doc => {
+                // ブリッジが持っている間は、DOC はスロットごとに進む
+                self.touch_doc();
                 self.doc_board
                     .host_begin(s0, reg, write.map(|w| (w >> 8) as u8));
                 HostReply::Wait
@@ -245,6 +349,7 @@ impl Ports for FabricPorts {
         let t0 = self.now;
         let end = t0 + SLOT;
         self.acrtc.run_slot(t0, starting.filter(|a| a.port == 1));
+        let beat = self.audio.beat_at();
         let beats = self.audio.run(end);
         if !self.doc {
             for _ in 0..beats {
@@ -252,11 +357,30 @@ impl Ports for FabricPorts {
             }
         }
         self.adpcm_port.run(end, &mut self.adpcm);
-        self.dsp
-            .run(end, &mut self.dsp_in, &mut self.dsp_out, &self.audio);
+        // DSP：RESET の間は、拍の来ないスロットを後でまとめて進める（FIFO を変える側が先に進める）
+        if !self.defer.on {
+            self.dsp
+                .run(end, &mut self.dsp_in, &mut self.dsp_out, &self.audio);
+        } else if beats > 0 || !self.dsp.idling() {
+            if self.defer.dsp_from < t0 {
+                self.dsp.run_idle(t0, beat, &self.dsp_in, &self.dsp_out);
+            }
+            self.dsp
+                .run(end, &mut self.dsp_in, &mut self.dsp_out, &self.audio);
+            self.defer.dsp_from = end;
+        }
         if self.doc {
-            self.doc_board
-                .run_slot(t0, starting.filter(|a| a.port == 2));
+            let starting = starting.filter(|a| a.port == 2);
+            if !self.defer.on {
+                self.doc_board.run_slot(t0, starting);
+            } else if starting.is_some() || !self.doc_board.can_defer() {
+                self.catch_up_doc();
+                self.doc_board.run_slot(t0, starting);
+                self.defer.doc_from = end;
+                self.forget_doc_irq(false);
+            }
+        } else {
+            self.defer.doc_from = end;
         }
         self.now = end;
     }
@@ -310,10 +434,14 @@ impl Ports for FabricPorts {
                 0
             }
             (3, Dir::Write) => {
+                self.catch_up_dsp();
                 self.dsp_in.shift_in(a.data);
                 0
             }
-            (4, Dir::Read) => self.dsp_out.shift_out(),
+            (4, Dir::Read) => {
+                self.catch_up_dsp();
+                self.dsp_out.shift_out()
+            }
             (5, Dir::Write) => {
                 self.adpcm.shift_in(a.data & 0xFF);
                 0
@@ -369,6 +497,9 @@ impl Ports for FabricPorts {
 
     fn port_reset(&mut self, mask: u16) {
         let on = |p: u8| mask & (1 << p) != 0;
+        if on(3) || on(4) {
+            self.catch_up_dsp();
+        }
         if on(2) {
             self.dac.reset();
         }
