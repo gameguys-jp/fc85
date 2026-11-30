@@ -5,6 +5,8 @@
   wasm-opt があれば最適化したもの（DR-108）。
 - fc85emu.h が C99 の見出しとして通るか（GCC があれば。sdk/tools/m68kgcc.py で探す）。
 - libretro のコアの共有ライブラリが libretro の関数をすべて出しているか。
+- コンポジットの鎖のバンドル（DR-141）を、sha256 を確かめてから開くか（作った zip と file: の URL で。
+  リリースから取りには行かない）。
 
 cargo、Boot ROM・文字 ROM（firmware の組立て）、Node、wasm32 の target がなければ、その試験を飛ばす。
 """
@@ -12,11 +14,14 @@ cargo、Boot ROM・文字 ROM（firmware の組立て）、Node、wasm32 の tar
 import ctypes
 import json
 import os
+import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -357,6 +362,71 @@ class EmbedTest(unittest.TestCase):
         self.assertFalse(info.need_fullpath)
         lib.retro_get_region.restype = ctypes.c_uint
         self.assertEqual(lib.retro_get_region(), 0)
+
+
+class CompositeBundleTest(unittest.TestCase):
+    """コンポジットの鎖のバンドルを取る口（DR-141）。ネットワークには出ない。"""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="fc85-composite-")
+        self.out = os.path.join(self.dir, "out")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def bundle_zip(self, file, entries):
+        path = os.path.join(self.dir, file)
+        with zipfile.ZipFile(path, "w") as z:
+            for name, data in entries.items():
+                z.writestr(name, data)
+        return path, build.sha256_file(path)
+
+    def test_the_release_is_from_the_runtime_commit(self):
+        """取るリリースのタグが、crate fc85-composite の依存の rev と同じコミット。"""
+        toml = read(os.path.join(build.EMULATOR, "crates", "composite", "Cargo.toml")).decode("utf-8")
+        rev = re.search(r'compositesim_rt = \{[^}]*rev = "([0-9a-f]{40})"', toml).group(1)
+        self.assertEqual(build.COMPOSITE_TAG, "fc85-" + rev[:7])
+        self.assertIn(build.COMPOSITE_DEFAULT, build.COMPOSITE_BUNDLES)
+        self.assertTrue(all(re.fullmatch("[0-9a-f]{64}", s) for s in build.COMPOSITE_BUNDLES.values()))
+
+    def test_a_bundle_is_unpacked_after_its_hash_matches(self):
+        z, sha = self.bundle_zip("b.zip", {"b/manifest.json": b"{}", "b/data.bin": b"\x01\x02"})
+        got = build.fetch_composite("b", zip_path=z, dst_dir=self.out, bundles={"b": sha})
+        self.assertEqual(got, os.path.join(self.out, "b"))
+        self.assertEqual(read(os.path.join(got, "data.bin")), b"\x01\x02")
+        self.assertEqual(sorted(os.listdir(got)), ["data.bin", "manifest.json"])
+        # sha256 が合わなければ開かず、前に開いたものも消さない
+        with self.assertRaises(build.BuildError):
+            build.fetch_composite("b", zip_path=z, dst_dir=self.out, bundles={"b": "0" * 64})
+        self.assertEqual(read(os.path.join(got, "manifest.json")), b"{}")
+        with self.assertRaises(build.BuildError):
+            build.fetch_composite("c", zip_path=z, dst_dir=self.out, bundles={"b": sha})
+
+    def test_unexpected_members_are_refused(self):
+        z, sha = self.bundle_zip("e.zip", {"b/manifest.json": b"{}", "b/data.bin": b"",
+                                           "b/../evil.txt": b"x"})
+        with self.assertRaises(build.BuildError):
+            build.fetch_composite("b", zip_path=z, dst_dir=self.out, bundles={"b": sha})
+        self.assertFalse(os.path.exists(os.path.join(self.out, "evil.txt")))
+        self.assertFalse(os.path.exists(os.path.join(self.out, "b")))
+
+    def test_a_download_is_checked_and_kept(self):
+        """url から取った zip を dst_dir に置き、次は sha256 が合えば取り直さない。合わない zip は消す。"""
+        src = os.path.join(self.dir, "release")
+        os.makedirs(src)
+        z, sha = self.bundle_zip(os.path.join("release", "b.zip"), {"b/manifest.json": b"{}", "b/data.bin": b"d"})
+        url = pathlib.Path(src).as_uri() + "/"
+        build.fetch_composite("b", dst_dir=self.out, bundles={"b": sha}, url=url)
+        self.assertEqual(build.sha256_file(os.path.join(self.out, "b.zip")), sha)
+        os.remove(z)  # 取りに行けば失敗する
+        self.assertTrue(os.path.isdir(build.fetch_composite("b", dst_dir=self.out, bundles={"b": sha}, url=url)))
+        shutil.rmtree(self.out)
+        with self.assertRaises(build.BuildError):  # 取れない
+            build.fetch_composite("b", dst_dir=self.out, bundles={"b": sha}, url=url)
+        self.bundle_zip(os.path.join("release", "b.zip"), {"b/manifest.json": b"{}", "b/data.bin": b"other"})
+        with self.assertRaises(build.BuildError):  # 中身が変わった
+            build.fetch_composite("b", dst_dir=self.out, bundles={"b": sha}, url=url)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "b.zip")))
 
 
 # 見出しのすべての関数を、型の合う引数で呼ぶ（呼ぶだけで、動かさない）

@@ -9,6 +9,12 @@
   py emulator/embed/build.py --libretro libretro のコア（emulator/target/release/ の fc85_libretro.dll など）
   py emulator/embed/build.py --roms     Boot ROM・文字 ROM・サンプルのカートリッジを写すだけ（サンプルを組み
                                         直したとき）
+  py emulator/embed/build.py --composite
+                                        コンポジットの鎖のバンドル（DR-141）を CompositeSim のリリースから取り、
+                                        sha256 を表の値と突き合わせてから build/composite/fc85-K0-C/ に開く。
+                                        --composite-zip で手元の zip を渡せば取らない。--libretro と一緒なら、
+                                        コアを機能 composite で組む。エミュレータは実行中にバンドルを取りに
+                                        行かないので、取るのはこの指定のときだけ
 
 WebAssembly は Rust の wasm32-unknown-unknown の target が要る（rustup target add wasm32-unknown-unknown）。
 binaryen の wasm-opt があれば、組んだ WebAssembly を -O3 で最適化する（DR-108。約 1 割速くなり、振る舞いは
@@ -17,11 +23,14 @@ binaryen の wasm-opt があれば、組んだ WebAssembly を -O3 で最適化�
 """
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import urllib.request
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EMULATOR = os.path.normpath(os.path.join(HERE, ".."))
@@ -34,6 +43,19 @@ FIRMWARE = {
 }
 SAMPLES = os.path.join(REPO, "sdk", "samples")
 CART_MAGIC = b"CART"            # カートリッジの見出し（bios-abi.md §04）。題は 16〜31 byte
+
+# コンポジットの鎖のバンドル（DR-141、OI-106）。CompositeSim のリリースの添付で、タグは
+# emulator/crates/composite/Cargo.toml の rev のコミット（試験で突き合わせる）。rev を上げたら、
+# 同じコミットのリリースのタグと sha256 に直す。名前は fc85-K<ドットと fsc の相>-<モード>。
+COMPOSITE_TAG = "fc85-727e805"
+COMPOSITE_URL = f"https://github.com/gameguys-jp/CompositeSim/releases/download/{COMPOSITE_TAG}/"
+COMPOSITE_BUNDLES = {
+    "fc85-K0-C": "0a8d1a220afffb472bbd28d401b9f8af0d7e74edf3ec6c97d66643c26f2c8902",
+}
+COMPOSITE_DEFAULT = "fc85-K0-C"
+COMPOSITE_FILES = ("manifest.json", "data.bin")
+COMPOSITE_DIR = os.path.join(BUILD, "composite")
+COMPOSITE_MAX_BYTES = 64 << 20  # 取る zip の大きさの上限（バンドルは約 2 MB）
 
 
 class BuildError(Exception):
@@ -70,9 +92,74 @@ def build_native():
     return os.path.join(EMULATOR, "target", "release", lib_name("fc85emu"))
 
 
-def build_libretro():
-    cargo(["build", "--release", "-p", "fc85-libretro"])
+def build_libretro(composite=False):
+    """libretro のコアを組み、その道を返す。composite なら機能 composite（DR-141）で組む。"""
+    cargo(["build", "--release", "-p", "fc85-libretro"] + (["--features", "composite"] if composite else []))
     return os.path.join(EMULATOR, "target", "release", lib_name("fc85_libretro"))
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download(url, dst, limit=COMPOSITE_MAX_BYTES):
+    """url を dst に取る。limit byte を超えたら止める。途中で失敗したら dst を作らない。"""
+    tmp = dst + ".part"
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
+            n = 0
+            while chunk := r.read(1 << 16):
+                n += len(chunk)
+                if n > limit:
+                    raise BuildError(f"{url} が大きすぎる（{limit} byte を超えた）")
+                f.write(chunk)
+        os.replace(tmp, dst)
+    except OSError as e:
+        raise BuildError(f"{url} を取れない：{e}") from e
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def fetch_composite(name=COMPOSITE_DEFAULT, zip_path=None, dst_dir=COMPOSITE_DIR, bundles=COMPOSITE_BUNDLES,
+                    url=COMPOSITE_URL):
+    """コンポジットの鎖のバンドル name を dst_dir/name/（manifest.json と data.bin）に開き、その道を返す
+    （DR-141）。zip は zip_path（手元の zip）か、なければ url から dst_dir/name.zip に取る（前に取った zip の
+    sha256 が合えば取り直さない）。sha256 を bundles の値と突き合わせ、合わなければ開かない。"""
+    if name not in bundles:
+        raise BuildError(f"バンドル {name} を知らない（{', '.join(sorted(bundles))}）")
+    want = bundles[name]
+    os.makedirs(dst_dir, exist_ok=True)
+    cached = os.path.join(dst_dir, name + ".zip")
+    if zip_path is not None:
+        src = zip_path
+    else:
+        src = cached
+        if not (os.path.isfile(cached) and sha256_file(cached) == want):
+            download(url + name + ".zip", cached)
+    got = sha256_file(src)
+    if got != want:
+        if src == cached:
+            os.remove(cached)
+        raise BuildError(f"{name}.zip の sha256 が合わない（{got}。表は {want}）")
+    out = os.path.join(dst_dir, name)
+    tmp = out + ".part"
+    with zipfile.ZipFile(src) as z:
+        names = sorted(i.filename for i in z.infolist() if not i.is_dir())
+        if names != sorted(f"{name}/{f}" for f in COMPOSITE_FILES):
+            raise BuildError(f"{name}.zip の中身が違う：{names}")
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
+        for f in COMPOSITE_FILES:
+            with z.open(f"{name}/{f}") as r, open(os.path.join(tmp, f), "wb") as w:
+                shutil.copyfileobj(r, w)
+    shutil.rmtree(out, ignore_errors=True)
+    os.replace(tmp, out)
+    return out
 
 
 def find_wasm_opt(path=None):
@@ -152,15 +239,24 @@ def main(argv=None):
     ap.add_argument("--no-wasm-opt", action="store_true", help="WebAssembly を最適化しない")
     ap.add_argument("--roms", action="store_true",
                     help="Boot ROM・文字 ROM・サンプルのカートリッジを写すだけ（WebAssembly は組まない）")
+    ap.add_argument("--composite", action="store_true",
+                    help="コンポジットの鎖のバンドル（DR-141）を CompositeSim のリリースから取って build/composite/ に"
+                         "開く。--libretro と一緒なら、コアを機能 composite で組む")
+    ap.add_argument("--composite-zip", metavar="ZIP",
+                    help="--composite で、リリースから取らずに手元の zip を使う（sha256 は同じく確かめる）")
     a = ap.parse_args(argv)
+    if a.composite_zip and not a.composite:
+        ap.error("--composite-zip は --composite と一緒に使う")
     try:
+        if a.composite:
+            print(fetch_composite(zip_path=a.composite_zip))
         if a.native:
             print(build_native())
         if a.libretro:
-            print(build_libretro())
+            print(build_libretro(composite=a.composite))
         if a.roms:
             print(f"サンプルのカートリッジ {copy_roms()} 本を {os.path.join(BUILD, 'carts')} に写した")
-        if not (a.native or a.libretro or a.roms):
+        if not (a.native or a.libretro or a.roms or a.composite):
             print(build_wasm(optimize=not a.no_wasm_opt, wasm_opt=a.wasm_opt))
     except BuildError as e:
         print(e, file=sys.stderr)
