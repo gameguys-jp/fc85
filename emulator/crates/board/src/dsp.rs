@@ -263,6 +263,14 @@ impl DspPort {
         self.ctrl.reset && self.rs_low && self.reset_cycles >= PRGBUS_DELAY
     }
 
+    /// 何スロット分でも 1 回の `run` で進めてよいか（DR-136）：`idling` か、RESET でない（`idling` に変わら
+    /// ない）。`run` は CLKOUT ごとに進めるので、その間に拍がなく、FIFO とメールボックスに外から触れなければ、
+    /// スロットごとに呼んだのと同じ状態になる。
+    #[inline]
+    pub fn can_run_ahead(&self) -> bool {
+        self.idling() || !self.ctrl.reset
+    }
+
     /// `idling` の間の、`end` より前の CLKOUT をまとめて進める。CLKOUT ごとに進めたのと同じ状態になる。
     /// 何スロット分でもよい（DR-134）：その間、音声クロックの最後の拍が `beat` のままで、入力・出力の FIFO と
     /// メールボックスも変わらなければ、スロットごとに `run` を呼んだのと同じ状態になる（拍のラッチは、拍の

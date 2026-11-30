@@ -886,6 +886,12 @@ impl Hd63484 {
         self.status() & (self.ccr as u8) != 0
     }
 
+    /// ホストが触れないかぎり、2CLK を進めても `irq` が変わらないか（DR-136）：割込みをどれも許可していないか、
+    /// 表示だけが動いていて（フラグも FIFO も変わらない）、DMA の DACK も来ない（`dack_may_come` が false）。
+    pub fn irq_stable(&self, dack_may_come: bool) -> bool {
+        self.ccr & 0xFF == 0 || (!dack_may_come && self.display_only())
+    }
+
     /// 現在点（CP）。
     pub fn cp(&self) -> (i16, i16) {
         (self.cpx, self.cpy)
@@ -1108,6 +1114,24 @@ impl Hd63484 {
     #[inline]
     pub fn beam(&self) -> (u16, u16) {
         (self.disp.dot, self.disp.raster)
+    }
+
+    /// 次の 2CLK から数えて、背景の横の範囲が終わる（ドットが h_end になる）か、ラインが終わる（ドットが 0 に
+    /// 戻り、ラインの段取りをし直す）2CLK までの数（1 以上）。その前の 2CLK では、`display_area` の横は
+    /// 範囲の中から外へ変わらず、縦も変わらない（DR-136。映像の割込みの立上りを見積もる）。表示が止まって
+    /// いるか、ラインの段取りがまだなら `None`。
+    pub fn ticks_to_blank_edge(&self) -> Option<u32> {
+        let p = &self.disp.plan;
+        if self.omr & OMR_STR == 0 || p.line == 0 {
+            return None;
+        }
+        let d = self.disp.dot;
+        let to = if d < p.h_end {
+            p.h_end.min(p.line)
+        } else {
+            p.line
+        };
+        Some(u32::from(to.saturating_sub(d)).max(1))
     }
 
     /// 表示が動いているか（OMR の STR）。

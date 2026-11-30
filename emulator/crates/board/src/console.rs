@@ -20,7 +20,7 @@
 use std::collections::VecDeque;
 
 use fc85_chips::hd6850::Hd6850;
-use fc85_chips::hd68000::{Bus, BusReply, Hd68000, IackReply, Size};
+use fc85_chips::hd68000::{Bus, BusReply, Hd68000, IackReply, RunState, Size};
 use fc85_core::time::{PERIOD_2CLK, PERIOD_8M, PERIOD_21M, SLOT, Time};
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,7 @@ use crate::dram::DramEnv;
 use crate::dsp::{BioSel, DspCtrl};
 use crate::fabric::{Fabric, HostReply, HostStart};
 use crate::ports::FabricPorts;
+use crate::regmap;
 use crate::vclock::MainRamRefresh;
 
 /// Boot ROM（64 KiB）と Main RAM（128 KiB）の大きさ。
@@ -337,9 +338,94 @@ impl System {
                 self.step_slot();
             }
         } else {
+            // まとめられなければ、この呼出しの残りは 1 スロットずつ（判断の手間を省く。途中でまとめられるように
+            // なっても、1 スロットずつ進めたものと同じ）
+            let mut idle = true;
             while self.ports.now() + SLOT <= t {
+                if idle {
+                    match self.idle_span(t) {
+                        None => idle = false,
+                        Some(0) => {}
+                        Some(n) => {
+                            self.idle_slots(n);
+                            continue;
+                        }
+                    }
+                }
                 self.slot();
             }
+        }
+    }
+
+    /// 今から `t` までに、まとめて進められるスロットの数（DR-136）。Fabric がアクセスを始めず（`Fabric::waiting`）、
+    /// ほかの部品もスロットごとの手順がいらない（`FabricPorts::can_run_idle`）間で、音声クロックの拍のスロットを
+    /// 含まず、途中のスロットの終わりに LINE OUT の刻みも音の標本もない（最後のスロットの後のものは `slot` と
+    /// 同じ順に処理する）。Temporal RAM の VBlank の同期は数えない。`None` はまとめられない状態、`Some(0)` は
+    /// 次のスロットに拍がある。
+    #[inline]
+    fn idle_span(&self, t: Time) -> Option<u64> {
+        if self.temporal_sync
+            || self.temporal_rsync
+            || !self.ports.can_run_idle()
+            || !self.fabric.waiting(self.ports.audio.level())
+        {
+            return None;
+        }
+        let line = self.analog.due_after()?;
+        let now = self.ports.now();
+        let to_end = (t - now) / SLOT;
+        let to_beat = self.ports.audio.next_beat().saturating_sub(now) / SLOT;
+        let to_line = line.saturating_sub(now) / SLOT + 1;
+        let to_mix = self.next_sample.saturating_sub(now) / SLOT + 1;
+        Some(to_end.min(to_beat).min(to_line).min(to_mix))
+    }
+
+    /// `idle_span` の `n` スロットを、`slot` を続けて呼んだのと同じに進める。Fabric の RDY とトリガは最後の
+    /// 3 スロットだけ取り込む（`Fabric::skip_wait_slots`）。
+    #[inline(never)]
+    fn idle_slots(&mut self, n: u64) {
+        let bulk = n.saturating_sub(3);
+        if bulk > 0 {
+            self.ports.run_idle_slots(bulk);
+            self.fabric.skip_wait_slots(bulk);
+        }
+        for _ in bulk..n {
+            self.ports.run_idle_slots(1);
+            self.fabric.wait_slot(&self.ports, true);
+        }
+        self.vblank_prev = self.ports.acrtc.video.blank_levels().0;
+        if self.analog.due(self.ports.now()) {
+            self.line();
+        }
+        while self.next_sample < self.ports.now() {
+            let s = self.mix();
+            self.audio_out.push(s);
+            self.next_sample += self.sample_period;
+        }
+    }
+
+    /// 割込みのレベル（`ipl_level`）が、今から、終わりがこの時刻以下のスロットを進めても変わらない時刻
+    /// （68000 が触れないかぎり。DR-136）。どの要求も変わりえないと分かれば、映像の割込み（次に HBlank か
+    /// VBlank が立ちうる時刻）で決まる。分からなければ今の時刻。
+    pub fn ipl_stable_until(&self) -> Time {
+        let p = &self.ports;
+        let f = &self.fabric;
+        // ADPCM の半分の割込みは、再生で FIFO が減るか、Fabric が足すと変わる。ACRTC のフラグは、Fabric の
+        // DMA で FIFO とコマンドが動くと変わる
+        let stable = self.midi_line.is_empty()
+            && self.acia.quiet()
+            && f.irq_stable()
+            && (!p.adpcm_port.ctrl().half_irq
+                || (p.adpcm.len() <= 32 && f.leaves_port(regmap::PORT_ADPCM as u8)))
+            && (!self.dsp_irq_en || p.dsp.idling())
+            && p.acrtc
+                .acrtc
+                .irq_stable(!f.leaves_port(regmap::PORT_ACRTC as u8))
+            && p.doc_irq_stable();
+        if stable {
+            p.acrtc.video_irq_stable_until()
+        } else {
+            p.now()
         }
     }
 
@@ -1299,8 +1385,27 @@ impl Console {
     fn run_to(&mut self, clock: u64) {
         while self.cpu.clock < clock {
             self.step();
+            if self.cpu.state == RunState::Stopped {
+                self.skip_polls(clock);
+            }
         }
         self.sys.sync(clock);
+    }
+
+    /// STOP で割込みを待つ間、割込みのレベルが変わりえない問い合わせを飛ばす（DR-136）。68000 は 4 クロック
+    /// ごとに基板をその時刻まで進めてレベルを見るが、`System::ipl_stable_until` までのスロットしか進めない
+    /// 問い合わせは、今のレベルを見る。それを見ても何もしない（受け付けず、NMI の縁を見る `ipl_seen` と同じ
+    /// 値。`Hd68000::ignores`）なら飛ばす。STOP でマスクを下げた直後に、出ていた要求を受け付けるときは
+    /// 飛ばさない。基板は次の問い合わせでまとめて進む。`clock` 以降の問い合わせは飛ばさない。
+    fn skip_polls(&mut self, clock: u64) {
+        if !self.cpu.ignores(self.sys.ipl_level()) {
+            return;
+        }
+        let c = self.cpu.clock;
+        let last = (self.sys.ipl_stable_until() / PERIOD_8M).min(clock.saturating_sub(1));
+        if last >= c {
+            self.cpu.clock = c + 4 * ((last - c) / 4 + 1);
+        }
     }
 
     /// DR-030 の規約を 1 命令ごとに確かめる。TST・BTST・CMP で 0xE0・0xE2 を読む違反は、

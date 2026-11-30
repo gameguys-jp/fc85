@@ -280,6 +280,54 @@ impl FabricPorts {
         }
     }
 
+    /// DOC の割込みの要求が、DOC を進めても変わらないか（DR-136。`settle_doc_irq` と同じ判定を使う）。
+    /// 子基板がなければ変わらない。
+    pub fn doc_irq_stable(&self) -> bool {
+        if !self.doc {
+            return true;
+        }
+        match self.defer.irq_settled {
+            Some(s) if self.defer.on => s,
+            _ => self.doc_board.doc.irq_settled(),
+        }
+    }
+
+    /// Fabric がアクセスを始めない間（`Fabric::waiting`）の次のスロットを、ほかの部品だけでまとめて進められるか
+    /// （DR-136）：ACRTC のつなぎのピンが変わらず（`AcrtcBridge::can_run_quiet`）、DOC 子基板を後でまとめて
+    /// 進めていて（DR-134）、DSP は RESET の間か、RESET でない（`DspPort::can_run_ahead`）。68000 も Fabric も
+    /// 触れなければ、この後のスロットでも成り立つ。音声クロックの拍がないこと（拍のスロットでは DSP を
+    /// その場で進める）は呼ぶ側が確かめる。
+    #[inline]
+    pub fn can_run_idle(&self) -> bool {
+        self.defer.on
+            && self.dsp.can_run_ahead()
+            && (!self.doc || self.doc_board.can_defer())
+            && self.acrtc.can_run_quiet()
+    }
+
+    /// `can_run_idle` の間の、拍のない `n` スロットを、`run_slot(None)` を続けて呼んだのと同じに進める。DSP は
+    /// FIFO に Fabric が触れないので、何スロット分でも 1 回で進める。
+    pub fn run_idle_slots(&mut self, n: u64) {
+        let end = self.now + n * SLOT;
+        self.acrtc.run_quiet_to(end);
+        let beats = self.audio.run(end);
+        debug_assert_eq!(beats, 0);
+        self.adpcm_port.run(end, &mut self.adpcm);
+        if !self.dsp.idling() {
+            if self.defer.dsp_from < self.now {
+                self.dsp
+                    .run_idle(self.now, self.audio.beat_at(), &self.dsp_in, &self.dsp_out);
+            }
+            self.dsp
+                .run(end, &mut self.dsp_in, &mut self.dsp_out, &self.audio);
+            self.defer.dsp_from = end;
+        }
+        if !self.doc {
+            self.defer.doc_from = end;
+        }
+        self.now = end;
+    }
+
     fn staging_read(&self, addr: u16, word: bool) -> u16 {
         if word {
             let i = (addr & !1) as usize;

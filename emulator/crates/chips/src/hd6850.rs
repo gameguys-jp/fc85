@@ -112,6 +112,12 @@ impl Hd6850 {
         s
     }
 
+    /// 送受信が止まっている（線に byte がなく、受けても送ってもいない）か、マスタリセットの間か。このとき
+    /// `clock` は何も変えないので、IRQ̅ も変わらない（DR-136）。
+    pub fn quiet(&self) -> bool {
+        self.in_reset || (self.rx.is_none() && self.line_in.is_empty() && self.tx_left == 0)
+    }
+
     /// IRQ̅ を出しているか。
     pub fn irq(&self) -> bool {
         if self.in_reset {

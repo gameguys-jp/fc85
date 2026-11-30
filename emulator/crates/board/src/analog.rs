@@ -532,6 +532,12 @@ impl Analog {
         self.next.is_none_or(|k| k * TICK < now)
     }
 
+    /// `due` が true になる手前の時刻（`now` がこれ以下なら false）。始めていなければ `None`（いつも true）。
+    #[inline]
+    pub fn due_after(&self) -> Option<Time> {
+        self.next.map(|k| k * TICK)
+    }
+
     /// 始めたばかりの刻みか（入力の積分を捨てて、今の出力を出す）。
     pub fn is_fresh(&self) -> bool {
         self.fresh

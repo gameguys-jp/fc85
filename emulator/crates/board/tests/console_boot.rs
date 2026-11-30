@@ -100,7 +100,7 @@ fn a_snapshot_of_the_running_bios_resumes_identically() {
 }
 
 /// `Console::run_frame` と同じ区切りで 1 フレーム。ただし `run_until` を使わず、DOC 子基板を毎スロット
-/// 進める（DR-134 の近道を使わない）。
+/// 進める（DR-134 の近道も、STOP の問い合わせを飛ばしスロットをまとめる DR-136 の近道も使わない）。
 fn run_frame_every_slot(c: &mut Console) {
     const FRAME: u64 = 8_000_000 / 60;
     let f = c.sys.ports.acrtc.video.frames;
@@ -127,9 +127,11 @@ fn run_frame_every_slot(c: &mut Console) {
 #[test]
 fn deferring_the_doc_board_matches_running_it_every_slot() {
     // DR-134：`run_frame` は、何もしていない DOC 子基板と RESET の間の DSP を、見られる前にまとめて進める。
-    // 毎スロット進めたものと、フレームごとに状態全体（音と LINE OUT の標本を含む）が同じ。フレームの途中で
-    // 立つ DOC の割込み、DOC の割込みが立つ線のベンド（DR-073）、レジスタが崩れるほど遅い CLK（DR-074）、
-    // カートリッジ（ADPCM、DSP、Temporal RAM、MIDI、Audio IN の A/D）でも
+    // DR-136：STOP の間は割込みのレベルが変わりえない問い合わせを飛ばし、Fabric がアクセスを始めない間の
+    // スロットをまとめて進める。毎スロット進めたものと、フレームごとに状態全体（音と LINE OUT の標本を
+    // 含む）が同じ。フレームの途中で立つ DOC の割込み、DOC の割込みが立つ線のベンド（DR-073）、レジスタが
+    // 崩れるほど遅い CLK（DR-074）、カートリッジ（ADPCM、DSP、Temporal RAM、MIDI、Audio IN の A/D、
+    // DSP が動き続けるもの、ラスタの効果）でも
     type Feed = fn(&mut Console, u32);
     let none: Feed = |_, _| {};
     let midi: Feed = |c, f| {
@@ -172,13 +174,26 @@ fn deferring_the_doc_board_matches_running_it_every_slot() {
             }
         }
     };
-    let cases: [(&str, Option<&str>, &[&str], Feed); 10] = [
+    // 名前が nodoc で終わるものは子基板なし
+    let cases: [(&str, Option<&str>, &[&str], Feed); 15] = [
         ("bios", None, &[], none),
         ("doc irq", None, &[], doc_irq),
         ("docbus", None, &["docbus A0=1", "mode bend"], none),
         ("slow doc", None, &["clock doc 10e3", "mode bend"], none),
         ("game", Some("sdk/samples/game/build/game.bin"), &[], none),
         ("dsp", Some("sdk/samples/dsp/build/dsp.bin"), &[], none),
+        (
+            "showcase",
+            Some("sdk/samples/showcase/build/showcase.bin"),
+            &[],
+            none,
+        ),
+        (
+            "raster",
+            Some("sdk/samples/raster/build/raster.bin"),
+            &[],
+            none,
+        ),
         ("echo", Some("sdk/samples/echo/build/echo.bin"), &[], none),
         ("midi", Some("sdk/samples/midi/build/midi.bin"), &[], midi),
         (
@@ -193,9 +208,22 @@ fn deferring_the_doc_board_matches_running_it_every_slot() {
             &[],
             none,
         ),
+        ("bios nodoc", None, &[], none),
+        (
+            "dsp nodoc",
+            Some("sdk/samples/dsp/build/dsp.bin"),
+            &[],
+            none,
+        ),
+        (
+            "dspwave nodoc",
+            Some("sdk/samples/dspwave/build/dspwave.bin"),
+            &[],
+            none,
+        ),
     ];
     for (name, cart, bends, feed) in cases {
-        let Some(mut a) = boot(true) else {
+        let Some(mut a) = boot(!name.ends_with("nodoc")) else {
             eprintln!("firmware/boot/build/boot.bin がないので飛ばす");
             return;
         };

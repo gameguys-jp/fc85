@@ -81,7 +81,14 @@ impl AudioClock {
         self.beat_at
     }
 
-    /// `end` より前の入力クロックの立上りを進め、拍の数を返す。
+    /// 次の拍の入力クロックの立上り（`run` の `end` がこれ以下なら拍はない。DR-136）。
+    pub fn next_beat(&self) -> Time {
+        let left = self.divisor().saturating_sub(self.count + 1);
+        self.clk.next() + Time::from(left) * self.clk.period()
+    }
+
+    /// `end` より前の入力クロックの立上りを進め、拍の数を返す。スロットごとに呼ぶので展開する。
+    #[inline(always)]
     pub fn run(&mut self, end: Time) -> u32 {
         // 拍の来ない区間はまとめて進める（立上りごとに進めたのと同じ状態になる）
         let next = self.clk.next();

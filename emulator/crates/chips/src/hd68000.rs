@@ -728,6 +728,12 @@ impl Hd68000 {
         self.vector_jump(bus, vec)
     }
 
+    /// 命令の境目で IPL `level` を見ても何もしないか：受け付けず、前に見た値（`ipl_seen`）と同じ。STOP の間の
+    /// 問い合わせを飛ばすとき（board 層、DR-136）に使う。
+    pub fn ignores(&self, level: u8) -> bool {
+        level == self.ipl_seen && level <= ((self.sr >> 8) & 7) as u8
+    }
+
     /// 命令の境目で割込みの要求を見る。受け付けるならレベルを返す。
     fn poll_interrupt<B: Bus>(&mut self, bus: &mut B) -> Option<u8> {
         let level = bus.ipl(self.clock) & 7;

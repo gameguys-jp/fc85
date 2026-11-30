@@ -631,6 +631,22 @@ impl Fabric {
         self.ch.iter().any(|c| c.irq_en() && (c.done || c.error))
     }
 
+    /// 68000 が触れないかぎり、スロットを進めても `irq` が変わらないか（DR-136）：何もしていないか、もう要求を
+    /// 出している（CPU が消すまで続く）か、どのチャネルも割込みを許可していない。
+    pub fn irq_stable(&self) -> bool {
+        self.idle() || self.irq() || self.ch.iter().all(|c| !c.irq_en())
+    }
+
+    /// 68000 が触れないかぎり、ポート `port` にアクセスしえないか（DR-136。FIFO の量で割込みを出すポートの
+    /// 判定に使う）：始めたアクセスの残りがなく、止まっていないどのチャネルの SRC・DST でもない。
+    pub fn leaves_port(&self, port: u8) -> bool {
+        self.nothing_in_flight()
+            && self
+                .ch
+                .iter()
+                .all(|c| c.phase == Phase::Idle || (c.regs.src != port && c.regs.dst != port))
+    }
+
     /// トリガの発生源の入力の値。bit n が発生源 n（1：VBlank、2：HBlank、3：音声クロック、
     /// 4：EXTRIG、5：ADPCM の V̄C̄K̄）。スロットの終わりに取り込む。
     pub fn set_trigger_inputs(&mut self, levels: u8) {
@@ -928,6 +944,90 @@ impl Fabric {
             && self.tail.is_none()
             && self.hreq.is_none()
             && self.host_rd.is_none()
+    }
+
+    /// どのチャネルも止まり、要素もアクセスも CPU の要求も残っていない（DR-136）。68000 が Fabric に触れるまで
+    /// 続き、その間の `step_slot` はポートの側を進めてトリガを取り込むだけ（`decide_nothing` が `Some(true)`）。
+    /// 割込みの要求（`irq`）も変わらない。
+    #[inline]
+    pub fn idle(&self) -> bool {
+        self.nothing_in_flight() && self.ch.iter().all(|c| c.phase == Phase::Idle)
+    }
+
+    /// 要素を始めないスロットが続くか（DR-136）：`nothing_in_flight` で、どのチャネルも止まっているか、動いて
+    /// いても始めない（数え終えたか、トリガを待つ）。動いているチャネルは、トリガの同期化の段と前の値が
+    /// 落ち着いていて、取り込めば腕を上げる保留もなく、発生源のレベルが拍のスロットまで変わらないもの
+    /// （音声クロックで、拍の後の High が終わった。EXTRIG。つながっていない発生源）に限る。VBlank・HBlank・
+    /// V̄C̄K̄ を待つチャネルは含めない。`audio_high` は音声クロックの今のレベル。このとき `step_slot` は
+    /// `decide_nothing` の道を通り、候補を入れ替え、RDY を取り込み、トリガの同期化で同じ値をずらすだけになる。
+    pub fn waiting(&self, audio_high: bool) -> bool {
+        self.nothing_in_flight()
+            && self.ch.iter().all(|c| match c.phase {
+                Phase::Idle => true,
+                Phase::Reload(_) => false,
+                Phase::Run => {
+                    let level = match c.source() {
+                        3 => audio_high,
+                        4 => self.trig_in & (1 << 4) != 0,
+                        1 | 2 | 5 => return false,
+                        _ => false,
+                    };
+                    (c.no_more || !c.is_armed())
+                        && (c.armed || !c.pending)
+                        && c.sync == [level; 2]
+                        && c.prev == level
+                }
+            })
+    }
+
+    /// `waiting` の間の 1 スロットを、ポートの側を進めた後で終える（`step_slot` の `decide_nothing` の道と
+    /// 同じ）。`exact` が false なら、RDY の取込み（PAL の次の値は今の入力だけで決まる）とトリガの同期化
+    /// （落ち着いた段に同じ値をずらす。止まったチャネルは前の 3 つの値で決まる）を省く。続けて `exact` で
+    /// 3 スロット進めれば同じ状態になる。
+    #[inline(always)]
+    pub fn wait_slot<P: Ports + ?Sized>(&mut self, ports: &P, exact: bool) {
+        let s = self.slot.is_multiple_of(2);
+        let quiet = self.ch.iter().all(|c| c.phase == Phase::Idle);
+        if !quiet {
+            // `decide_nothing`：候補が動いていて数え終えていなければ、腕は上がっていないので STALL は 0
+            let ch = &mut self.ch[self.dbch as usize];
+            if ch.phase == Phase::Run && !ch.no_more {
+                ch.stall = false;
+            }
+            self.dbch = self.next_candidate(s);
+        }
+        if exact {
+            let c = self.dbch as usize;
+            if !quiet && self.ch[c].phase == Phase::Run {
+                self.sample_rdy(c, ports);
+            }
+            let trig = self.trig_in | ports.trigger_levels();
+            for c in &mut self.ch {
+                c.sync_trigger(trig);
+            }
+        }
+        self.prev_flag = false;
+        self.slot += 1;
+    }
+
+    /// `waiting` の間の `n` スロットを、`exact` なしの `wait_slot` を続けて呼んだのと同じに終える。
+    #[inline]
+    pub fn skip_wait_slots(&mut self, n: u64) {
+        if self.ch.iter().all(|c| c.phase == Phase::Idle) {
+            self.prev_flag = false;
+            self.slot += n;
+            return;
+        }
+        for _ in 0..n {
+            let s = self.slot.is_multiple_of(2);
+            let ch = &mut self.ch[self.dbch as usize];
+            if ch.phase == Phase::Run && !ch.no_more {
+                ch.stall = false;
+            }
+            self.dbch = self.next_candidate(s);
+            self.slot += 1;
+        }
+        self.prev_flag = false;
     }
 
     /// 何も決まらないスロットの頭の判断（DR-107）：`nothing_in_flight` で、候補のチャネルが止まっているか、

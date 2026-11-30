@@ -38,7 +38,7 @@ use crate::dram::{Dram, DramEnv};
 use crate::fabric::{Access, Dir, PortReply};
 use crate::sync::{CalmHint, Family, Line, Reg, SETTLE, Span, SyncFf};
 use crate::vclock::{self, TrackedVram};
-use crate::video::Video;
+use crate::video::{VIRQ_HBL_EN, VIRQ_VBL_EN, Video};
 use fc85_chips::hd63484::{Hd63484, Vram};
 use fc85_core::time::{Clock, PERIOD_2CLK, PERIOD_16M, PERIOD_21M, SLOT, Time};
 use serde::{Deserialize, Serialize};
@@ -400,7 +400,7 @@ impl AcrtcBridge {
     /// どの 2CLK でも DACK＝H に見え（tDAKS）、ACRTC は表示だけか DMA を設定しておらず（`dma_inert`）、
     /// DREQ・DTACK・DONE の線が出力と同じ。このスロットでは、16 MHz の縁は RDY1 を取るだけで、2CLK は
     /// ACRTC と出力段を進めるだけになる。
-    #[inline]
+    #[inline(always)]
     fn quiet(&self, t0: Time) -> bool {
         self.calm(t0)
             && !self.dack.level
@@ -411,9 +411,47 @@ impl AcrtcBridge {
             && self.dreq.level == self.acrtc.dreq()
     }
 
+    /// 次のスロットが `quiet` か（P1A も何もしていない）。68000 も Fabric も触れなければ、この後のスロットも
+    /// `quiet` のまま（どの条件も、時刻が進むと成り立ち続けるか、ホストか P1A でしか変わらない。DR-136）。
+    #[inline]
+    pub fn can_run_quiet(&self) -> bool {
+        !self.active && self.quiet(self.now)
+    }
+
+    /// `can_run_quiet` の間の、`end` までのスロットを、`run_slot(t0, None)` を続けて呼んだのと同じに進める
+    /// （DR-136）。どのスロットでも 2CLK の手順は同じものを選び、DACK の入力と RDY1 は同じ値を入れる。
+    pub fn run_quiet_to(&mut self, end: Time) {
+        debug_assert!(self.can_run_quiet());
+        self.reply = None;
+        self.reply_edge = 0;
+        self.run_quiet(end);
+    }
+
+    /// 映像の割込みの要求（`Video::irq`）が、終わりがこの時刻以下のスロットを進めても変わらない時刻（DR-136）。
+    /// 保留があれば CPU が消すまで変わらない。許可がなければ立たない。そうでなければ、次に HBlank か VBlank が
+    /// 立ちうる 2CLK（`Hd63484::ticks_to_blank_edge`）の時刻。
+    pub fn video_irq_stable_until(&self) -> Time {
+        let v = &self.video;
+        if v.pending != 0
+            || v.irq_ctrl & (VIRQ_HBL_EN | VIRQ_VBL_EN) == 0
+            || !self.acrtc.display_running()
+        {
+            return Time::MAX;
+        }
+        let Some(p) = self.period_2clk() else {
+            return Time::MAX;
+        };
+        match self.acrtc.ticks_to_blank_edge() {
+            Some(k) => self.clk.next().saturating_add(Time::from(k - 1) * p),
+            None => self.now,
+        }
+    }
+
     /// `quiet` のスロット：`run_slot` の手順と同じ状態にする。DACK の入力は、2CLK があれば最初の立上りで
     /// 入れる値（どの立上りでも同じ）。RDY1 は q2 で取る DREQ（変わらない）。表示だけの ACRTC は、スロットの
     /// 間に描画を始めない（コマンドはホストが書く）。2CLK の手順は `acrtc_edge` と同じものを選ぶ。
+    /// 呼び手は `run_slot` と `run_quiet_to` で、どちらにも展開する（外に出すと毎スロットの呼出しが重い）。
+    #[inline(always)]
     fn run_quiet(&mut self, end: Time) {
         if self.clk.next() < end {
             self.acrtc.set_dack(false, self.bus_write, self.bus_data);
