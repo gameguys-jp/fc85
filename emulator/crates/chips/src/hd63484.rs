@@ -1218,6 +1218,16 @@ impl Hd63484 {
         Some(u32::from(to.saturating_sub(d)).max(1))
     }
 
+    /// 次にドットが 0 に戻る（ラインの頭）までの 2CLK の数（1 以上。その 2CLK を含む）。STR＝0 か、
+    /// ラスタの段取りがまだなければ `None`。ラインの長さはホストがレジスタを書くまで変わらない。
+    pub fn ticks_to_line_start(&self) -> Option<u32> {
+        let p = &self.disp.plan;
+        if self.omr & OMR_STR == 0 || p.line == 0 {
+            return None;
+        }
+        Some(u32::from(p.line.saturating_sub(self.disp.dot)).max(1))
+    }
+
     /// 表示が動いているか（OMR の STR）。
     #[inline]
     pub fn display_running(&self) -> bool {

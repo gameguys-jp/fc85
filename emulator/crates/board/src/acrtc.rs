@@ -508,6 +508,22 @@ impl AcrtcBridge {
         }
     }
 
+    /// 出力段が次に HSYNC の始まり（ラインの頭、`Video::hsync_at`）を見る 2CLK の立上り（DR-138）。表示が
+    /// 止まっていれば変わらない（`Time::MAX`）。ラインの長さはホストがレジスタを書くまで変わらない。
+    /// 分からなければ今の時刻。
+    pub fn next_hsync_at(&self) -> Time {
+        if !self.acrtc.display_running() {
+            return Time::MAX;
+        }
+        let Some(p) = self.period_2clk() else {
+            return Time::MAX;
+        };
+        match self.acrtc.ticks_to_line_start() {
+            Some(k) => self.clk.next().saturating_add(Time::from(k - 1) * p),
+            None => self.now,
+        }
+    }
+
     /// `quiet` のスロット：`run_slot` の手順と同じ状態にする。DACK の入力は、2CLK があれば最初の立上りで
     /// 入れる値（どの立上りでも同じ）。RDY1 は q2 で取る DREQ（変わらない）。表示だけの ACRTC は、スロットの
     /// 間に描画を始めない（コマンドはホストが書く）。2CLK の手順は `acrtc_edge` と同じものを選ぶ。

@@ -172,7 +172,33 @@ pub struct System {
     line_in_now: Option<(i16, i16)>,
     #[serde(skip)]
     pub line_in_dropped: u64,
+    /// 68000 の ROM の読出しと割込みの問い合わせで、基板を追いつかせるのを後回しにした分（DR-138）。
+    #[serde(skip)]
+    lazy: Lazy,
 }
+
+/// `run_frame`・`run_until` の間（`FabricPorts::deferring`）、基板の状態に左右されない 68000 のアクセスでは
+/// 基板を追いつかせない（DR-138）。基板は、次にほかのアクセスで追いつかせるときか、`run_to` の終わりに、
+/// 同じ時刻まで進む（スロットをどう区切って進めても同じ状態になる）。
+#[derive(Clone, Copy, Debug, Default)]
+struct Lazy {
+    /// 後回しにしたアクセスの、いちばん後の CPU クロック。
+    behind: u64,
+    /// 割込みの問い合わせに `ipl` を返してよい時刻（`System::ipl_stable_until`。0 は分からない）。
+    until: Time,
+    ipl: u8,
+    /// Main RAM のアクセスで基板を追いつかせなくてよい時刻（次の HSYNC の始まり。この前は `hsync_at` が
+    /// 変わらず、待ちが同じ。0 は分からない）。
+    ram_until: Time,
+}
+
+impl PartialEq for Lazy {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Lazy {}
 
 /// 取り出されない MIDI OUT の byte を溜める上限（31.25 kbit/s で約 1.3 秒）。
 pub const MIDI_OUT_KEEP: usize = 4096;
@@ -279,6 +305,7 @@ impl System {
             line_in: VecDeque::new(),
             line_in_now: None,
             line_in_dropped: 0,
+            lazy: Lazy::default(),
         }
     }
 
@@ -460,8 +487,16 @@ impl System {
         }
     }
 
-    /// CPU クロック `clock` まで進める。ACIA もここで進める。
+    /// CPU クロック `clock` まで進める。ACIA もここで進める。68000 が基板に触れるかもしれないので、
+    /// 追いつかせずに済むとした時刻は捨てる（DR-138）。
     pub fn sync(&mut self, clock: u64) {
+        self.lazy.until = 0;
+        self.lazy.ram_until = 0;
+        self.catch_up(clock);
+    }
+
+    /// `sync` と同じに進めるが、追いつかせずに済むとした時刻は残す（68000 が基板に触れないアクセス。DR-138）。
+    fn catch_up(&mut self, clock: u64) {
         self.sync_time(clock * PERIOD_8M);
         let n = clock.saturating_sub(self.acia_clock) / 16;
         if n > 0 {
@@ -471,6 +506,37 @@ impl System {
                 self.clock_acia_with_line(n);
             }
         }
+    }
+
+    /// ROM とカートリッジのアクセスの前：値も待ちも基板の状態に左右されず、書込みは捨てるので、
+    /// `run_frame`・`run_until` の間は基板を追いつかせない（DR-138）。
+    #[inline]
+    fn sync_rom(&mut self, at: u64) {
+        if self.ports.deferring() {
+            self.lazy.behind = self.lazy.behind.max(at);
+        } else {
+            self.sync(at);
+        }
+    }
+
+    /// Main RAM のアクセスの前：Main RAM は 68000 だけが使い、待ちはリフレッシュ（HSYNC の始まりの時刻
+    /// `hsync_at` と、見張りのカウンタ）だけで決まる。`run_frame`・`run_until` の間は、次の HSYNC の始まりの
+    /// 前なら基板を追いつかせない（保持を追跡する Bend モードでは毎回追いつかせる。DR-138）。
+    #[inline]
+    fn sync_ram(&mut self, at: u64) {
+        if at * PERIOD_8M < self.lazy.ram_until {
+            self.lazy.behind = self.lazy.behind.max(at);
+            return;
+        }
+        self.catch_up(at);
+        if self.ports.deferring() && !self.main_dram.dram.tracking() {
+            self.lazy.ram_until = self.ports.acrtc.next_hsync_at();
+        }
+    }
+
+    /// 後回しにしたアクセスの時刻と `clock` の遅い方まで進める（`Console::run_to` の終わり。DR-138）。
+    pub fn sync_behind(&mut self, clock: u64) {
+        self.sync(clock.max(self.lazy.behind));
     }
 
     /// ACIA を `n` 周期（CPU の 16 クロックずつ）進め、送り終えた byte に時刻を付けて `midi_out` へ。
@@ -639,7 +705,7 @@ impl System {
         let addr = addr & 0xFF_FFFF;
         match addr {
             0x00_0000..=0x00_FFFF => {
-                self.sync(at);
+                self.sync_rom(at);
                 // ROM への書込みは捨てる（DTACK は返す）[P]（DR-052）
                 ok(mem_read(&self.boot_rom, addr as usize, size), 1)
             }
@@ -656,7 +722,7 @@ impl System {
                 ok(v, 1)
             }
             0x10_0000..=0x11_FFFF => {
-                self.sync(at);
+                self.sync_ram(at);
                 let w = self.main_ram_waits(at);
                 let off = (addr - 0x10_0000) as usize;
                 if self.main_dram.dram.tracking() {
@@ -705,7 +771,7 @@ impl System {
                 }
             }
             0x40_0000..=0x4F_FFFF => {
-                self.sync(at);
+                self.sync_rom(at);
                 let cart = self.cart.as_ref()?;
                 let off = (addr - 0x40_0000) as usize;
                 let v = if off | 1 < cart.len() {
@@ -1356,10 +1422,21 @@ impl Bus for System {
         }
     }
 
+    /// `run_frame`・`run_until` の間は、レベルが変わりえない時刻（`ipl_stable_until`）までの問い合わせに、
+    /// 基板を追いつかせずに前のレベルを返す（DR-138）。
     fn ipl(&mut self, at: u64) -> u8 {
-        self.sync(at);
+        if at * PERIOD_8M <= self.lazy.until {
+            self.lazy.behind = self.lazy.behind.max(at);
+            return self.lazy.ipl;
+        }
+        self.catch_up(at);
         self.ports.settle_doc_irq();
-        self.ipl_level()
+        let l = self.ipl_level();
+        if self.ports.deferring() {
+            self.lazy.until = self.ipl_stable_until();
+            self.lazy.ipl = l;
+        }
+        l
     }
 
     fn reset_out(&mut self, at: u64) {
@@ -1420,7 +1497,7 @@ impl Console {
                 self.skip_polls(clock);
             }
         }
-        self.sys.sync(clock);
+        self.sys.sync_behind(clock);
     }
 
     /// STOP で割込みを待つ間、割込みのレベルが変わりえない問い合わせを飛ばす（DR-136）。68000 は 4 クロック

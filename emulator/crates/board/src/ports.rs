@@ -224,6 +224,12 @@ impl FabricPorts {
         }
     }
 
+    /// `defer(true)` の間か（DR-134。DR-138 も同じ間だけ）。
+    #[inline]
+    pub fn deferring(&self) -> bool {
+        self.defer.on
+    }
+
     /// DOC 子基板を今の時刻（次に進めるスロットの頭）まで進める。
     #[inline]
     pub fn catch_up_doc(&mut self) {
