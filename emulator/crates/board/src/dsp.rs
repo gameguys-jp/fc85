@@ -308,31 +308,75 @@ impl DspPort {
             return;
         }
         while let Some(t) = self.clk.take_before(end) {
-            self.cycles += 1;
-            self.pins();
-            if let Some(b) = audio.beat_at()
-                && b <= t
-                && self.tick_seen != Some(b)
-            {
-                self.tick_seen = Some(b);
-                self.io.tick = true;
-            }
-            if self.ctrl.reset {
-                self.io.tick = false;
-            }
-            self.bio_ff = self.bio_input(input, output);
-            let mut bus = Bus {
-                prog: &mut self.prog,
-                time: &mut self.prog_time,
-                data_bus: &mut self.data_bus,
-                late_fetches: &mut self.late_fetches,
-                input,
-                output,
-                io: &mut self.io,
-                bio_low: self.bio_ff,
-            };
-            self.dsp.tick(&mut bus);
+            self.clkout(t, input, output, audio);
         }
+    }
+
+    /// `run` と同じに `end` より前の CLKOUT を進めるが、入力・出力の FIFO を変えうる CLKOUT
+    /// （`may_touch_fifo`）の手前で止まる（DR-139）。次の CLKOUT の時刻を返す（止まらなければ `end` 以上）。
+    /// RESET の間（`idling`）は呼ばない。
+    pub fn run_until_fifo(
+        &mut self,
+        end: Time,
+        input: &mut Fifo,
+        output: &mut Fifo,
+        audio: &AudioClock,
+    ) -> Time {
+        debug_assert!(!self.idling());
+        // プログラム RAM の読出しに間に合わない bit があれば（Bend）、命令の語が変わりうるので進めない
+        if self.prog_time.bits() != 0 {
+            return self.clk.next();
+        }
+        while !self.may_touch_fifo()
+            && let Some(t) = self.clk.take_before(end)
+        {
+            self.clkout(t, input, output, audio);
+        }
+        self.clk.next()
+    }
+
+    /// 次の CLKOUT で、入力・出力の FIFO を変えうるか（DR-139）：入力のポート 0 の IN、出力のポート 1 の
+    /// OUT、0〜7 番地でポートに重なりうる TBLW を始めうるか、TBLR・TBLW の読み書きが残っている（命令の
+    /// 途中だけ）。割込みを受け付ける CLKOUT でも命令の語で決める（控えめ）。プログラム RAM の読出しは
+    /// 間に合う（Bend でない）とする。
+    #[inline]
+    fn may_touch_fifo(&self) -> bool {
+        match self.dsp.fetch_at() {
+            Some(pc) => matches!(
+                self.prog[usize::from(pc) % PROG_WORDS] >> 8,
+                0x40 | 0x49 | 0x7D
+            ),
+            None => self.dsp.table_pending(),
+        }
+    }
+
+    /// CLKOUT の 1 周期（時刻 `t`）。
+    #[inline(always)]
+    fn clkout(&mut self, t: Time, input: &mut Fifo, output: &mut Fifo, audio: &AudioClock) {
+        self.cycles += 1;
+        self.pins();
+        if let Some(b) = audio.beat_at()
+            && b <= t
+            && self.tick_seen != Some(b)
+        {
+            self.tick_seen = Some(b);
+            self.io.tick = true;
+        }
+        if self.ctrl.reset {
+            self.io.tick = false;
+        }
+        self.bio_ff = self.bio_input(input, output);
+        let mut bus = Bus {
+            prog: &mut self.prog,
+            time: &mut self.prog_time,
+            data_bus: &mut self.data_bus,
+            late_fetches: &mut self.late_fetches,
+            input,
+            output,
+            io: &mut self.io,
+            bio_low: self.bio_ff,
+        };
+        self.dsp.tick(&mut bus);
     }
 
     /// BIO の FF に取る条件（CTRL.BIOSEL）。

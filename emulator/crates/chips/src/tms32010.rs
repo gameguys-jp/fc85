@@ -188,6 +188,19 @@ impl Tms32010 {
         self.busy > 0
     }
 
+    /// 次の `tick` が命令を始めうるときの、その命令の番地。RS が Low の間、RS を戻した後の 1 サイクル、
+    /// 複数サイクルの命令の途中は `None`。割込みを受け付けるサイクルでも番地を返す。
+    #[inline]
+    pub fn fetch_at(&self) -> Option<u16> {
+        (!self.rs_low && !self.restart && self.busy == 0).then_some(self.pc)
+    }
+
+    /// TBLR・TBLW のプログラムメモリの読み書きが残っているか。
+    #[inline]
+    pub fn table_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// SST が書く形の状態語。bit15＝OV、14＝OVM、13＝INTM、8＝ARP、0＝DP、ほかは 1（台帳 §4.1）。
     pub fn status(&self) -> u16 {
         0x1EFE
@@ -211,6 +224,7 @@ impl Tms32010 {
     // ---- 時間 ----
 
     /// 1 マシンサイクル進める。
+    #[inline(always)]
     pub fn tick(&mut self, bus: &mut impl Bus) -> Cycle {
         if self.rs_low {
             return Cycle::Reset;

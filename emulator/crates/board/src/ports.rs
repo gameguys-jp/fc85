@@ -311,6 +311,22 @@ impl FabricPorts {
             && self.acrtc.can_run_quiet()
     }
 
+    /// `can_run_idle` の間に、DSP を `end` まで先に進める。ただし入力・出力の FIFO を変えうる CLKOUT の手前で
+    /// 止め、その時刻を返す（DR-139）。それより前のスロットでは、DSP の FIFO の RDY は変わらない。先に進めた
+    /// CLKOUT は、その後で `run_slot` などが続きから進める（スロットの中で DSP より先に FIFO を見る部品はない）。
+    pub fn run_dsp_ahead(&mut self, end: Time) -> Time {
+        if self.dsp.idling() {
+            return end;
+        }
+        if self.defer.dsp_from < self.now {
+            self.dsp
+                .run_idle(self.now, self.audio.beat_at(), &self.dsp_in, &self.dsp_out);
+            self.defer.dsp_from = self.now;
+        }
+        self.dsp
+            .run_until_fifo(end, &mut self.dsp_in, &mut self.dsp_out, &self.audio)
+    }
+
     /// `can_run_idle` の間の、拍のない `n` スロットを、`run_slot(None)` を続けて呼んだのと同じに進める。DSP は
     /// FIFO に Fabric が触れないので、何スロット分でも 1 回で進める。
     pub fn run_idle_slots(&mut self, n: u64) {

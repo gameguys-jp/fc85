@@ -960,7 +960,10 @@ impl Fabric {
     /// （音声クロックで、拍の後の High が終わった。EXTRIG。つながっていない発生源）に限る。VBlank・HBlank・
     /// V̄C̄K̄ を待つチャネルは含めない。`audio_high` は音声クロックの今のレベル。このとき `step_slot` は
     /// `decide_nothing` の道を通り、候補を入れ替え、RDY を取り込み、トリガの同期化で同じ値をずらすだけになる。
-    pub fn waiting(&self, audio_high: bool) -> bool {
+    /// 腕が上がっていても、DSP の FIFO の RDY だけを待つチャネル（`dsp_blocked`）は始めないので含める
+    /// （DR-139）。そのときは、DSP が FIFO を変える CLKOUT のスロットの前までに限る（呼ぶ側が確かめる。
+    /// `armed_waiting`）。
+    pub fn waiting<P: Ports + ?Sized>(&self, ports: &P, audio_high: bool) -> bool {
         self.nothing_in_flight()
             && self.ch.iter().all(|c| match c.phase {
                 Phase::Idle => true,
@@ -972,12 +975,49 @@ impl Fabric {
                         1 | 2 | 5 => return false,
                         _ => false,
                     };
-                    (c.no_more || !c.is_armed())
-                        && (c.armed || !c.pending)
+                    (c.armed || !c.pending)
                         && c.sync == [level; 2]
                         && c.prev == level
+                        && (c.no_more || !c.is_armed() || Self::dsp_blocked(c, ports.ready_lines()))
                 }
             })
+            // 今の候補の取り込んだ RDY で始めない（68000 が DSP の RESET などで FIFO を変えた直後を除く）
+            && !(self.rdy_s && self.rdy_d && self.armed_candidate(self.dbch as usize))
+    }
+
+    /// チャネル `c` は、準備の線 `lines`（`Ports::ready_lines`）で準備ができておらず、DSP の FIFO の線（入力の
+    /// 空き bit 3、出力のデータ bit 4）がそろえば準備ができるか（DR-139）。RDY の PAL の出力は今の入力だけで
+    /// 決まり、ほかの線（FIFO の空きとデータ、RDY1）は、そろっていれば Fabric がアクセスするか、ACRTC の
+    /// つなぎのピンが変わるまでそろったままなので、`waiting` の間は DSP の線が変わるまで準備ができない。
+    fn dsp_blocked(c: &Channel, lines: u32) -> bool {
+        const DSP: u32 = 1 << 3 | 1 << 4;
+        let ready = |l: u32| {
+            let r = rdy(
+                c.regs.src as u32,
+                c.regs.dst as u32,
+                l,
+                l,
+                l,
+                l & 1 << 11 != 0,
+                false,
+                false,
+            );
+            r.srdy && r.drdy
+        };
+        !ready(lines) && ready(lines | DSP)
+    }
+
+    /// 動いていて、数え終えておらず、腕が上がっているチャネル `c` か。
+    #[inline]
+    fn armed_candidate(&self, c: usize) -> bool {
+        let ch = &self.ch[c];
+        ch.phase == Phase::Run && !ch.no_more && ch.is_armed()
+    }
+
+    /// `waiting` で、腕の上がったチャネル（DSP の FIFO の RDY を待つ）があるか（DR-139）。
+    #[inline]
+    pub fn armed_waiting(&self) -> bool {
+        (0..self.ch.len()).any(|c| self.armed_candidate(c))
     }
 
     /// `waiting` の間の 1 スロットを、ポートの側を進めた後で終える（`step_slot` の `decide_nothing` の道と
@@ -989,10 +1029,11 @@ impl Fabric {
         let s = self.slot.is_multiple_of(2);
         let quiet = self.ch.iter().all(|c| c.phase == Phase::Idle);
         if !quiet {
-            // `decide_nothing`：候補が動いていて数え終えていなければ、腕は上がっていないので STALL は 0
+            // `decide_nothing`：候補が動いていて数え終えていなければ、腕が上がっていないか、DSP の FIFO の
+            // RDY を待つ（DR-139）ので、STALL は腕の値
             let ch = &mut self.ch[self.dbch as usize];
             if ch.phase == Phase::Run && !ch.no_more {
-                ch.stall = false;
+                ch.stall = ch.is_armed();
             }
             self.dbch = self.next_candidate(s);
         }
@@ -1022,7 +1063,7 @@ impl Fabric {
             let s = self.slot.is_multiple_of(2);
             let ch = &mut self.ch[self.dbch as usize];
             if ch.phase == Phase::Run && !ch.no_more {
-                ch.stall = false;
+                ch.stall = ch.is_armed();
             }
             self.dbch = self.next_candidate(s);
             self.slot += 1;

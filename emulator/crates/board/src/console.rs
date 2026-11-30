@@ -200,6 +200,9 @@ impl PartialEq for Lazy {
 
 impl Eq for Lazy {}
 
+/// まとめられないと分かった後、次に確かめるまでに 1 スロットずつ進めるスロットの数（DR-139）。
+const RETRY: u32 = 8;
+
 /// 取り出されない MIDI OUT の byte を溜める上限（31.25 kbit/s で約 1.3 秒）。
 pub const MIDI_OUT_KEEP: usize = 4096;
 /// まだ使っていない Audio IN の標本を溜める上限（48 kHz で 1 秒）。
@@ -365,17 +368,20 @@ impl System {
                 self.step_slot();
             }
         } else {
-            // まとめられなければ、この呼出しの残りは 1 スロットずつ（判断の手間を省く。途中でまとめられるように
-            // なっても、1 スロットずつ進めたものと同じ）
-            let mut idle = true;
+            // まとめられなければ、`RETRY` スロットは 1 スロットずつ進め、判断の手間を省く（途中でまとめられる
+            // ようになっても、1 スロットずつ進めたものと同じ）
+            let mut skip = 0;
             while self.ports.now() + SLOT <= t {
-                if idle {
+                if skip > 0 {
+                    skip -= 1;
+                } else {
                     match self.idle_span(t) {
-                        None => idle = false,
+                        None => skip = RETRY,
                         Some(0) => {}
                         Some(n) => {
-                            self.idle_slots(n);
-                            continue;
+                            if self.idle_slots(n) {
+                                continue;
+                            }
                         }
                     }
                 }
@@ -393,7 +399,7 @@ impl System {
         if self.temporal_sync
             || self.temporal_rsync
             || !self.ports.can_run_idle()
-            || !self.fabric.waiting(self.ports.audio.level())
+            || !self.fabric.waiting(&self.ports, self.ports.audio.level())
         {
             return None;
         }
@@ -407,9 +413,20 @@ impl System {
     /// `idle_span` の `n` スロットを、`slot` を続けて呼んだのと同じに進める。ACRTC のつなぎは最後の 3 スロットの
     /// 前までを 1 回で進め、ほかの部品は LINE OUT の刻みか音の標本のあるスロットごとに区切る（`line` と `mix`
     /// はそれらと DOC 子基板しか読まない。DR-137）。Fabric の RDY とトリガは最後の 3 スロットだけ取り込む
-    /// （`Fabric::skip_wait_slots`）。
+    /// （`Fabric::skip_wait_slots`）。Fabric が DSP の FIFO の RDY を待つなら、先に DSP を進め、FIFO を変える
+    /// CLKOUT のスロットの前までにする（DR-139）。1 スロットも進めなければ false。
     #[inline(never)]
-    fn idle_slots(&mut self, n: u64) {
+    fn idle_slots(&mut self, n: u64) -> bool {
+        let n = if self.fabric.armed_waiting() {
+            let now = self.ports.now();
+            let stop = self.ports.run_dsp_ahead(now + n * SLOT);
+            n.min(stop.saturating_sub(now) / SLOT)
+        } else {
+            n
+        };
+        if n == 0 {
+            return false;
+        }
         let bulk = n.saturating_sub(3);
         if bulk > 0 {
             let end = self.ports.now() + bulk * SLOT;
@@ -435,6 +452,7 @@ impl System {
             self.output();
         }
         self.vblank_prev = self.ports.acrtc.video.blank_levels().0;
+        true
     }
 
     /// 次に LINE OUT の刻みか音の標本を処理するスロットまでの数（1 以上。そのスロットを含む）。
