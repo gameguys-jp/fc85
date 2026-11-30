@@ -28,7 +28,7 @@
 //!   立上りで保留を立てる。HBlank は LINE_CMP を使うと 1 ラインだけ。レベル 6（DR-028）。
 //! - Fabric のトリガ 1（VBlank）と 2（HBlank）は、同じレベルを渡す（DR-018）。
 
-use fc85_chips::hd63484::Hd63484;
+use fc85_chips::hd63484::{DisplayOut, Hd63484};
 use fc85_core::time::Time;
 use serde::{Deserialize, Serialize};
 
@@ -272,6 +272,7 @@ impl Video {
         if usize::from(dot) < RASTER_W && usize::from(raster) < RASTER_H {
             self.frame[usize::from(raster) * RASTER_W + usize::from(dot)] = color;
         }
+        // `blank_edges` と同じ（呼ぶと WebAssembly で遅くなった）
         let (hdisp, vdisp) = acrtc.display_area();
         let hb = !hdisp;
         let vb = !vdisp;
@@ -286,6 +287,70 @@ impl Video {
         }
         self.hblank = hb;
         self.vblank = vb;
+    }
+
+    /// ブランキングのレベルと、その立上りの割込みの保留（`tick` の終わりと同じ）。
+    fn blank_edges(&mut self, acrtc: &Hd63484, raster: u16) {
+        let (hdisp, vdisp) = acrtc.display_area();
+        let hb = !hdisp;
+        let vb = !vdisp;
+        if hb && !self.hblank {
+            let cmp = self.irq_ctrl & VIRQ_LINE_CMP == 0 || raster == self.line_cmp;
+            if self.irq_ctrl & VIRQ_HBL_EN != 0 && cmp {
+                self.pending |= VIRQ_HBL;
+            }
+        }
+        if vb && !self.vblank && self.irq_ctrl & VIRQ_VBL_EN != 0 {
+            self.pending |= VIRQ_VBL;
+        }
+        self.hblank = hb;
+        self.vblank = vb;
+    }
+
+    /// `run_plain` を呼べるか（DR-137）：シフトレジスタも読んだ語の列も空で、DIRECT の書込みのストローブもない。
+    #[inline]
+    pub fn can_run_plain(&self) -> bool {
+        self.left == 0 && self.loads == 0 && self.strobes.is_empty()
+    }
+
+    /// `Hd63484::run_plain` で進めた `n` 個の 2CLK（`o` はそのピン。区間の中は同じ）を、`tick` を続けて
+    /// 呼んだのと同じに進める（DR-137）。語を読まず、属性も出ないので、画素はどれも同じ色になる。ブランキング
+    /// のレベルは区間の中で変わらないので、立上りは最初の 2CLK だけで見ればよい。ラインの頭（2CLK 0）は含まない。
+    pub fn run_plain(&mut self, acrtc: &Hd63484, n: u16, o: DisplayOut) {
+        debug_assert!(self.can_run_plain() && acrtc.display_running());
+        let (last, raster) = acrtc.beam();
+        let first = last + 1 - n;
+        debug_assert!(first > 0);
+        self.raster = raster;
+        self.clock = self.clock.wrapping_add(u32::from(n));
+        let shown = o.disp1 || o.disp2;
+        let mut i = 0;
+        if o.cud1 || o.cud2 {
+            i ^= 15;
+        }
+        if self.attr & ATTR_BLINK1 != 0 {
+            i &= 7;
+        }
+        let row = usize::from(raster) < RASTER_H;
+        let base = usize::from(raster) * RASTER_W;
+        let mut dot = first;
+        // パレットの写しの間（2CLK 15 まで）は 1 つずつ
+        while dot <= last && dot < 16 {
+            if !self.direct {
+                self.front[usize::from(dot)] = self.back[usize::from(dot)];
+            }
+            if row && usize::from(dot) < RASTER_W {
+                self.frame[base + usize::from(dot)] = if shown { self.front[i] } else { 0 };
+            }
+            dot += 1;
+        }
+        let a = usize::from(dot).min(RASTER_W);
+        let b = (usize::from(last) + 1).min(RASTER_W);
+        if row && a < b {
+            let color = if shown { self.front[i] } else { 0 };
+            self.frame[base + a..base + b].fill(color);
+        }
+        self.blank_edges(acrtc, raster);
     }
 
     /// DIRECT の書込み：ストローブの始まりで表に入れ、ストローブの間はその色を返す。

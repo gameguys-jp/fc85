@@ -310,6 +310,14 @@ impl FabricPorts {
     pub fn run_idle_slots(&mut self, n: u64) {
         let end = self.now + n * SLOT;
         self.acrtc.run_quiet_to(end);
+        self.run_idle_rest(n);
+    }
+
+    /// `run_idle_slots` の、ACRTC のつなぎを除いた残り（DR-137）。ACRTC のつなぎはほかの部品とやりとりしない
+    /// ので、先にまとめて進めておける（`AcrtcBridge::run_quiet_to`）。1 スロットずつの道でも呼ぶので展開する。
+    #[inline(always)]
+    pub fn run_idle_rest(&mut self, n: u64) {
+        let end = self.now + n * SLOT;
         let beats = self.audio.run(end);
         debug_assert_eq!(beats, 0);
         self.adpcm_port.run(end, &mut self.adpcm);

@@ -1773,6 +1773,80 @@ fn display_only_tick_matches_tick() {
     assert!(!s.a.display_only());
 }
 
+/// 表示だけのときの、何も読まない区間の近道（DR-137）：`plain_span` が読まないとする区間では、`tick` の
+/// どの 2CLK もリフレッシュ・属性・読出し・穴を出さず、ピンと背景の横の範囲の内外が変わらない。`run_plain`
+/// は、その区間の 2CLK をいくつ進めても `tick` を続けたのと同じ状態になる。ウィンドウ（表示と穴）、
+/// カーソル（線と十字）、DSK と CSK、単一アクセス（ACP あり・なし）、RAM＝1、縦の分割で 1 フレームずつ。
+#[test]
+fn plain_display_runs_match_tick() {
+    let setups: [(u16, &[(u16, u16)]); 7] = [
+        (0x4000, &[]),
+        (0x4300, &[(0x04, 0xC608), (0xE8, 0x8800)]),
+        (0x4200, &[(0x04, 0xC008), (0xE8, 0xC800)]),
+        (0x4000, &[(0x04, 0xC000)]),
+        (0x4000, &[(0x04, 0xE000)]),
+        (0x4000, &[(0x04, 0xC088)]),
+        (
+            0x6C00,
+            &[(0x8C, 20), (0x8E, 30), (0x04, 0xC408), (0xE8, 0x8A00)],
+        ),
+    ];
+    for (k, (dcr, regs)) in setups.iter().enumerate() {
+        let mut s = windowed(*dcr);
+        for &(ar, v) in [(0x98, 0x3C10), (0x9A, 40), (0x9C, 120)]
+            .iter()
+            .chain(*regs)
+        {
+            s.reg(ar, v);
+        }
+        s.tick();
+        s.until(0, 0);
+        let mut plain = 0;
+        let mut last = 0u16;
+        for _ in 0..LINE * RASTERS {
+            assert!(s.a.display_only());
+            let span = s.a.plain_span();
+            if let Some((m, true)) = span {
+                let area = {
+                    let mut b = s.a.clone();
+                    b.tick_display_only();
+                    b.display_area()
+                };
+                // 区間の頭では区間の全部と半分を、ほかでは 1 つを確かめる
+                let start = m != last.wrapping_sub(1);
+                let ns: &[u16] = if start { &[1, m / 2, m] } else { &[1] };
+                for &n in ns {
+                    if n == 0 {
+                        continue;
+                    }
+                    let mut b = s.a.clone();
+                    let out = b.run_plain(n);
+                    let mut c = s.a.clone();
+                    for _ in 0..n {
+                        c.tick(&mut s.m);
+                        let o = c.display_out();
+                        assert_eq!(
+                            (o.fetch, o.hole, o.attr, o.refresh),
+                            (None, false, None, None),
+                            "{k}：{:?}",
+                            c.beam()
+                        );
+                        assert_eq!((o, c.display_area()), (out, area), "{k}：{:?}", c.beam());
+                    }
+                    assert_eq!(b, c, "{k}：{:?} から {n}", s.a.beam());
+                }
+                plain += 1;
+            }
+            last = match span {
+                Some((m, true)) => m,
+                _ => 0,
+            };
+            s.tick();
+        }
+        assert!(plain > LINE * 40, "{k}：{plain}");
+    }
+}
+
 /// ラスタ `raster` で読んだ語番地を、読んだ 2CLK の順に。
 fn fetches(f: &[DisplayOut], raster: usize) -> Vec<(usize, u32)> {
     (0..LINE)

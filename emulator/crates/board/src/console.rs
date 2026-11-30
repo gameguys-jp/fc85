@@ -359,10 +359,9 @@ impl System {
 
     /// 今から `t` までに、まとめて進められるスロットの数（DR-136）。Fabric がアクセスを始めず（`Fabric::waiting`）、
     /// ほかの部品もスロットごとの手順がいらない（`FabricPorts::can_run_idle`）間で、音声クロックの拍のスロットを
-    /// 含まず、途中のスロットの終わりに LINE OUT の刻みも音の標本もない（最後のスロットの後のものは `slot` と
-    /// 同じ順に処理する）。Temporal RAM の VBlank の同期は数えない。`None` はまとめられない状態、`Some(0)` は
-    /// 次のスロットに拍がある。
-    #[inline]
+    /// 含まない。LINE OUT の刻みと音の標本は、途中のスロットの終わりでも `slot` と同じに処理する（DR-137）。
+    /// Temporal RAM の VBlank の同期は数えない。`None` はまとめられない状態、`Some(0)` は次のスロットに拍がある。
+    #[inline(never)]
     fn idle_span(&self, t: Time) -> Option<u64> {
         if self.temporal_sync
             || self.temporal_rsync
@@ -371,29 +370,61 @@ impl System {
         {
             return None;
         }
-        let line = self.analog.due_after()?;
+        self.analog.due_after()?;
         let now = self.ports.now();
         let to_end = (t - now) / SLOT;
         let to_beat = self.ports.audio.next_beat().saturating_sub(now) / SLOT;
-        let to_line = line.saturating_sub(now) / SLOT + 1;
-        let to_mix = self.next_sample.saturating_sub(now) / SLOT + 1;
-        Some(to_end.min(to_beat).min(to_line).min(to_mix))
+        Some(to_end.min(to_beat))
     }
 
-    /// `idle_span` の `n` スロットを、`slot` を続けて呼んだのと同じに進める。Fabric の RDY とトリガは最後の
-    /// 3 スロットだけ取り込む（`Fabric::skip_wait_slots`）。
+    /// `idle_span` の `n` スロットを、`slot` を続けて呼んだのと同じに進める。ACRTC のつなぎは最後の 3 スロットの
+    /// 前までを 1 回で進め、ほかの部品は LINE OUT の刻みか音の標本のあるスロットごとに区切る（`line` と `mix`
+    /// はそれらと DOC 子基板しか読まない。DR-137）。Fabric の RDY とトリガは最後の 3 スロットだけ取り込む
+    /// （`Fabric::skip_wait_slots`）。
     #[inline(never)]
     fn idle_slots(&mut self, n: u64) {
         let bulk = n.saturating_sub(3);
         if bulk > 0 {
-            self.ports.run_idle_slots(bulk);
+            let end = self.ports.now() + bulk * SLOT;
+            self.ports.acrtc.run_quiet_long(end);
+            while self.ports.now() < end {
+                let k = self.slots_to_output().min((end - self.ports.now()) / SLOT);
+                self.ports.run_idle_rest(k);
+                self.output();
+            }
             self.fabric.skip_wait_slots(bulk);
         }
+        // 最後のスロットより前に刻みも標本もなければ（短い区間はたいていそう）、終わりに 1 度だけ処理する
+        let last = self.ports.now() + (n - bulk).saturating_sub(1) * SLOT;
+        let at_end = self.analog.due_after().is_some_and(|l| l >= last) && self.next_sample >= last;
         for _ in bulk..n {
             self.ports.run_idle_slots(1);
             self.fabric.wait_slot(&self.ports, true);
+            if !at_end {
+                self.output();
+            }
+        }
+        if at_end {
+            self.output();
         }
         self.vblank_prev = self.ports.acrtc.video.blank_levels().0;
+    }
+
+    /// 次に LINE OUT の刻みか音の標本を処理するスロットまでの数（1 以上。そのスロットを含む）。
+    #[inline]
+    fn slots_to_output(&self) -> u64 {
+        let now = self.ports.now();
+        let line = self
+            .analog
+            .due_after()
+            .map_or(1, |l| l.saturating_sub(now) / SLOT + 1);
+        let mix = self.next_sample.saturating_sub(now) / SLOT + 1;
+        line.min(mix)
+    }
+
+    /// スロットの終わりの、LINE OUT の刻みと音の標本（`slot` の終わりと同じ）。
+    #[inline]
+    fn output(&mut self) {
         if self.analog.due(self.ports.now()) {
             self.line();
         }

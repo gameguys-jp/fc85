@@ -427,6 +427,67 @@ impl AcrtcBridge {
         self.run_quiet(end);
     }
 
+    /// `run_quiet_to` の、長い区間のための形（DR-137。まとめるスロットの区間の、最後の 3 スロットの前まで）。
+    /// 1 スロットずつの道は `run_quiet_to` のまま（判定を足すと WebAssembly で遅くなった）。
+    #[inline(never)]
+    pub fn run_quiet_long(&mut self, end: Time) {
+        debug_assert!(self.can_run_quiet());
+        self.reply = None;
+        self.reply_edge = 0;
+        let p = self.clk.period();
+        if p > 0
+            && self.clk.next().saturating_add(32 * p) < end
+            && self.acrtc.display_only()
+            && !self.dram.tracking()
+            && self.vram_read.bits() | self.vram_write.bits() == 0
+        {
+            self.acrtc.set_dack(false, self.bus_write, self.bus_data);
+            self.run_display_to(end);
+            self.rdy1 = self.dreq.level;
+            self.now = end;
+        } else {
+            self.run_quiet(end);
+        }
+    }
+
+    /// `run_quiet` の表示だけの道（`end` までに 2CLK が 33 以上あるとき。短いと区間を求める手間が勝つ）。
+    /// 何も読まない 2CLK の区間（`Hd63484::plain_span`）は、出力段と合わせてまとめて進める（DR-137）。
+    /// 読む区間は 1 つずつ進め、その間は区間を求め直さない。
+    #[inline(never)]
+    fn run_display_to(&mut self, end: Time) {
+        let p = self.clk.period();
+        while self.clk.next() < end {
+            let next = self.clk.next();
+            match self.acrtc.plain_span() {
+                Some((m, true)) if m >= 2 && self.video.can_run_plain() => {
+                    let n = m.min(((end - 1 - next) / p + 1).min(0xFFFF) as u16);
+                    if n >= 2 {
+                        let out = self.acrtc.run_plain(n);
+                        self.video.run_plain(&self.acrtc, n, out);
+                        self.clk.set_next(next + Time::from(n) * p);
+                        continue;
+                    }
+                }
+                Some((m, false)) if m >= 2 => {
+                    for _ in 0..m {
+                        let Some(e) = self.clk.take_before(end) else {
+                            return;
+                        };
+                        self.acrtc.tick_display_only();
+                        self.video
+                            .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            let e = self.clk.take_before(end).unwrap_or(next);
+            self.acrtc.tick_display_only();
+            self.video
+                .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
+        }
+    }
+
     /// 映像の割込みの要求（`Video::irq`）が、終わりがこの時刻以下のスロットを進めても変わらない時刻（DR-136）。
     /// 保留があれば CPU が消すまで変わらない。許可がなければ立たない。そうでなければ、次に HBlank か VBlank が
     /// 立ちうる 2CLK（`Hd63484::ticks_to_blank_edge`）の時刻。

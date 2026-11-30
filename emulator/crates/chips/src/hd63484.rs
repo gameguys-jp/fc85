@@ -525,6 +525,22 @@ impl<V: Vram> Vram for Recorder<'_, V> {
     }
 }
 
+/// DISP（DSK だけ遅らせる。U85 p.71）と CUD のピン。DSP＝0：DISP1 は背景、DISP2 はウィンドウの表示期間。
+/// DSP＝1：DISP1 は両方の横、DISP2 は両方の縦の表示期間（U85 p.76）。
+#[inline(always)]
+fn disp_pins(p: &Plan, dot: u16, out: &mut DisplayOut) {
+    let x = dot.wrapping_sub(p.dsk);
+    if p.dsp {
+        out.disp1 = (x >= p.h_start && x < p.h_end) || (x >= p.w_start && x < p.w_end);
+        out.disp2 = p.bg == 2 || p.win == 2;
+    } else {
+        out.disp1 = p.bg == 2 && x >= p.h_start && x < p.h_end;
+        out.disp2 = p.win == 2 && x >= p.w_start && x < p.w_end;
+    }
+    out.cud1 = dot >= p.cud1.0 && dot < p.cud1.1;
+    out.cud2 = dot >= p.cud2.0 && dot < p.cud2.1;
+}
+
 /// 点滅：ON が 4×(on＋1)、OFF が 4×(off＋1) フィールド。on＝0 なら常に OFF、on≠0 で off＝0 なら常に ON
 /// （BCR、U85 p.92–93。CDR の CON・COFF も同じとする [V]、p.109）。
 fn blink(on: u16, off: u16, fields: u32) -> bool {
@@ -1046,6 +1062,74 @@ impl Hd63484 {
         self.display_tick();
     }
 
+    /// 表示だけのとき、次の 2CLK から始まる区間（DR-137）：その長さ（1 以上）と、区間のどの 2CLK も
+    /// 「読まない」2CLK か。読まない 2CLK は、リフレッシュ・属性・表示の読出し（背景とウィンドウの表示
+    /// サイクルの範囲）の外で、区間の中ではピン（DISP・CUD）も背景の横の範囲の内外も変わらない。区間は、
+    /// それらの範囲の境とラインの終わりで切る。読む区間なら、区間の終わりまでまとめられる 2CLK はない。
+    /// 表示が止まっているか、ラインの段取りがまだなら `None`。
+    pub fn plain_span(&self) -> Option<(u16, bool)> {
+        let p = &self.disp.plan;
+        if self.omr & OMR_STR == 0 || p.line == 0 {
+            return None;
+        }
+        let s = self.disp.dot + 1;
+        if s >= p.line {
+            return Some((1, false));
+        }
+        let mut end = p.line;
+        let mut plain = true;
+        // 範囲 [a, b) の中なら読む（`busy` が true）か、境で切る
+        let mut cut = |a: u16, b: u16, busy: bool| {
+            if s >= a && s < b {
+                plain &= !busy;
+                end = end.min(b);
+            } else if a > s {
+                end = end.min(a);
+            }
+        };
+        cut(0, p.refresh, true);
+        if p.attr_at != u16::MAX {
+            cut(p.attr_at, p.attr_at.saturating_add(2), true);
+        }
+        if p.bg == 2 {
+            // 前読みがラインの頭より前に回り込むときは、頭から
+            cut(if p.slot0 > p.h_end { 0 } else { p.slot0 }, p.h_end, true);
+        }
+        if p.win != 0 {
+            cut(p.w_start, p.w_end, true);
+        }
+        cut(p.h_start, p.h_end, false);
+        let k = p.dsk;
+        cut(
+            k.saturating_add(p.h_start),
+            k.saturating_add(p.h_end),
+            false,
+        );
+        cut(
+            k.saturating_add(p.w_start),
+            k.saturating_add(p.w_end),
+            false,
+        );
+        cut(p.cud1.0, p.cud1.1, false);
+        cut(p.cud2.0, p.cud2.1, false);
+        Some((end - s, plain))
+    }
+
+    /// `plain_span` の読まない区間のうち `n` 個の 2CLK を、`tick_display_only` を続けて呼んだのと同じに進める
+    /// （DR-137）。最後の 2CLK のピンを返す（区間の中は同じ）。
+    pub fn run_plain(&mut self, n: u16) -> DisplayOut {
+        debug_assert!(self.display_only() && n > 0);
+        debug_assert!(matches!(self.plain_span(), Some((m, true)) if m >= n));
+        self.cycles += u64::from(n);
+        let d = &mut self.disp;
+        d.dot += n;
+        d.hold = false;
+        let mut out = DisplayOut::default();
+        disp_pins(&d.plan, d.dot, &mut out);
+        d.out = out;
+        out
+    }
+
     /// 描画の 2CLK を 1 つ進める。`free` はバスが空いているか。バスを使ったら true。
     fn draw_cycle(&mut self, vram: &mut impl Vram, free: bool) -> bool {
         if let Some(op) = self.ops.front_mut() {
@@ -1408,7 +1492,8 @@ impl Hd63484 {
             }
         }
         // DISP（DSK だけ遅らせる。U85 p.71）。DSP＝0：DISP1 は背景、DISP2 はウィンドウの表示期間。
-        // DSP＝1：DISP1 は両方の横、DISP2 は両方の縦の表示期間（U85 p.76）
+        // DSP＝1：DISP1 は両方の横、DISP2 は両方の縦の表示期間（U85 p.76）。`disp_pins` と同じ（呼ぶと
+        // WebAssembly で遅くなった）
         let x = dot.wrapping_sub(p.dsk);
         if p.dsp {
             out.disp1 = (x >= p.h_start && x < p.h_end) || (x >= p.w_start && x < p.w_end);
