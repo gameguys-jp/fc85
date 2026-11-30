@@ -1,0 +1,81 @@
+//! CompositeSim の本番のランタイム（`compositesim_rt`）で鎖を回す。
+
+use std::path::Path;
+
+use compositesim_rt::chain::Chain;
+use compositesim_rt::ref1::PIX_CODE16;
+use fc85_board::video::RASTER_W;
+
+use crate::{PIXEL_SIZE, codes, xrgb};
+
+/// 鎖と、受け渡しの配列。
+pub struct Composite {
+    chain: Chain,
+    bytes: Vec<u8>,
+    rgba: Vec<u32>,
+    /// 表示（0RGB、`w`×`h`。フィールドの行）。
+    pic: Vec<u32>,
+    w: usize,
+    h: usize,
+}
+
+impl Composite {
+    /// バンドルのフォルダから鎖を作る。GPU は既定の順（Vulkan、なければ Metal・DX12）。
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        let chain = Chain::load(dir, "", false)?;
+        let ps = chain.pixel_size().map_err(|_| {
+            "バンドルに映像チップの出力の入口がない（生成回路のない鎖）".to_string()
+        })?;
+        if ps != PIXEL_SIZE {
+            return Err(format!(
+                "バンドルの映像チップの出力 {}×{}・{} bit が fc85（{}×{}・{} bit）と違う",
+                ps.0, ps.1, ps.2, PIXEL_SIZE.0, PIXEL_SIZE.1, PIXEL_SIZE.2
+            ));
+        }
+        if chain.lines() != PIXEL_SIZE.1 {
+            return Err(format!(
+                "バンドルの 1 フレームが {} ライン（fc85 は {}）",
+                chain.lines(),
+                PIXEL_SIZE.1
+            ));
+        }
+        let w = chain.shape().1 as usize;
+        let h = chain.rgba_rows(0, 2) as usize;
+        Ok(Self {
+            chain,
+            bytes: Vec::new(),
+            rgba: vec![0; w * h],
+            pic: vec![0; w * h],
+            w,
+            h,
+        })
+    }
+
+    /// 前に渡したフレームの表示を読み（待たない）、このフレームの画面（`Video::frame`）を渡す。
+    /// 表示は 1 フレーム遅れる。
+    pub fn frame(&mut self, frame: &[u16]) -> Result<(), String> {
+        self.chain.read_rgba(&mut self.rgba, 0, 2)?;
+        for (o, &p) in self.pic.iter_mut().zip(&self.rgba) {
+            *o = xrgb(p);
+        }
+        codes(frame, &mut self.bytes);
+        self.chain.set_pixels(
+            &self.bytes,
+            PIX_CODE16,
+            PIXEL_SIZE.0,
+            PIXEL_SIZE.1,
+            RASTER_W * 2,
+        )?;
+        self.chain.submit(None)
+    }
+
+    /// 表示（0RGB）と、その横・縦の画素数。
+    pub fn picture(&self) -> (&[u32], usize, usize) {
+        (&self.pic, self.w, self.h)
+    }
+
+    /// パイプラインの深さ（1 か 2。重い機械では 2 にすると、表示がもう 1 フレーム遅れる代わりに落ちにくい）。
+    pub fn set_depth(&mut self, depth: u32) -> Result<(), String> {
+        self.chain.set_depth(depth)
+    }
+}

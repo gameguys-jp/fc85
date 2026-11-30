@@ -1,0 +1,18 @@
+[package]
+name = "fc85-composite"
+description = "fc85 の画面を CompositeSim のコンポジットの鎖（エンコーダ・伝送路・テレビ）に通す口（DR-141）"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# CompositeSim の本番のランタイム（Rust + wgpu。Vulkan・DX12・Metal の GPU）で鎖を回す
+gpu = ["dep:compositesim_rt"]
+
+[dependencies]
+fc85-board = { path = "../board" }
+compositesim_rt = { git = "https://github.com/gameguys-jp/CompositeSim", rev = "046130dac41797c8b9a55e361a3a1b29aee3ffea", optional = true }
+
+[dev-dependencies]
+fc85-core = { path = "../core" }
+fc85-chips = { path = "../chips" }
