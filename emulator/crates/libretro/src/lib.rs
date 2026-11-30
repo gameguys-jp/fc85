@@ -17,6 +17,10 @@
 //!   付けて MIDI OUT に書く（DR-126）。
 //! - Audio IN：選択肢 `fc85_audio_in` を enabled にすると、フロントエンドのマイクの口
 //!   （RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE）でマイクを開き、背面の Audio IN の L・R に入れる（DR-130）。
+//! - コンポジット：機能 `composite` で組むと選択肢 `fc85_composite` が出る。enabled にすると、system のフォルダの
+//!   `fc85_composite`（CompositeSim のバンドル）の鎖（エンコーダ・伝送路・家庭用テレビ）に画面を通す（DR-141）。
+//!   範囲が view で、工場出荷のクロックと案B のタイミングのときだけ。表示は 640×240（1 ドットを 2 列）で、
+//!   1 フレーム遅れる。鎖は自分の GPU のデバイス（Vulkan など）を作り、読み込みに数秒かかる。
 //! - 説明ファイル `fc85_libretro.info`（crate の根）を、フロントエンドの「コア情報」のフォルダに置くと、
 //!   拡張子からこのコアが選ばれる。値は `retro_get_system_info` と ROM の名前に合わせる（試験で突き合わせる）。
 //!
@@ -38,6 +42,8 @@ use sys::*;
 /// system のフォルダの Boot ROM と文字 ROM の名前。
 pub const BOOT_FILE: &str = "fc85_boot.bin";
 pub const CHAR_FILE: &str = "fc85_char.bin";
+/// system のフォルダの下の、コンポジットの鎖のバンドルのフォルダ（DR-141。機能 composite）。
+pub const COMPOSITE_DIR: &str = "fc85_composite";
 
 /// 画素の縦横比（幅÷高さ）。
 pub const PIXEL_ASPECT: f64 = 8.0 / 7.0;
@@ -117,27 +123,47 @@ struct Table<T>(T);
 // SAFETY: 中のポインタは静的な文字列を指し、書き換えない
 unsafe impl<T> Sync for Table<T> {}
 
-static VARIABLES: Table<[RetroVariable; 5]> = Table([
+const fn var(key: &'static CStr, value: &'static CStr) -> RetroVariable {
     RetroVariable {
-        key: c"fc85_area".as_ptr(),
-        value: c"Picture area; view|active|raster".as_ptr(),
-    },
-    RetroVariable {
-        key: c"fc85_doc".as_ptr(),
-        value: c"DOC sound board (applies on reset); enabled|disabled".as_ptr(),
-    },
-    RetroVariable {
-        key: c"fc85_audio_tap".as_ptr(),
-        value: c"Audio tap (applies on reset); line|digital".as_ptr(),
-    },
-    RetroVariable {
-        key: c"fc85_audio_in".as_ptr(),
-        value: c"Audio IN from the microphone; disabled|enabled".as_ptr(),
-    },
-    RetroVariable {
-        key: std::ptr::null(),
-        value: std::ptr::null(),
-    },
+        key: key.as_ptr(),
+        value: value.as_ptr(),
+    }
+}
+
+const VAR_AREA: RetroVariable = var(c"fc85_area", c"Picture area; view|active|raster");
+const VAR_DOC: RetroVariable = var(
+    c"fc85_doc",
+    c"DOC sound board (applies on reset); enabled|disabled",
+);
+const VAR_TAP: RetroVariable = var(
+    c"fc85_audio_tap",
+    c"Audio tap (applies on reset); line|digital",
+);
+const VAR_AUDIO_IN: RetroVariable = var(
+    c"fc85_audio_in",
+    c"Audio IN from the microphone; disabled|enabled",
+);
+const VAR_END: RetroVariable = RetroVariable {
+    key: std::ptr::null(),
+    value: std::ptr::null(),
+};
+
+#[cfg(not(feature = "composite"))]
+static VARIABLES: Table<[RetroVariable; 5]> =
+    Table([VAR_AREA, VAR_DOC, VAR_TAP, VAR_AUDIO_IN, VAR_END]);
+
+/// 選択肢 `fc85_composite`（DR-141。機能 composite で組んだときだけ）。
+#[cfg(feature = "composite")]
+static VARIABLES: Table<[RetroVariable; 6]> = Table([
+    VAR_AREA,
+    VAR_DOC,
+    VAR_TAP,
+    VAR_AUDIO_IN,
+    var(
+        c"fc85_composite",
+        c"Composite video (CompositeSim bundle in system/fc85_composite, view area); disabled|enabled",
+    ),
+    VAR_END,
 ]);
 
 const fn pad(port: c_uint, id: c_uint, description: &'static CStr) -> RetroInputDescriptor {
@@ -197,6 +223,8 @@ struct Options {
     line: bool,
     /// フロントエンドのマイクを Audio IN に入れる（DR-130）。
     audio_in: bool,
+    /// 画面をコンポジットの鎖に通す（DR-141。機能 composite で組んだときだけ立つ）。
+    composite: bool,
 }
 
 impl Default for Options {
@@ -206,6 +234,7 @@ impl Default for Options {
             doc: true,
             line: true,
             audio_in: false,
+            composite: false,
         }
     }
 }
@@ -236,12 +265,20 @@ fn read_options() -> Options {
     o.doc = variable(c"fc85_doc").as_deref() != Some("disabled");
     o.line = variable(c"fc85_audio_tap").as_deref() != Some("digital");
     o.audio_in = variable(c"fc85_audio_in").as_deref() == Some("enabled");
+    o.composite =
+        cfg!(feature = "composite") && variable(c"fc85_composite").as_deref() == Some("enabled");
     o
 }
+
+/// コンポジットの鎖の表示の大きさの上限（view の 320×240 の 1 ドットを 2 列。DR-141）。
+#[cfg(feature = "composite")]
+const COMPOSITE_MAX: (usize, usize) = (640, 240);
 
 fn geometry(area: Area) -> RetroGameGeometry {
     let (w, h) = area.size();
     let (mw, mh) = Area::Raster.size();
+    #[cfg(feature = "composite")]
+    let (mw, mh) = (mw.max(COMPOSITE_MAX.0), mh.max(COMPOSITE_MAX.1));
     RetroGameGeometry {
         base_width: w as c_uint,
         base_height: h as c_uint,
@@ -265,6 +302,14 @@ struct Core {
     /// 開いたマイクと、1 フレームに読む標本の数の端数（DR-130）。
     mic: Option<Mic>,
     mic_frac: f64,
+    /// コンポジットの鎖（DR-141）。開けなかったら `comp_failed` を立て、選択肢を入れ直すまで開き直さない。
+    /// `comp_fed` は前のフレームを鎖に渡したか（渡し始めたフレームの鎖の表示は古いので出さない）。
+    #[cfg(feature = "composite")]
+    comp: Option<fc85_composite::Composite>,
+    #[cfg(feature = "composite")]
+    comp_fed: bool,
+    #[cfg(feature = "composite")]
+    comp_failed: bool,
 }
 
 impl Drop for Core {
@@ -388,6 +433,12 @@ unsafe fn load(game: *const RetroGameInfo) -> Result<Core, String> {
         midi_last_us: None,
         mic: None,
         mic_frac: 0.0,
+        #[cfg(feature = "composite")]
+        comp: None,
+        #[cfg(feature = "composite")]
+        comp_fed: false,
+        #[cfg(feature = "composite")]
+        comp_failed: false,
     })
 }
 
@@ -406,6 +457,8 @@ impl Core {
             }
             self.opts = o;
         }
+        #[cfg(feature = "composite")]
+        self.sync_composite();
         let cb = lock(&CB);
         let (poll, input, video, batch, midi, mic) =
             (cb.poll, cb.input, cb.video, cb.batch, cb.midi, cb.mic);
@@ -439,7 +492,7 @@ impl Core {
         {
             self.midi_out(&mi, &out);
         }
-        let (w, h) = self.m.screen_xrgb(self.opts.area, &mut self.pic);
+        let (w, h) = self.picture();
         if let Some(video) = video {
             // SAFETY: pic は w×h 個。フロントエンドは呼んでいる間だけ読む
             unsafe { video(self.pic.as_ptr().cast(), w as c_uint, h as c_uint, w * 4) };
@@ -460,6 +513,88 @@ impl Core {
                 done += n;
             }
         }
+    }
+
+    /// 画面を `pic` に書き、幅と高さを返す。コンポジットの鎖を通せるときは鎖の表示（DR-141）。
+    fn picture(&mut self) -> (usize, usize) {
+        #[cfg(feature = "composite")]
+        if let Some(wh) = self.composite_picture() {
+            return wh;
+        }
+        self.m.screen_xrgb(self.opts.area, &mut self.pic)
+    }
+
+    /// 選択肢に合わせて鎖を開く・閉じる。バンドルは system のフォルダの `fc85_composite`。
+    #[cfg(feature = "composite")]
+    fn sync_composite(&mut self) {
+        if !self.opts.composite {
+            self.comp = None;
+            self.comp_failed = false;
+            return;
+        }
+        if self.comp.is_some() || self.comp_failed {
+            return;
+        }
+        let Some(dir) = system_dir().map(|d| d.join(COMPOSITE_DIR)) else {
+            self.comp_failed = true;
+            return;
+        };
+        let opened = fc85_composite::Composite::open(&dir).and_then(|c| {
+            let (_, w, h) = c.picture();
+            if w > COMPOSITE_MAX.0 || h > COMPOSITE_MAX.1 {
+                Err(format!(
+                    "鎖の表示 {w}×{h} が上限 {COMPOSITE_MAX:?} を超える"
+                ))
+            } else {
+                Ok(c)
+            }
+        });
+        match opened {
+            Ok(c) => {
+                log(
+                    RETRO_LOG_INFO,
+                    &format!("コンポジットの鎖を開いた（{}）", dir.display()),
+                );
+                self.comp = Some(c);
+                self.comp_fed = false;
+            }
+            Err(e) => {
+                log(
+                    RETRO_LOG_WARN,
+                    &format!("コンポジットの鎖を開けない（{}）: {e}", dir.display()),
+                );
+                message("fc85: no composite bundle in system/fc85_composite");
+                self.comp_failed = true;
+            }
+        }
+    }
+
+    /// 範囲が view で、工場出荷のクロックと案B のタイミングなら、このフレームを鎖に渡し、前のフレームの
+    /// 鎖の表示を `pic` に写す。渡し始めたフレームと、鎖を通さないときは None（テレビの模型の絵を出す）。
+    #[cfg(feature = "composite")]
+    fn composite_picture(&mut self) -> Option<(usize, usize)> {
+        if self.opts.area != Area::View {
+            return None;
+        }
+        let comp = self.comp.as_mut()?;
+        let sys = &self.m.console.sys;
+        if !fc85_composite::applies(sys, &fc85_board::tv::Tv::default()) {
+            self.comp_fed = false;
+            return None;
+        }
+        if let Err(e) = comp.frame(&sys.ports.acrtc.video.frame) {
+            log(RETRO_LOG_ERROR, &format!("コンポジットの鎖を止める: {e}"));
+            self.comp = None;
+            self.comp_failed = true;
+            return None;
+        }
+        if !std::mem::replace(&mut self.comp_fed, true) {
+            return None;
+        }
+        let (p, w, h) = comp.picture();
+        self.pic.clear();
+        self.pic.extend_from_slice(p);
+        Some((w, h))
     }
 
     /// フロントエンドの MIDI IN で来た byte を、フレームの頭に ACIA の線に置く（DR-126。read には時刻が

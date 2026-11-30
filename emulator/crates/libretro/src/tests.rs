@@ -264,7 +264,9 @@ fn a_frontend_session() {
 
     assert_eq!(retro_api_version(), 1);
     retro_set_environment(Some(environment));
-    assert_eq!(seen().variables, 4, "選択肢");
+    // 機能 composite で組むと fc85_composite（DR-141）が足される
+    let variables = if cfg!(feature = "composite") { 5 } else { 4 };
+    assert_eq!(seen().variables, variables, "選択肢");
     retro_set_video_refresh(Some(video));
     retro_set_audio_sample_batch(Some(audio_batch));
     retro_set_input_poll(Some(input_poll));
@@ -288,7 +290,13 @@ fn a_frontend_session() {
         (av.geometry.base_width, av.geometry.base_height),
         (320, 240)
     );
-    assert_eq!((av.geometry.max_width, av.geometry.max_height), (342, 262));
+    // 機能 composite では、鎖の表示（640×240）も入る大きさ
+    let max = if cfg!(feature = "composite") {
+        (640, 262)
+    } else {
+        (342, 262)
+    };
+    assert_eq!((av.geometry.max_width, av.geometry.max_height), max);
     assert!((f64::from(av.geometry.aspect_ratio) - 320.0 * 8.0 / 7.0 / 240.0).abs() < 1e-4);
     assert!((av.timing.fps - FRAME_RATE).abs() < 1e-9 && av.timing.sample_rate == 48_000.0);
     run(60);

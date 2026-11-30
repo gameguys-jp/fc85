@@ -518,6 +518,8 @@ name = "fc85-libretro"
 version = "0.1.0"
 dependencies = [
  "fc85-api",
+ "fc85-board",
+ "fc85-composite",
 ]
 
 [[package]]

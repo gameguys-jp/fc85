@@ -9,5 +9,11 @@ publish.workspace = true
 name = "fc85_libretro"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# 画面を CompositeSim のコンポジットの鎖に通す（DR-141。選択肢 fc85_composite。wgpu で GPU を使う）
+composite = ["dep:fc85-composite", "dep:fc85-board", "fc85-composite/gpu"]
+
 [dependencies]
 fc85-api = { path = "../api" }
+fc85-board = { path = "../board", optional = true }
+fc85-composite = { path = "../composite", optional = true }
