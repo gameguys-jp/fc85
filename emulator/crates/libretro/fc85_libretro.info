@@ -1,0 +1,35 @@
+# fc85 の libretro のコアの説明（DR-104）。フロントエンドがコアを読まずに見る。
+# RetroArch は「コア情報」のフォルダ（libretro_info_path）にあるこのファイルで、
+# 拡張子からコアを選び、ファームウェアの有無を表示する。
+# 値はコアの retro_get_system_info と合わせる（試験 the_info_file_matches_the_core）。
+
+# Software Information
+display_name = "fc85"
+authors = "gameguys-jp"
+supported_extensions = "bin"
+corename = "fc85"
+categories = "Emulator"
+license = "MIT"
+permissions = ""
+display_version = "0.1.0"
+
+# Hardware Information
+systemname = "fc85"
+systemid = "fc85"
+
+# Libretro Features
+supports_no_game = "true"
+savestate = "true"
+savestate_features = "deterministic"
+
+# Firmware
+firmware_count = 2
+firmware0_desc = "fc85_boot.bin (Boot ROM)"
+firmware0_path = "fc85_boot.bin"
+firmware0_opt = "false"
+firmware1_desc = "fc85_char.bin (Character ROM)"
+firmware1_path = "fc85_char.bin"
+firmware1_opt = "true"
+
+notes = "Boot ROM と文字 ROM は py firmware/boot/build.py・py firmware/charrom/build.py で作り、system のフォルダに上の名前で置く。|文字 ROM がないと字が出ない。|カートリッジの横に同じ名前の .bends があれば、ベンド点の命令として電源を入れるときに入れる。"
+description = "1985 年の架空のコンソール fc85 のエミュレータ。HD68000・HD63484 ACRTC・TMS32010・ES5503 DOC・MSM5205 と、IC の間の Data Fabric を回路の粒度で進める。"

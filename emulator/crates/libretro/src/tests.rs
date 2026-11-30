@@ -480,3 +480,39 @@ fn a_frontend_session() {
     retro_deinit();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `fc85_libretro.info`（フロントエンドがコアを読まずに見る説明）が、コアの名乗りと ROM の名前に合う。
+#[test]
+fn the_info_file_matches_the_core() {
+    let text = include_str!("../fc85_libretro.info");
+    let get = |key: &str| {
+        text.lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .find_map(|l| {
+                let (k, v) = l.split_once('=')?;
+                (k.trim() == key).then(|| v.trim().trim_matches('"'))
+            })
+            .unwrap_or_else(|| panic!("{key} がない"))
+    };
+    let mut info = RetroSystemInfo {
+        library_name: std::ptr::null(),
+        library_version: std::ptr::null(),
+        valid_extensions: std::ptr::null(),
+        need_fullpath: true,
+        block_extract: true,
+    };
+    // SAFETY: 書ける retro_system_info
+    unsafe { retro_get_system_info(&raw mut info) };
+    // SAFETY: コアが静的な NUL 終わりの文字列を置く
+    let s = |p: *const c_char| unsafe { CStr::from_ptr(p) }.to_str().unwrap();
+    assert_eq!(get("corename"), s(info.library_name));
+    assert_eq!(get("display_version"), s(info.library_version));
+    assert_eq!(get("supported_extensions"), s(info.valid_extensions));
+    assert_eq!(get("firmware_count"), "2");
+    assert_eq!(get("firmware0_path"), BOOT_FILE);
+    assert_eq!(get("firmware0_opt"), "false");
+    assert_eq!(get("firmware1_path"), CHAR_FILE);
+    assert_eq!(get("firmware1_opt"), "true");
+    assert_eq!(get("supports_no_game"), "true");
+    assert_eq!(get("savestate"), "true");
+}

@@ -17,6 +17,8 @@
 //!   付けて MIDI OUT に書く（DR-126）。
 //! - Audio IN：選択肢 `fc85_audio_in` を enabled にすると、フロントエンドのマイクの口
 //!   （RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE）でマイクを開き、背面の Audio IN の L・R に入れる（DR-130）。
+//! - 説明ファイル `fc85_libretro.info`（crate の根）を、フロントエンドの「コア情報」のフォルダに置くと、
+//!   拡張子からこのコアが選ばれる。値は `retro_get_system_info` と ROM の名前に合わせる（試験で突き合わせる）。
 //!
 //! 68000 が止まっても（halt）フレームは進む。中で panic したら、そのゲームを止めて記録に書き、
 //! フロントエンドは止めない。
