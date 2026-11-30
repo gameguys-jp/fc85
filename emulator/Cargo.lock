@@ -505,6 +505,7 @@ dependencies = [
  "cpal",
  "fc85-board",
  "fc85-chips",
+ "fc85-composite",
  "fc85-core",
  "gilrs",
  "midir",

@@ -14,7 +14,7 @@
 //! [--pad-script FILE] [--doc-clock HZ] [--dsp-clock HZ] [--adpcm-clock HZ]
 //! [--audio-clock HZ] [--video-clock HZ] [--midi-list] [--midi-in N] [--midi-out N] [--char-bend SPEC]
 //! [--bend CMD] [--bend-script FILE] [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav]
-//! [--audio-in-device N|default] [--audio-list] [--no-gamepad]`
+//! [--audio-in-device N|default] [--audio-list] [--no-gamepad] [--composite DIR]`
 //!
 //! ベンド点（仕様書 §11、DR-065）は `--bend CMD` で設定する。CMD は `Bends::command` の形：
 //! `mode normal|bend|toggle`、`char A1=A2,A2=A1,D6=0,D2=Z`、`clock doc|dsp|adpcm|audio HZ|off`、
@@ -35,6 +35,9 @@
 //! `--audio-in` は背面の Audio IN に WAV を、`--audio-in-device` は録音の装置の音を入れる（DR-129。audio_in.rs）。
 //! ゲームパッドは gilrs で読み、1 台目を PORT_A（キーボードと OR）、2 台目を PORT_B にする。`--no-gamepad` で
 //! 読まない（DR-132。gamepad.rs）。
+//! `--composite DIR` は、画面を CompositeSim のコンポジットの鎖（エンコーダ・伝送路・家庭用テレビ。バンドルの
+//! フォルダ）に通す（DR-141。機能 `composite` で組む：`--features composite`。GPU を使う）。工場出荷のクロックで
+//! ACRTC が案B のタイミングのときだけ通し、ほかはテレビの模型に戻す。鎖の表示は 1 フレーム遅れ、1 ドットを 2 列にする。
 
 mod audio_in;
 mod gamepad;
@@ -96,6 +99,8 @@ struct Args {
     audio_in_device: Option<String>,
     /// ゲームパッドを読む（DR-132）。
     gamepad: bool,
+    /// コンポジットの鎖のバンドルのフォルダ（DR-141。機能 composite）。
+    composite: Option<String>,
 }
 
 fn parse_args() -> Args {
@@ -120,6 +125,7 @@ fn parse_args() -> Args {
         audio_in: None,
         audio_in_device: None,
         gamepad: true,
+        composite: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(s) = it.next() {
@@ -134,6 +140,7 @@ fn parse_args() -> Args {
             "--cart" => a.cart = it.next(),
             "--no-doc" => a.doc = false,
             "--no-gamepad" => a.gamepad = false,
+            "--composite" => a.composite = it.next(),
             "--scale" => a.scale = it.next().and_then(|v| v.parse().ok()).unwrap_or(3),
             "--frames" => a.frames = it.next().and_then(|v| v.parse().ok()),
             "--headless" => a.headless = true,
@@ -183,12 +190,13 @@ fn parse_args() -> Args {
                      [--scale N] [--frames N] [--headless] [--dump out.ppm] [--dump-at F,F..] [--wav out.wav] [--trace N] \
                      [--pad-script FILE] [--doc-clock HZ] \
                      [--dsp-clock HZ] [--adpcm-clock HZ] [--audio-clock HZ] [--video-clock HZ] [--midi-list] [--midi-in N] [--midi-out N] [--char-bend SPEC] [--bend CMD] [--bend-script FILE] \
-                     [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav] [--audio-in-device N|default] [--audio-list] [--no-gamepad]\n\
+                     [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav] [--audio-in-device N|default] [--audio-list] [--no-gamepad] [--composite DIR]\n\
                      --bend CMD：mode normal|bend|toggle、char A1=A2,D6=0,D2=Z、clock doc|dsp|adpcm|audio HZ|off、\
                      clock video HZ|0|off（映像系の 21.47727 MHz、0 で止める）、\
                      fifo dac|dsp_in|dsp_out|adpcm empty=0|1|open full=0|1|open、sig both|one、dram unit N|temp C|refresh hsync|auto、\
                      docbus A3=0,A4=A5,D7=1,A9=Z（DOC のバスのテストピン。normal で戻す）、factory\n\
-                     画面は機械の外のテレビの模型を通す（同期と色の引込み。工場出荷のクロックでは画面の配列そのまま）"
+                     画面は機械の外のテレビの模型を通す（同期と色の引込み。工場出荷のクロックでは画面の配列そのまま）\n\
+                     --composite DIR：CompositeSim のバンドルのコンポジットの鎖を通す（機能 composite で組んだとき。DR-141）"
                 );
                 std::process::exit(0);
             }
@@ -424,18 +432,110 @@ fn build_console(a: &Args) -> Console {
     c
 }
 
-/// テレビの絵（`Tv::picture`）から、窓に出す範囲を 0RGB の u32 にする。
-fn view(c: &Console, tv: &Tv, pic: &mut Vec<u32>, out: &mut [u32]) {
-    tv.picture(&c.sys, pic);
-    for y in 0..VIEW_H {
-        for x in 0..VIEW_W {
-            let (sx, sy) = (VIEW_X + x, VIEW_Y + y);
-            out[y * VIEW_W + x] = if sx < RASTER_W && sy < RASTER_H {
-                pic[sy * RASTER_W + sx]
-            } else {
-                0
-            };
+/// 窓の画面：テレビの模型（DR-078）と、`--composite` ならコンポジットの鎖（DR-141）。
+struct Screen {
+    tv: Tv,
+    pic: Vec<u32>,
+    /// 窓に出す 0RGB（`w`×`h`）。テレビの模型は 320×240、鎖は 1 ドットを 2 列にした 640×240。
+    buf: Vec<u32>,
+    w: usize,
+    h: usize,
+    #[cfg(feature = "composite")]
+    comp: Option<fc85_composite::Composite>,
+    /// 前のフレームを鎖に渡したか（渡し始めたフレームの鎖の表示は古いので出さない）。
+    #[cfg(feature = "composite")]
+    fed: bool,
+}
+
+impl Screen {
+    fn new(composite: Option<&str>) -> Self {
+        let mut s = Self {
+            tv: Tv::default(),
+            pic: Vec::new(),
+            buf: vec![0; VIEW_W * VIEW_H],
+            w: VIEW_W,
+            h: VIEW_H,
+            #[cfg(feature = "composite")]
+            comp: None,
+            #[cfg(feature = "composite")]
+            fed: false,
+        };
+        if let Some(dir) = composite {
+            s.open_composite(dir);
         }
+        s
+    }
+
+    #[cfg(feature = "composite")]
+    fn open_composite(&mut self, dir: &str) {
+        match fc85_composite::Composite::open(std::path::Path::new(dir)) {
+            Ok(c) => {
+                eprintln!(
+                    "コンポジットの鎖：{dir}（工場出荷のクロックと案B のタイミングのときに使う）"
+                );
+                self.comp = Some(c);
+            }
+            Err(e) => {
+                eprintln!("--composite: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
+
+    #[cfg(not(feature = "composite"))]
+    fn open_composite(&mut self, _dir: &str) {
+        eprintln!(
+            "--composite：この fc85 は機能 composite なしで組んである（cargo run --release -p fc85-host --features composite）"
+        );
+        std::process::exit(2);
+    }
+
+    /// 仮想機の今のフレームから、窓に出す画面を作る。
+    fn update(&mut self, c: &Console) {
+        #[cfg(feature = "composite")]
+        if self.comp.is_some() {
+            if fc85_composite::applies(&c.sys, &self.tv) {
+                let comp = self.comp.as_mut().expect("上で確かめた");
+                match comp.frame(&c.sys.ports.acrtc.video.frame) {
+                    Ok(()) if self.fed => {
+                        let (p, w, h) = comp.picture();
+                        self.buf.clear();
+                        self.buf.extend_from_slice(p);
+                        (self.w, self.h) = (w, h);
+                        return;
+                    }
+                    Ok(()) => self.fed = true,
+                    Err(e) => {
+                        eprintln!("コンポジットの鎖を止める：{e}");
+                        self.comp = None;
+                    }
+                }
+            } else {
+                self.fed = false;
+            }
+        }
+        self.view(c);
+    }
+
+    /// テレビの絵（`Tv::picture`）から、窓に出す範囲を 0RGB の u32 にする。
+    fn view(&mut self, c: &Console) {
+        self.tv.picture(&c.sys, &mut self.pic);
+        (self.w, self.h) = (VIEW_W, VIEW_H);
+        self.buf.resize(VIEW_W * VIEW_H, 0);
+        for y in 0..VIEW_H {
+            for x in 0..VIEW_W {
+                let (sx, sy) = (VIEW_X + x, VIEW_Y + y);
+                self.buf[y * VIEW_W + x] = if sx < RASTER_W && sy < RASTER_H {
+                    self.pic[sy * RASTER_W + sx]
+                } else {
+                    0
+                };
+            }
+        }
+    }
+
+    fn dump(&self, path: &str) {
+        dump_ppm(path, &self.buf, self.w, self.h);
     }
 }
 
@@ -453,8 +553,8 @@ fn report_tv(c: &Console, tv: &Tv, seen: &mut (String, bool)) {
     }
 }
 
-fn dump_ppm(path: &str, buf: &[u32]) {
-    let mut data = format!("P6\n{VIEW_W} {VIEW_H}\n255\n").into_bytes();
+fn dump_ppm(path: &str, buf: &[u32], w: usize, h: usize) {
+    let mut data = format!("P6\n{w} {h}\n255\n").into_bytes();
     for p in buf {
         data.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
     }
@@ -753,11 +853,9 @@ fn main() {
     if a.trace > 0 {
         trace(&mut c, a.trace);
     }
-    let mut buf = vec![0u32; VIEW_W * VIEW_H];
-    let tv = Tv::default();
-    let mut pic = Vec::new();
+    let mut screen = Screen::new(a.composite.as_deref());
     // 最初の状態（表示が動き出す前の「同期なし」）は出さない
-    let mut tv_seen = (tv.status(&c.sys).summary(), false);
+    let mut tv_seen = (screen.tv.status(&c.sys).summary(), false);
     let mut line_in = match (&a.audio_in, &a.audio_in_device) {
         (Some(p), _) => audio_in::Source::file(p),
         (None, Some(d)) => audio_in::Source::device(d),
@@ -777,21 +875,21 @@ fn main() {
             }
             c.run_frame();
             report(&c, &mut seen, i);
-            report_tv(&c, &tv, &mut tv_seen);
+            report_tv(&c, &screen.tv, &mut tv_seen);
+            // 鎖は前のフレームの続きで受像機が動くので、毎フレーム渡す
+            screen.update(&c);
             if a.dump_at.contains(&(i + 1))
                 && let Some(p) = &a.dump
             {
-                view(&c, &tv, &mut pic, &mut buf);
-                dump_ppm(&numbered(p, i + 1), &buf);
+                screen.dump(&numbered(p, i + 1));
             }
             let mut s = take_audio(&mut c, a.line);
             if a.wav.is_some() {
                 pcm.append(&mut s);
             }
         }
-        view(&c, &tv, &mut pic, &mut buf);
         if let Some(p) = &a.dump {
-            dump_ppm(p, &buf);
+            screen.dump(p);
         }
         if let Some(p) = &a.wav {
             write_wav(p, &pcm);
@@ -890,19 +988,21 @@ fn main() {
         midi.send(&sent, start, std::time::Instant::now());
         push_audio(&mut c, &ring, a.line);
         pace(audio.is_some(), &ring, &mut next);
-        view(&c, &tv, &mut pic, &mut buf);
-        if w.update_with_buffer(&buf, VIEW_W, VIEW_H).is_err() {
+        screen.update(&c);
+        if w.update_with_buffer(&screen.buf, screen.w, screen.h)
+            .is_err()
+        {
             break;
         }
         report(&c, &mut seen, frames);
-        report_tv(&c, &tv, &mut tv_seen);
+        report_tv(&c, &screen.tv, &mut tv_seen);
         frames += 1;
         if a.frames.is_some_and(|n| frames >= n) {
             break;
         }
     }
     if let Some(p) = &a.dump {
-        dump_ppm(p, &buf);
+        screen.dump(p);
     }
 }
 

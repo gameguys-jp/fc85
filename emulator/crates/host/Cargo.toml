@@ -9,7 +9,12 @@ publish.workspace = true
 name = "fc85"
 path = "src/main.rs"
 
+[features]
+# 画面を CompositeSim のコンポジットの鎖に通す（DR-141。`--composite DIR`。wgpu で GPU を使う）
+composite = ["dep:fc85-composite", "fc85-composite/gpu"]
+
 [dependencies]
+fc85-composite = { path = "../composite", optional = true }
 fc85-core = { path = "../core" }
 fc85-chips = { path = "../chips" }
 fc85-board = { path = "../board" }
