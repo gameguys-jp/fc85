@@ -375,6 +375,12 @@ impl SyncFf {
         self.q.set(v, t + self.reg.tco);
     }
 
+    /// 出力を時刻 `at` から `v` にする（`take` で取った結果を写すとき。DR-140）。
+    #[inline]
+    pub fn set_q(&mut self, v: bool, at: Time) {
+        self.q.set(v, at);
+    }
+
     /// 縁 `t` で `d` を取る。
     #[inline]
     pub fn clock(&mut self, t: Time, d: &Line) {

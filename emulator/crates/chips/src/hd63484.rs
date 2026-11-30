@@ -473,15 +473,21 @@ struct MemOp {
 }
 
 /// コマンドの VRAM のアクセスを実行の順に記録する。書込みは VRAM にはまだ書かず、メモリサイクルの時刻に
-/// 書く。読出しは、同じ段階で前に書いた値を返す。
+/// 書く。読出しは、同じ段階で前に書いた値を返す。段階の初めに `ops` は空。
 struct Recorder<'a, V: Vram> {
     vram: &'a mut V,
     ops: &'a mut VecDeque<MemOp>,
     overlay: &'a mut Overlay,
+    /// 写しの表を使っているか。アクセスが `LINEAR` 個までは `ops` を後ろから探し、超えたら書いた語を
+    /// 表に移す（DR-140。たいていの段階は語が少なく、表の出し入れの方が重い）。
+    mapped: bool,
 }
 
 /// 段階の中で書いた語の写し（語番地→値）。
 type Overlay = HashMap<u32, u16, BuildHasherDefault<AddrHasher>>;
+
+/// `Recorder` が `ops` を探す長さの上限。
+const LINEAR: usize = 32;
 
 /// 語番地のための簡単なハッシュ（乱数の種を使わない）。
 #[derive(Clone, Copy, Debug, Default)]
@@ -503,14 +509,24 @@ impl Hasher for AddrHasher {
 
 impl<V: Vram> Vram for Recorder<'_, V> {
     fn read(&mut self, addr: u32) -> u16 {
+        self.spill();
+        let written = if self.mapped {
+            self.overlay.get(&addr).copied()
+        } else {
+            self.ops
+                .iter()
+                .rev()
+                .find(|o| o.write && o.addr == addr)
+                .map(|o| o.data)
+        };
         self.ops.push_back(MemOp {
             gap: 0,
             addr,
             data: 0,
             write: false,
         });
-        match self.overlay.get(&addr) {
-            Some(&v) => v,
+        match written {
+            Some(v) => v,
             None => self.vram.read(addr),
         }
     }
@@ -521,7 +537,24 @@ impl<V: Vram> Vram for Recorder<'_, V> {
             data,
             write: true,
         });
-        self.overlay.insert(addr, data);
+        if self.mapped {
+            self.overlay.insert(addr, data);
+        } else {
+            self.spill();
+        }
+    }
+}
+
+impl<V: Vram> Recorder<'_, V> {
+    /// `ops` が `LINEAR` 個を超えたら、書いた語を表に移す（後の書込みが前を上書きする）。
+    #[inline]
+    fn spill(&mut self) {
+        if !self.mapped && self.ops.len() > LINEAR {
+            for o in self.ops.iter().filter(|o| o.write) {
+                self.overlay.insert(o.addr, o.data);
+            }
+            self.mapped = true;
+        }
     }
 }
 
@@ -1008,15 +1041,18 @@ impl Hd63484 {
     fn next_step(&mut self, vram: &mut impl Vram) {
         let mut ops = std::mem::take(&mut self.ops);
         let mut overlay = std::mem::take(&mut self.overlay);
-        let cost = {
+        debug_assert!(ops.is_empty() && overlay.is_empty());
+        let (cost, mapped) = {
             let mut rec = Recorder {
                 vram: &mut *vram,
                 ops: &mut ops,
                 overlay: &mut overlay,
+                mapped: false,
             };
-            self.step(&mut rec).max(1)
+            let cost = self.step(&mut rec).max(1);
+            (cost, rec.mapped)
         };
-        if !overlay.is_empty() {
+        if mapped && !overlay.is_empty() {
             // 表は大きな段階（広い CLR など）の後も大きいままで、`clear` は表の全体を掃く。書いた語が
             // 表に比べて少なければ、その番地だけを消す（写しはどの書込みも `ops` に残る。DR-133）
             if overlay.len() * 16 < overlay.capacity() {

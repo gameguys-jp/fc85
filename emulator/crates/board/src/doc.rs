@@ -252,6 +252,37 @@ fn sync_span(syn: &[SyncFf; 2], users: &[Reg; 3]) -> Span {
     Span::of(syn.iter().map(|s| &s.reg).chain(users))
 }
 
+/// `run_idle` で、落ち着いた同期化の 2 段から E が 1 度変わったときの 2 段の変わり方（DR-140）。時刻は E の縁
+/// からの差。
+#[derive(Clone, Copy)]
+struct Settled {
+    /// E の縁の 16 MHz の縁に対する位相。
+    phase: Time,
+    /// `calm_at` になった 16 MHz の縁。
+    calm: Time,
+    /// 2 段の出力が変わった時刻。
+    d: [Time; 2],
+}
+
+/// `run_idle` が覚えた写し（向きごと。DR-140）。状態ではないので、保存せず、比べるときも数えない。
+/// 判定点と段の飛ばしを変えたら（`set_sync`）捨てる。
+#[derive(Clone, Copy, Default)]
+struct Memo([Option<Settled>; 2]);
+
+impl PartialEq for Memo {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Memo {}
+
+impl std::fmt::Debug for Memo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Memo")
+    }
+}
+
 fn busy_default() -> Time {
     Time::MAX
 }
@@ -395,6 +426,9 @@ pub struct DocBoard {
     /// 判定点の範囲（`syn` と `users`）。
     #[serde(default = "e_span")]
     span: Span,
+    /// `run_idle` が覚えた、E の縁の後の 2 段の変わり方（DR-140）。
+    #[serde(skip)]
+    memo: Memo,
     /// E が最後に変わってから `SETTLE` 後。これより後の縁では、どの段も E と同じ値で、立下りはない。
     #[serde(default = "busy_default")]
     busy_until: Time,
@@ -529,6 +563,7 @@ impl DocBoard {
             skip_first: false,
             sync_splits: 0,
             span: e_span(),
+            memo: Memo::default(),
             busy_until: 0,
             stage: Stage::Idle,
             queued: None,
@@ -659,6 +694,7 @@ impl DocBoard {
         }
         self.skip_first = skip_first;
         self.span = sync_span(&self.syn, &self.users);
+        self.memo = Memo::default();
     }
 
     /// E の同期化の FF が普通の遅れより長くかかった回数（[1 段目, 2 段目]）。
@@ -797,8 +833,17 @@ impl DocBoard {
         self.run_slot(from, None);
         let mut f = from + SLOT;
         let mut e = self.next_e_edge();
+        // 落ち着いた 2 段から E が変わったときの 2 段の変わり方は、16 MHz の縁に対する E の縁の位相と向きで
+        // 決まる（どの縁でも `Span::clean` の道を通るとき）。向きごとに 1 度確かめて覚え、同じ位相の後の
+        // 縁では 16 MHz の縁を見ずに写す（DR-140）。`rec` は確かめている縁
+        let mut rec: Option<(Time, bool)> = None;
         while f < to {
             if self.calm_at(f) {
+                if let Some((te, rising)) = rec.take()
+                    && let Some(s) = self.settled_after(te, rising, f)
+                {
+                    self.memo.0[usize::from(rising)] = Some(s);
+                }
                 // 次の E の縁までの 16 MHz の縁はどれも何もしない
                 if e.0 >= to {
                     break;
@@ -807,13 +852,37 @@ impl DocBoard {
                 if f >= to {
                     break;
                 }
+                let (te, rising) = e;
+                if self.e.level != rising && self.settled(te) {
+                    // 確かめた区間（`te` から `calm` まで）が `to` の前に収まり、その間に次の E の縁がなければ写す
+                    let m = self.memo.0[usize::from(rising)]
+                        .filter(|m| te % PERIOD_16M == m.phase && te + m.calm <= to);
+                    self.e_edge(te, rising);
+                    e = self.next_e_edge();
+                    match m {
+                        Some(m) if e.0 >= te + m.calm => {
+                            self.syn[0].set_q(rising, te + m.d[0]);
+                            self.syn[1].set_q(rising, te + m.d[1]);
+                            f = e.0.div_ceil(PERIOD_16M) * PERIOD_16M;
+                            continue;
+                        }
+                        _ => rec = Some((te, rising)),
+                    }
+                }
             }
             while e.0 <= f {
+                if rec.is_some_and(|r| r.0 != e.0) {
+                    // 落ち着く前に次の E の縁が来た
+                    rec = None;
+                }
                 self.e_edge(e.0, e.1);
                 e = self.next_e_edge();
             }
             // P2A もブリッジも何も持っていないので、`ff_edge` の残り（立下りで動く段）は何もしない
             if !self.quiet_at(f) {
+                if rec.is_some() && !self.clean_at(f) {
+                    rec = None;
+                }
                 self.sync_step(f);
             }
             f += PERIOD_16M;
@@ -822,6 +891,27 @@ impl DocBoard {
             self.e_edge(e.0, e.1);
             e = self.next_e_edge();
         }
+    }
+
+    /// `run_idle` で確かめた E の縁（時刻 `te`、立上りか）の後、16 MHz の縁 `calm` で `calm_at` になった
+    /// とき、2 段がどちらも 1 度だけ E の値に変わっていれば、その写し（DR-140）。
+    fn settled_after(&self, te: Time, rising: bool, calm: Time) -> Option<Settled> {
+        let (q0, q1) = (self.syn[0].q(), self.syn[1].q());
+        let once = |q: Line| q.level == rising && q.prev != rising && q.from == q.at && q.at > te;
+        (once(q0) && once(q1)).then(|| Settled {
+            phase: te % PERIOD_16M,
+            calm: calm - te,
+            d: [q0.at - te, q1.at - te],
+        })
+    }
+
+    /// 縁 `t` で `sync_step` が `Span::clean` の道を通るか。
+    #[inline]
+    fn clean_at(&self, t: Time) -> bool {
+        let sp = self.span;
+        sp.clean(t, &self.e).is_some()
+            && sp.clean(t, &self.syn[0].q()).is_some()
+            && sp.clean(t, &self.syn[1].q()).is_some()
     }
 
     /// P2A もブリッジも、持っているアクセスも待たせているアクセスもない（窓を取っていなければ `owned` もない）。
