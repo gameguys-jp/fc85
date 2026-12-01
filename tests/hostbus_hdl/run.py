@@ -24,8 +24,9 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 EMU = ROOT / 'emulator'
 OUT = EMU / 'target' / 'hostbus-hdl'
-SOURCES = ['ttl.v', 'hostbus.v', 'tb_hostbus.v']
+SOURCES = ['ttl.v', 'hostbus.v', 'staging.v', 'tb_hostbus.v']
 PAL = HERE / 'hostbus_pal.v'
+STG_PAL = HERE / 'staging_pal.v'
 
 
 def wsl_path(p):
@@ -90,6 +91,7 @@ def main(argv=None):
     ap.add_argument('--quick', action='store_true', help='記録の長さを 4 分の 1 にする')
     ap.add_argument('--no-cargo', action='store_true', help='記録を作り直さない（前の記録を使う）')
     ap.add_argument('--pal', type=pathlib.Path, default=PAL, help='hostbus_pal.v の代わりに使うファイル')
+    ap.add_argument('--stg-pal', type=pathlib.Path, default=STG_PAL, help='staging_pal.v の代わりに使うファイル')
     ap.add_argument('--yosys', action='store_true', help='Yosys でも読む（PAL の検査と、つなぎ方の検査）')
     ap.add_argument('--seed', type=int, default=1, help='68000 のストローブの遅れの乱数の種')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 2, help='同時に回す vvp の数')
@@ -107,29 +109,36 @@ def main(argv=None):
     if not names:
         print('記録がない')
         return 1
-    tag = 'mut' if a.pal.resolve() != PAL else 'tb'
+    tag = 'mut' if (a.pal.resolve(), a.stg_pal.resolve()) != (PAL, STG_PAL) else 'tb'
     for n in names:
         (OUT / f'{n}.{tag}.log').unlink(missing_ok=True)
 
-    src = ' '.join(shlex.quote(sim.path(p)) for p in [a.pal.resolve()] + [HERE / s for s in SOURCES])
+    pals = [a.pal.resolve(), a.stg_pal.resolve()]
+    src = ' '.join(shlex.quote(sim.path(p)) for p in pals + [HERE / s for s in SOURCES])
+    plus = '+trace=@.trace +fab=@.fab +crom=@.crom.hex +stg=@.stg.hex'
     lines = [
         'set -e',
         f'cd {shlex.quote(sim.path(OUT))}',
         f'iverilog -g2005 -Wall -s tb_hostbus -o {tag}.vvp {src}',
         'printf "%s\\n" ' + ' '.join(shlex.quote(n) for n in names)
         + f' | xargs -P {max(1, a.jobs)} -I @ sh -c'
-        f' "vvp -n {tag}.vvp +trace=@.trace +seed={a.seed} > @.{tag}.log 2>&1 || true"',
+        f' "vvp -n {tag}.vvp {plus} +seed={a.seed} > @.{tag}.log 2>&1 || true"',
     ]
     if a.yosys:
         pal = shlex.quote(sim.path(a.pal.resolve()))
+        spal = shlex.quote(sim.path(a.stg_pal.resolve()))
+        ttl = shlex.quote(sim.path(HERE / 'ttl.v'))
         lines += [
             'echo "yosys: PAL"',
-            f'yosys -q -p "read_verilog {pal}; hierarchy -check; proc; check -assert" 2>&1 || true',
-            'echo "yosys: hostbus"',
-            f'yosys -q -p "read_verilog -DSYNTHESIS {pal} {shlex.quote(sim.path(HERE / "ttl.v"))} '
-            f'{shlex.quote(sim.path(HERE / "hostbus.v"))}; hierarchy -check -top hostbus" 2>&1'
-            ' | grep -v -e tri-state -e "Replacing memory" -e "floating point parameter" || true',
+            f'yosys -q -p "read_verilog {pal} {spal}; hierarchy -check; proc; check -assert" 2>&1 || true',
         ]
+        for top, p in [('hostbus', pal), ('staging', spal)]:
+            lines += [
+                f'echo "yosys: {top}"',
+                f'yosys -q -p "read_verilog -DSYNTHESIS {p} {ttl} {shlex.quote(sim.path(HERE / (top + ".v")))}; '
+                f'hierarchy -check -top {top}" 2>&1'
+                ' | grep -v -e tri-state -e "Replacing memory" -e "floating point parameter" || true',
+            ]
     code, text = sim.run('\n'.join(lines) + '\n', name=f'{tag}.sh')
     warn = [ln for ln in text.splitlines() if ln.strip() and 'timescale' not in ln]
     if code != 0:

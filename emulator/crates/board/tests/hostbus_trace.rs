@@ -9,14 +9,24 @@
 //! 基板はバスサイクルと割込みの問い合わせのたびに追いつき、そのつど HSYNC の数を見て始まりの時刻を集める。
 //!
 //! 記録の形式（1 行に 1 つ、空白で区切る）：
-//! - `V 1`：形式の版。`P <0|1>`：カートリッジが差してあるか。`W <0|1>`：見張りのカウンタが働くか。
+//! - `V 2`：形式の版。`P <0|1>`：カートリッジが差してあるか。`W <0|1>`：見張りのカウンタが働くか。
 //! - `H <時刻>`：HSYNC の始まり（core の時刻。16 MHz の周期は 945、時刻 0 が縁 0）。昇順で、`C` より前に全部。
 //! - `C <at> <番地> <FC> <DS> <RW> <種類> <n> <データ>`：バスサイクル。at は S0 の CPU クロック（S0 は縁 2at）、
 //!   番地は 16 進、DS は 3（語）・2（UDS）・1（LDS）、RW は 1 が読出し。種類は D（DTACK。n は待ち）、
 //!   T（ブリッジの時間切れの DTACK。n＝63）、B（BERR。n はサイクルのクロック数）、V（VPA。n は待ち）。
 //!   データはバスの 16 bit（16 進）で、書込みは 68000 が出す値、読出しは読んだ値をそのレーンに置いたもの。
+//!
+//! Staging RAM・文字 ROM の部（DR-157）のために、同じ名前で 3 つのファイルを足す：
+//! - `<名前>.fab`：Data Fabric が port 0（Staging RAM）か port 9（文字 ROM）にアクセスしたスロット。1 行に 1 つ、
+//!   スロットの順に `F <スロット> <ポート> <RW> <番地> <語> <終わり> <データ>`。スロットは頭の時刻÷250 ns
+//!   （スロット k の頭は縁 4k）、RW は 1 が読出し、番地は 16 進（PS か PD）、語は 1 が 16 bit、終わりは 1 が
+//!   このスロットでアクセスが終わった（port 9 は 2 スロット目）。データは 16 進で、書込みは FD に出した値、
+//!   読出しは終わったスロットで読んだ値（8 bit は下位バイト）。
+//! - `<名前>.crom.hex`：文字 ROM の中身（32 KiB、1 行に 1 バイト。`$readmemh`）。
+//! - `<名前>.stg.hex`：終わりの Staging RAM の中身（64 KiB、1 行に 1 バイト。電源投入では 0）。
 
 use fc85_board::console::{BOOT_ROM_BYTES, Console, System};
+use fc85_board::fabric::{Dir, SlotRecord};
 use fc85_chips::hd68000::{Bus, BusReply, IackReply, RunState, Size};
 use fc85_core::time::{PERIOD_21M, Time};
 use std::fmt::Write as _;
@@ -92,7 +102,7 @@ impl Log {
     }
 
     fn text(&self, cart: bool, watchdog: bool) -> String {
-        let mut s = format!("V 1\nP {}\nW {}\n", u8::from(cart), u8::from(watchdog));
+        let mut s = format!("V 2\nP {}\nW {}\n", u8::from(cart), u8::from(watchdog));
         for t in &self.hs {
             writeln!(s, "H {t}").unwrap();
         }
@@ -198,9 +208,16 @@ impl Bus for Rec<'_> {
     }
 }
 
+/// 記録を取り始めた本体（Fabric のアクセスのスロットも覚える）。
+fn console() -> Console {
+    let mut c = Console::new();
+    c.sys.slot_trace = Some(Vec::new());
+    c
+}
+
 fn boot(cart: Option<&str>) -> Option<Console> {
     let b = rom("firmware/boot/build/boot.bin")?;
-    let mut c = Console::new();
+    let mut c = console();
     let n = b.len().min(BOOT_ROM_BYTES);
     c.sys.boot_rom[..n].copy_from_slice(&b[..n]);
     if let Some(ch) = rom("firmware/charrom/build/char.bin") {
@@ -304,8 +321,183 @@ fn synthetic(sys: &mut System, log: &mut Log, rng: &mut Rng, from: u64, until: u
     r.log.seen(r.sys);
 }
 
-/// 筋書き：名前、記録。
-fn scenarios(quick: bool) -> Vec<(&'static str, Log, bool)> {
+/// Fabric のチャネル `ch` を止め、乱数の転送を設定して始める（Staging RAM の狭い範囲 `HOT` と文字 ROM の
+/// 間で：port 9 → 0、0 → 0、0 → 6、9 → 6）。止めるのは読出しの途中のこともある（切れた port 9 の読出し）。
+/// 返すのは次のサイクルの S0。
+fn program(r: &mut Rec, rng: &mut Rng, mut at: u64, ch: u32) -> u64 {
+    let base = 0x25_0000 + 0x40 * ch;
+    let (src, dst) = [(9, 0), (0, 0), (0, 6), (9, 6)][rng.next(4) as usize];
+    // port 9 は 8 bit の読出し：FORMAT は 8_8 か 8_16。port 6 は 8 bit の書込み
+    let format = match (src, dst) {
+        (9, 0) => [0, 2][rng.next(2) as usize],
+        (0, 0) => rng.next(6) as u16,
+        _ => [0, 3, 4][rng.next(3) as usize],
+    };
+    let src_addr = if src == 9 {
+        rng.next(0x8000) as u16
+    } else {
+        HOT + rng.next(0x100) as u16
+    };
+    let regs = [
+        (0x1C, 2), // STOP
+        (0x00, src),
+        (0x02, dst),
+        (0x06, src_addr),
+        (0x0A, HOT + rng.next(0x100) as u16),
+        (0x0C, 4 + rng.next(60) as u16),
+        (0x0E, rng.next(3) as u16),
+        (0x10, rng.next(3) as u16),
+        (0x12, format),
+        // TRG_NOW、半分は TRG_LOOP（終わったら設定し直して続ける）
+        (0x1A, [0x00, 0x10][rng.next(2) as usize]),
+        (0x1C, 1), // START
+    ];
+    for (off, v) in regs {
+        let reply = r.write(at, base + off, 5, Size::Word, v);
+        let BusReply::Ok { waits, .. } = reply else {
+            panic!("Fabric のレジスタ {off:#x} がバスエラー")
+        };
+        at += 4 + u64::from(waits) + rng.next(3);
+    }
+    at
+}
+
+/// Staging RAM のうち、Fabric と CPU が取り合う範囲（バイトの番地）。
+const HOT: u16 = 0x1200;
+
+/// Fabric の 2 つのチャネルを Staging RAM の狭い範囲と文字 ROM の間で動かし続け、CPU は同じ範囲の
+/// Staging RAM と文字 ROM を読み書きする。Main RAM と空きも混ぜる。ときどきチャネルを設定し直す。
+fn fabric_mix(sys: &mut System, log: &mut Log, rng: &mut Rng, from: u64, until: u64) {
+    let mut r = Rec { sys, log };
+    let mut at = from;
+    let mut due = [from, from + 300];
+    while at < until {
+        for (ch, d) in due.iter_mut().enumerate() {
+            if at >= *d {
+                at = program(&mut r, rng, at, ch as u32);
+                *d = at + 200 + rng.next(3000);
+            }
+        }
+        let size = if rng.next(3) == 0 {
+            Size::Byte
+        } else {
+            Size::Word
+        };
+        let odd = |a: u32| if size == Size::Word { a & !1 } else { a };
+        let x = rng.next(100);
+        let (addr, write) = match x {
+            0..=34 => (
+                odd(0x12_0000 + u32::from(HOT) + rng.next(0x140) as u32),
+                rng.next(3) == 0,
+            ),
+            35..=39 => (odd(0x12_0000 + rng.next(0x1_0000) as u32), rng.next(2) == 0),
+            40..=59 => (odd(0x01_0000 + rng.next(0x1_0000) as u32), rng.next(8) == 0),
+            60..=84 => (odd(0x10_0000 + rng.next(0x2_0000) as u32), rng.next(5) < 2),
+            _ => {
+                at += 1 + rng.next(12);
+                continue;
+            }
+        };
+        let reply = if write {
+            r.write(at, addr, 5, size, rng.next(0x1_0000) as u16)
+        } else {
+            r.read(at, addr, 5, size)
+        };
+        let len = match reply {
+            BusReply::Ok { waits, .. } => 4 + waits,
+            BusReply::BusError { clocks } => clocks,
+        };
+        at += u64::from(len) + rng.next(3);
+    }
+    r.sys.sync(until);
+    r.log.seen(r.sys);
+}
+
+/// 1 つの筋書きの記録。
+struct Scenario {
+    name: &'static str,
+    log: Log,
+    cart: bool,
+    /// Fabric の port 0・9 のアクセスのスロット。
+    fab: Vec<SlotRecord>,
+    crom: Vec<u8>,
+    /// 終わりの Staging RAM。
+    stg: Vec<u8>,
+}
+
+impl Scenario {
+    fn new(name: &'static str, log: Log, cart: bool, sys: &mut System) -> Self {
+        let fab = sys
+            .slot_trace
+            .take()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.access.is_some_and(|a| a.port == 0 || a.port == 9))
+            .collect();
+        Self {
+            name,
+            log,
+            cart,
+            fab,
+            crom: sys.ports.char_rom.clone(),
+            stg: sys.ports.staging.clone(),
+        }
+    }
+
+    fn fab_text(&self) -> String {
+        let mut s = String::new();
+        for r in &self.fab {
+            let a = r.access.unwrap();
+            writeln!(
+                s,
+                "F {} {} {} {:04X} {} {} {:04X}",
+                r.slot,
+                a.port,
+                u8::from(a.dir == Dir::Read),
+                a.addr,
+                u8::from(a.word),
+                u8::from(r.access_done),
+                a.data
+            )
+            .unwrap();
+        }
+        s
+    }
+
+    /// 数：port 0 の読出し・書込み（終わったもの）、port 9 の読出し（終わったもの、切れたもの）。
+    fn fab_counts(&self) -> [u64; 4] {
+        let mut n = [0; 4];
+        for (i, r) in self.fab.iter().enumerate() {
+            let a = r.access.unwrap();
+            match (a.port, a.dir, r.access_done) {
+                (0, Dir::Read, true) => n[0] += 1,
+                (0, Dir::Write, true) => n[1] += 1,
+                (9, _, true) => n[2] += 1,
+                (9, _, false) => {
+                    let next = self.fab.get(i + 1);
+                    if !next.is_some_and(|x| {
+                        x.slot == r.slot + 1 && x.access.is_some_and(|b| b.port == 9)
+                    }) {
+                        n[3] += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        n
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 3);
+    for b in bytes {
+        writeln!(s, "{b:02X}").unwrap();
+    }
+    s
+}
+
+/// 筋書き。
+fn scenarios(quick: bool) -> Vec<Scenario> {
     let f = |n: u64| if quick { n * FRAME / 4 } else { n * FRAME };
     let mut out = Vec::new();
 
@@ -313,7 +505,7 @@ fn scenarios(quick: bool) -> Vec<(&'static str, Log, bool)> {
     if let Some(mut c) = boot(None) {
         let mut log = Log::default();
         run_cpu(&mut c, &mut log, f(4));
-        out.push(("bios", log, false));
+        out.push(Scenario::new("bios", log, false, &mut c.sys));
     } else {
         eprintln!("firmware/boot/build/boot.bin がないので飛ばす");
     }
@@ -321,17 +513,28 @@ fn scenarios(quick: bool) -> Vec<(&'static str, Log, bool)> {
     if let Some(mut c) = boot(Some("sdk/samples/game/build/game.bin")) {
         let mut log = Log::default();
         run_cpu(&mut c, &mut log, f(4));
-        out.push(("game", log, true));
+        out.push(Scenario::new("game", log, true, &mut c.sys));
     } else {
         eprintln!("sdk/samples/game/build/game.bin か boot.bin がないので飛ばす");
     }
     // 表示を動かさない：リフレッシュは見張りだけ
     {
-        let mut c = Console::new();
+        let mut c = console();
         let mut log = Log::default();
         let mut rng = Rng(0x1234_5678_9ABC_DEF1);
         synthetic(&mut c.sys, &mut log, &mut rng, 0, f(2));
-        out.push(("random_watchdog", log, false));
+        out.push(Scenario::new("random_watchdog", log, false, &mut c.sys));
+    }
+    // Fabric が Staging RAM と文字 ROM を使い続け、CPU が同じ範囲を読み書きする（表示は止めたまま。文字 ROM は乱数）
+    {
+        let mut c = console();
+        let mut rng = Rng(0x5A5A_0F0F_1357_2468);
+        for b in c.sys.ports.char_rom.iter_mut() {
+            *b = rng.next(256) as u8;
+        }
+        let mut log = Log::default();
+        fabric_mix(&mut c.sys, &mut log, &mut rng, 0, f(2));
+        out.push(Scenario::new("random_fabric", log, false, &mut c.sys));
     }
     // 起動の後、HSYNC が出ている間の乱数のサイクル。映像のクロックを遅くして HSYNC を見張りの満了のすぐ後に
     // 来させるもの（一続きが 2 つ続く）と、止めて見張りに替わるもの（ACRTC の窓はブリッジの時間切れ）
@@ -349,7 +552,7 @@ fn scenarios(quick: bool) -> Vec<(&'static str, Log, bool)> {
         let mut rng = Rng(seed);
         let from = c.cpu.clock + 8;
         synthetic(&mut c.sys, &mut log, &mut rng, from, from + f(2));
-        out.push((name, log, false));
+        out.push(Scenario::new(name, log, false, &mut c.sys));
     }
     out
 }
@@ -359,18 +562,42 @@ fn hostbus_traces() {
     let dir = std::env::var_os("FC85_HOSTBUS_TRACE");
     let quick = dir.is_none() || std::env::var_os("FC85_HOSTBUS_QUICK").is_some();
     let all = scenarios(quick);
-    for (name, log, cart) in &all {
+    for s in &all {
+        let (name, log) = (s.name, &s.log);
         // どの筋書きにも、リフレッシュで待った Main RAM のアクセスと HSYNC か見張りの一続きがある
         assert!(log.ram > 100, "{name}: Main RAM のアクセスが {}", log.ram);
         assert!(
             log.ram_waited > 0,
             "{name}: リフレッシュで待ったアクセスがない"
         );
+        let n = s.fab_counts();
+        if name == "random_fabric" {
+            // Fabric の port 0 の読み書き、port 9 の読出し、STOP で切れた読出しがある
+            assert!(
+                n[0] > 100 && n[1] > 100 && n[2] > 100 && n[3] > 0,
+                "{name}: Fabric {n:?}"
+            );
+            // 文字 ROM の CPU の読出しが Fabric と取り合って待つ
+            assert!(
+                log.out
+                    .lines()
+                    .filter(|l| l.split(' ').nth(2).is_some_and(|a| a.starts_with("01")))
+                    .any(|l| l
+                        .split(' ')
+                        .nth(7)
+                        .is_some_and(|w| w.parse::<u32>().unwrap() > 1)),
+                "{name}: 文字 ROM の待ちが 1 を超えない"
+            );
+        }
         if let Some(d) = &dir {
-            let p = std::path::Path::new(d).join(format!("{name}.trace"));
-            std::fs::write(&p, log.text(*cart, true)).unwrap();
+            let d = std::path::Path::new(d);
+            std::fs::write(d.join(format!("{name}.trace")), log.text(s.cart, true)).unwrap();
+            std::fs::write(d.join(format!("{name}.fab")), s.fab_text()).unwrap();
+            std::fs::write(d.join(format!("{name}.crom.hex")), hex(&s.crom)).unwrap();
+            std::fs::write(d.join(format!("{name}.stg.hex")), hex(&s.stg)).unwrap();
             eprintln!(
-                "{name}: サイクル {}（D {}、T {}、B {}、V {}）、Main RAM {}（待った {}）、HSYNC {}",
+                "{name}: サイクル {}（D {}、T {}、B {}、V {}）、Main RAM {}（待った {}）、HSYNC {}、\
+                 Fabric の port 0 の読出し {}・書込み {}、port 9 の読出し {}（切れた {}）",
                 log.cycles,
                 log.kinds[0],
                 log.kinds[1],
@@ -378,7 +605,11 @@ fn hostbus_traces() {
                 log.kinds[3],
                 log.ram,
                 log.ram_waited,
-                log.hs.len()
+                log.hs.len(),
+                n[0],
+                n[1],
+                n[2],
+                n[3]
             );
         }
     }

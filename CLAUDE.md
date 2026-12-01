@@ -42,7 +42,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `docs/spec/board.md` | 基板の分け方と外形の見積り（最終試作機と量産計画）。筐体の設計の条件。配置図は `docs/spec/img/` |
 | `docs/spec/fabric.md` | Data Fabric（最終試作機）の回路と部品表。PAL の式は `tools/fabric/pal/*.pal`、PROM の中身は `tools/fabric/fabric_logic.py`（DR-084。下の「エミュレータの実装方針」） |
 | `docs/spec/hostbus.md` | A 基板の CPU・メモリ部の回路（解読、DTACK・BERR、割込み、Main RAM とリフレッシュ）。PAL の式は `tools/hostbus/pal/hostbus.pal`、確かめるのは `py tools/hostbus/hostbus_logic.py`（DR-151）と部品ごとの HDL の模型 `py tests/hostbus_hdl/run.py`（DR-153）。エミュレータの待ちはこの回路に合わせる（DR-152） |
-| `docs/spec/staging.md` | A 基板の Staging RAM・文字 ROM の部の回路（番地の切替、ラッチ、緩衝器、port 9 との調停）。PAL の式は `tools/staging/pal/staging.pal`、確かめるのは `py tools/staging/staging_logic.py`（DR-155）。エミュレータの文字 ROM の待ちはこの調停に合わせる（DR-156） |
+| `docs/spec/staging.md` | A 基板の Staging RAM・文字 ROM の部の回路（番地の切替、ラッチ、緩衝器、port 9 との調停）。PAL の式は `tools/staging/pal/staging.pal`、確かめるのは `py tools/staging/staging_logic.py`（DR-155）と、CPU・メモリ部と合わせた HDL の模型 `py tests/hostbus_hdl/run.py`（DR-157）。エミュレータの文字 ROM の待ちと Staging RAM の読み書きの順序はこの回路に合わせる（DR-156、DR-157） |
 | `docs/spec/registers.toml` | 68000 から見た番地とレジスタの正（DR-100。下の「フォルダ構成」） |
 | `docs/story/` | 開発史・メーカーの出自・音源の差し替えなど。なぜそうなったか |
 | `docs/parts/` | 実在部品の台帳と供給調査。事実だけを書き、本機での使い方は仕様書に書く |

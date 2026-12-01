@@ -296,5 +296,132 @@ module hm4864 #(
 `endif
 endmodule
 
+// ---------------------------------------------------------------- Staging RAM・文字 ROM の部（staging.v）
+
+// 74S04：6 個の反転。
+module ttl_74s04 (
+    input  wire [5:0] a,
+    output wire [5:0] y
+);
+    assign y = ~a;
+endmodule
+
+// 74S158：4 個の 2 → 1 の選択（反転の出力）。S が Low なら A、High なら B の否定。/G が High なら Y は High。
+module ttl_74s158 (
+    input  wire       s,
+    input  wire       gn,
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] y
+);
+    assign y = gn ? 4'hF : ~(s ? b : a);
+endmodule
+
+// 74S157：4 個の 2 → 1 の選択（反転しない）。S が Low なら A、High なら B。/G が High なら Y は Low。
+module ttl_74s157 (
+    input  wire       s,
+    input  wire       gn,
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] y
+);
+    assign y = gn ? 4'h0 : (s ? b : a);
+endmodule
+
+// 74S373・74LS373：8 個の D ラッチ（3 ステートの出力）。LE が High の間は通し、Low で保つ。/OE が High なら z。
+module ttl_74x373 (
+    input  wire       le,
+    input  wire       oen,
+    input  wire [7:0] d,
+    output wire [7:0] q
+);
+    reg [7:0] r = 8'h00;
+    always @*
+        if (le) r = d;
+    assign q = oen ? 8'hzz : r;
+endmodule
+
+// 74LS245：8 個の双方向の緩衝器。/G が Low のとき、DIR が High なら A → B、Low なら B → A。
+module ttl_74ls245 (
+    input  wire       dir,
+    input  wire       gn,
+    inout  wire [7:0] a,
+    inout  wire [7:0] b
+);
+    assign b = (~gn & dir) ? a : 8'hzz;
+    assign a = (~gn & ~dir) ? b : 8'hzz;
+endmodule
+
+// 74S244：4 個ずつ 2 組の緩衝器（3 ステート）。組ごとに /G。
+module ttl_74s244 (
+    input  wire [1:0] gn,
+    input  wire [7:0] a,
+    output wire [7:0] y
+);
+    assign y[3:0] = gn[0] ? 4'hz : a[3:0];
+    assign y[7:4] = gn[1] ? 4'hz : a[7:4];
+endmodule
+
+// HM6264P-10：8K×8 の SRAM。選択は /CS1 が Low かつ CS2 が High。読出しは選択∧/OE Low∧/WE High で出す。
+// 書込みは選択∧/WE Low の間で、終わり（/WE か選択が戻る時）の DQ を書く。書込みの間に番地が変わる、
+// 書込みの間に /OE が Low（staging.md §03 の決まり）を errors に数える。電源投入の中身は 0（エミュレータと同じ）。
+module hm6264 (
+    input  wire [12:0] a,
+    inout  wire [7:0]  dq,
+    input  wire        cs1n,
+    input  wire        cs2,
+    input  wire        oen,
+    input  wire        wen
+);
+`ifdef SYNTHESIS
+    assign dq = 8'hzz;
+`else
+    reg [7:0] mem [0:8191];
+    integer i;
+    initial for (i = 0; i < 8192; i = i + 1) mem[i] = 8'h00;
+    wire sel = ~cs1n & cs2;
+    wire w = sel & ~wen;
+    assign dq = (sel & ~oen & wen) ? mem[a] : 8'hzz;
+
+    integer errors = 0;
+    reg inw = 1'b0;
+    reg [12:0] wa = 13'h0;
+    reg [7:0] wd = 8'h00;
+    always @(w or a or dq or oen)
+        if (w === 1'b1) begin
+            if (!inw) begin
+                inw = 1'b1;
+                wa = a;
+            end else if (a !== wa) begin
+                errors = errors + 1;
+                $display("SRAM：書込みの間に番地が変わった（%0.1f）", $realtime);
+            end
+            wd = dq;
+            if (oen === 1'b0) begin
+                errors = errors + 1;
+                $display("SRAM：書込みの間に /OE が Low（%0.1f）", $realtime);
+            end
+        end else if (inw) begin
+            inw = 1'b0;
+            mem[wa] = wd;
+        end
+`endif
+endmodule
+
+// MBM27256-20：32K×8 の EPROM。/CE・/OE は接地（いつも出す）。中身は試験台が $readmemh で入れる。
+module mbm27256 (
+    input  wire [14:0] a,
+    output wire [7:0]  q
+);
+`ifdef SYNTHESIS
+    assign q = 8'h00;
+`else
+    reg [7:0] mem [0:32767];
+    integer i;
+    initial for (i = 0; i < 32768; i = i + 1) mem[i] = 8'hFF;
+    assign q = mem[a];
+`endif
+endmodule
+
 `undef HB_DLY
 `default_nettype wire

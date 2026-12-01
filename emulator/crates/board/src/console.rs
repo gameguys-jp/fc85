@@ -30,7 +30,7 @@ use crate::bend::{Bends, FifoPins, Mode, RomLines, SyncStages};
 use crate::doc;
 use crate::dram::DramEnv;
 use crate::dsp::{BioSel, DspCtrl};
-use crate::fabric::{Fabric, HostReply, HostStart};
+use crate::fabric::{Fabric, HostReply, HostStart, SlotRecord};
 use crate::ports::FabricPorts;
 use crate::regmap;
 use crate::vclock::{MainRamRefresh, RefreshRequests, hsync_request, main_ram_start};
@@ -178,6 +178,10 @@ pub struct System {
     rq9_last: u64,
     #[serde(default)]
     rq9_bits: u64,
+    /// `Some` なら、アクセスのあるスロットの記録を足していく（試験用：Staging・文字 ROM の部の HDL の模型との
+    /// 突き合わせ。DR-157）。状態に入れない。まとめて進めるスロット（DR-136）はアクセスがないので欠けない。
+    #[serde(skip)]
+    pub slot_trace: Option<Vec<SlotRecord>>,
 }
 
 /// `run_frame`・`run_until` の間（`FabricPorts::deferring`）、基板の状態に左右されない 68000 のアクセスでは
@@ -314,6 +318,7 @@ impl System {
             lazy: Lazy::default(),
             rq9_last: 0,
             rq9_bits: 0,
+            slot_trace: None,
         }
     }
 
@@ -335,8 +340,16 @@ impl System {
     fn slot(&mut self) {
         let head = self.ports.now();
         let rec = self.fabric.step_slot(&mut self.ports);
-        if rec.access.is_some_and(|a| a.port == 9) {
-            self.mark_rq9(head / SLOT);
+        if let Some(a) = rec.access {
+            if a.port == 9 {
+                self.mark_rq9(head / SLOT);
+            }
+            if let Some(t) = &mut self.slot_trace {
+                t.push(SlotRecord {
+                    slot: head / SLOT,
+                    ..rec
+                });
+            }
         }
         let (vblank, _) = self.ports.acrtc.video.blank_levels();
         if vblank && !self.vblank_prev {
@@ -714,6 +727,19 @@ impl System {
         }
     }
 
+    /// Staging RAM のアクセスが RAM に触れる X のスロット（頭の時刻÷`SLOT`。DR-157）。読出しは、68000 がデータを
+    /// 取るときにラッチが出している X（毎 X の q1〜q3 に CPU の番地を読む）、書込みは X の頭で AS を見た X
+    /// （staging.md §03）。S0 の CPU クロック `at` の位置で、読出しは 1、1、3、3、書込みは 1、3、3、3 スロット先の X
+    /// （`at`÷4×2 から数える）。前の S のスロットの Fabric の書込みは見え、後の S の読出しは CPU の書込みを見る。
+    pub fn staging_slot(at: u64, write: bool) -> u64 {
+        let late = if write {
+            !at.is_multiple_of(4)
+        } else {
+            at % 4 >= 2
+        };
+        at / 4 * 2 + if late { 3 } else { 1 }
+    }
+
     /// Fabric が port 9 にアクセスしたスロットを覚える（`slot` から。スロットは増える順）。
     #[cold]
     fn mark_rq9(&mut self, slot: u64) {
@@ -841,6 +867,11 @@ impl System {
             }
             0x12_0000..=0x12_FFFF => {
                 self.sync(at);
+                // 68000 が RAM に触れる X のスロットの前まで、Fabric（port 0 は S のスロット）を進める（DR-157）
+                let x = Self::staging_slot(at, write.is_some());
+                while self.ports.now() < x * SLOT {
+                    self.step_slot();
+                }
                 let w = Self::staging_waits(at, write.is_some());
                 let off = (addr - 0x12_0000) as usize;
                 match write {

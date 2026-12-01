@@ -1,7 +1,8 @@
-// A 基板の CPU・メモリ部の試験台。エミュレータのバスサイクルの記録（emulator/crates/board/tests/hostbus_trace.rs の
-// 頭の注の形式）を読み、68000 と窓の向こうのブロックの代わりをして hostbus を動かし、答えを記録と比べる。
+// A 基板の CPU・メモリ部と Staging RAM・文字 ROM の部の試験台。エミュレータのバスサイクルと Data Fabric の
+// アクセスの記録（emulator/crates/board/tests/hostbus_trace.rs の頭の注の形式）を読み、68000、窓の向こうの
+// ブロック、B 基板の Fabric の代わりをして hostbus と staging を動かし、答えを記録と比べる。
 //
-//   vvp tb_hostbus.vvp +trace=<名前>.trace [+seed=<数>]
+//   vvp tb_hostbus.vvp +trace=<名前>.trace [+fab=<名前>.fab +crom=<名前>.crom.hex +stg=<名前>.stg.hex] [+seed=<数>]
 //
 // - 68000：S0 を縁 2at に置く（縁 0 は RESN が上がった後の最初の 16 MHz の縁）。番地・FC は S0 の 40 ns 後、
 //   AS（読出しは UDS・LDS も）は S2 の縁から 10〜69 ns（t_div＋tCHSL）、書込みの R/W は S2 の縁から 30 ns、
@@ -10,11 +11,18 @@
 //   f＋2 の縁から 10〜79 ns で戻す（62.5 ns を越えると次の S0 の縁にまだ Low に見える）。遅れは乱数（+seed）。
 // - ブロック：窓（74LS138 の出力と PRGSN）のアクセスは、記録が D なら n ウェイトで DTACK（IODTKN）を、T なら
 //   ブリッジが受けた印（BRGN）を、V なら入力の窓の ACIA の VPA（IOVPAN）を出す。どれも、その窓の選択が
-//   Low のときだけ（解読が外れれば答えない）。B なら何も出さない。文字 ROM は、Staging・文字 ROM の部の調停器
-//   （CRA。DR-155）の代わりに、記録の待ちの縁で CRA の DTKN を下げ、その部の 74S11 で BCT の DTKN と合わせて
-//   SDTKN にする（CROMN が Low のときだけ）。ROM・カートリッジ・Main RAM・Staging RAM は回路が答える。
+//   Low のときだけ（解読が外れれば答えない）。B なら何も出さない。Main RAM、Staging RAM、文字 ROM は回路
+//   （hostbus と staging）が答える。Boot ROM とカートリッジは、DTACK だけを回路が出す（値は比べない）。
+// - Fabric（B 基板の STB0・OP・PA と U45–U47。DR-157）：記録の F の行のスロット k（頭は縁 4k）で、新しいアクセスなら
+//   前のスロットの頭から 5〜34 ns で要求を戻して PA を乱数にし、40〜70 ns で PA・向き（OPW）・幅（OPWORD）を
+//   出し、70〜82 ns で RQ0N か RQ9N を下げる（fabric.md §07 の 70・82 ns が遅い側）。port 9 の 2 スロット目は
+//   そのまま保つ。port 0 の書込みは q0＋134 ns（ANX の 122 と U45 の 12）から次のスロットの頭の 5 ns 後まで
+//   FD に出す（語は両方、8 bit は偶数が上位・奇数が下位。もう一方は出さない）。終わった読出しは、次のスロットの
+//   頭（IL が取り込む SCLK）の 1 ns 前に FD を記録の値と比べる（port 0 の 8 bit は偶数が上位、port 9 は上位）。
 // - 比べること：サイクルの終わり（DTACK の待ち、BERR、VPA）、解読（領域の選択、窓、W1N、ROEN、CRDN、SOEN、CROEN、IACKN）、
-//   Main RAM の読んだ値、Staging の書込みの XWN、DRAM の時間（hm4864 の CHECK）。初めに 74LS148 の 128 通り。
+//   Main RAM・Staging RAM・文字 ROM の読んだ値、Staging の書込みの XWN、DRAM の時間（hm4864 の CHECK）、Fabric の
+//   読んだ値、終わりの Staging RAM の中身（+stg）、staging の中の確かめ（SD・FD の出し手、HM6264 の書込み）。
+//   初めに 74LS148 の 128 通り。
 // - HSYNC は記録の時刻（core の単位）で上げ、4.8 µs（次までの半分より長くしない）で下げる。縁と同じ時刻は
 //   その縁に取り込まない（1 ps 遅らせる。hostbus.md §07）。
 //
@@ -71,12 +79,21 @@ module tb_hostbus;
         .ramn(ramn), .w1n(w1n), .roen(roen), .crdn(crdn), .soen(soen), .croen(croen), .f1(f1), .f0(f0),
         .xwn(xwn), .resn(resn), .prstn(prstn));
 
-    // Staging・文字 ROM の部の 74S11 の余りの 1 個：BCT の DTKN と調停器（CRA）の DTKN を合わせる
-    reg cra_dtk = 1'b0;
-    wire cra_dtkn = ~cra_dtk;
-    wire [2:0] stg_s11_y;
-    ttl_74s11 stg_s11 (.a({2'b11, dtkn}), .b({2'b11, cra_dtkn}), .c(3'b111), .y(stg_s11_y));
-    assign sdtkn = stg_s11_y[0];
+    // Staging RAM・文字 ROM の部と、B 基板の側（Fabric）の代わり
+    reg frq0n = 1'b1, frq9n = 1'b1, fopw = 1'b0, fopword = 1'b0;
+    reg [15:0] fpa = 16'h0000;
+    reg [15:0] fdo = 16'h0000;
+    reg [15:0] fdo_en = 16'h0000;
+    wire [15:0] fd;
+    generate
+        for (gi = 0; gi < 16; gi = gi + 1) begin : fdb
+            assign fd[gi] = fdo_en[gi] ? fdo[gi] : 1'bz;
+        end
+    endgenerate
+    staging stg (
+        .c16(c16), .clk8(clk8), .f1(f1), .f0(f0), .xwn(xwn), .a(a[15:1]), .asn(asn), .udsn(udsn), .ldsn(ldsn),
+        .d(d), .cromn(cromn), .soen(soen), .croen(croen), .dtkn(dtkn), .sdtkn(sdtkn), .rq0n(frq0n), .rq9n(frq9n),
+        .opw(fopw), .opword(fopword), .pa(fpa), .fd(fd));
 
     // ---------------------------------------------------------------- 縁 0
     realtime t0 = 0.0;
@@ -107,7 +124,8 @@ module tb_hostbus;
     integer ncyc = 0;
     // 食い違いの種類（Icarus は task に渡した日本語の文字列を崩すので、番号で渡して書式で出す）
     localparam E_ORDER = 1, E_VPA_NONE = 2, E_VPA_OTHER = 3, E_NOT_BERR = 4, E_NOT_DTACK = 5, E_BERR_EDGE = 6,
-               E_WAITS = 7, E_XWN_W = 8, E_XWN_R = 9, E_HANG = 10, E_RAM_DATA = 11, E_DECODE = 12;
+               E_WAITS = 7, E_XWN_W = 8, E_XWN_R = 9, E_HANG = 10, E_RAM_DATA = 11, E_DECODE = 12,
+               E_STG_DATA = 13, E_CROM_DATA = 14;
     task fail(input integer code, input [8 * 8:1] sig);
         begin
             errors = errors + 1;
@@ -124,6 +142,8 @@ module tb_hostbus;
                     E_XWN_R: $write("ERROR Staging の読出しで XWN が Low");
                     E_HANG: $write("ERROR サイクルが終わらない");
                     E_RAM_DATA: $write("ERROR Main RAM の読んだ値が違う");
+                    E_STG_DATA: $write("ERROR Staging RAM の読んだ値が違う");
+                    E_CROM_DATA: $write("ERROR 文字 ROM の読んだ値が違う");
                     E_DECODE: $write("ERROR 解読 %0s", sig);
                     default: $write("ERROR %0d", code);
                 endcase
@@ -180,7 +200,7 @@ module tb_hostbus;
 
     // ---------------------------------------------------------------- 記録の 1 サイクル
     integer seed = 1;
-    integer ram_reads = 0, waited = 0, late = 0;
+    integer ram_reads = 0, waited = 0, late = 0, stg_reads = 0, crom_reads = 0;
     reg [63:0] next_s0 = 0;
 
     task cycle;
@@ -253,11 +273,6 @@ module tb_hostbus;
                     sel_w = (r == R_PRG) ? prgsn : win_n[r - R_WIN];
                     if (sel_w === 0) iodtk = 1'b1;
                 end
-                // 文字 ROM：CRA は DTKN を偶数の縁（f−1）の tCO 後に下げる
-                if (v_kind == "D" && k == v_n && r == R_CROM) begin
-                    wait_until(T(f - 1) + 10.0);
-                    if (cromn === 1'b0) cra_dtk = 1'b1;
-                end
                 wait_until(T(f) - 1.0);
                 dt = (dtackn === 1'b0);
                 be = (berrn === 1'b0);
@@ -295,6 +310,14 @@ module tb_hostbus;
                     if (errors <= 10) $display("  回路 %04X、記録 %04X", d, v_data);
                 end
             end
+            if ((r == R_STG || r == R_CROM) && v_rw && v_kind == "D") begin
+                if (r == R_STG) stg_reads = stg_reads + 1;
+                else crom_reads = crom_reads + 1;
+                if ((v_ds[1] && d[15:8] !== v_data[15:8]) || (v_ds[0] && d[7:0] !== v_data[7:0])) begin
+                    fail(r == R_STG ? E_STG_DATA : E_CROM_DATA, "");
+                    if (errors <= 10) $display("  回路 %04X、記録 %04X", d, v_data);
+                end
+            end
             // AS・UDS・LDS を戻す。ブロックもそれを見て答えを引っ込める
             wait_until(T(f + 2) + dneg);
             if (dneg > P) late = late + 1;
@@ -303,7 +326,6 @@ module tb_hostbus;
             ldsn = 1'b1;
             #5.0;
             iodtk = 1'b0;
-            cra_dtk = 1'b0;
             iovpa = 1'b0;
             brg = 1'b0;
             dout_en = 1'b0;
@@ -354,51 +376,182 @@ module tb_hostbus;
         end
     endtask
 
+    // ---------------------------------------------------------------- B 基板の側（Fabric）
+    integer ffile = 0, frc, fseed = 1;
+    integer nfab = 0, fab_reads = 0, fab_writes = 0;
+    reg fab_done = 1'b0;
+    reg [8 * 4:1] ftag;
+    reg [63:0] f_slot, p_slot;
+    integer f_port, f_rw, f_word, f_done, p_port, p_rw, p_done;
+    reg [15:0] f_addr, f_data, p_addr, f_got, f_want;
+    reg have_prev, cont;
+
+    task fab_error(input integer code);
+        begin
+            errors = errors + 1;
+            if (errors <= 10) begin
+                case (code)
+                    1: $write("ERROR Fabric の記録の行が読めない");
+                    2: $write("ERROR Fabric の記録のスロットが昇順でない");
+                    3: $write("ERROR port 0 のアクセスが X のスロットにある");
+                    4: $write("ERROR Fabric の書込みの FD を Staging の部も出している");
+                    5: $write("ERROR Fabric の読んだ値が違う（回路 %04X、記録 %04X）", f_got, f_want);
+                    default: $write("ERROR Fabric %0d", code);
+                endcase
+                $display("（スロット %0d、port %0d、RW %0d、番地 %04X、語 %0d、終わり %0d）", f_slot, f_port, f_rw,
+                         f_addr, f_word, f_done);
+            end
+        end
+    endtask
+
+    initial begin : fabric
+        wait (started === 1'b1);
+        have_prev = 1'b0;
+        frc = (ffile != 0) ? $fscanf(ffile, "%s", ftag) : 0;
+        while (frc == 1 && ftag == "F" && errors <= 10) begin
+            frc = $fscanf(ffile, "%d %d %d %h %d %d %h", f_slot, f_port, f_rw, f_addr, f_word, f_done, f_data);
+            if (frc != 7) begin
+                fab_error(1);
+                fab_done = 1'b1;
+                disable fabric;
+            end
+            if (have_prev && f_slot <= p_slot) fab_error(2);
+            if (f_port == 0 && f_slot[0]) fab_error(3);
+            // port 9 の読出しの 2 スロット目は、同じアクセスが続く
+            cont = have_prev && f_slot == p_slot + 1 && f_port == p_port && f_rw == p_rw && f_addr == p_addr
+                   && !p_done;
+            if (have_prev) begin
+                wait_until(T(4 * (p_slot + 1)) + 5.0);
+                fdo_en = 16'h0000;
+                if (!cont) begin
+                    wait_until(T(4 * (p_slot + 1)) + 5.0 + ({$random(fseed)} % 30));
+                    frq0n = 1'b1;
+                    frq9n = 1'b1;
+                    fpa = $random(fseed);
+                    fopw = $random(fseed);
+                    fopword = $random(fseed);
+                end
+            end
+            if (!cont) begin
+                wait_until(T(4 * f_slot) + 40.0 + ({$random(fseed)} % 31));
+                fpa = f_addr;
+                fopw = (f_rw == 0);
+                fopword = f_word[0];
+                wait_until(T(4 * f_slot) + 70.0 + ({$random(fseed)} % 13));
+                if (f_port == 0) frq0n = 1'b0;
+                else frq9n = 1'b0;
+            end
+            // port 0 の書込み：U45–U47 が A 基板の側に出す
+            if (f_rw == 0 && f_port == 0) begin
+                wait_until(T(4 * f_slot) + 134.0);
+                if (stg.fdoen !== 1'b1 || stg.rboen !== 1'b1) fab_error(4);
+                if (f_word) begin
+                    fdo = f_data;
+                    fdo_en = 16'hFFFF;
+                end else if (!f_addr[0]) begin
+                    fdo = {f_data[7:0], ~f_data[7:0]};
+                    fdo_en = 16'hFF00;
+                end else begin
+                    fdo = {~f_data[7:0], f_data[7:0]};
+                    fdo_en = 16'h00FF;
+                end
+                fab_writes = fab_writes + 1;
+            end
+            // 終わった読出し：IL が次のスロットの頭で取り込む
+            if (f_rw == 1 && f_done) begin
+                wait_until(T(4 * (f_slot + 1)) - 1.0);
+                if (f_port == 9 || (!f_word && !f_addr[0])) begin
+                    f_got = {8'h00, fd[15:8]};
+                    f_want = {8'h00, f_data[7:0]};
+                end else if (!f_word) begin
+                    f_got = {8'h00, fd[7:0]};
+                    f_want = {8'h00, f_data[7:0]};
+                end else begin
+                    f_got = fd;
+                    f_want = f_data;
+                end
+                if (f_got !== f_want) fab_error(5);
+                fab_reads = fab_reads + 1;
+            end
+            p_slot = f_slot;
+            p_port = f_port;
+            p_rw = f_rw;
+            p_addr = f_addr;
+            p_done = f_done;
+            have_prev = 1'b1;
+            nfab = nfab + 1;
+            frc = $fscanf(ffile, "%s", ftag);
+        end
+        if (have_prev) begin
+            wait_until(T(4 * (p_slot + 1)) + 5.0);
+            fdo_en = 16'h0000;
+            frq0n = 1'b1;
+            frq9n = 1'b1;
+        end
+        fab_done = 1'b1;
+    end
+
     // ---------------------------------------------------------------- 本体
-    integer fd, rc, tmp;
+    integer tfile, rc, tmp, w, stg_bad = 0;
     reg [8 * 4:1] tag;
     reg [8 * 1024:1] fname;
+    reg [7:0] stg_want [0:65535];
+    reg stg_check = 1'b0;
+    reg [15:0] got16, want16;
     initial begin
         if (!$value$plusargs("trace=%s", fname)) begin
             $display("RESULT FAIL +trace がない");
             $finish;
         end
         if ($value$plusargs("seed=%d", tmp)) seed = tmp;
-        fd = $fopen(fname, "r");
-        if (fd == 0) begin
+        fseed = seed + 7919;
+        tfile = $fopen(fname, "r");
+        if (tfile == 0) begin
             $display("RESULT FAIL 記録を開けない");
             $finish;
         end
+        if ($value$plusargs("fab=%s", fname)) begin
+            ffile = $fopen(fname, "r");
+            if (ffile == 0) begin
+                $display("RESULT FAIL Fabric の記録を開けない");
+                $finish;
+            end
+        end
+        if ($value$plusargs("crom=%s", fname)) $readmemh(fname, stg.rom.mem);
+        if ($value$plusargs("stg=%s", fname)) begin
+            $readmemh(fname, stg_want);
+            stg_check = 1'b1;
+        end
         check_ipl;
         // 頭：V、P、W、H（C の前に全部）
-        rc = $fscanf(fd, "%s", tag);
+        rc = $fscanf(tfile, "%s", tag);
         while (rc == 1 && tag != "C") begin
             if (tag == "H") begin
-                rc = $fscanf(fd, "%d", hs[nhs]);
+                rc = $fscanf(tfile, "%d", hs[nhs]);
                 if (nhs > 0 && hs[nhs] <= hs[nhs - 1]) begin
                     errors = errors + 1;
                     $display("ERROR HSYNC の時刻が昇順でない（%0d）", nhs);
                 end
                 nhs = nhs + 1;
             end else begin
-                rc = $fscanf(fd, "%d", tmp);
+                rc = $fscanf(tfile, "%d", tmp);
                 if (tag == "P") cartpn = (tmp == 0);
                 else if (tag == "W" && tmp != 1) begin
                     errors = errors + 1;
                     $display("ERROR 見張りを切った記録は回せない");
-                end else if (tag == "V" && tmp != 1) begin
+                end else if (tag == "V" && tmp != 2) begin
                     errors = errors + 1;
                     $display("ERROR 記録の形式の版 %0d", tmp);
                 end
             end
-            rc = $fscanf(fd, "%s", tag);
+            rc = $fscanf(tfile, "%s", tag);
         end
         // 電源投入：RC が上がり、RESN が上がった後の最初の縁が縁 0
         #1000.0 por_rc = 1'b1;
         @go;
         -> hs_go;
         while (rc == 1 && tag == "C" && errors <= 10) begin
-            rc = $fscanf(fd, "%d %h %d %d %d %s %d %h", v_at, v_addr, v_fc, v_ds, v_rw, v_kind, v_n, v_data);
+            rc = $fscanf(tfile, "%d %h %d %d %d %s %d %h", v_at, v_addr, v_fc, v_ds, v_rw, v_kind, v_n, v_data);
             if (rc != 8) begin
                 errors = errors + 1;
                 $display("ERROR 記録の行が読めない（サイクル %0d）", ncyc);
@@ -406,14 +559,27 @@ module tb_hostbus;
                 cycle;
                 ncyc = ncyc + 1;
             end
-            rc = $fscanf(fd, "%s", tag);
+            rc = $fscanf(tfile, "%s", tag);
         end
+        wait (fab_done === 1'b1);
         #(10 * P);
         dut.ram[0].chip.final_check;
-        errors = errors + dut.ram[0].chip.errors;
+        errors = errors + dut.ram[0].chip.errors + stg.total_errors(0);
+        // 終わりの Staging RAM の中身
+        if (stg_check)
+            for (w = 0; w < 32768; w = w + 1) begin
+                got16 = stg.peek(w[14:0]);
+                want16 = {stg_want[2 * w], stg_want[2 * w + 1]};
+                if (got16 !== want16) begin
+                    errors = errors + 1;
+                    stg_bad = stg_bad + 1;
+                    if (stg_bad <= 5)
+                        $display("ERROR 終わりの Staging RAM の %04X：回路 %04X、記録 %04X", 2 * w, got16, want16);
+                end
+            end
         if (errors == 0)
-            $display("RESULT PASS cycles=%0d hsync=%0d ram_reads=%0d waited=%0d late=%0d", ncyc, nhs, ram_reads,
-                     waited, late);
+            $display("RESULT PASS cycles=%0d hsync=%0d ram_reads=%0d waited=%0d late=%0d stg_reads=%0d crom_reads=%0d fab=%0d fab_reads=%0d fab_writes=%0d",
+                     ncyc, nhs, ram_reads, waited, late, stg_reads, crom_reads, nfab, fab_reads, fab_writes);
         else
             $display("RESULT FAIL errors=%0d cycles=%0d", errors, ncyc);
         $finish;

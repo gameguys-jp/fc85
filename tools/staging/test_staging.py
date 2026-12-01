@@ -30,6 +30,9 @@ class StagingPal(unittest.TestCase):
     def test_timing_budget(self):
         self.assertEqual(sl.check_budget(), [])
 
+    def test_the_generated_verilog_is_current(self):
+        self.assertEqual(sl.stale(), [])
+
     def _mutated(self, old, new):
         text = sl.PAL_FILE.read_text(encoding='utf-8')
         self.assertEqual(text.count(old), 1)

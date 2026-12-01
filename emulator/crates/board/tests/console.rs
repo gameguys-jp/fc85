@@ -216,6 +216,26 @@ fn staging_waits_follow_the_500ns_frame() {
 }
 
 #[test]
+fn staging_slot_is_the_x_the_circuit_uses() {
+    // DR-157（staging.md §03）：CPU が RAM に触れる X のスロット（頭は縁 4x、x は奇数）。読出しは、68000 が
+    // データを取る S7 の立下りに、ラッチがその X の値を出している（X の q3 から次の S の q2 の前まで）。
+    // 書込みは、S2 の縁の後に AS が下がるので、S2 より後の最初の X の頭
+    for at in 0..16u64 {
+        let e0 = 2 * at;
+        let x = System::staging_slot(at, false);
+        assert_eq!(x % 2, 1, "at {at}");
+        let s7 = e0 + 7 + 2 * u64::from(System::staging_waits(at, false));
+        assert!((4 * x + 3..4 * x + 6).contains(&s7), "読出し at {at}");
+        let x = System::staging_slot(at, true);
+        assert_eq!(x % 2, 1, "at {at}");
+        assert!(4 * x > e0 + 2 && 4 * x <= e0 + 2 + 8, "書込み at {at}");
+        // DTACK を認識する立下り（S4 の後の w 番目の立下り）は、その X の中
+        let f = e0 + 5 + 2 * u64::from(System::staging_waits(at, true));
+        assert!((4 * x..4 * x + 4).contains(&f), "書込みの DTACK at {at}");
+    }
+}
+
+#[test]
 fn char_rom_arbiter_waits() {
     // DR-155、DR-156（staging.md §04）：取り合いがなければどの位相でも 1 ウェイト。Fabric が port 9 を R9 R9 W の
     // 繰返しで読むと最大 7、STOP で切れた読出し（R9 と空き）が 1 つ挟まると最大 11

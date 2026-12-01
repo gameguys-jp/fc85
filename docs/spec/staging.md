@@ -1,13 +1,13 @@
 # A 基板の Staging RAM・文字 ROM の部の回路（最終試作機）
 
-v0.1（2026-12-01）。DR-155、DR-156。PAL の式は `tools/staging/pal/staging.pal`、確かめる道具は `tools/staging/staging_logic.py`。
+v0.2（2026-12-01）。DR-155〜DR-157。PAL の式は `tools/staging/pal/staging.pal`、確かめる道具は `tools/staging/staging_logic.py` と部品ごとの HDL の模型 `tests/hostbus_hdl`（CPU・メモリ部と合わせて組む）。
 
 ## 01　前提と範囲
 
 - board.md §02 の「Staging RAM・文字 ROM」のブロック（Staging RAM 64 KiB、文字 ROM 32 KiB と、番地の切替・ラッチ・緩衝器・調停）の回路を、ピンまで決める。CPU の側の DTACK と、書込みに使う X のスロット（XWN）は [hostbus.md](hostbus.md) §05・§08 で決めた。
 - 元にする決まり：仕様書 §05（アドレスマップ、Character ROM、AV staging RAM）・§06（port 0、port 9）、DR-024（Staging の時分割）、DR-031（文字 ROM の調停）、DR-046（port 0 のバイトレーン）、DR-152（Staging の書込みの待ち）。B 基板の側（STB0 の RQ0N・RQ9N、OP、PA、FD、U45–U47、IL）は [fabric.md](fabric.md) §07・§08。
 - 書き方と時刻は hostbus.md §01 と同じ。16 MHz の縁 n を、スロット k＝n div 4 と位相 q＝n mod 4（q0 がスロットの頭）に分ける。k が偶数のスロットが S（Fabric。port 0 はここだけ）、奇数が X（CPU）（DR-024）。h_q は q の縁の後の 16 MHz の立下り（74S04 で反転した C16N の立上り）で、発振器のデューティを 45〜55 % とすると q の縁の 28.1〜38.9 ns 後（74S04 の遅れを含む）[V]。
-- PCB v1 の合格の条件（pcb.md §03）の 1（ピンまで決まった回路）と 3（時間の予算）にあたる。2（HDL の模型とエミュレータの一致）はまだで、CPU・メモリ部の模型（`tests/hostbus_hdl`）と Data Fabric の記録（`fabric_lockstep`）を合わせて組む [P]（09）。
+- PCB v1 の合格の条件（pcb.md §03）の 1（ピンまで決まった回路）と 3（時間の予算）にあたる。2（HDL の模型とエミュレータの一致）は 07 で確かめた（DR-157）。
 
 ## 02　構成
 
@@ -56,6 +56,7 @@ v0.1（2026-12-01）。DR-155、DR-156。PAL の式は `tools/staging/pal/stagin
 - 読出し：RAM の /OE（ROEN）を X の q1 の縁から次の S の q0 の縁まで出す（XWN が High のとき）。CPU の読出しのラッチ（74S373×2）は LE2（q2 の縁から q3 の縁まで High）で、X の q3 で閉じ、次の S の q2 まで保つ。/OE は ADEC1 の SOEN。68000 がデータを取る立下りは、at mod 4 ＝ 0・2・3 では X の q3 の縁、1 では次の S の q1 の縁で、どちらもラッチが X の値を出している間（hostbus.md §08 の待ち 0、0、2、1）。
 - 書込み：BCT の XWN（X の頭で AS を見た書込み。hostbus.md §08）を q1 の縁で見て、書込みの緩衝器（74LS245×2。CPU の D15–D0 から SD へ）を X の q1 から次の S の q0 まで（CWBN）、WE の窓（CWEN）を q1 から q3 まで出す。上位・下位の WE は CWEN と UDS・LDS の OR（74S32）で、74S11 で Fabric の WE と合わせる。この X では RAM の /OE を出さない。
 - WE は q3 の縁で戻り、番地（SEL）は次の S の q0 で変わる（tWR の余裕 28.5 ns）。
+- CPU が RAM に触れる X は、S0 の CPU クロック at の位置（at mod 4）で決まる。読出しは 68000 がデータを取るときにラッチが出している X で、at÷4×2 から 1、1、3、3 スロット先。書込みは S2 の縁の後に AS を最初に見る X の頭で、1、3、3、3 スロット先。その前の S のスロットの Fabric の書込みは CPU に見え、後の S の読出しは CPU の書込みを見る（DR-157）[P]。
 
 ### Fabric の読み書き（S のスロット）
 
@@ -166,6 +167,7 @@ S0 の縁を e0（＝2at）、閉じた縁を c とすると、DTACK の縁は L
 ## 07　エミュレータとの関係と確かめ方
 
 - エミュレータ（console.rs）は、Fabric が port 9 にアクセスしたスロットを 64 スロット分覚え（`rq9_last`・`rq9_bits`。状態に入る）、文字 ROM のアクセスの待ちを `System::char_rom_waits` で決める（DR-156）。S0 の前で要求のない最後のスロットの終わり（MS＝0、K＝1）から、04 の規則を縁ごとに回す。要求は 2 スロットより長く続かないので（R9 R9 W）、64 スロットで足りる。前は取り合いを数えず 1 ウェイトだった。
+- CPU の Staging RAM の読み書きは、RAM に触れる X のスロット（03。`System::staging_slot`）の前まで Fabric を進めてから効かせる（DR-157）。前は S0 のスロットの前までで、間の S のスロットの Fabric の読み書きとの順序が回路と逆になることがあった。先に進めるのはバスサイクルの終わりより前のスロットまでなので、割込みの見え方は変わらない。
 - `py tools/staging/staging_logic.py`：
   - STC：Fabric の操作（なし、ほかのポート、port 0 の読出し、語・偶数・奇数の書込み）と CPU の読み書きを乱数で並べた 3,000 枠（24,000 縁）で、出力が 03 のとおり。SD の出し手が同時に出ない、間を置かずに替わらない、WE の間に RAM が出さない、延ばした WE の間に緩衝器が出ている。
   - CRA：Fabric の port 9 の並び（R9 R9 W の続き、切れた読出し、空き）と CPU のバスサイクル（文字 ROM の読み書き、ほかの領域、AS の戻りの遅れ）を乱数で混ぜた 30 通り（文字 ROM のサイクル 826）で、PAL の式が参照の算法（`CraRef`）と縁ごとに同じ。1 サイクルに閉じる縁がちょうど 1 つ、ROM の値がラッチの閉じに間に合う（最小の余裕 15 ns）、2 スロットの読出しの間 MS が保たれ、MS が上がるのは RQ9 のある q2 の縁だけ。エミュレータの算法（`emulator_waits`。console.rs と同じ）の待ちが回路の待ちと全部一致。最悪の待ち（7、11）は、並びと位相を全部試して出した（`worst_wait`）。
@@ -173,7 +175,8 @@ S0 の縁を e0（＝2at）、閉じた縁を c とすると、DTACK の縁は L
   - 時間の予算（06）の 23 の経路に負の余裕がない。
   - 式をわざと変えると（MS を q0 で下ろす、Fabric の書込みの緩衝器を q3 で戻す）食い違いが出る（`test_staging.py`）。
 - エミュレータの試験（tests/console.rs）：取り合いがなければ 1、R9 R9 W の並びで最大 7、切れた読出しを挟んで 11（Python と同じ並び）。Fabric が文字 ROM から Temporal RAM へ転送する間の CPU の文字 ROM の読出し 300 回で、待ちが記録したスロットからの算法と同じで、7 を超えない。
-- CPU・メモリ部の HDL の模型（`tests/hostbus_hdl`）は、CRA の代わりに、記録の待ちの縁で文字 ROM の DTKN を下げ、74S11 で BCT の DTKN と合わせる（05）。このブロックの HDL の模型はまだ [P]。
+- 部品ごとの Verilog の模型（`tests/hostbus_hdl` の `staging.v`。DR-157）：STC・CRA は `staging.pal` から生成し（`staging_logic.py --verilog`）、08 の部品を型番ごとの module でつなぎ、CPU・メモリ部の模型（hostbus.md §10）と合わせて回す。エミュレータの試験 `hostbus_trace` が、68000 のバスサイクルに加えて、Fabric の port 0・9 のアクセスのスロット（ポート、向き、番地、幅、終わり、値）、文字 ROM の中身、終わりの Staging RAM の中身を記録し、試験台が B 基板の側（STB0 の RQ0N・RQ9N、OP の向き・幅、PA、U45–U47 の A 基板の側の FD）を fabric.md §07 の遅い側の時刻までの乱数の時刻で出す。CPU の Staging RAM と文字 ROM の読んだ値、文字 ROM の待ち（本物の CRA）、Fabric の読んだ値（IL が取り込む SCLK の前）、終わりの Staging RAM の中身、SD・FD の線の出し手の重なり、HM6264 の書込みの間の番地と /OE を比べる。Fabric の 2 チャネルが Staging RAM の狭い範囲と文字 ROM の間で転送を続け、CPU が同じ範囲を読み書きする筋書き（random_fabric）を含む 7 つの記録が全部一致した（結果は DR-157）。式をわざと変えると（Fabric の書込みの緩衝器を q3 で戻す、文字 ROM から FD への緩衝器を 1 縁で戻す）食い違う（`test_hostbus_hdl.py`）。
+- 模型は遅れを 74S74 の CLK→Q（9 ns）のほかは 0 にしたので、半周期の縁 h3 と q0 の縁の保持（09 の [V]）は確かめない。それは 06 の時間の予算で見る。
 
 ## 08　部品表
 
@@ -203,4 +206,4 @@ S0 の縁を e0（＝2at）、閉じた縁を c とすると、DTACK の縁は L
 - [V] RBOEN・FDOEN を q0 の縁で戻すので、IL（74LS377）の保持は FD の線の容量と U45 の替わりの遅れに頼る。B 基板の配線と合わせて確かめる。
 - [V] 文字 ROM を読むときの D7–D0（引上げで $FF）と、引上げの抵抗の値。
 - [V] MBM27256-20 の入手。1984年の富士通の本にある [D FUJ84 PDF p.234]。
-- [P] このブロックの HDL の模型とエミュレータの一致（pcb.md §03 の 2）は次の段。
+- [P] バンクの選択の /CS1・CS2 の割当て（03 の正と反転の線のどれをどのバンクに使うか）は HDL の模型（`tests/hostbus_hdl/staging.v` の頭の注）で決めた形で、回路図で配線の都合に合わせて変えてよい。

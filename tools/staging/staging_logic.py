@@ -16,6 +16,8 @@ PAL の式は `pal/staging.pal`（PALASM。読み方は tools/fabric/palasm.py�
 - 時間の予算（§09 の表。`--budget` で出す）
 
 を確かめる。`py tools/staging/staging_logic.py` で全部を回す（--seed、--cases）。
+`--verilog` は HDL の模型（tests/hostbus_hdl）が使う Verilog の PAL（staging_pal.v）を書き、`--check` は
+それが今の式と同じかを確かめる。
 """
 import argparse
 import random
@@ -27,6 +29,9 @@ sys.path.insert(0, str(HERE.parent / 'fabric'))
 import palasm  # noqa: E402
 
 PAL_FILE = HERE / 'pal' / 'staging.pal'
+ROOT = HERE.parents[1]
+VERILOG_OUT = ROOT / 'tests' / 'hostbus_hdl' / 'staging_pal.v'
+REGEN_V = 'py tools/staging/staging_logic.py --verilog'
 
 # 16 MHz の縁の間隔（ns）
 P = 62.5
@@ -620,12 +625,56 @@ def check_budget():
     return errors
 
 
+def verilog_source(pals):
+    """PAL ごとの module（stg_<名前>）。"""
+    out = [
+        '// A 基板の Staging RAM・文字 ROM の部の PAL の式（生成したファイル。手で直さない）。',
+        '//',
+        '// 元は tools/staging/pal/staging.pal（PALASM の式。docs/spec/staging.md）。作り直すには、リポジトリの根で',
+        f'// `{REGEN_V}` を実行する。今の式と同じかは `py -m unittest discover -s tools/staging` で確かめる。',
+        '//',
+        '// 1 つの PAL を 1 つの module にし、口はピン（名前は式のまま、ピンの値）。出力は反転する（`/X := 積和` のピン X',
+        '// は積和の否定）。ピン 1 のクロック（C16）は、16 MHz の縁（clk）と許可（ce。どちらの PAL も 1）に直した。',
+        '// 登録出力の電源投入時の値は INIT_<名前>（既定 1）。つなぎ方は tests/hostbus_hdl/staging.v。',
+        '',
+        '`timescale 1ns / 1ps',
+        '`default_nettype none',
+        '',
+    ]
+    for p in pals.values():
+        out.append(palasm.verilog_module(p, prefix='stg_'))
+        out.append('')
+    out.append('`default_nettype wire')
+    return '\n'.join(out) + '\n'
+
+
+def stale():
+    """生成した Verilog が今の式と違えば、その説明を返す。"""
+    want = verilog_source(load())
+    have = VERILOG_OUT.read_bytes().decode('utf-8') if VERILOG_OUT.exists() else ''
+    if want != have:
+        return [f'{VERILOG_OUT.relative_to(ROOT).as_posix()} が古い（{REGEN_V}）']
+    return []
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--cases', type=int, default=30)
     ap.add_argument('--budget', action='store_true', help='時間の予算の表を出す')
+    ap.add_argument('--verilog', action='store_true', help='tests/hostbus_hdl/staging_pal.v を書く')
+    ap.add_argument('--check', action='store_true', help='staging_pal.v が今の式と同じか')
     args = ap.parse_args(argv)
+    if args.verilog:
+        VERILOG_OUT.parent.mkdir(parents=True, exist_ok=True)
+        VERILOG_OUT.write_bytes(verilog_source(load()).encode('utf-8'))
+        print(f'wrote {VERILOG_OUT.relative_to(ROOT).as_posix()}')
+        return 0
+    if args.check:
+        msgs = stale()
+        for m in msgs:
+            print(m.encode('ascii', 'replace').decode())
+        return 1 if msgs else 0
     if args.budget:
         for key, _, avail, delay in budget():
             print(f'{key:16s} avail {avail:7.1f}  delay {delay:7.1f}  margin {avail - delay:6.1f}')

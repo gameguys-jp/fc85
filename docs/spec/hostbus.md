@@ -1,6 +1,6 @@
 # A 基板の CPU・メモリ部の回路（最終試作機）
 
-v0.3（2026-12-01）。DR-151〜DR-155。PAL の式は `tools/hostbus/pal/hostbus.pal`、確かめる道具は `tools/hostbus/hostbus_logic.py` と部品ごとの HDL の模型 `tests/hostbus_hdl`。
+v0.4（2026-12-01）。DR-151〜DR-155、DR-157。PAL の式は `tools/hostbus/pal/hostbus.pal`、確かめる道具は `tools/hostbus/hostbus_logic.py` と部品ごとの HDL の模型 `tests/hostbus_hdl`。
 
 ## 01　前提と範囲
 
@@ -179,7 +179,7 @@ S0 の縁（e＝2at）からの時刻。t_div ≤ 9 ns。68000 の値は台帳 h
 
 - エミュレータ（console.rs の `access`）の待ちは、ROM・カートリッジの 1、Staging の読出しの 0・0・2・1、バスの時間切れ（65.5 クロックで認識）、ブリッジの時間切れ（63）、VPA で、この回路と同じ。Staging の書込みと Main RAM のリフレッシュは、DR-152 で回路に合わせた（05、07、08）。文字 ROM は port 9 との調停で決まる（staging.md §07。DR-156）。
 - `py tools/hostbus/hostbus_logic.py`：解読の全部、各領域の待ち（at mod 4 と読み書き）、Main RAM（乱数の HSYNC の間隔と位相、見張りの満了、CPU の Main RAM・ROM のサイクルと空き、AS の戻りの遅れを乱数で選ぶ）で、待ちが参照の算法 `RamArbiter`（エミュレータと同じ規則）と一致すること、RAS の長さ・休み・5 行・行のカウンタを確かめる。規則や式をわざと変えると食い違いが出ることも確かめた（`test_hostbus.py`）。
-- 部品ごとの Verilog の模型（`tests/hostbus_hdl`。DR-153）：PAL の 5 個は `hostbus.pal` から生成し（`hostbus_logic.py --verilog`）、TTL・HM4864・遅延線は型番ごとの module で、11 の部品表のとおりにつなぐ。エミュレータの試験 `hostbus_trace` が、68000 のバスサイクル（S0、番地、幅、向き、FC、待ち・BERR・VPA、データ）と HSYNC の始まりの時刻を記録し、試験台が 68000 の時間（ストローブの遅れは乱数。AS の戻りが次の S0 の縁をまたぐものも含む）とブロックの答えを出して回す。サイクルの終わりの縁、解読、Main RAM の読んだ値、Staging の XWN、DRAM の時間（tRAS・tRP・tRAH・tASC、128 行の 2 ms）を比べる。`py tests/hostbus_hdl/run.py` で、起動・ゲーム・乱数のサイクル（見張りだけ、HSYNC、HSYNC を遅くして一続きが 2 つ続くもの、表示を止めたもの）の 6 つの記録が全部一致した（結果は DR-153）。文字 ROM の DTACK は、調停器 CRA の代わりに試験台が記録の待ちの縁で出し、Staging・文字 ROM の部の 74S11 で BCT の DTKN と合わせて SDTKN にする。ADEC1 の SOEN・CROEN も比べる（DR-155）。
+- 部品ごとの Verilog の模型（`tests/hostbus_hdl`。DR-153）：PAL の 5 個は `hostbus.pal` から生成し（`hostbus_logic.py --verilog`）、TTL・HM4864・遅延線は型番ごとの module で、11 の部品表のとおりにつなぐ。エミュレータの試験 `hostbus_trace` が、68000 のバスサイクル（S0、番地、幅、向き、FC、待ち・BERR・VPA、データ）と HSYNC の始まりの時刻を記録し、試験台が 68000 の時間（ストローブの遅れは乱数。AS の戻りが次の S0 の縁をまたぐものも含む）とブロックの答えを出して回す。サイクルの終わりの縁、解読、Main RAM の読んだ値、Staging の XWN、DRAM の時間（tRAS・tRP・tRAH・tASC、128 行の 2 ms）を比べる。`py tests/hostbus_hdl/run.py` で、起動・ゲーム・乱数のサイクル（見張りだけ、HSYNC、HSYNC を遅くして一続きが 2 つ続くもの、表示を止めたもの、Fabric と Staging RAM・文字 ROM を取り合うもの）の 7 つの記録が全部一致した（結果は DR-153、DR-157）。Staging RAM・文字 ROM の部（staging.md §07）も同じ模型につなぎ、文字 ROM の DTACK は本物の CRA が出して、その部の 74S11 で BCT の DTKN と合わせて SDTKN にする（DR-157）。ADEC1 の SOEN・CROEN も比べる（DR-155）。
 
 ## 11　部品表
 
