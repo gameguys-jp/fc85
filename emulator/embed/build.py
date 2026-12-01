@@ -9,9 +9,10 @@
   py emulator/embed/build.py --libretro libretro のコア（emulator/target/release/ の fc85_libretro.dll など）
   py emulator/embed/build.py --roms     Boot ROM・文字 ROM・サンプルのカートリッジを写すだけ（サンプルを組み
                                         直したとき）
-  py emulator/embed/build.py --composite
-                                        コンポジットの鎖のバンドル（DR-141）を CompositeSim のリリースから取り、
-                                        sha256 を表の値と突き合わせてから build/composite/fc85-K0-C/ に開く。
+  py emulator/embed/build.py --composite [名前]
+                                        コンポジットの鎖のバンドル（DR-141。既定は PC 向けの fc85-K0-C、携帯機は
+                                        fc85-K0-L）を CompositeSim のリリースから取り、sha256 を表の値と突き合わせて
+                                        から build/composite/<名前>/ に開く。
                                         --composite-zip で手元の zip を渡せば取らない。--libretro と一緒なら、
                                         コアを機能 composite で組む。エミュレータは実行中にバンドルを取りに
                                         行かないので、取るのはこの指定のときだけ
@@ -46,11 +47,13 @@ CART_MAGIC = b"CART"            # カートリッジの見出し（bios-abi.md �
 
 # コンポジットの鎖のバンドル（DR-141、OI-106）。CompositeSim のリリースの添付で、タグは
 # emulator/crates/composite/Cargo.toml の rev のコミット（試験で突き合わせる）。rev を上げたら、
-# 同じコミットのリリースのタグと sha256 に直す。名前は fc85-K<ドットと fsc の相>-<モード>。
-COMPOSITE_TAG = "fc85-727e805"
+# 同じコミットのリリースのタグと sha256 に直す。名前は fc85-K<ドットと fsc の相>-<モード>。モード C は
+# 減らしても忠実な版（PC の GPU 向け）、L は軽い版（携帯機の GPU 向け。受像機の段 2 を 4fsc で回す）。
+COMPOSITE_TAG = "fc85-d60c8ca"
 COMPOSITE_URL = f"https://github.com/gameguys-jp/CompositeSim/releases/download/{COMPOSITE_TAG}/"
 COMPOSITE_BUNDLES = {
     "fc85-K0-C": "0a8d1a220afffb472bbd28d401b9f8af0d7e74edf3ec6c97d66643c26f2c8902",
+    "fc85-K0-L": "33b66586176f0e0fcbdd4d58add40c481c62c9dce16ee6101c6b4ad14a684ef6",
 }
 COMPOSITE_DEFAULT = "fc85-K0-C"
 COMPOSITE_FILES = ("manifest.json", "data.bin")
@@ -239,9 +242,10 @@ def main(argv=None):
     ap.add_argument("--no-wasm-opt", action="store_true", help="WebAssembly を最適化しない")
     ap.add_argument("--roms", action="store_true",
                     help="Boot ROM・文字 ROM・サンプルのカートリッジを写すだけ（WebAssembly は組まない）")
-    ap.add_argument("--composite", action="store_true",
-                    help="コンポジットの鎖のバンドル（DR-141）を CompositeSim のリリースから取って build/composite/ に"
-                         "開く。--libretro と一緒なら、コアを機能 composite で組む")
+    ap.add_argument("--composite", nargs="?", const=COMPOSITE_DEFAULT, choices=sorted(COMPOSITE_BUNDLES),
+                    metavar="名前",
+                    help="コンポジットの鎖のバンドル（DR-141。既定は fc85-K0-C、携帯機は fc85-K0-L）を CompositeSim の"
+                         "リリースから取って build/composite/ に開く。--libretro と一緒なら、コアを機能 composite で組む")
     ap.add_argument("--composite-zip", metavar="ZIP",
                     help="--composite で、リリースから取らずに手元の zip を使う（sha256 は同じく確かめる）")
     a = ap.parse_args(argv)
@@ -249,11 +253,11 @@ def main(argv=None):
         ap.error("--composite-zip は --composite と一緒に使う")
     try:
         if a.composite:
-            print(fetch_composite(zip_path=a.composite_zip))
+            print(fetch_composite(a.composite, zip_path=a.composite_zip))
         if a.native:
             print(build_native())
         if a.libretro:
-            print(build_libretro(composite=a.composite))
+            print(build_libretro(composite=bool(a.composite)))
         if a.roms:
             print(f"サンプルのカートリッジ {copy_roms()} 本を {os.path.join(BUILD, 'carts')} に写した")
         if not (a.native or a.libretro or a.roms or a.composite):

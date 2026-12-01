@@ -587,7 +587,11 @@ fn composite_session(dir: &std::path::Path, game: &[u8]) {
     eprintln!("鎖を開いて 1 フレーム：{:?}", t.elapsed());
     assert!(opened(), "{:?}", seen().messages);
     let (w, h, pitch, _) = last_video();
-    assert_eq!((w, h, pitch), (320, 240, 1280), "渡し始めはテレビの模型");
+    assert_eq!(
+        (w, h, pitch),
+        (320, 240, 1280),
+        "渡し始めは鎖の表示がないのでテレビの模型"
+    );
     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
     let tv_now = || {
         let mut pic = Vec::new();
@@ -601,24 +605,41 @@ fn composite_session(dir: &std::path::Path, game: &[u8]) {
             1,
         )
     };
-    // 次のフレームは、このフレームの鎖の表示（SAMPLE 6 で輝度の相関は約 0.84〜0.89、平均の差は 1 % ほど。
-    // 輝度の縁が約 1.6 ドット右にずれ、にじむので 1 にはならない）
-    let mut tv = luma(&seen().last, 1);
-    for _ in 0..4 {
+    // 鎖の表示は、作業のスレッドが済ませた最新のブロック（ふつうは 1 つ前のフレーム。深さ 1 では待たないので、
+    // GPU が遅れればもっと前）。直前の 3 フレームのテレビの模型の絵のどれかと似る（SAMPLE 6 で輝度の相関は約
+    // 0.84〜0.89、平均の差は 1 % ほど。輝度の縁が約 1.6 ドット右にずれ、にじむので 1 にはならない）
+    let mut history = std::collections::VecDeque::from([tv_now()]);
+    let mut shown = 0;
+    for _ in 0..10 {
         run(1);
         let (w, h, pitch, _) = last_video();
-        assert_eq!((w, h, pitch), (640, 240, 2560), "鎖の表示");
-        let comp = luma(&seen().last, 2);
-        let r = correlation(&tv, &comp);
-        let (a, b) = (mean(&tv), mean(&comp));
-        eprintln!("輝度の相関 {r:.3}、平均 テレビ {a:.1}・鎖 {b:.1}");
-        assert!(r > 0.8, "鎖の絵がテレビの模型の絵と似ない（相関 {r:.3}）");
-        assert!(
-            (a - b).abs() < 0.1 * a,
-            "平均の輝度 テレビ {a:.1}・鎖 {b:.1}"
-        );
-        tv = tv_now();
+        if w == 640 {
+            assert_eq!((h, pitch), (240, 2560), "鎖の表示");
+            let comp = luma(&seen().last, 2);
+            let (r, a) = history
+                .iter()
+                .map(|tv| (correlation(tv, &comp), mean(tv)))
+                .max_by(|x, y| x.0.total_cmp(&y.0))
+                .unwrap();
+            let b = mean(&comp);
+            eprintln!("輝度の相関 {r:.3}、平均 テレビ {a:.1}・鎖 {b:.1}");
+            assert!(r > 0.8, "鎖の絵がテレビの模型の絵と似ない（相関 {r:.3}）");
+            assert!(
+                (a - b).abs() < 0.1 * a,
+                "平均の輝度 テレビ {a:.1}・鎖 {b:.1}"
+            );
+            shown += 1;
+        } else {
+            assert_eq!(
+                (w, h, pitch),
+                (320, 240, 1280),
+                "鎖の表示がなければテレビの模型"
+            );
+        }
+        history.push_front(tv_now());
+        history.truncate(3);
     }
+    assert!(shown >= 8, "鎖の表示が 10 フレームのうち {shown}");
     let t = std::time::Instant::now();
     run(60);
     eprintln!("鎖を通して 60 フレーム：{:?}", t.elapsed());

@@ -17,6 +17,9 @@ pub struct Composite {
     pic: Vec<u32>,
     w: usize,
     h: usize,
+    /// 次に渡すフレームのブロックの番号（最初が 0）と、今の続きの最初のブロック（`restart`）。
+    next: u64,
+    since: u64,
 }
 
 impl Composite {
@@ -48,15 +51,25 @@ impl Composite {
             pic: vec![0; w * h],
             w,
             h,
+            next: 0,
+            since: 0,
         })
     }
 
-    /// 前に渡したフレームの表示を読み（待たない）、このフレームの画面（`Video::frame`）を渡す。
-    /// 表示は 1 フレーム遅れる。
-    pub fn frame(&mut self, frame: &[u16]) -> Result<(), String> {
+    /// 鎖の作業のスレッドが済ませた最新の表示を読み（深さ 1 では待たない）、このフレームの画面
+    /// （`Video::frame`）を渡す。読んだ表示が今の続き（`restart` の後に渡したフレーム）なら `picture` に写し、
+    /// 何フレーム前の画面か（0 なら 1 つ前に渡したフレーム）を返す。まだなければ None で、`picture` は前のまま。
+    pub fn frame(&mut self, frame: &[u16]) -> Result<Option<u64>, String> {
         self.chain.read_rgba(&mut self.rgba, 0, 2)?;
-        for (o, &p) in self.pic.iter_mut().zip(&self.rgba) {
-            *o = xrgb(p);
+        let age = self
+            .chain
+            .shown()
+            .filter(|&s| s >= self.since)
+            .map(|s| self.next - 1 - s);
+        if age.is_some() {
+            for (o, &p) in self.pic.iter_mut().zip(&self.rgba) {
+                *o = xrgb(p);
+            }
         }
         codes(frame, &mut self.bytes);
         self.chain.set_pixels(
@@ -66,7 +79,15 @@ impl Composite {
             PIXEL_SIZE.1,
             RASTER_W * 2,
         )?;
-        self.chain.submit(None)
+        self.chain.submit(None)?;
+        self.next += 1;
+        Ok(age)
+    }
+
+    /// 次に渡すフレームから続きを始める（鎖を通さなかったフレームの後。それより前に渡したフレームの表示は
+    /// `frame` が返さない）。
+    pub fn restart(&mut self) {
+        self.since = self.next;
     }
 
     /// 表示（0RGB）と、その横・縦の画素数。

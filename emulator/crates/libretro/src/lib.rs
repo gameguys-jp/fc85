@@ -20,7 +20,8 @@
 //! - コンポジット：機能 `composite` で組むと選択肢 `fc85_composite` が出る。enabled にすると、system のフォルダの
 //!   `fc85_composite`（CompositeSim のバンドル）の鎖（エンコーダ・伝送路・家庭用テレビ）に画面を通す（DR-141）。
 //!   範囲が view で、工場出荷のクロックと案B のタイミングのときだけ。表示は 640×240（1 ドットを 2 列）で、
-//!   1 フレーム遅れる。鎖は自分の GPU のデバイス（Vulkan など）を作り、読み込みに数秒かかる。
+//!   鎖が済ませた最新のフレーム（ふつうは 1 フレーム前。待たない）。まだなければテレビの模型の 320×240。
+//!   携帯機の GPU ではモード L のバンドル（fc85-K0-L）を使う。鎖は自分の GPU のデバイス（Vulkan など）を作る。
 //! - 説明ファイル `fc85_libretro.info`（crate の根）を、フロントエンドの「コア情報」のフォルダに置くと、
 //!   拡張子からこのコアが選ばれる。値は `retro_get_system_info` と ROM の名前に合わせる（試験で突き合わせる）。
 //!
@@ -303,11 +304,8 @@ struct Core {
     mic: Option<Mic>,
     mic_frac: f64,
     /// コンポジットの鎖（DR-141）。開けなかったら `comp_failed` を立て、選択肢を入れ直すまで開き直さない。
-    /// `comp_fed` は前のフレームを鎖に渡したか（渡し始めたフレームの鎖の表示は古いので出さない）。
     #[cfg(feature = "composite")]
     comp: Option<fc85_composite::Composite>,
-    #[cfg(feature = "composite")]
-    comp_fed: bool,
     #[cfg(feature = "composite")]
     comp_failed: bool,
 }
@@ -436,8 +434,6 @@ unsafe fn load(game: *const RetroGameInfo) -> Result<Core, String> {
         #[cfg(feature = "composite")]
         comp: None,
         #[cfg(feature = "composite")]
-        comp_fed: false,
-        #[cfg(feature = "composite")]
         comp_failed: false,
     })
 }
@@ -556,7 +552,6 @@ impl Core {
                     &format!("コンポジットの鎖を開いた（{}）", dir.display()),
                 );
                 self.comp = Some(c);
-                self.comp_fed = false;
             }
             Err(e) => {
                 log(
@@ -569,32 +564,34 @@ impl Core {
         }
     }
 
-    /// 範囲が view で、工場出荷のクロックと案B のタイミングなら、このフレームを鎖に渡し、前のフレームの
-    /// 鎖の表示を `pic` に写す。渡し始めたフレームと、鎖を通さないときは None（テレビの模型の絵を出す）。
+    /// 範囲が view で、工場出荷のクロックと案B のタイミングなら、このフレームを鎖に渡し、鎖が済ませた続きの
+    /// 表示（ふつうは 1 つ前のフレーム）を `pic` に写す。続きの表示がまだない（渡し始め）か、鎖を通さない
+    /// ときは None（テレビの模型の絵を出す）。
     #[cfg(feature = "composite")]
     fn composite_picture(&mut self) -> Option<(usize, usize)> {
-        if self.opts.area != Area::View {
-            return None;
-        }
         let comp = self.comp.as_mut()?;
         let sys = &self.m.console.sys;
-        if !fc85_composite::applies(sys, &fc85_board::tv::Tv::default()) {
-            self.comp_fed = false;
+        if self.opts.area != Area::View
+            || !fc85_composite::applies(sys, &fc85_board::tv::Tv::default())
+        {
+            comp.restart();
             return None;
         }
-        if let Err(e) = comp.frame(&sys.ports.acrtc.video.frame) {
-            log(RETRO_LOG_ERROR, &format!("コンポジットの鎖を止める: {e}"));
-            self.comp = None;
-            self.comp_failed = true;
-            return None;
+        match comp.frame(&sys.ports.acrtc.video.frame) {
+            Ok(Some(_)) => {
+                let (p, w, h) = comp.picture();
+                self.pic.clear();
+                self.pic.extend_from_slice(p);
+                Some((w, h))
+            }
+            Ok(None) => None,
+            Err(e) => {
+                log(RETRO_LOG_ERROR, &format!("コンポジットの鎖を止める: {e}"));
+                self.comp = None;
+                self.comp_failed = true;
+                None
+            }
         }
-        if !std::mem::replace(&mut self.comp_fed, true) {
-            return None;
-        }
-        let (p, w, h) = comp.picture();
-        self.pic.clear();
-        self.pic.extend_from_slice(p);
-        Some((w, h))
     }
 
     /// フロントエンドの MIDI IN で来た byte を、フレームの頭に ACIA の線に置く（DR-126。read には時刻が

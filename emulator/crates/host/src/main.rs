@@ -37,7 +37,8 @@
 //! 読まない（DR-132。gamepad.rs）。
 //! `--composite DIR` は、画面を CompositeSim のコンポジットの鎖（エンコーダ・伝送路・家庭用テレビ。バンドルの
 //! フォルダ）に通す（DR-141。機能 `composite` で組む：`--features composite`。GPU を使う）。工場出荷のクロックで
-//! ACRTC が案B のタイミングのときだけ通し、ほかはテレビの模型に戻す。鎖の表示は 1 フレーム遅れ、1 ドットを 2 列にする。
+//! ACRTC が案B のタイミングのときだけ通し、ほかはテレビの模型に戻す。鎖の表示は、鎖が済ませた最新のフレーム（ふつうは
+//! 1 フレーム前。待たない）で、1 ドットを 2 列にする。渡し始めて表示がまだないフレームは、テレビの模型の絵。
 
 mod audio_in;
 mod gamepad;
@@ -442,9 +443,6 @@ struct Screen {
     h: usize,
     #[cfg(feature = "composite")]
     comp: Option<fc85_composite::Composite>,
-    /// 前のフレームを鎖に渡したか（渡し始めたフレームの鎖の表示は古いので出さない）。
-    #[cfg(feature = "composite")]
-    fed: bool,
 }
 
 impl Screen {
@@ -457,8 +455,6 @@ impl Screen {
             h: VIEW_H,
             #[cfg(feature = "composite")]
             comp: None,
-            #[cfg(feature = "composite")]
-            fed: false,
         };
         if let Some(dir) = composite {
             s.open_composite(dir);
@@ -490,28 +486,28 @@ impl Screen {
         std::process::exit(2);
     }
 
-    /// 仮想機の今のフレームから、窓に出す画面を作る。
+    /// 仮想機の今のフレームから、窓に出す画面を作る。鎖を通せるフレームは鎖に渡し、鎖が済ませた続きの表示
+    /// （ふつうは 1 つ前のフレーム）があれば出す。なければ（渡し始め）テレビの模型の絵。
     fn update(&mut self, c: &Console) {
         #[cfg(feature = "composite")]
-        if self.comp.is_some() {
+        if let Some(comp) = self.comp.as_mut() {
             if fc85_composite::applies(&c.sys, &self.tv) {
-                let comp = self.comp.as_mut().expect("上で確かめた");
                 match comp.frame(&c.sys.ports.acrtc.video.frame) {
-                    Ok(()) if self.fed => {
+                    Ok(Some(_)) => {
                         let (p, w, h) = comp.picture();
                         self.buf.clear();
                         self.buf.extend_from_slice(p);
                         (self.w, self.h) = (w, h);
                         return;
                     }
-                    Ok(()) => self.fed = true,
+                    Ok(None) => {}
                     Err(e) => {
                         eprintln!("コンポジットの鎖を止める：{e}");
                         self.comp = None;
                     }
                 }
             } else {
-                self.fed = false;
+                comp.restart();
             }
         }
         self.view(c);

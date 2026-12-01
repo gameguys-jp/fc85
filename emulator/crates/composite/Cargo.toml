@@ -13,7 +13,7 @@ gpu = ["dep:compositesim_rt"]
 fc85-board = { path = "../board" }
 # rev を上げたら `cargo update -p gpu-allocator` も実行する。Cargo.lock を解き直すと、gpu-allocator が
 # cpal の windows 0.54 を選び、wgpu-hal（windows 0.62）と型が合わなくなる
-compositesim_rt = { git = "https://github.com/gameguys-jp/CompositeSim", rev = "727e805621531eac5451f825e363a2431eaa29fd", optional = true }
+compositesim_rt = { git = "https://github.com/gameguys-jp/CompositeSim", rev = "d60c8caabdb95b06bb1c378cd1e5c4973e51ab40", optional = true }
 
 [dev-dependencies]
 fc85-core = { path = "../core" }
