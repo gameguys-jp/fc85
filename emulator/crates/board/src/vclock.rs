@@ -6,14 +6,17 @@
 //! §3.1）ので、クロックを下げるか止めると、どちらもリフレッシュの間が延びる。
 //!
 //! 模型 [P]（追跡は Bend モードのときだけ。通常モードでは何もしない）：
-//! - 部品はどちらも 64K×1 の DRAM×16（Main RAM は 4164-15、VRAM は HM4864A-12）で、128 行のリフレッシュ
+//! - 部品はどちらも 64K×1 の DRAM×16（HM4864A-12。Main RAM は DR-151）で、128 行のリフレッシュ
 //!   （行の番地の下位 7 bit。RA7 の違う 2 行を一度に活性化する。HM4864A は 128 行／2 ms [D MEM8505 p.192]）。
 //!   行のまとまりは 128 個、1 つが 2 行×256 列＝512 語。
 //! - Main RAM の行は 68000 の A9〜A16（語の番地の bit 8〜15）、列は A1〜A8 [P]。同じ 512 byte の中を使う
 //!   プログラムの作業領域（スタック、変数）は、CPU のアクセスで行が活性化されて残り、ほかが崩れる。
-//!   リフレッシュは 7 bit のカウンタで、HSYNC ごとに 5 行（DR-026）。HSYNC が `MAIN_REFRESH_WATCHDOG`
-//!   （72 µs）来なければ、16 MHz 系の見張りのカウンタが代わりに 5 行をリフレッシュする（DR-081）。ベンドの
+//!   リフレッシュは 7 bit のカウンタで、HSYNC ごとに 5 行（DR-026）。リフレッシュの要求が `MAIN_REFRESH_WATCHDOG`
+//!   （約 72 µs）来なければ、16 MHz 系の見張りのカウンタが代わりに 5 行をリフレッシュする（DR-081）。ベンドの
 //!   `dram refresh hsync` は見張りを切る。CPU の Main RAM へのアクセスも、その語の行を活性化する。
+//! - CPU の Main RAM のアクセスの待ちは、回路（docs/spec/hostbus.md §07、DR-151）のリフレッシュとの取り合いで
+//!   決める（`main_ram_start`。DR-152）。保持の模型のリフレッシュの時刻は、要求の縁ではなく HSYNC の始まりと
+//!   見張りの周期で数える（数周期の差は保持に効かない）。
 //! - VRAM の行は ACRTC の語の番地の bit 0〜7、列は bit 8〜15 [P]。ACRTC はリフレッシュの番地を MAD に出す
 //!   （8 bit、台帳 §3.1）ので、それを行の番地の線に通すにはこの割当てになる（MAD7–0 に出るとした [V]）。
 //!   表示の読出し（1 ラインに連続した 65 語）、描画の読み書き、リフレッシュが行を活性化する。表示の読出しは
@@ -37,10 +40,20 @@ use crate::dram::{Dram, DramEnv};
 pub const GROUPS: usize = 128;
 /// Main RAM の HSYNC ごとのリフレッシュの行の数（DR-026）。
 pub const MAIN_ROWS_PER_HSYNC: u64 = 5;
-/// HSYNC が来ないときに Main RAM のリフレッシュを起こす見張りのカウンタの周期：16 MHz÷16 を 72 数える
-/// （72 µs。HSYNC ごとに 0 に戻す）。128 行を 25.6 回で一巡して 1.84 ms で、2 ms に収まる。工場出荷の
-/// HSYNC（63.69 µs）では満ちない。DR-081 [P]。
-pub const MAIN_REFRESH_WATCHDOG: Time = 72 * 16 * PERIOD_16M;
+/// HSYNC が来ないときに Main RAM のリフレッシュを起こす見張りのカウンタの周期（16 MHz の周期の数）：16 MHz の
+/// 立下りを 1152 数え（74LS393×2 の bit 7 と bit 10）、繰り上がりの後の縁で見るので、最後のリフレッシュの要求の
+/// 縁から 1155 周期（72.19 µs）。要求ごとに 0 に戻す。128 行を 25.6 回で一巡して 1.85 ms で、2 ms に収まる。
+/// 工場出荷の HSYNC（63.69 µs）では満ちない。DR-081、DR-152 [P][V]。
+pub const MAIN_REFRESH_WATCHDOG_EDGES: u64 = 1155;
+pub const MAIN_REFRESH_WATCHDOG: Time = MAIN_REFRESH_WATCHDOG_EDGES * PERIOD_16M;
+/// リフレッシュの一続きを始めた縁から、CPU の RAS を始められる最初の偶数の縁まで（16 MHz の周期）。一続きは
+/// 24 周期で、最後の RAS の後に 2 周期休む。DR-152。
+pub const MAIN_REFRESH_BLOCK: u64 = 26;
+/// CPU の RAS の長さ（16 MHz の周期）。後の 2 周期はリフレッシュを始めない（プリチャージ）。DR-152。
+pub const MAIN_RASC_EDGES: u64 = 6;
+/// アクセスの待ちを決めるのに見るリフレッシュの要求の範囲（S4 の縁からさかのぼる 16 MHz の周期）。これより前の
+/// 要求の一続きは、要求が 2 つ続いても終わっている。
+const MAIN_REFRESH_WINDOW: u64 = 200;
 /// `DramEnv::decays` のチップの番号の始まり。
 pub const MAIN_RAM_CHIP0: u32 = 0x100;
 pub const VRAM_CHIP0: u32 = 0x200;
@@ -128,21 +141,91 @@ pub struct MainRamRefresh {
     /// 見張りのカウンタが次に満ちる時刻（追跡しているときだけ使う）。
     #[serde(default)]
     next_watchdog: Time,
+    /// CPU が Main RAM の RAS を最後に始めた 16 MHz の縁（`main_ram_start`。DR-152）。
+    #[serde(default)]
+    pub rasc: Option<u64>,
 }
 
 fn yes() -> bool {
     true
 }
 
-/// 時刻 `t` の直前に Main RAM のリフレッシュが始まった時刻：最後の HSYNC `hs` か、見張りがあればその後の
-/// 72 µs ごと（DR-081）。`t` が `hs` より前なら `hs`。
+/// HSYNC の始まりの時刻 `hs` から、リフレッシュの要求の縁（16 MHz の周期の番号。時刻 0 が縁 0）：74S74 が
+/// `hs` の後の最初の縁 e1 で取り込み（同じ時刻の縁は取り込まない [P][V]）、DRC が e1＋1 で要求を立てる。
 #[inline]
-pub fn main_refresh_start(hs: Time, t: Time, watchdog: bool) -> Time {
-    if watchdog && t > hs {
-        hs + (t - hs) / MAIN_REFRESH_WATCHDOG * MAIN_REFRESH_WATCHDOG
-    } else {
-        hs
+pub fn hsync_request(hs: Time) -> u64 {
+    hs / PERIOD_16M + 2
+}
+
+/// Main RAM のリフレッシュの要求の縁を数える材料（DR-152）：分かっている HSYNC の要求の縁と、見張り。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RefreshRequests {
+    /// HSYNC の要求の縁（前の HSYNC、直前の HSYNC、次の HSYNC。分からなければ `None`）。
+    pub hsync: [Option<u64>; 3],
+    /// これより前の HSYNC がないか（あれば、知らない要求より前の見張りは数えない）。電源投入のリセットの解除
+    /// （時刻 0 の縁の直前）で見張りのカウンタは 0 から数え、最初の満了は縁 1154。
+    pub complete: bool,
+    /// 見張りのカウンタが働くか（ベンドの `dram refresh hsync` で切る）。
+    pub watchdog: bool,
+}
+
+impl RefreshRequests {
+    /// 縁 `x` 以後の最初の要求の縁。見張りは、`x` の前の最後の要求から 1155 周期ごと。
+    pub fn next(&self, x: u64) -> Option<u64> {
+        let known = self.hsync.iter().flatten().copied();
+        let det = known.clone().filter(|&h| h >= x).min();
+        if !self.watchdog {
+            return det;
+        }
+        let w = MAIN_REFRESH_WATCHDOG_EDGES;
+        let first = match known.filter(|&h| h < x).max() {
+            Some(h) => h + w,
+            None if self.complete => w - 1,
+            None => return det,
+        };
+        let wd = first + x.saturating_sub(first).div_ceil(w) * w;
+        Some(det.map_or(wd, |d| d.min(wd)))
     }
+}
+
+/// Main RAM の取り合い（hostbus.md §07、DR-152）：S4 の縁 `d`（偶数）で RAS を始めたい CPU のアクセスが RAS を
+/// 始める縁を返す。`rasc` は前のアクセスが RAS を始めた縁で、このアクセスの縁にする。
+///
+/// 要求は立てた縁の次から見え、偶数の縁で、CPU の RAS がその前の 2 周期になければ一続きを始める（同じ縁の CPU
+/// より先）。CPU の RAS は始めた縁から 6 周期。要求が見えていれば、CPU の RAS はその一続きの始まり b から b＋26 の
+/// 前まで始められない（まだ始まっていなくても待つ）。まだ始めていない要求に重なった要求は 1 つになり、一続きの
+/// 間に来た要求は b＋26 で次の一続きになる。前のアクセスより前に見えた要求の一続きは、そのアクセスより前に
+/// 終わっているので、見るのは前のアクセスの縁より後の要求だけでよい。
+pub fn main_ram_start(req: &RefreshRequests, rasc: &mut Option<u64>, d: u64) -> u64 {
+    let c = *rasc;
+    let mut x = d.saturating_sub(MAIN_REFRESH_WINDOW).max(c.unwrap_or(0));
+    let mut burst: Option<u64> = None;
+    let mut start = d;
+    loop {
+        while let Some(h) = req.next(x).filter(|&h| h < start) {
+            x = h + 1;
+            if burst.is_some_and(|b| h < b) {
+                continue;
+            }
+            let mut e = h + 1;
+            if let Some(b) = burst {
+                e = e.max(b + MAIN_REFRESH_BLOCK);
+            }
+            e += e % 2;
+            if let Some(c) = c
+                && (c + 2..c + MAIN_RASC_EDGES + 2).contains(&e)
+            {
+                e = c + MAIN_RASC_EDGES + 2;
+            }
+            burst = Some(e);
+        }
+        match burst {
+            Some(b) if start < b + MAIN_REFRESH_BLOCK => start = b + MAIN_REFRESH_BLOCK,
+            _ => break,
+        }
+    }
+    *rasc = Some(start);
+    start
 }
 
 impl Default for MainRamRefresh {
@@ -159,6 +242,7 @@ impl MainRamRefresh {
             lines: 0,
             watchdog: true,
             next_watchdog: 0,
+            rasc: None,
         }
     }
 
@@ -298,7 +382,7 @@ impl Vram for TrackedVram<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fc85_core::time::UNITS_PER_SECOND;
+    use fc85_core::time::{PERIOD_8M, UNITS_PER_SECOND};
 
     #[test]
     fn rows_and_discharged_values_follow_the_mapping() {
@@ -336,5 +420,193 @@ mod tests {
         assert!(ones(&ram, 18) <= 6);
         // 活性化していない行 30 は、崩れていても読み書きされるまで値が変わらない（模型の約束）
         assert_eq!(ones(&ram, 30), 4096);
+    }
+
+    fn only_hsync(h: u64) -> RefreshRequests {
+        RefreshRequests {
+            hsync: [Some(h), None, None],
+            complete: false,
+            watchdog: false,
+        }
+    }
+
+    #[test]
+    fn main_ram_waits_follow_the_refresh_burst() {
+        // hostbus.md §07：要求の縁 h（HSYNC の始まりの後の最初の縁の次）。一続きは h＋1 以後の偶数の縁 b から
+        assert_eq!(hsync_request(10 * PERIOD_16M), 12);
+        assert_eq!(hsync_request(10 * PERIOD_16M + 1), 12);
+        let r = only_hsync(1001);
+        // b＝1002。S4 の縁が b なら b＋26 まで待つ（13 クロック）、b＋24 なら 1 クロック、b＋26 なら待たない
+        for (d, start) in [(1000, 1000), (1002, 1028), (1026, 1028), (1028, 1028)] {
+            let mut rasc = None;
+            assert_eq!(main_ram_start(&r, &mut rasc, d), start, "d {d}");
+            assert_eq!(rasc, Some(start));
+        }
+        // CPU の RAS（縁 996〜1001）の後は 2 周期休むので、一続きは 1004 から。同じ縁の CPU より先
+        let mut rasc = Some(996);
+        assert_eq!(main_ram_start(&r, &mut rasc, 1004), 1030);
+        // 一続きの間の要求は、終わった後の b＋26 で次の一続きになる
+        let r2 = RefreshRequests {
+            hsync: [Some(1001), Some(1010), None],
+            complete: false,
+            watchdog: false,
+        };
+        let mut rasc = None;
+        assert_eq!(main_ram_start(&r2, &mut rasc, 1030), 1054);
+        // 見張りの要求（100）の一続きが CPU の RAS（100〜105）の休みで 108 に遅れ、その縁の HSYNC の要求が
+        // 134 からの 2 つ目になる。間の CPU は、2 つ目の一続きの後の 160 まで待つ
+        let r3 = RefreshRequests {
+            hsync: [Some(100), Some(108), None],
+            complete: false,
+            watchdog: false,
+        };
+        let mut rasc = Some(100);
+        assert_eq!(main_ram_start(&r3, &mut rasc, 116), 160);
+    }
+
+    #[test]
+    fn the_watchdog_requests_follow_the_last_request() {
+        let w = MAIN_REFRESH_WATCHDOG_EDGES;
+        let r = RefreshRequests {
+            hsync: [Some(5000), None, None],
+            complete: false,
+            watchdog: true,
+        };
+        assert_eq!(r.next(4000), Some(5000));
+        assert_eq!(r.next(5001), Some(5000 + w));
+        assert_eq!(r.next(5000 + w + 1), Some(5000 + 2 * w));
+        // HSYNC の前は、電源投入のリセットの解除から数える
+        let r = RefreshRequests {
+            hsync: [None, Some(5000), None],
+            complete: true,
+            watchdog: true,
+        };
+        assert_eq!(r.next(0), Some(w - 1));
+        assert_eq!(r.next(w), Some(2 * w - 1));
+        assert_eq!(r.next(4 * w), Some(5000));
+    }
+
+    /// hostbus_logic.py の `RamArbiter`：要求の一覧を全部持ち、アクセスごとに状態を進める。
+    struct Reference {
+        req: Vec<u64>,
+        i: usize,
+        burst: Option<u64>,
+        rasc: Option<u64>,
+    }
+
+    impl Reference {
+        fn access(&mut self, d: u64) -> u64 {
+            let mut start = d;
+            loop {
+                while self.i < self.req.len() && self.req[self.i] < start {
+                    let h = self.req[self.i];
+                    self.i += 1;
+                    if self.burst.is_some_and(|b| h < b) {
+                        continue;
+                    }
+                    let mut e = h + 1;
+                    if let Some(b) = self.burst {
+                        e = e.max(b + MAIN_REFRESH_BLOCK);
+                    }
+                    e += e % 2;
+                    if let Some(c) = self.rasc
+                        && c + 2 <= e
+                        && e < c + MAIN_RASC_EDGES + 2
+                    {
+                        e = c + MAIN_RASC_EDGES + 2;
+                    }
+                    self.burst = Some(e);
+                }
+                match self.burst {
+                    Some(b) if start < b + MAIN_REFRESH_BLOCK => start = b + MAIN_REFRESH_BLOCK,
+                    _ => break,
+                }
+            }
+            self.rasc = Some(start);
+            start
+        }
+    }
+
+    #[test]
+    fn main_ram_start_matches_the_reference_with_the_whole_history() {
+        // 乱数の HSYNC（ふだんの 1019 周期、短め、見張りが満ちる長さ）と CPU のアクセス（続けて、少し空けて、
+        // 長く空けて）。エミュレータと同じく、直前・前・次の HSYNC だけを見せて、全部を持つ参照と比べる
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut rand = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let w = MAIN_REFRESH_WATCHDOG_EDGES;
+        let mut waited = 0;
+        for case in 0..200 {
+            let span = 200_000u64;
+            let mut hs = Vec::new();
+            let mut t = (300 + rand(3000)) * PERIOD_16M + rand(PERIOD_16M);
+            while t < span * PERIOD_16M {
+                hs.push(t);
+                // 見張りの満了のすぐ後に HSYNC が来る間隔（1150〜1169）も混ぜる
+                let gap = match rand(5) {
+                    0 | 1 => 1019,
+                    2 => 300 + rand(900),
+                    3 => 1150 + rand(20),
+                    _ => 1100 + rand(1600),
+                };
+                t += gap * PERIOD_16M + rand(PERIOD_16M);
+            }
+            // 要求の縁：HSYNC と、最後の要求から 1155 周期ごとの見張り（リセットの解除は縁 −1）
+            let det: Vec<u64> = hs.iter().map(|&t| hsync_request(t)).collect();
+            let mut req = Vec::new();
+            let mut last = w - 1;
+            let mut i = 0;
+            loop {
+                let wd = if req.is_empty() { last } else { last + w };
+                let e = det.get(i).map_or(wd, |&h| h.min(wd));
+                if e > span + 2000 {
+                    break;
+                }
+                if det.get(i) == Some(&e) {
+                    i += 1;
+                }
+                req.push(e);
+                last = e;
+            }
+            let mut reference = Reference {
+                req,
+                i: 0,
+                burst: None,
+                rasc: None,
+            };
+            let mut rasc = None;
+            let mut at = 100u64;
+            while 2 * at < span {
+                let now = at * PERIOD_8M;
+                let n = hs.partition_point(|&t| t <= now);
+                let r = RefreshRequests {
+                    hsync: [
+                        (n >= 2).then(|| det[n - 2]),
+                        (n >= 1).then(|| det[n - 1]),
+                        det.get(n).copied(),
+                    ],
+                    complete: n <= 2,
+                    watchdog: true,
+                };
+                let d = 2 * at + 4;
+                let got = main_ram_start(&r, &mut rasc, d);
+                assert_eq!(got, reference.access(d), "case {case} at {at}");
+                waited += u64::from(got > d);
+                let waits = (got - d) / 2;
+                at += 4
+                    + waits
+                    + match rand(40) {
+                        0..=23 => 0,
+                        24..=35 => rand(8),
+                        36..=38 => rand(600),
+                        _ => rand(3000),
+                    };
+            }
+        }
+        assert!(waited > 3000, "{waited}");
     }
 }

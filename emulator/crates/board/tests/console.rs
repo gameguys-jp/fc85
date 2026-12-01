@@ -193,19 +193,25 @@ fn memories_decode_to_the_address_map() {
 
 #[test]
 fn staging_waits_follow_the_500ns_frame() {
-    // DR-024：S0 の 4 クロックの枠の中の位置で 0、0、2、1（平均 0.75）
+    // DR-024：S0 の 4 クロックの枠の中の位置で、読出しは 0、0、2、1（平均 0.75）。書込みは X の頭で AS を
+    // 見たときだけ受けるので 0、3、2、1（hostbus.md §08、DR-152）
     let mut c = Cpu::new();
-    let mut seen = Vec::new();
-    for _ in 0..8 {
-        let at = c.clock;
-        match c.rd(0x12_0000, Size::Word) {
-            BusReply::Ok { waits, .. } => seen.push((at % 4, waits)),
-            r => panic!("{r:?}"),
+    for write in [false, true] {
+        for p in 0..4 {
+            c.clock = c.clock.next_multiple_of(4) + 4 + p;
+            let r = if write {
+                c.wr(0x12_0000, Size::Word, 0x1234)
+            } else {
+                c.rd(0x12_0000, Size::Word)
+            };
+            let exp = if write { [0, 3, 2, 1] } else { [0, 0, 2, 1] };
+            match r {
+                BusReply::Ok { waits, .. } => {
+                    assert_eq!(waits, exp[p as usize], "位相 {p} 書込み {write}")
+                }
+                r => panic!("{r:?}"),
+            }
         }
-        c.clock += 1;
-    }
-    for (p, w) in seen {
-        assert_eq!(w, [0, 0, 2, 1][p as usize], "位相 {p}");
     }
 }
 
@@ -314,20 +320,28 @@ fn palette_writes_wait_for_the_copy_in_hsync() {
 
 #[test]
 fn main_ram_waits_for_the_refresh() {
-    // DR-026：HSYNC ごとの 5 行のリフレッシュ（12.5 クロック）。重なると最大約 12 クロック待つ
+    // DR-026、DR-152：HSYNC ごとの 5 行のリフレッシュの一続き。CPU が続けて読むと、要求はその次の CPU の
+    // RAS より先になり、そのアクセスは 13 クロック待つ（hostbus.md §07）。待つのは 1 ラインに 1 回
     let mut c = Cpu::new();
     c.acrtc_case_b();
     c.idle(1000);
-    let mut max = 0;
-    let mut waited = 0;
+    let lines = c.sys.ports.acrtc.video.lines;
+    let mut waits_seen = Vec::new();
     for _ in 0..2000 {
-        if let BusReply::Ok { waits, .. } = c.rd(0x10_0000, Size::Word) {
-            max = max.max(waits);
-            waited += u32::from(waits > 0);
+        if let BusReply::Ok { waits, .. } = c.rd(0x10_0000, Size::Word)
+            && waits > 0
+        {
+            waits_seen.push(waits);
         }
     }
-    assert!((10..=12).contains(&max), "{max}");
-    assert!(waited > 0);
+    let lines = c.sys.ports.acrtc.video.lines - lines;
+    assert!(lines >= 10, "{lines}");
+    assert!(waits_seen.iter().all(|&w| w == 13), "{waits_seen:?}");
+    assert!(
+        (lines - 1..=lines + 1).contains(&(waits_seen.len() as u64)),
+        "{} {lines}",
+        waits_seen.len()
+    );
 }
 
 #[test]

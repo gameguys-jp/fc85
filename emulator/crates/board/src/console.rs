@@ -33,7 +33,7 @@ use crate::dsp::{BioSel, DspCtrl};
 use crate::fabric::{Fabric, HostReply, HostStart};
 use crate::ports::FabricPorts;
 use crate::regmap;
-use crate::vclock::MainRamRefresh;
+use crate::vclock::{MainRamRefresh, RefreshRequests, hsync_request, main_ram_start};
 
 /// Boot ROM（64 KiB）と Main RAM（128 KiB）の大きさ。
 pub const BOOT_ROM_BYTES: usize = 0x1_0000;
@@ -51,9 +51,6 @@ pub const BRIDGE_TIMEOUT_DATA: u16 = 0xFFFF;
 
 /// DTACK の認識が時間切れに間に合わない待ちの数（S4 の終わりの 2.5 クロックから 65.5 クロックまで）。DR-052。
 const BERR_WAITS: u64 = (BERR_HALF_CLOCKS - 5) / 2;
-
-/// Main RAM のリフレッシュ（HSYNC ごとに 5 行、12.5 クロック）。DR-026。
-const REFRESH: Time = 25 * PERIOD_8M / 2;
 
 /// パレットの裏から表への写し（16 語×2CLK。基板の 2CLK で 3.0 µs、24 クロック）。DR-027。`p` は 2CLK の周期。
 fn palette_copy(p: Time) -> Time {
@@ -187,8 +184,8 @@ struct Lazy {
     /// 割込みの問い合わせに `ipl` を返してよい時刻（`System::ipl_stable_until`。0 は分からない）。
     until: Time,
     ipl: u8,
-    /// Main RAM のアクセスで基板を追いつかせなくてよい時刻（次の HSYNC の始まり。この前は `hsync_at` が
-    /// 変わらず、待ちが同じ。0 は分からない）。
+    /// Main RAM のアクセスで基板を追いつかせなくてよい時刻（次の HSYNC の始まり。この前は直前と次の HSYNC の
+    /// 時刻が変わらず、待ちが同じ。0 は分からない）。
     ram_until: Time,
 }
 
@@ -537,8 +534,8 @@ impl System {
         }
     }
 
-    /// Main RAM のアクセスの前：Main RAM は 68000 だけが使い、待ちはリフレッシュ（HSYNC の始まりの時刻
-    /// `hsync_at` と、見張りのカウンタ）だけで決まる。`run_frame`・`run_until` の間は、次の HSYNC の始まりの
+    /// Main RAM のアクセスの前：Main RAM は 68000 だけが使い、待ちはリフレッシュ（直前と次の HSYNC の始まりの
+    /// 時刻と、見張りのカウンタ）と前のアクセスだけで決まる（DR-152）。`run_frame`・`run_until` の間は、次の HSYNC の始まりの
     /// 前なら基板を追いつかせない（保持を追跡する Bend モードでは毎回追いつかせる。DR-138）。
     #[inline]
     fn sync_ram(&mut self, at: u64) {
@@ -695,26 +692,33 @@ impl System {
         3 + d
     }
 
-    /// Staging RAM の待ち（DR-024）：500 ns の枠の後半が CPU。S0 の枠の中の位置で 0、0、2、1。
-    pub fn staging_waits(at: u64) -> u32 {
-        [0, 0, 2, 1][(at % 4) as usize]
+    /// Staging RAM の待ち（DR-024）：500 ns の枠の後半（X）が CPU。S0 の枠の中の位置で、読出しは 0、0、2、1。
+    /// 書込みは X の頭で AS を見たときだけ受けるので 0、3、2、1（hostbus.md §08、DR-152）。
+    pub fn staging_waits(at: u64, write: bool) -> u32 {
+        if write {
+            [0, 3, 2, 1][(at % 4) as usize]
+        } else {
+            [0, 0, 2, 1][(at % 4) as usize]
+        }
     }
 
-    /// Main RAM のリフレッシュとぶつかったときの待ち（DR-026）。HSYNC が止まっていれば、見張りのカウンタの
-    /// リフレッシュ（DR-081）とぶつかる。
-    fn main_ram_waits(&self, at: u64) -> u32 {
-        let watchdog = self.main_dram.watchdog;
-        if !watchdog && !self.ports.acrtc.acrtc.display_running() {
-            return 0;
-        }
-        let t = at * PERIOD_8M;
-        let hs = crate::vclock::main_refresh_start(self.ports.acrtc.video.hsync_at, t, watchdog);
-        let end = hs + REFRESH;
-        if t >= hs && t + PERIOD_8M < end {
-            (end - (t + PERIOD_8M)).div_ceil(PERIOD_8M) as u32
-        } else {
-            0
-        }
+    /// Main RAM のリフレッシュとの取り合いの待ち（DR-026、DR-081、DR-152）。RAS は S4 の縁から始めたいが、
+    /// リフレッシュの一続きの間とその後の休みは待つ（`vclock::main_ram_start`）。
+    fn main_ram_waits(&mut self, at: u64) -> u32 {
+        let a = &self.ports.acrtc;
+        let v = &a.video;
+        let req = RefreshRequests {
+            hsync: [
+                (v.lines >= 2).then(|| hsync_request(v.hsync_prev)),
+                (v.lines >= 1).then(|| hsync_request(v.hsync_at)),
+                a.predicted_hsync_at().map(hsync_request),
+            ],
+            complete: v.lines <= 2,
+            watchdog: self.main_dram.watchdog,
+        };
+        let d = 2 * at + 4;
+        let start = main_ram_start(&req, &mut self.main_dram.rasc, d);
+        ((start - d) / 2) as u32
     }
 
     // ------------------------------------------------------------------ 解読
@@ -758,7 +762,7 @@ impl System {
             }
             0x12_0000..=0x12_FFFF => {
                 self.sync(at);
-                let w = Self::staging_waits(at);
+                let w = Self::staging_waits(at, write.is_some());
                 let off = (addr - 0x12_0000) as usize;
                 match write {
                     Some(v) => {

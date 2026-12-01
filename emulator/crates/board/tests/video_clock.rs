@@ -7,7 +7,10 @@ use fc85_board::console::{
 };
 use fc85_board::doc::host_recognize;
 use fc85_board::tv::{Chroma, Hsync, Tv};
-use fc85_board::vclock::{MAIN_REFRESH_WATCHDOG, discharged, main_row, vram_row};
+use fc85_board::vclock::{
+    MAIN_REFRESH_WATCHDOG, MAIN_REFRESH_WATCHDOG_EDGES, discharged, hsync_request, main_row,
+    vram_row,
+};
 use fc85_board::video::{RASTER_H, RASTER_W, rgb888};
 use fc85_chips::hd68000::{Bus, BusReply, Size, fc};
 use fc85_core::time::{PERIOD_2CLK, PERIOD_8M, PERIOD_21M};
@@ -267,9 +270,10 @@ fn main_ram_keeps_its_data_in_normal_mode_and_at_the_factory_clock() {
 
 #[test]
 fn the_refresh_watchdog_keeps_main_ram_when_the_video_clock_stops() {
-    // DR-081：HSYNC が 72 µs（1088640）来なければ、見張りのカウンタが 5 行をリフレッシュする。128 行の一巡は
-    // 25.6 回で 1.84 ms、70 °C の最短の保持 2.21 ms より短い。映像のクロックを止めて 0.1 s、何も崩れない
-    assert_eq!(MAIN_REFRESH_WATCHDOG, 1_088_640);
+    // DR-081：リフレッシュの要求が 1155 周期（72.19 µs、1091475）来なければ、見張りのカウンタが 5 行を
+    // リフレッシュする（DR-152）。128 行の一巡は 25.6 回で 1.85 ms、70 °C の最短の保持 2.21 ms より短い。
+    // 映像のクロックを止めて 0.1 s、何も崩れない
+    assert_eq!(MAIN_REFRESH_WATCHDOG, 1_091_475);
     let mut c = Cpu::new();
     c.acrtc_case_b();
     c.idle(1000);
@@ -284,23 +288,17 @@ fn the_refresh_watchdog_keeps_main_ram_when_the_video_clock_stops() {
     }
     assert!(c.sys.main_ram == before);
 
-    // CPU の Main RAM のアクセスは、見張りのリフレッシュ（最後の HSYNC＋72 µs×k から 12.5 クロック）と
-    // ぶつかると待つ。S0 が始まりから d（0≦d＜1890）後なら、待ちは ⌈(12.5×1890−1890−d)÷1890⌉＝11 か 12
-    let hs = c.sys.ports.acrtc.video.hsync_at;
-    let k = (c.clock * PERIOD_8M - hs) / MAIN_REFRESH_WATCHDOG + 1;
-    let start = hs + k * MAIN_REFRESH_WATCHDOG;
-    c.clock = start.div_ceil(PERIOD_8M);
-    let at = c.clock * PERIOD_8M;
-    assert!(at - start < PERIOD_8M);
-    let expect = (start + 25 * PERIOD_8M / 2 - (at + PERIOD_8M)).div_ceil(PERIOD_8M) as u32;
-    assert_eq!(
-        c.rd(0x10_0000),
-        BusReply::Ok {
-            data: before[0] as u16 * 256 + before[1] as u16,
-            waits: expect
-        }
-    );
-    assert!((11..=12).contains(&expect), "{expect}");
+    // CPU の Main RAM のアクセスは、見張りのリフレッシュの一続きとぶつかると待つ（DR-152）。要求の縁は最後の
+    // HSYNC の要求から 1155 周期ごとで、一続きはその次の偶数の縁 b から。CPU の RAS は b＋26 から始められる
+    // ので、S4 の縁（S0 の 4 周期後）が b＋2 なら 12 クロック、b＋24 なら 1 クロック、b＋26 なら待たない
+    let h0 = hsync_request(c.sys.ports.acrtc.video.hsync_at);
+    let k = (2 * c.clock + 100 - h0) / MAIN_REFRESH_WATCHDOG_EDGES + 1;
+    let b = (h0 + k * MAIN_REFRESH_WATCHDOG_EDGES + 1).next_multiple_of(2);
+    let data = before[0] as u16 * 256 + before[1] as u16;
+    for (s4, waits) in [(b + 2, 12), (b + 1155 * 2 + 24, 1), (b + 1155 * 4 + 26, 0)] {
+        c.clock = (s4 - 4) / 2;
+        assert_eq!(c.rd(0x10_0000), BusReply::Ok { data, waits }, "S4 {s4}");
+    }
 }
 
 #[test]

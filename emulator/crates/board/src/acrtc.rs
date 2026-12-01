@@ -512,16 +512,21 @@ impl AcrtcBridge {
     /// 止まっていれば変わらない（`Time::MAX`）。ラインの長さはホストがレジスタを書くまで変わらない。
     /// 分からなければ今の時刻。
     pub fn next_hsync_at(&self) -> Time {
+        if !self.acrtc.display_running() || self.period_2clk().is_none() {
+            return Time::MAX;
+        }
+        self.predicted_hsync_at().unwrap_or(self.now)
+    }
+
+    /// 次の HSYNC の始まり（`next_hsync_at`）。表示が止まっているか、分からなければ `None`（Main RAM の
+    /// リフレッシュの要求。DR-152）。
+    pub fn predicted_hsync_at(&self) -> Option<Time> {
         if !self.acrtc.display_running() {
-            return Time::MAX;
+            return None;
         }
-        let Some(p) = self.period_2clk() else {
-            return Time::MAX;
-        };
-        match self.acrtc.ticks_to_line_start() {
-            Some(k) => self.clk.next().saturating_add(Time::from(k - 1) * p),
-            None => self.now,
-        }
+        let p = self.period_2clk()?;
+        let k = self.acrtc.ticks_to_line_start()?;
+        Some(self.clk.next().saturating_add(Time::from(k - 1) * p))
     }
 
     /// `quiet` のスロット：`run_slot` の手順と同じ状態にする。DACK の入力は、2CLK があれば最初の立上りで
