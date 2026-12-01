@@ -34,7 +34,7 @@
 
 | ブロック | 最終試作機の主な部品 | 試作機 | 量産計画での変化 | 量産計画 |
 |---|---|---:|---|---:|
-| CPU・メモリ | HD68000、Boot ROM 27256×2、Main RAM HM4864A×16（DR-151）、デコード・DRAM の制御・割込み・バスエラー（TTL・PAL 約26。回路では 23。[hostbus.md](hostbus.md)） | 約290 cm² | TTL 約15 | 約220 cm² |
+| CPU・メモリ | HD68000、Boot ROM 27256×2、Main RAM HM4864A×16（DR-151）、デコード・DRAM の制御・割込み・バスエラー（TTL・PAL 約26。回路では 24。[hostbus.md](hostbus.md)） | 約290 cm² | TTL 約15 | 約220 cm² |
 | Staging RAM・文字 ROM | HM6264×8、27256×1、調停（TTL・PAL 約10） | 約180 cm² | TTL 約4 | 約140 cm² |
 | 映像 | HD63484、HM4864A×16、VRAM の制御と表示のラッチ（TTL・PAL 約16）、パレット 74LS189×6 と制御（約4）、映像の割込み（74LS74・PAL 約2。DR-053）、抵抗 DAC・同期・BA7230LS | 約335 cm² | TTL 約16 | 約290 cm² |
 | DSP | TMS32010、HM6168H×4、分離回路・BIO・ブリッジ（TTL・PAL 約18）。DSP 子基板に載せる（DR-099） | 約170 cm² | TTL 約10 | 約120 cm² |

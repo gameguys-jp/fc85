@@ -31,6 +31,9 @@ class HostBusPal(unittest.TestCase):
         self.assertEqual(ref.access(100), 100)
         self.assertEqual(ref.access(116), 160)
 
+    def test_the_generated_verilog_is_current(self):
+        self.assertEqual(hb.stale(), [])
+
     def test_checks_catch_a_wrong_refresh_start(self):
         text = hb.PAL_FILE.read_text(encoding='utf-8').replace(
             '/RFBN := /CLK8*/RFQN*RASCN*RFBN*RESN', '/RFBN := /CLK8*/RFQN*RFBN*RESN')

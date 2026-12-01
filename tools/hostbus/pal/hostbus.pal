@@ -28,16 +28,15 @@ PIN CLK8 ASN RW W1N STGN C63N BRGN RESN NC GND GND F1 F0 ASQN DTKN BERRN XWN NC 
 /BERRN := /ASN*/C63N*BRGN + /ASN*/BERRN
 /XWN := /ASN*/STGN*/RW*/F1*F0 + /XWN*F1*/F0
 
-; DRC (PAL16R6A)  16 MHz の縁ごと（C16）。CLK8 が Low の縁が CPU の立上り（偶数の縁）。HSYNC の同期化の 2 段目（HS2。1 段目 HS1 は 74S74）、リフレッシュの要求（RFQN：HSYNC の始まりか見張りの満了で立て、リフレッシュを始めた偶数の縁で下ろす）、CPU の RAS（RASCN：偶数の縁で AS∧RAM を見て、要求もリフレッシュもなければ始め、3 クロック保つ。R1N・R2N はその段。Main RAM の DTACK にも使う）、見張りのカウンタのクリア（WCL：High でクリア。満了では 1 周期だけ出し、その間は満了を見ない。クリアが届くまでの満了の見え残りで要求を 2 回立てない）
-PIN C16 HS1 WD7 WD10 ASN RAMN CLK8 RFBN RESN GND GND NC HS2 RFQN RASCN R1N R2N WCL NC VCC
+; DRC (PAL16R6A)  16 MHz の縁ごと（C16）。CLK8 が Low の縁が CPU の立上り（偶数の縁）。HSYNC の同期化の 2 段目（HS2。1 段目 HS1 は 74S74）、リフレッシュの要求（RFQN：HSYNC の始まりか見張りの満了で立て、リフレッシュを始めた偶数の縁で下ろす）、CPU の RAS（RASCN：偶数の縁で AS∧RAM を見て、要求もリフレッシュもなければ始め、3 クロック保つ。R1N・R2N はその段。Main RAM の DTACK にも使う）、見張りのカウンタ（74LS163×3、16 MHz の同期式）のクリア（WCLN：Low で次の縁に 0 にする。要求の縁で 1 周期だけ出し、その間は満了を見ない。クリアが効く次の縁まで満了が見え残るので、要求を 2 回立てない。DR-154）
+PIN C16 HS1 WD7 WD10 ASN RAMN CLK8 RFBN RESN GND GND NC HS2 RFQN RASCN R1N R2N WCLN NC VCC
 /HS2 := /HS1
-/RFQN := HS1*/HS2*RESN + WD7*WD10*/WCL*RESN
+/RFQN := HS1*/HS2*RESN + WD7*WD10*WCLN*RESN
 + /RFQN*CLK8*RESN + /RFQN*/RASCN*RESN + /RFQN*/RFBN*RESN
 /RASCN := /CLK8*/ASN*/RAMN*RFBN*RFQN + /RASCN*CLK8 + /RASCN*R2N
 /R1N := /CLK8*/RASCN*R1N*R2N + /R1N*CLK8
 /R2N := /CLK8*/RASCN*/R1N + /R2N*CLK8
-/WCL := /HS1*/WD7*RESN + /HS1*/WD10*RESN + /HS1*WCL*RESN
-+ HS2*/WD7*RESN + HS2*/WD10*RESN + HS2*WCL*RESN
+/WCLN := HS1*/HS2 + WD7*WD10*WCLN + /RESN
 
 ; RFS (PAL16R8A)  16 MHz の縁ごと。リフレッシュの一続き：要求があり、CPU の RAS が 2 周期以上休んでいる偶数の縁で始め（RFBN。74S153 の S1 で DRAM の番地をリフレッシュの行にする）、24 周期の間、段の番号（B4–B0：0〜23）を数える。段 5r＋1〜5r＋3（r＝0〜4）で RAS を下げ（RRASN）、段 5r＋2 で行のカウンタ（74LS393）を進める（RCKN の立下り）
 PIN C16 RFQN RASCN CLK8 RESN NC NC NC NC GND GND RFBN B4 B3 B2 B1 B0 RRASN RCKN VCC

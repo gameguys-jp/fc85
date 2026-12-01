@@ -10,7 +10,8 @@ PAL の式は `pal/hostbus.pal`（PALASM。読み方は tools/fabric/palasm.py�
   エミュレータと同じ規則）と同じか、DRAM の RAS の決まり（長さ、プリチャージ、5 行）を守るか
 
 を確かめる。`py tools/hostbus/hostbus_logic.py` で全部を回す（--seed、--cases）。
-`--verilog` は HDL の模型が使う Verilog の PAL を出す。
+`--verilog` は HDL の模型（tests/hostbus_hdl）が使う Verilog の PAL（hostbus_pal.v）を書き、`--check` は
+それが今の式と同じかを確かめる。
 """
 import argparse
 import random
@@ -22,11 +23,15 @@ sys.path.insert(0, str(HERE.parent / 'fabric'))
 import palasm  # noqa: E402
 
 PAL_FILE = HERE / 'pal' / 'hostbus.pal'
+ROOT = HERE.parents[1]
+VERILOG_OUT = ROOT / 'tests' / 'hostbus_hdl' / 'hostbus_pal.v'
+REGEN_V = 'py tools/hostbus/hostbus_logic.py --verilog'
 
 # 時間切れ（DR-052）：BERR を認識する立下り（S0 から半クロックの数）。
 BERR_HALF = 131
-# 見張りのカウンタ（DR-081）：16 MHz の立下りを 1152 数え、ripple の後の立上りで見る。
-WATCHDOG_COUNT = 1152
+# 見張り（DR-081、DR-154）：要求の縁から次の要求の縁までの周期。74LS163×3 が 16 MHz の縁を数え、
+# 1152（bit 7 と bit 10）を DRC が次の縁で見る。
+WATCHDOG_EDGES = 1154
 # リフレッシュの一続きの長さ（16 MHz の周期）と、CPU の RAS が始められる最初の偶数の縁までの長さ。
 BURST = 24
 BURST_BLOCK = 26
@@ -153,8 +158,8 @@ class Board:
       縁 e が取り込むのは e > hs のとき（同じ時刻は取り込まない [P]）。
     - 74LS393（時間切れ）：AS が High の間はクリア、CPU の立上りで AS が Low なら数える。74LS30 が 63 を
       解読し（C63N）、BCT は前の立上りの後の値を見る。
-    - 74LS393×2（見張り）：WCL が High の間はクリア、16 MHz の立下りを数える。ripple の後の値は
-      立下りの 2.5 周期後の立上りから見える [P][V]。
+    - 74LS163×3（見張り。DR-154）：16 MHz の縁ごとに数え、縁の前の WCLN が Low ならその縁で 0 にする
+      （同期のクリア）。DRC は縁の前の値（前の縁の後の値）を見る。
     """
 
     def __init__(self, pals, rng=None):
@@ -166,9 +171,8 @@ class Board:
         self.hs1 = False
         self.count = 0           # 時間切れのカウンタ
         self.c63_seen = False    # BCT が見る C63（前の立上りの後の値）
-        self.wd = 0              # 見張りのカウンタ
-        self.wd_hist = [0, 0, 0]  # 立下りごとの値（ripple の遅れの分）
-        self.row = 0             # 行のカウンタ（74LS393）
+        self.wd = 0              # 見張りのカウンタ（縁の後の値）
+        self.row = 0            # 行のカウンタ（74LS393）
         self.hsync = []          # HSYNC の始まりの時刻（周期の単位、昇順）
         self.trace = []          # （縁、RAS の値、RASC、RRAS）
         self.req_log = []        # リフレッシュの要求を立てた縁（HSYNC の検出か見張りの満了）
@@ -193,15 +197,15 @@ class Board:
         even = e % 2 == 0
         clk8 = not even          # 縁の直前の CLK8（偶数の縁の前は Low）
         ramn = region != 'RAM'
-        wd7 = bool(self.wd_hist[0] >> 7 & 1)
-        wd10 = bool(self.wd_hist[0] >> 10 & 1)
+        wd7 = bool(self.wd >> 7 & 1)
+        wd10 = bool(self.wd >> 10 & 1)
         drc_in = dict(HS1=self.hs1, WD7=wd7, WD10=wd10, ASN=asn, RAMN=ramn, CLK8=clk8,
                       RFBN=self.rfs.q['RFBN'], RESN=self.resn)
         rfs_in = dict(RFQN=self.drc.q['RFQN'], RASCN=self.drc.q['RASCN'], CLK8=clk8, RESN=self.resn)
         d_next = self.drc.next(drc_in)
         r_next = self.rfs.next(rfs_in)
-        wcl = self.drc.q['WCL']
-        if self.resn and (self.hs1 and not self.drc.q['HS2'] or wd7 and wd10 and not wcl):
+        wcln = self.drc.q['WCLN']
+        if self.resn and (self.hs1 and not self.drc.q['HS2'] or wd7 and wd10 and wcln):
             self.req_log.append(e)
         if self.rfs.q['RFBN'] and not r_next['RFBN']:
             self.bursts += 1
@@ -219,14 +223,8 @@ class Board:
         self.drc.q = d_next
         self.rfs.q = r_next
         self.hs1 = self.hsync_level(e)
-        # 見張り：この縁の後の立下り（e＋0.5）で数える。WCL が High ならクリア（非同期で 39 ns 以内。
-        # 次の縁ではまだ満了が見えうるが、その縁の DRC は WCL を見て満了を使わない）
-        if self.drc.q['WCL']:
-            self.wd = 0
-            self.wd_hist = [self.wd_hist[1], 0, 0]
-        else:
-            self.wd += 1
-            self.wd_hist = self.wd_hist[1:] + [self.wd]
+        # 見張り：この縁で数える。縁の前の WCLN が Low なら 0 にする（74LS163 の同期のクリア）
+        self.wd = (self.wd + 1) & 0xFFF if wcln else 0
         rasc = not self.drc.q['RASCN']
         rras = not self.rfs.q['RRASN']
         self.trace.append((e, rasc or rras, rasc, rras))
@@ -321,7 +319,7 @@ class RamArbiter:
     """Main RAM の待ちの参照の算法（エミュレータの規則。hostbus.md §07）。縁の番号で考える。
 
     - リフレッシュの要求の縁 h：HSYNC の始まり hs の後の最初の縁 e1 の次（e1＋1）。見張り（DR-081）は
-      最後の要求の縁から 1155 周期ごと。
+      最後の要求の縁から 1154 周期ごと（DR-154）。
     - 要求は h＋1 から見え、偶数の縁で、CPU の RAS が 2 周期休んでいれば一続きを始める（CPU より先）。
       CPU の RAS は始めた縁から 6 周期で、その間と後の 2 周期は始められない。
     - 一続きは 24 周期。CPU の RAS は始めた縁から 26 周期後の偶数の縁から始められる。
@@ -366,9 +364,10 @@ def check_ram(pals, rng, cases):
         cpu = Cpu(b, rng)
         span = 4000
         # HSYNC：ほぼ 63.69 µs ごと（1019 周期）だが、間隔と位相を乱数で変え、ときどき止める。見張りの満了の
-        # すぐ後に HSYNC が来る間隔（1150〜1170）も混ぜる
+        # すぐ後に HSYNC が来る間隔（1150〜1170）も混ぜる。ときどき最初の HSYNC を遅らせ、電源投入の後の
+        # 見張り（縁 1153）を通す
         hs = []
-        t = rng.uniform(20, 300)
+        t = rng.uniform(20, 300) if rng.random() < 0.7 else rng.uniform(1100, 3000)
         while t < span:
             hs.append(t)
             gap = rng.choice([1019.0, 1019.0, rng.uniform(30, 120), rng.uniform(1300, 2600),
@@ -413,15 +412,15 @@ def check_ram(pals, rng, cases):
 
 def expected_requests(b, span):
     """参照の要求の縁：HSYNC の検出（HS1 が上がった縁 e1 の次、e1＋1）と、最後の要求から
-    1155 周期の見張り（DR-081。16 MHz の立下りを 1152 数え、ripple の後の立上りで見る [P][V]）。"""
+    1154 周期の見張り（DR-081、DR-154）。電源投入の後は、縁 −1 に要求があったとして数える（最初は縁 1153）。"""
     det = [e + 1 for e in range(1, span) if b.hsync_level(e) and not b.hsync_level(e - 1)]
     out = []
     i = 0
-    last = None
+    last = -1
     e = 0
     while e < span:
         nxt_det = det[i] if i < len(det) else None
-        nxt_wd = last + 1155 if last is not None else None
+        nxt_wd = last + WATCHDOG_EDGES
         cands = [x for x in (nxt_det, nxt_wd) if x is not None]
         if not cands:
             break
@@ -462,17 +461,56 @@ def check_ras(b, case):
     return errors[:5]
 
 
+def verilog_source(pals):
+    """PAL ごとの module（hb_<名前>）。"""
+    out = [
+        '// A 基板の CPU・メモリ部の PAL の式（生成したファイル。手で直さない）。',
+        '//',
+        '// 元は tools/hostbus/pal/hostbus.pal（PALASM の式。docs/spec/hostbus.md）。作り直すには、リポジトリの根で',
+        f'// `{REGEN_V}` を実行する。今の式と同じかは `py -m unittest discover -s tools/hostbus` で確かめる。',
+        '//',
+        '// 1 つの PAL を 1 つの module にし、口はピン（名前は式のまま、ピンの値）。出力は反転する（`/X = 積和` のピン X',
+        '// は積和の否定）。登録出力の PAL のピン 1 のクロックは、16 MHz の縁（clk）と、その縁でピン 1 が立ち上がる',
+        '// 許可（ce）に直した。登録出力の電源投入時の値は INIT_<名前>（既定 1）。つなぎ方は tests/hostbus_hdl/hostbus.v。',
+        '',
+        '`timescale 1ns / 1ps',
+        '`default_nettype none',
+        '',
+    ]
+    for p in pals.values():
+        out.append(palasm.verilog_module(p, prefix='hb_'))
+        out.append('')
+    out.append('`default_nettype wire')
+    return '\n'.join(out) + '\n'
+
+
+def stale():
+    """生成した Verilog が今の式と違えば、その説明を返す。"""
+    want = verilog_source(load())
+    have = VERILOG_OUT.read_bytes().decode('utf-8') if VERILOG_OUT.exists() else ''
+    if want != have:
+        return [f'{VERILOG_OUT.relative_to(ROOT).as_posix()} が古い（{REGEN_V}）']
+    return []
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--cases', type=int, default=40)
-    ap.add_argument('--verilog', action='store_true')
+    ap.add_argument('--verilog', action='store_true', help='tests/hostbus_hdl/hostbus_pal.v を書く')
+    ap.add_argument('--check', action='store_true', help='hostbus_pal.v が今の式と同じか')
     args = ap.parse_args(argv)
     pals = load()
     if args.verilog:
-        for p in pals.values():
-            print(palasm.verilog_module(p, prefix='hb_'))
+        VERILOG_OUT.parent.mkdir(parents=True, exist_ok=True)
+        VERILOG_OUT.write_bytes(verilog_source(pals).encode('utf-8'))
+        print(f'wrote {VERILOG_OUT.relative_to(ROOT).as_posix()}')
         return 0
+    if args.check:
+        msgs = stale()
+        for m in msgs:
+            print(m.encode('ascii', 'replace').decode())
+        return 1 if msgs else 0
     rng = random.Random(args.seed)
     bad = 0
     n, errs = check_decode(pals)

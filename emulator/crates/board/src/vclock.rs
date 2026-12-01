@@ -40,11 +40,11 @@ use crate::dram::{Dram, DramEnv};
 pub const GROUPS: usize = 128;
 /// Main RAM の HSYNC ごとのリフレッシュの行の数（DR-026）。
 pub const MAIN_ROWS_PER_HSYNC: u64 = 5;
-/// HSYNC が来ないときに Main RAM のリフレッシュを起こす見張りのカウンタの周期（16 MHz の周期の数）：16 MHz の
-/// 立下りを 1152 数え（74LS393×2 の bit 7 と bit 10）、繰り上がりの後の縁で見るので、最後のリフレッシュの要求の
-/// 縁から 1155 周期（72.19 µs）。要求ごとに 0 に戻す。128 行を 25.6 回で一巡して 1.85 ms で、2 ms に収まる。
-/// 工場出荷の HSYNC（63.69 µs）では満ちない。DR-081、DR-152 [P][V]。
-pub const MAIN_REFRESH_WATCHDOG_EDGES: u64 = 1155;
+/// HSYNC が来ないときに Main RAM のリフレッシュを起こす見張りのカウンタの周期（16 MHz の周期の数）：同期式の
+/// カウンタ（74LS163×3）が 16 MHz の縁を数え、要求の次の縁で 0 に戻り、1152（bit 7 と bit 10）を次の縁で見るので、
+/// 最後のリフレッシュの要求の縁から 1154 周期（72.125 µs）。128 行を 25.6 回で一巡して 1.85 ms で、2 ms に収まる。
+/// 工場出荷の HSYNC（63.69 µs）では満ちない。DR-081、DR-152、DR-154 [P]。
+pub const MAIN_REFRESH_WATCHDOG_EDGES: u64 = 1154;
 pub const MAIN_REFRESH_WATCHDOG: Time = MAIN_REFRESH_WATCHDOG_EDGES * PERIOD_16M;
 /// リフレッシュの一続きを始めた縁から、CPU の RAS を始められる最初の偶数の縁まで（16 MHz の周期）。一続きは
 /// 24 周期で、最後の RAS の後に 2 周期休む。DR-152。
@@ -163,14 +163,14 @@ pub struct RefreshRequests {
     /// HSYNC の要求の縁（前の HSYNC、直前の HSYNC、次の HSYNC。分からなければ `None`）。
     pub hsync: [Option<u64>; 3],
     /// これより前の HSYNC がないか（あれば、知らない要求より前の見張りは数えない）。電源投入のリセットの解除
-    /// （時刻 0 の縁の直前）で見張りのカウンタは 0 から数え、最初の満了は縁 1154。
+    /// （時刻 0 の縁の直前）で見張りのカウンタは 0 から数え、最初の要求は縁 1153（DR-154）。
     pub complete: bool,
     /// 見張りのカウンタが働くか（ベンドの `dram refresh hsync` で切る）。
     pub watchdog: bool,
 }
 
 impl RefreshRequests {
-    /// 縁 `x` 以後の最初の要求の縁。見張りは、`x` の前の最後の要求から 1155 周期ごと。
+    /// 縁 `x` 以後の最初の要求の縁。見張りは、`x` の前の最後の要求から 1154 周期ごと。
     pub fn next(&self, x: u64) -> Option<u64> {
         let known = self.hsync.iter().flatten().copied();
         let det = known.clone().filter(|&h| h >= x).min();
@@ -555,7 +555,7 @@ mod tests {
                 };
                 t += gap * PERIOD_16M + rand(PERIOD_16M);
             }
-            // 要求の縁：HSYNC と、最後の要求から 1155 周期ごとの見張り（リセットの解除は縁 −1）
+            // 要求の縁：HSYNC と、最後の要求から 1154 周期ごとの見張り（リセットの解除は縁 −1）
             let det: Vec<u64> = hs.iter().map(|&t| hsync_request(t)).collect();
             let mut req = Vec::new();
             let mut last = w - 1;
