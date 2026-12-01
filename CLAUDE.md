@@ -49,7 +49,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `docs/design-log.md` | 設計の経緯（LOG-xx）。ハードウェアの試行錯誤を、DR をまたいだ流れとして残す。あとで開発史などに拾うための記録で、作中の事実ではない |
 | `docs/sources.md` | 部品以外の史実（JIS 改正、キャプテンシステム、Commodore など）の出典台帳 |
 | `docs/design/` | 製品デザイン。書体（`main.md`、字形データ `glyphs-v0.1.tsv`）、筐体の外観の大枠（`enclosure.md`。構成と外寸は確定、意匠は未定。DR-038、DR-047）。製品名・ロゴ・UI・意匠の規則は未確定 |
-| `docs/impl/` | 実装ごとの文書。`emulator.md`：構成、仕様との差、テストと判定基準。`pcb.md`：実物の基板の構想（v1 は実チップ版で最終試作機の写し、v2 は FPGA を組み合わせた版。DR-146） |
+| `docs/impl/` | 実装ごとの文書。`emulator.md`：構成、仕様との差、テストと判定基準。`pcb.md`：実物の基板の構想（v1 は実チップ版で最終試作機の写し。物理の模型として、作れる形まで設計して確かめる。v2 は FPGA を組み合わせた版。DR-146、DR-147） |
 
 - **台帳の行は短く**：OI への追記は 1〜2 文にとどめ、測った値や経緯は DR に書いて番号で指す。表の 1 行が長いと、検索で当たるたびに全部読まれる。
 
