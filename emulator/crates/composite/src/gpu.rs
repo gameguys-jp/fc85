@@ -20,6 +20,8 @@ pub struct Composite {
     /// 次に渡すフレームのブロックの番号（最初が 0）と、今の続きの最初のブロック（`restart`）。
     next: u64,
     since: u64,
+    /// 渡したフレームを鎖が済ませるのを待って読む（`set_wait`。DR-142）。
+    wait: bool,
 }
 
 impl Composite {
@@ -53,24 +55,29 @@ impl Composite {
             h,
             next: 0,
             since: 0,
+            wait: false,
         })
     }
 
-    /// 鎖の作業のスレッドが済ませた最新の表示を読み（深さ 1 では待たない）、このフレームの画面
-    /// （`Video::frame`）を渡す。読んだ表示が今の続き（`restart` の後に渡したフレーム）なら `picture` に写し、
-    /// 何フレーム前の画面か（0 なら 1 つ前に渡したフレーム）を返す。まだなければ None で、`picture` は前のまま。
+    /// このフレームの画面（`Video::frame`）を鎖に渡し、鎖の表示を読む。待たない（既定）なら、渡す前に、
+    /// 鎖の作業のスレッドが済ませた最新の表示を読む（ふつうは 1 つ前のフレーム。深さ 1 では待たないので、GPU が
+    /// 遅れればもっと前）。待つ（`set_wait`）なら、渡したフレームを鎖が済ませるのを待って、それを読む。
+    /// 読んだ表示が今の続き（`restart` の後に渡したフレーム）なら `picture` に写し、何フレーム遅れの画面か
+    /// （0 ならこのフレーム）を返す。まだなければ None で、`picture` は前のまま。
     pub fn frame(&mut self, frame: &[u16]) -> Result<Option<u64>, String> {
-        self.chain.read_rgba(&mut self.rgba, 0, 2)?;
-        let age = self
-            .chain
-            .shown()
-            .filter(|&s| s >= self.since)
-            .map(|s| self.next - 1 - s);
-        if age.is_some() {
-            for (o, &p) in self.pic.iter_mut().zip(&self.rgba) {
-                *o = xrgb(p);
-            }
+        let now = self.next;
+        if self.wait {
+            self.submit(frame)?;
+            self.chain.flush()?;
+            self.read(now)
+        } else {
+            let lag = self.read(now)?;
+            self.submit(frame)?;
+            Ok(lag)
         }
+    }
+
+    fn submit(&mut self, frame: &[u16]) -> Result<(), String> {
         codes(frame, &mut self.bytes);
         self.chain.set_pixels(
             &self.bytes,
@@ -81,7 +88,30 @@ impl Composite {
         )?;
         self.chain.submit(None)?;
         self.next += 1;
-        Ok(age)
+        Ok(())
+    }
+
+    /// 鎖の表示を読み、今の続きなら `picture` に写して、ブロック `now` から何フレーム遅れかを返す。
+    fn read(&mut self, now: u64) -> Result<Option<u64>, String> {
+        self.chain.read_rgba(&mut self.rgba, 0, 2)?;
+        let lag = self
+            .chain
+            .shown()
+            .filter(|&s| s >= self.since)
+            .map(|s| now - s);
+        if lag.is_some() {
+            for (o, &p) in self.pic.iter_mut().zip(&self.rgba) {
+                *o = xrgb(p);
+            }
+        }
+        Ok(lag)
+    }
+
+    /// 渡したフレームを鎖が済ませるのを待って表示するか（DR-142）。待てば画面は遅れないが、エミュレートと鎖を
+    /// 1 フレームの間に続けて済ませるので、間に合わなければフレームを落とす。待たなければ、鎖はエミュレータの次の
+    /// フレームと並んで動き、画面は 1 フレーム遅れる。
+    pub fn set_wait(&mut self, wait: bool) {
+        self.wait = wait;
     }
 
     /// 次に渡すフレームから続きを始める（鎖を通さなかったフレームの後。それより前に渡したフレームの表示は

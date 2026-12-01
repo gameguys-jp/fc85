@@ -534,6 +534,7 @@ fn correlation(a: &[f64], b: &[f64]) -> f64 {
 /// 開かない。手元に `emulator/embed/build/composite/fc85-K0-C`（`py emulator/embed/build.py --composite`）が
 /// あれば system のフォルダに写して鎖を開き、渡し始めのフレームはテレビの模型の 320×240、次のフレームから
 /// 前のフレームの鎖の表示（640×240）を出す。鎖の絵は、同じフレームのテレビの模型の絵と輝度が似ている。
+/// enabled (no delay) なら、鎖の表示はそのフレーム（DR-142）。
 #[cfg(feature = "composite")]
 fn composite_session(dir: &std::path::Path, game: &[u8]) {
     let set = |v: &'static CStr| {
@@ -644,6 +645,36 @@ fn composite_session(dir: &std::path::Path, game: &[u8]) {
     run(60);
     eprintln!("鎖を通して 60 フレーム：{:?}", t.elapsed());
     assert_eq!(last_video().0, 640);
+    let lag = || lock(&CORE).as_ref().unwrap().stats.last;
+    assert!(
+        lag().is_some_and(|l| l >= 1),
+        "enabled は遅れる（{:?}）",
+        lag()
+    );
+    // enabled (no delay)：このフレームを鎖が済ませるのを待って出す（DR-142）。鎖の絵は、前のフレームより
+    // このフレームのテレビの模型の絵に似る
+    set(c"enabled (no delay)");
+    let (mut prev, mut same, mut before) = (tv_now(), 0.0, 0.0);
+    for _ in 0..10 {
+        run(1);
+        assert_eq!(lag(), Some(0), "待てばこのフレーム");
+        assert_eq!(last_video().0, 640);
+        let comp = luma(&seen().last, 2);
+        let now = tv_now();
+        let (r0, r1) = (correlation(&now, &comp), correlation(&prev, &comp));
+        eprintln!("待つ：輝度の相関 このフレーム {r0:.3}・前のフレーム {r1:.3}");
+        assert!(r0 > 0.8, "鎖の絵がこのフレームと似ない（相関 {r0:.3}）");
+        (same, before) = (same + r0, before + r1);
+        prev = now;
+    }
+    assert!(
+        same > before,
+        "相関の和 このフレーム {same:.3}・前のフレーム {before:.3}"
+    );
+    let t = std::time::Instant::now();
+    run(60);
+    eprintln!("待って 60 フレーム：{:?}", t.elapsed());
+    assert_eq!(lag(), Some(0));
     // 範囲が view でなければ通さない。切れば閉じる
     *lock(&AREA) = c"active";
     UPDATED.store(true, Ordering::SeqCst);

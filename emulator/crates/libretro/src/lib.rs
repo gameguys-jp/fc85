@@ -21,6 +21,8 @@
 //!   `fc85_composite`（CompositeSim のバンドル）の鎖（エンコーダ・伝送路・家庭用テレビ）に画面を通す（DR-141）。
 //!   範囲が view で、工場出荷のクロックと案B のタイミングのときだけ。表示は 640×240（1 ドットを 2 列）で、
 //!   鎖が済ませた最新のフレーム（ふつうは 1 フレーム前。待たない）。まだなければテレビの模型の 320×240。
+//!   enabled (no delay) なら、そのフレームを鎖が済ませるのを待って出す（遅れないが、エミュレートと鎖が 1 フレームの
+//!   間に収まらないとフレームを落とす。DR-142）。遅れと時間は 600 フレームごとに記録（DEBUG）に書く。
 //!   携帯機の GPU ではモード L のバンドル（fc85-K0-L）を使う。鎖は自分の GPU のデバイス（Vulkan など）を作る。
 //! - 説明ファイル `fc85_libretro.info`（crate の根）を、フロントエンドの「コア情報」のフォルダに置くと、
 //!   拡張子からこのコアが選ばれる。値は `retro_get_system_info` と ROM の名前に合わせる（試験で突き合わせる）。
@@ -162,7 +164,7 @@ static VARIABLES: Table<[RetroVariable; 6]> = Table([
     VAR_AUDIO_IN,
     var(
         c"fc85_composite",
-        c"Composite video (CompositeSim bundle in system/fc85_composite, view area); disabled|enabled",
+        c"Composite video (CompositeSim bundle in system/fc85_composite, view area. enabled is 1 frame late; no delay waits for the GPU); disabled|enabled|enabled (no delay)",
     ),
     VAR_END,
 ]);
@@ -224,8 +226,43 @@ struct Options {
     line: bool,
     /// フロントエンドのマイクを Audio IN に入れる（DR-130）。
     audio_in: bool,
-    /// 画面をコンポジットの鎖に通す（DR-141。機能 composite で組んだときだけ立つ）。
-    composite: bool,
+    /// 画面をコンポジットの鎖に通すか（DR-141。機能 composite で組んだときだけ Off でなくなる）。
+    composite: CompositeMode,
+}
+
+/// 選択肢 `fc85_composite` の値（DR-141、DR-142）。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum CompositeMode {
+    /// 通さない（disabled）。
+    #[default]
+    Off,
+    /// 通す。鎖はエミュレータの次のフレームと並んで動き、画面は 1 フレーム遅れる（enabled）。
+    On,
+    /// 通す。このフレームを鎖が済ませるのを待って出す（enabled (no delay)）。
+    Wait,
+}
+
+impl CompositeMode {
+    const VALUES: [(Self, &'static str); 3] = [
+        (Self::Off, "disabled"),
+        (Self::On, "enabled"),
+        (Self::Wait, "enabled (no delay)"),
+    ];
+
+    #[cfg_attr(not(feature = "composite"), allow(dead_code))]
+    fn value(self) -> &'static str {
+        Self::VALUES
+            .iter()
+            .find(|v| v.0 == self)
+            .map_or("disabled", |v| v.1)
+    }
+
+    fn parse(v: Option<&str>) -> Self {
+        Self::VALUES
+            .iter()
+            .find(|x| Some(x.1) == v)
+            .map_or(Self::Off, |x| x.0)
+    }
 }
 
 impl Default for Options {
@@ -235,7 +272,7 @@ impl Default for Options {
             doc: true,
             line: true,
             audio_in: false,
-            composite: false,
+            composite: CompositeMode::Off,
         }
     }
 }
@@ -266,8 +303,9 @@ fn read_options() -> Options {
     o.doc = variable(c"fc85_doc").as_deref() != Some("disabled");
     o.line = variable(c"fc85_audio_tap").as_deref() != Some("digital");
     o.audio_in = variable(c"fc85_audio_in").as_deref() == Some("enabled");
-    o.composite =
-        cfg!(feature = "composite") && variable(c"fc85_composite").as_deref() == Some("enabled");
+    if cfg!(feature = "composite") {
+        o.composite = CompositeMode::parse(variable(c"fc85_composite").as_deref());
+    }
     o
 }
 
@@ -308,6 +346,69 @@ struct Core {
     comp: Option<fc85_composite::Composite>,
     #[cfg(feature = "composite")]
     comp_failed: bool,
+    #[cfg(feature = "composite")]
+    stats: ChainStats,
+}
+
+/// 鎖の遅れと時間の集計（DR-142）。`SPAN` フレームごとに記録（DEBUG）に書いて数え直す。
+#[cfg(feature = "composite")]
+#[derive(Default)]
+struct ChainStats {
+    frames: u32,
+    /// 鎖の表示が何フレーム遅れたか（0・1・2・3 以上）と、鎖の表示を出さなかったフレームの数。
+    lag: [u32; 4],
+    none: u32,
+    /// エミュレートと、画面づくり（鎖を含む）の時間の和と最大（µs）。
+    emu: (u64, u64),
+    pic: (u64, u64),
+    /// このフレームの鎖の表示の遅れ（`composite_picture` が書く。出さなければ None）。
+    last: Option<u64>,
+}
+
+#[cfg(feature = "composite")]
+impl ChainStats {
+    const SPAN: u32 = 600;
+
+    fn add(&mut self, mode: CompositeMode, emu: std::time::Duration, pic: std::time::Duration) {
+        match self.last {
+            Some(l) => self.lag[(l as usize).min(3)] += 1,
+            None => self.none += 1,
+        }
+        for (acc, d) in [(&mut self.emu, emu), (&mut self.pic, pic)] {
+            let us = d.as_micros() as u64;
+            acc.0 += us;
+            acc.1 = acc.1.max(us);
+        }
+        self.frames += 1;
+        if self.frames < Self::SPAN {
+            return;
+        }
+        let ms = |(sum, max): (u64, u64)| {
+            (
+                sum as f64 / 1000.0 / f64::from(self.frames),
+                max as f64 / 1000.0,
+            )
+        };
+        let ((ea, em), (pa, pm)) = (ms(self.emu), ms(self.pic));
+        let l = self.lag;
+        log(
+            RETRO_LOG_DEBUG,
+            &format!(
+                "鎖 {} の {} フレーム：遅れ 0:{} 1:{} 2:{} 3+:{}、鎖の絵なし {}。エミュレート 平均 {ea:.2} ms・最大 {em:.2} ms、画面 平均 {pa:.2} ms・最大 {pm:.2} ms",
+                mode.value(),
+                self.frames,
+                l[0],
+                l[1],
+                l[2],
+                l[3],
+                self.none
+            ),
+        );
+        *self = Self {
+            last: self.last,
+            ..Self::default()
+        };
+    }
 }
 
 impl Drop for Core {
@@ -435,6 +536,8 @@ unsafe fn load(game: *const RetroGameInfo) -> Result<Core, String> {
         comp: None,
         #[cfg(feature = "composite")]
         comp_failed: false,
+        #[cfg(feature = "composite")]
+        stats: ChainStats::default(),
     })
 }
 
@@ -481,14 +584,22 @@ impl Core {
         if let Some(mi) = mic {
             self.audio_in(&mi);
         }
+        #[cfg(feature = "composite")]
+        let t0 = std::time::Instant::now();
         self.m.run_frames(1);
+        #[cfg(feature = "composite")]
+        let emu = t0.elapsed();
         let out = self.m.take_midi_out();
         if let Some(mi) = midi
             && !out.is_empty()
         {
             self.midi_out(&mi, &out);
         }
+        #[cfg(feature = "composite")]
+        let t1 = std::time::Instant::now();
         let (w, h) = self.picture();
+        #[cfg(feature = "composite")]
+        self.stats.add(self.opts.composite, emu, t1.elapsed());
         if let Some(video) = video {
             // SAFETY: pic は w×h 個。フロントエンドは呼んでいる間だけ読む
             unsafe { video(self.pic.as_ptr().cast(), w as c_uint, h as c_uint, w * 4) };
@@ -514,8 +625,11 @@ impl Core {
     /// 画面を `pic` に書き、幅と高さを返す。コンポジットの鎖を通せるときは鎖の表示（DR-141）。
     fn picture(&mut self) -> (usize, usize) {
         #[cfg(feature = "composite")]
-        if let Some(wh) = self.composite_picture() {
-            return wh;
+        {
+            self.stats.last = None;
+            if let Some(wh) = self.composite_picture() {
+                return wh;
+            }
         }
         self.m.screen_xrgb(self.opts.area, &mut self.pic)
     }
@@ -523,12 +637,17 @@ impl Core {
     /// 選択肢に合わせて鎖を開く・閉じる。バンドルは system のフォルダの `fc85_composite`。
     #[cfg(feature = "composite")]
     fn sync_composite(&mut self) {
-        if !self.opts.composite {
+        let mode = self.opts.composite;
+        if mode == CompositeMode::Off {
             self.comp = None;
             self.comp_failed = false;
             return;
         }
-        if self.comp.is_some() || self.comp_failed {
+        if let Some(c) = self.comp.as_mut() {
+            c.set_wait(mode == CompositeMode::Wait);
+            return;
+        }
+        if self.comp_failed {
             return;
         }
         let Some(dir) = system_dir().map(|d| d.join(COMPOSITE_DIR)) else {
@@ -546,11 +665,12 @@ impl Core {
             }
         });
         match opened {
-            Ok(c) => {
+            Ok(mut c) => {
                 log(
                     RETRO_LOG_INFO,
                     &format!("コンポジットの鎖を開いた（{}）", dir.display()),
                 );
+                c.set_wait(mode == CompositeMode::Wait);
                 self.comp = Some(c);
             }
             Err(e) => {
@@ -565,8 +685,8 @@ impl Core {
     }
 
     /// 範囲が view で、工場出荷のクロックと案B のタイミングなら、このフレームを鎖に渡し、鎖が済ませた続きの
-    /// 表示（ふつうは 1 つ前のフレーム）を `pic` に写す。続きの表示がまだない（渡し始め）か、鎖を通さない
-    /// ときは None（テレビの模型の絵を出す）。
+    /// 表示（enabled はふつう 1 つ前のフレーム、enabled (no delay) はこのフレーム。DR-142）を `pic` に写す。
+    /// 続きの表示がまだない（渡し始め）か、鎖を通さないときは None（テレビの模型の絵を出す）。
     #[cfg(feature = "composite")]
     fn composite_picture(&mut self) -> Option<(usize, usize)> {
         let comp = self.comp.as_mut()?;
@@ -578,7 +698,8 @@ impl Core {
             return None;
         }
         match comp.frame(&sys.ports.acrtc.video.frame) {
-            Ok(Some(_)) => {
+            Ok(Some(lag)) => {
+                self.stats.last = Some(lag);
                 let (p, w, h) = comp.picture();
                 self.pic.clear();
                 self.pic.extend_from_slice(p);
