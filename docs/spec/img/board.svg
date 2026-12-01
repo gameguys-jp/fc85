@@ -7,9 +7,9 @@
 <text x="107.8" y="185.9" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">映像</text>
 <text x="107.8" y="196.1" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">ACRTC・VRAM 16</text>
 <text x="107.8" y="206.3" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">パレット・エンコーダ</text>
-<rect x="185.6" y="60.0" width="105.6" height="81.0" rx="0" fill="#fbe1c4" stroke="#555" stroke-width="0.6"/>
-<text x="238.3" y="98.4" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">アナログ音声</text>
-<text x="238.3" y="108.6" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">CD22101・ミキサ</text>
+<rect x="185.6" y="60.0" width="105.6" height="81.0" rx="0" fill="#d3ecd0" stroke="#555" stroke-width="0.6"/>
+<text x="238.3" y="98.4" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">ACRTC のブリッジ</text>
+<text x="238.3" y="108.6" font-size="7" text-anchor="middle" font-weight="normal" fill="#222">Audio IN のフォロワ</text>
 <rect x="291.1" y="60.0" width="138.9" height="81.0" rx="0" fill="#e4e4e4" stroke="#555" stroke-width="0.6"/>
 <text x="360.6" y="98.4" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">入出力</text>
 <text x="360.6" y="108.6" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">ACIA・MIDI・ADC</text>
@@ -63,8 +63,8 @@
 <text x="570.0" y="120.0" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">Data Fabric ch0</text>
 <text x="570.0" y="130.2" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">TTL・PAL 約35〜45</text>
 <rect x="670.0" y="60.0" width="200.0" height="124.2" rx="0" fill="#e2d6f2" stroke="#555" stroke-width="0.6"/>
-<text x="770.0" y="120.0" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">Data Fabric ch1</text>
-<text x="770.0" y="130.2" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">TTL・PAL 約35〜45</text>
+<text x="814.0" y="120.0" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">Data Fabric ch1</text>
+<text x="814.0" y="130.2" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">TTL・PAL 約35〜45</text>
 <rect x="470.0" y="184.2" width="96.0" height="145.8" rx="0" fill="#e2d6f2" stroke="#555" stroke-width="0.6"/>
 <text x="518.0" y="249.9" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">Data Fabric</text>
 <text x="518.0" y="260.1" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">共通部</text>
@@ -85,6 +85,11 @@
 <text x="810.0" y="230.8" font-size="7" text-anchor="middle" font-weight="normal" fill="#222">（B の上に差す）</text>
 <text x="810.0" y="239.2" font-size="7" text-anchor="middle" font-weight="normal" fill="#222">その下に FIFO 67401×6、</text>
 <text x="810.0" y="247.6" font-size="7" text-anchor="middle" font-weight="normal" fill="#222">DOC のブリッジ</text>
+<rect x="625.0" y="62.0" width="130.0" height="100.0" rx="0" fill="#fff7ee" stroke="#8a5a00" stroke-width="1.0" stroke-dasharray="5,3"/>
+<text x="690.0" y="100.0" font-size="7.5" text-anchor="middle" font-weight="normal" fill="#222">音声子基板 130×100</text>
+<text x="690.0" y="110.0" font-size="7" text-anchor="middle" font-weight="normal" fill="#222">2 層（DR-160）</text>
+<text x="690.0" y="119.0" font-size="7" text-anchor="middle" font-weight="normal" fill="#222">CD22101・ミキサ</text>
+<text x="690.0" y="132.0" font-size="7" text-anchor="middle" font-weight="normal" fill="#222">（下は背の低い部品）</text>
 <rect x="857.0" y="199.0" width="7.0" height="7.0" rx="0" fill="#fff" stroke="#c0392b" stroke-width="1.0"/>
 <text x="860.5" y="214.0" font-size="5.5" text-anchor="middle" font-weight="normal" fill="#c0392b">DOC</text>
 <rect x="760.0" y="280.0" width="7.0" height="7.0" rx="0" fill="#fff" stroke="#c0392b" stroke-width="1.0"/>
@@ -207,6 +212,6 @@
 <line x1="740" y1="766" x2="740" y2="774" stroke="#222" stroke-width="1"/>
 <line x1="790" y1="766" x2="790" y2="774" stroke="#222" stroke-width="1"/>
 <text x="740.0" y="786.0" font-size="8.5" text-anchor="middle" font-weight="normal" fill="#222">100 mm</text>
-<text x="30.0" y="926.0" font-size="9" text-anchor="start" font-weight="normal" fill="#444">寸法は v0.3 の見積り（DR-041）。B の子基板の配置は DR-099 の案。ブロックの面積は部品の数から推定し、配置は案 [P]。外形は見積りで、変わりうる（board.md §09）。</text>
+<text x="30.0" y="926.0" font-size="9" text-anchor="start" font-weight="normal" fill="#444">寸法は v0.3 の見積り（DR-041）。B の子基板の配置は DR-099・DR-160 の案。ブロックの面積は部品の数から推定し、配置は案 [P]。外形は見積りで、変わりうる（board.md §09）。</text>
 <text x="30.0" y="942.0" font-size="9" text-anchor="start" font-weight="normal" fill="#444">数字は部品の個数（例：VRAM 16 は 16 個）。詳細は board.md。</text>
 </svg>
