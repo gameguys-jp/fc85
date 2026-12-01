@@ -758,7 +758,7 @@ PIN WPRSTN D2 D3 D4 D5 D6 D7 D10 RESN GND NC RST2N RST3N RST4N RST5N RST6N RST7N
 | CPU のインタフェース | REQ0–REQ1 | PAL16R6A-2 | 2 | CTRL の要求（STRQ、STPQ）と STATUS の W1C の要求（WDQ、WEQ、WMQ）を LCLK で（ch0、ch1。DR-098） |
 | CPU のインタフェース | U5–U6 | 74LS138 | 2 | チャネルごとに、オフセット 10〜1E の書込みの信号 |
 | 読出しの経路 | U7–U8 | 74LS534 | 2 | A ファイルの読出しのラッチ（反転。A バス → RD。CPU のサイクルの終わりまで保つ） |
-| 読出しの経路 | U9–U10 | 74LS240 | 2 | STATUS（ch0、ch1）→ RD |
+| 読出しの経路 | U9–U10 | 74LS244 | 2 | STATUS（ch0、ch1）→ RD。反転しない：CHS・STS のピンは負の論理で、RD は反転のバスなので、U3–U4 の反転で正の論理に戻る [P]（DR-148。前は 74LS240 で、STATUS が反転して読めた） |
 | 読出しの経路 | U11 | 74LS244 | 1 | MODULES（モジュールの /PRES 線）→ RD |
 | 番地と COUNT | AF0–AF3 | 74S189 | 4 | A ファイル：16 語×16 bit（設定値と作業値の 12 語） |
 | 番地と COUNT | BF0–BF3 | 74LS670 | 4 | B ファイル：STEP の 4 語（CPU は別の書込みポートから書く） |

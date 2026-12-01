@@ -1471,3 +1471,13 @@
 | 理由 | ユーザーの方向：v1 を設計して、物理的な模型として基板が再現できることを確実にする。実際に再現するかは別の問題で、再現するときは表面実装版などの変種で対応する。当時の代わりの品で不自然でないものがあれば、今のうちに置き換えてよい。模型として確かめれば、作るかどうかと切り離して、board.md の実装密度の仮定（OI-049 (1)(6)）を実際の配置と配線で確かめられる。1985年の規則は今の規則より厳しいので、通れば今でも作れる。回路図の結線を HDL の模型と照合すれば、エミュレータ・HDL・基板が同じ回路だと言える |
 | 却下した案 | 今の配線の規則で引く：作れることは確かめられるが、1985年の密度の仮定を確かめられない。v1 からソケットや今の部品を入れる：模型が最終試作機の写しでなくなる。作るときの変種にする |
 | 影響 | docs/impl/pcb.md（v0.2）、docs/open-issues.md（OI-108）、docs/design-log.md（LOG-14）、CLAUDE.md（文書の構成）。回路図と基板のデータは hardware/pcb/（これから） |
+
+## DR-148　Data Fabric の HDL の独立の模型を作り、fabric.rs とスロットごとに突き合わせる。U9–U10 は 74LS244 にする
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-01 |
+| 決定 | エージェントが決めた（ユーザーが方向を承認。細部は要見直し）[P]。(1) Data Fabric（fabric.md）を、部品ごとの Verilog（Verilog-2005）でつないだ独立の模型を `tests/fabric_hdl/` に置く。PAL と PROM の module は `tools/fabric/pal/*.pal` と fabric_logic.py から生成する（`--verilog`。`--check` で古くないかも見る）。TTL・RAM・FIFO は型番ごとに動作で書く。範囲は門の模型（DR-085）と同じで、ポートの向こうは試験台が受け持つ。遅れは扱わない（時間の予算は fabric.md §03）。(2) 試験 `fabric_lockstep` を環境変数 `FC85_FABRIC_TRACE` 付きで回して fabric.rs の入力と結果を記録し、記録ごとに Icarus Verilog で回して比べる（`py tests/fabric_hdl/run.py`）。(3) U9–U10（STATUS → RD）を 74LS244 にする（fabric.md §09 は 74LS240 だった）。(4) B ファイル（74LS670）の変わる時刻は、当面 fabric.md の「書込みの信号の終わり」に合わせて比べ、部品のとおりの動作は `--real-bfile` で残す（OI-110） |
+| 理由 | 仕様書 §12 の段階 5 の「HDL の独立の模型」。門の模型と別の作りで、部品の単位で確かめられる（V3）。実チップ版の基板（DR-147）で、回路図の結線を照合する元になる。記録を入力にするので、Rust の試験の筋書きをそのまま使え、ポートの模型を二重に書かずに済む。結果：記録 74（筋書き 1、DOC 子基板 1、延びたアクセス 8、擬似乱数 64）、519,305 スロットで食い違い 0（cargo の組立てを含めて約 80 秒）。比べたのは、スロットの記録（S、候補、AOP、判断、アクセスの中身と終わり）、STATUS、段階、IRQ、ポートへの呼出しと答えの縁、打切り、CPU の待ちの数と読出しの値、バスエラー、PORT_RESET、AUDIO_N。Yosys 0.9 でも読めた（PAL は `check -assert`、つなぎ方は `hierarchy -check`）。U9–U10：CHS・STS のピンは負の論理、RD は反転のバスで、U3–U4（74LS240）が CPU へ反転して出すので、U9–U10 は反転しない緩衝器でなければならない。74LS240 にすると STATUS が反転して読める（記録 scenarios のスロット 972 で、HDL 0xDE、fabric.rs 0x21）。部品の数は変わらない。電源投入時の PAL のピンの値は、門の模型は一部（OPB の ODN・TOR、REQ の 5 本）を 0 にしているが、すべて 1 にしても 74 の記録で結果は同じ（STPQ も 1 なので、STOP が START より先に効き、何も起きない） |
+| 却下した案 | `hardware/` に置く：段階 5 の FPGA の HDL ではなく検証用なので、MIT のまま `tests/` に置く。SCLK・MCLK・LCLK を実際のクロックにする：同じ縁での競り合いが出る。16 MHz の縁で許可を与えて動かす。記録を `$readmemh` で読む：記録が大きく、量に限りがある。シミュレーションの中でポートを書く：fabric.rs と二重になる |
+| 影響 | tests/fabric_hdl/（新規）、tools/fabric/palasm.py・fabric_logic.py・test_fabric_logic.py、emulator/crates/board/tests/fabric_lockstep.rs、docs/spec/fabric.md §09（U9–U10）、docs/impl/emulator.md §03・§04、docs/impl/pcb.md §05、docs/open-issues.md（OI-110）、docs/design-log.md（LOG-15）、CLAUDE.md |
