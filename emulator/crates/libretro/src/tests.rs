@@ -651,6 +651,10 @@ fn composite_session(dir: &std::path::Path, game: &[u8]) {
         "enabled は遅れる（{:?}）",
         lag()
     );
+    eprintln!(
+        "enabled の深さ {}（遅れが揺れる機械では 2。DR-143）",
+        lock(&CORE).as_ref().unwrap().stats.depth
+    );
     // enabled (no delay)：このフレームを鎖が済ませるのを待って出す（DR-142）。鎖の絵は、前のフレームより
     // このフレームのテレビの模型の絵に似る
     set(c"enabled (no delay)");

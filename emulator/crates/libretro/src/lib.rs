@@ -21,6 +21,7 @@
 //!   `fc85_composite`（CompositeSim のバンドル）の鎖（エンコーダ・伝送路・家庭用テレビ）に画面を通す（DR-141）。
 //!   範囲が view で、工場出荷のクロックと案B のタイミングのときだけ。表示は 640×240（1 ドットを 2 列）で、
 //!   鎖が済ませた最新のフレーム（ふつうは 1 フレーム前。待たない）。まだなければテレビの模型の 320×240。
+//!   遅れが 1 と 2 フレームの間で揺れる機械では、いつもちょうど 2 フレーム前にする（DR-143）。
 //!   enabled (no delay) なら、そのフレームを鎖が済ませるのを待って出す（遅れないが、エミュレートと鎖が 1 フレームの
 //!   間に収まらないとフレームを落とす。DR-142）。遅れと時間は 600 フレームごとに記録（DEBUG）に書く。
 //!   携帯機の GPU ではモード L のバンドル（fc85-K0-L）を使う。鎖は自分の GPU のデバイス（Vulkan など）を作る。
@@ -164,7 +165,7 @@ static VARIABLES: Table<[RetroVariable; 6]> = Table([
     VAR_AUDIO_IN,
     var(
         c"fc85_composite",
-        c"Composite video (CompositeSim bundle in system/fc85_composite, view area. enabled is 1 frame late; no delay waits for the GPU); disabled|enabled|enabled (no delay)",
+        c"Composite video (CompositeSim bundle in system/fc85_composite, view area. enabled is 1 frame late, 2 on a slow GPU; no delay waits for the GPU); disabled|enabled|enabled (no delay)",
     ),
     VAR_END,
 ]);
@@ -363,6 +364,8 @@ struct ChainStats {
     pic: (u64, u64),
     /// このフレームの鎖の表示の遅れ（`composite_picture` が書く。出さなければ None）。
     last: Option<u64>,
+    /// 待たない組み方のパイプラインの深さ（DR-143。0 は鎖を開いてからまだ見ていない）。
+    depth: u32,
 }
 
 #[cfg(feature = "composite")]
@@ -394,8 +397,9 @@ impl ChainStats {
         log(
             RETRO_LOG_DEBUG,
             &format!(
-                "鎖 {} の {} フレーム：遅れ 0:{} 1:{} 2:{} 3+:{}、鎖の絵なし {}。エミュレート 平均 {ea:.2} ms・最大 {em:.2} ms、画面 平均 {pa:.2} ms・最大 {pm:.2} ms",
+                "鎖 {}（深さ {}）の {} フレーム：遅れ 0:{} 1:{} 2:{} 3+:{}、鎖の絵なし {}。エミュレート 平均 {ea:.2} ms・最大 {em:.2} ms、画面 平均 {pa:.2} ms・最大 {pm:.2} ms",
                 mode.value(),
+                self.depth,
                 self.frames,
                 l[0],
                 l[1],
@@ -406,6 +410,7 @@ impl ChainStats {
         );
         *self = Self {
             last: self.last,
+            depth: self.depth,
             ..Self::default()
         };
     }
@@ -672,6 +677,7 @@ impl Core {
                 );
                 c.set_wait(mode == CompositeMode::Wait);
                 self.comp = Some(c);
+                self.stats.depth = 0;
             }
             Err(e) => {
                 log(
@@ -700,6 +706,17 @@ impl Core {
         match comp.frame(&sys.ports.acrtc.video.frame) {
             Ok(Some(lag)) => {
                 self.stats.last = Some(lag);
+                let depth = comp.depth();
+                if self.stats.depth != 0 && depth != self.stats.depth {
+                    log(
+                        RETRO_LOG_INFO,
+                        &format!(
+                            "鎖の表示の遅れが 1 と 2 フレームの間で揺れるので、深さを {} から {depth} にする（DR-143）",
+                            self.stats.depth
+                        ),
+                    );
+                }
+                self.stats.depth = depth;
                 let (p, w, h) = comp.picture();
                 self.pic.clear();
                 self.pic.extend_from_slice(p);
