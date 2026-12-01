@@ -1,4 +1,4 @@
-"""PALASM の式（PAL に焼く中身）を読み、ピンと項に収まるかを確かめ、評価し、Rust に直す。
+"""PALASM の式（PAL に焼く中身）を読み、ピンと項に収まるかを確かめ、評価し、Rust と Verilog に直す。
 
 書き方は docs/spec/fabric.md §01 のとおり（/ は否定、* は AND、+ は OR、:= は登録出力）。
 
@@ -587,3 +587,82 @@ def rust_const_u8(name, doc, values):
     for i in range(0, len(values), 16):
         rows.append('    ' + ', '.join(f'0x{v:02X}' for v in values[i:i + 16]) + ',')
     return f'/// {doc}\npub const {name}: [u8; {len(values)}] = [\n' + '\n'.join(rows) + '\n];'
+
+
+# ---------------------------------------------------------------- Verilog
+
+def verilog_sop(terms, indent):
+    """積和の否定（ピンの値）。1 つの積を 1 行にする。"""
+    lines = ["~(1'b0"]
+    for t in terms:
+        lits = ' & '.join(n if pos else '~' + n for n, pos in t) or "1'b1"
+        lines.append(f'{indent}| ({lits})')
+    lines.append(f'{indent[:-4]})')
+    return '\n'.join(lines)
+
+
+def verilog_module(pal, prefix='pal_'):
+    """1 つの PAL を、ピンを口にした Verilog の module にする。ピンの名前は式のまま（正の論理のピンの値）。
+    登録出力の PAL のクロック（ピン 1）は、16 MHz の縁（clk）と、その縁でピン 1 が立ち上がるかの許可（ce）に
+    直す（SCLK・MCLK・LCLK は TIM の出力なので、16 MHz の縁と同じ時点の取込みになる）。登録出力の電源投入時の
+    値は parameter INIT_<名前>（既定は 1：ピンが High）。3 ステートの出力は、許可がないとき z を出す。"""
+    roles = pal.roles
+    outs = pal.outputs()
+    clocked = roles[0] == 'C'
+    regs = [e for e in pal.eqs if e.registered]
+    ports = []
+    if clocked:
+        ports.append(('input  wire', 'clk', f'16 MHz（ピン 1 の {pal.pins[0]} はこの縁と ce に直した）'))
+        ports.append(('input  wire', 'ce', f'この縁で {pal.pins[0]} が立ち上がる'))
+    for p, (n, r) in enumerate(zip(pal.pins, roles), 1):
+        if n in ('GND', 'VCC', 'NC') or r == 'C':
+            continue
+        if r == 'E':
+            raise PalError(f'{pal.name}: /OE のピン {p} が信号 {n}（GND だけを Verilog にする）')
+        what = ('登録出力' if outs[n].registered else '組合せの出力') if n in outs else '入力'
+        ports.append(('output wire' if n in outs else 'input  wire', n, f'ピン {p}、{what}'))
+    lines = [f'// {pal.name}（{pal.part}{pal.grade}）  {pal.comment}'.rstrip()]
+    name = prefix + pal.name.lower()
+    if regs:
+        lines.append(f'module {name} #(')
+        for i, e in enumerate(regs):
+            lines.append(f"    parameter INIT_{e.out} = 1'b1{',' if i < len(regs) - 1 else ''}")
+        lines.append(') (')
+    else:
+        lines.append(f'module {name} (')
+    width = max(len(n) for _, n, _ in ports)
+    for i, (d, n, c) in enumerate(ports):
+        sep = ',' if i < len(ports) - 1 else ' '
+        lines.append(f'    {d} {n}{sep}{" " * (width - len(n))}  // {c}')
+    lines.append(');')
+    for e in pal.comb_order():
+        value = verilog_sop(e.terms, ' ' * 8)
+        if e.enable is None:
+            lines.append(f'    assign {e.out} = {value};')
+        else:
+            en = ' & '.join(n if pos else '~' + n for n, pos in e.enable) or "1'b1"
+            lines.append(f'    wire {e.out}_v = {value};')
+            lines.append(f"    assign {e.out} = ({en}) ? {e.out}_v : 1'bz;")
+    if regs:
+        for e in regs:
+            lines.append(f'    reg {e.out}_q = INIT_{e.out};')
+        lines.append('    always @(posedge clk)')
+        lines.append('        if (ce) begin')
+        for e in regs:
+            lines.append(f'            {e.out}_q <= {verilog_sop(e.terms, " " * 16)};')
+        lines.append('        end')
+        for e in regs:
+            lines.append(f'    assign {e.out} = {e.out}_q;')
+    lines.append('endmodule')
+    return '\n'.join(lines)
+
+
+def verilog_rom(name, doc, values):
+    """256×8 の PROM（63S281A）。番地 A、/E1・/E2（両方 Low で出す）、3 ステートの出力 Q。"""
+    lines = [f'// {doc}', f'module {name} (', '    input  wire [7:0] A,', '    input  wire       E1N,',
+             '    input  wire       E2N,', '    output wire [7:0] Q', ');', '    reg [7:0] v;', '    always @*',
+             '        case (A)']
+    for a, v in enumerate(values):
+        lines.append(f"            8'h{a:02X}: v = 8'h{v:02X};")
+    lines += ['        endcase', "    assign Q = (~E1N & ~E2N) ? v : 8'bz;", 'endmodule']
+    return '\n'.join(lines)

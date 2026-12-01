@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Data Fabric（最終試作機）の PAL の式と PROM の中身を確かめ、エミュレータの Rust を作る。
+"""Data Fabric（最終試作機）の PAL の式と PROM の中身を確かめ、エミュレータの Rust と HDL の Verilog を作る。
 
 PAL の式の元は `tools/fabric/pal/*.pal`（PALASM。書き方は palasm.py）。PAL に焼く式そのものを読み、
 評価して、仕様の定義（docs/spec/hardware.md §06、DR-046）と突き合わせる。docs/spec/fabric.md の
@@ -8,7 +8,8 @@ PAL の式の元は `tools/fabric/pal/*.pal`（PALASM。書き方は palasm.py�
 
     py tools/fabric/fabric_logic.py            # 確かめて、ピンと項の使い方を標準出力へ
     py tools/fabric/fabric_logic.py --rust     # 確かめて、emulator/crates/board/src/fabric_pal.rs を書く
-    py tools/fabric/fabric_logic.py --check    # 生成した Rust と fabric.md の式が今の式と同じか
+    py tools/fabric/fabric_logic.py --verilog  # 確かめて、tests/fabric_hdl/fabric_pal.v を書く
+    py tools/fabric/fabric_logic.py --check    # 生成した Rust・Verilog と fabric.md の式が今の式と同じか
     py tools/fabric/fabric_logic.py --prom DIR # PROM の中身を DIR に書く（1 行 1 番地の 16 進）
 
 外部のライブラリは使わない。
@@ -26,8 +27,10 @@ PAL_DIR = HERE / 'pal'
 # fabric.md の式のコードブロックの順。
 PAL_FILES = ['transform.pal', 'afc.pal', 'rdy.pal', 'seq.pal', 'access.pal', 'host.pal']
 RUST_OUT = ROOT / 'emulator' / 'crates' / 'board' / 'src' / 'fabric_pal.rs'
+VERILOG_OUT = ROOT / 'tests' / 'fabric_hdl' / 'fabric_pal.v'
 FABRIC_MD = ROOT / 'docs' / 'spec' / 'fabric.md'
 REGEN = 'py tools/fabric/fabric_logic.py --rust'
+REGEN_V = 'py tools/fabric/fabric_logic.py --verilog'
 
 M16 = 0xFFFF
 
@@ -989,6 +992,42 @@ def rust_source(pals):
     return '\n'.join(out) + '\n'
 
 
+def verilog_source(pals):
+    """PAL ごとの module（pal_<名前>）と PROM の module（prom_msk0・prom_msk1・prom_atr）。"""
+    out = [
+        '// Data Fabric の PAL の式と PROM の中身（生成したファイル。手で直さない）。',
+        '//',
+        '// 元は tools/fabric/pal/*.pal（PALASM の式。docs/spec/fabric.md の式と同じ）と、',
+        '// tools/fabric/fabric_logic.py の PROM の中身。作り直すには、リポジトリの根で',
+        f'// `{REGEN_V}` を実行する。今の式と同じかは `py -m unittest discover -s tools/fabric` で確かめる。',
+        '//',
+        '// 1 つの PAL を 1 つの module にし、口はピン（名前は式のまま、ピンの値）。出力は反転する（`/X = 積和` のピン X',
+        '// は積和の否定）。登録出力の PAL のピン 1 のクロックは、16 MHz の縁（clk）と、その縁でピン 1 が立ち上がる',
+        '// 許可（ce）に直した。登録出力の電源投入時の値は INIT_<名前>（既定 1）。つなぎ方は tests/fabric_hdl/fabric.v。',
+        '',
+        '`timescale 1ns / 1ns',
+        '`default_nettype none',
+        '',
+    ]
+    for p in pals.values():
+        out.append(palasm.verilog_module(p))
+        out.append('')
+    out.append(palasm.verilog_rom(
+        'prom_msk0', 'MSK0（63S281A）：出力の bit 0–7 の有効なビット。番地は SHIFT（bit 4–0）と FORMAT（bit 7–5）。',
+        MSK[0]))
+    out.append('')
+    out.append(palasm.verilog_rom('prom_msk1', 'MSK1（63S281A）：出力の bit 8–15 の有効なビット。番地は MSK0 と同じ。',
+                                  MSK[1]))
+    out.append('')
+    out.append(palasm.verilog_rom(
+        'prom_atr', 'ATR（63S281A）：ポートの属性。番地は bit 3–0 ポート、bit 4 向き（1 で書込み）、bit 7–5 FORMAT。'
+        '出力は bit ' + '、'.join(f'{i} {b}' for i, b in enumerate(ATR_BITS)) + '。',
+        [atr_prom(a) for a in range(256)]))
+    out.append('')
+    out.append('`default_nettype wire')
+    return '\n'.join(out) + '\n'
+
+
 def doc_blocks(text):
     """fabric.md の、PAL の見出しで始まるコードブロック。"""
     blocks = re.findall(r'^```\n(.*?)^```$', text, flags=re.S | re.M)
@@ -1003,6 +1042,10 @@ def stale():
     have = RUST_OUT.read_bytes().decode('utf-8') if RUST_OUT.exists() else ''
     if want != have:
         msgs.append(f'{RUST_OUT.relative_to(ROOT).as_posix()} が古い（{REGEN}）')
+    want = verilog_source(pals)
+    have = VERILOG_OUT.read_bytes().decode('utf-8') if VERILOG_OUT.exists() else ''
+    if want != have:
+        msgs.append(f'{VERILOG_OUT.relative_to(ROOT).as_posix()} が古い（{REGEN_V}）')
     blocks = doc_blocks(FABRIC_MD.read_text(encoding='utf-8'))
     files = [(PAL_DIR / f).read_text(encoding='utf-8') for f in PAL_FILES]
     if len(blocks) != len(files):
@@ -1037,6 +1080,12 @@ def main(argv):
         with open(RUST_OUT, 'w', encoding='utf-8', newline='\n') as f:
             f.write(src)
         print(f'{RUST_OUT.relative_to(ROOT).as_posix()} を書いた', file=sys.stderr)
+        return
+    if '--verilog' in argv:
+        VERILOG_OUT.parent.mkdir(parents=True, exist_ok=True)
+        with open(VERILOG_OUT, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(verilog_source(pals))
+        print(f'{VERILOG_OUT.relative_to(ROOT).as_posix()} を書いた', file=sys.stderr)
         return
     if len(argv) >= 2 and argv[0] == '--prom':
         out = Path(argv[1])

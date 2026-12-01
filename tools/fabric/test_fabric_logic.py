@@ -24,6 +24,29 @@ class FabricLogicTest(unittest.TestCase):
         have = fl.RUST_OUT.read_bytes().decode('utf-8')
         self.assertEqual(have, want, f'作り直す：{fl.REGEN}')
 
+    def test_generated_verilog_is_current(self):
+        want = fl.verilog_source(self.pals)
+        have = fl.VERILOG_OUT.read_bytes().decode('utf-8')
+        self.assertEqual(have, want, f'作り直す：{fl.REGEN_V}')
+
+    def test_verilog_modules_have_the_pins(self):
+        # 組合せの出力の 1 つと、登録出力・3 ステートの出力の形を確かめる（値は tests/fabric_hdl の突き合わせ）。
+        p = palasm.parse('; X (PAL16R4A)  試し\n'
+                         'PIN CK A B C D E F G H GND GND Q1 Q2 R1 R2 R3 R4 Q3 Q4 VCC\n'
+                         '/R1 := A*/B + R2\n/R2 := C\n/R3 := D\n/R4 := E\n'
+                         '/Q1 = R1*F\nIF (G) /Q2 = /H\n')[0]
+        v = palasm.verilog_module(p)
+        self.assertIn('module pal_x #(', v)
+        self.assertIn("parameter INIT_R1 = 1'b1,", v)
+        self.assertIn('input  wire clk,', v)
+        self.assertIn('output wire R1,', v)
+        self.assertIn("R1_q <= ~(1'b0\n" + ' ' * 16 + '| (A & ~B)\n' + ' ' * 16 + '| (R2)\n', v)
+        self.assertIn("assign Q2 = (G) ? Q2_v : 1'bz;", v)
+        self.assertIn('    assign Q1 = ~(1\'b0\n        | (R1 & F)\n    );', v)
+        self.assertIn('input  wire Q3,', v)   # 式のない I/O のピンは入力（使わない入力も口にする）
+        rom = palasm.verilog_rom('prom_t', '試し', list(range(256)))
+        self.assertIn("8'hFF: v = 8'hFF;", rom)
+
     def test_fabric_md_shows_the_burned_equations(self):
         self.assertEqual(fl.stale(), [])
 

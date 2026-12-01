@@ -7,11 +7,20 @@
 //! CPU のバスサイクル（DR-098）は、S0 を前のサイクルの終わりから 0〜1 クロックあけて置き（S0 の位相が q0・q2 に
 //! なる）、門の模型の HACK がストローブを見る縁の、実機で決まらない 2 か所を擬似乱数で選ぶ。答えと待ちの数を
 //! 突き合わせる。
+//!
+//! 環境変数 `FC85_FABRIC_TRACE` にフォルダを与えると、動作の模型が見た入力としたことをスロットごとに
+//! `<フォルダ>/<名前>.trace` に書く。HDL の模型（tests/fabric_hdl）の試験台がそれを読み、同じ入力を与えて
+//! 出力を比べる（`py tests/fabric_hdl/run.py`）。
 
 mod fabric_gate;
 
+use std::cell::Cell;
+use std::path::PathBuf;
+
 use fabric_gate::GateFabric;
-use fc85_board::fabric::{Access, Dir, Fabric, HostReply, HostStart, PortReply, Ports};
+use fc85_board::fabric::{
+    Access, Aop, Decision, Dir, Fabric, HostReply, HostStart, Phase, PortReply, Ports, SlotRecord,
+};
 use fc85_board::ports::FabricPorts;
 
 const SRC: u16 = 0x00;
@@ -144,6 +153,175 @@ impl std::fmt::Display for Cover {
     }
 }
 
+// ---------------------------------------------------------------- HDL の突き合わせの記録（tests/fabric_hdl）
+
+/// 1 スロットの間に、動作の模型がポートの側に問うたこと・したこと。
+#[derive(Clone, Copy, Debug, Default)]
+struct TapRec {
+    ran: bool,
+    starting: bool,
+    /// `run_slot` の後の準備の線（門の模型が RDY に与えるもの）。
+    lines: u32,
+    /// 0 なし、1 `access`、2 `continue_access`。
+    call: u32,
+    port: u8,
+    /// 0 Wait、1 Done、2 Last。
+    reply: u32,
+    value: u16,
+    edge: Option<u8>,
+    abort_head: Option<u8>,
+    abort_tail: Option<u8>,
+    reset: Option<u16>,
+    audio: Option<u16>,
+}
+
+/// 動作の模型とポートの間に入って、呼ばれたことを記録する。ふるまいは変えない。
+struct Tap<'a, P: Ports> {
+    inner: &'a mut P,
+    rec: Cell<TapRec>,
+}
+
+impl<P: Ports> Tap<'_, P> {
+    fn note(&self, f: impl FnOnce(&mut TapRec)) {
+        let mut r = self.rec.get();
+        f(&mut r);
+        self.rec.set(r);
+    }
+
+    fn reply(&self, call: u32, port: u8, r: PortReply) -> PortReply {
+        let (reply, value) = match r {
+            PortReply::Wait => (0, 0),
+            PortReply::Done(v) => (1, v),
+            PortReply::Last(v) => (2, v),
+        };
+        self.note(|t| {
+            t.call = call;
+            t.port = port;
+            t.reply = reply;
+            t.value = value;
+        });
+        r
+    }
+}
+
+impl<P: Ports> Ports for Tap<'_, P> {
+    fn run_slot(&mut self, starting: Option<&Access>) {
+        self.inner.run_slot(starting);
+        let lines = self.inner.ready_lines();
+        self.note(|t| {
+            t.ran = true;
+            t.starting = starting.is_some();
+            t.lines = lines;
+        });
+    }
+    fn trigger_levels(&self) -> u8 {
+        self.inner.trigger_levels()
+    }
+    fn ready(&self, port: u8, dir: Dir) -> bool {
+        self.inner.ready(port, dir)
+    }
+    fn ready_lines(&self) -> u32 {
+        self.inner.ready_lines()
+    }
+    fn access(&mut self, acc: &Access) -> PortReply {
+        let r = self.inner.access(acc);
+        self.reply(1, acc.port, r)
+    }
+    fn continue_access(&mut self, port: u8) -> PortReply {
+        let r = self.inner.continue_access(port);
+        self.reply(2, port, r)
+    }
+    fn reply_edge(&self, port: u8) -> u8 {
+        let q = self.inner.reply_edge(port);
+        self.note(|t| t.edge = Some(q));
+        q
+    }
+    fn abort_access(&mut self, port: u8) {
+        self.inner.abort_access(port);
+        self.note(|t| {
+            if t.ran {
+                t.abort_tail = Some(port);
+            } else {
+                t.abort_head = Some(port);
+            }
+        });
+    }
+    fn doc_present(&self) -> bool {
+        self.inner.doc_present()
+    }
+    fn module_present(&self, port: u8) -> bool {
+        self.inner.module_present(port)
+    }
+    fn port_reset(&mut self, mask: u16) {
+        self.inner.port_reset(mask);
+        // 効くのは PRST の出すビット（2–7、10）だけ
+        self.note(|t| t.reset = Some(mask & 0x04FC));
+    }
+    fn write_audio_n(&mut self, n: u16) {
+        self.inner.write_audio_n(n);
+        self.note(|t| t.audio = Some(n));
+    }
+}
+
+/// HDL の試験台に渡す記録。1 行が 1 スロットで、32 bit の 12 語（16 進）。語の並びは
+/// tests/fabric_hdl/tb_fabric.v の頭に書く。
+struct Trace {
+    path: PathBuf,
+    lines: Vec<[u32; 12]>,
+    /// 次に進めるスロットで始まる CPU のバスサイクル（W3、W4、W5）と、答えがもう分かっているか。
+    host: Option<([u32; 3], bool)>,
+    /// 答えを待っている CPU のバスサイクルの行。
+    host_line: Option<usize>,
+}
+
+impl Trace {
+    fn begin(&mut self, odd: bool, offset: u16, write: Option<u16>, early: bool, back: u64) {
+        let w3 = 1
+            | (odd as u32) << 1
+            | (write.is_some() as u32) << 2
+            | (early as u32) << 3
+            | (back as u32) << 4;
+        let w4 = offset as u32 | (write.unwrap_or(0) as u32) << 16;
+        self.host = Some(([w3, w4, 0], false));
+    }
+
+    /// 答えのない（バスエラーの）サイクル。
+    fn bus_error(&mut self) {
+        if let Some((w, _)) = &mut self.host {
+            w[0] |= 1 << 7;
+            self.host = Some((*w, true));
+        }
+    }
+
+    fn answer(&mut self, r: HostReply, waits: u32) {
+        let set = |w: &mut [u32]| {
+            w[0] |= waits << 16;
+            if let HostReply::Data(v) = r {
+                w[0] |= 1 << 8;
+                w[2] = v as u32;
+            }
+        };
+        if let Some((w, known)) = &mut self.host {
+            set(&mut w[..]);
+            *known = true;
+        } else if let Some(i) = self.host_line.take() {
+            set(&mut self.lines[i][3..6]);
+        }
+    }
+
+    fn write(&self) {
+        let dir = self.path.parent().unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        let mut s = String::with_capacity(self.lines.len() * 64);
+        for l in &self.lines {
+            let w: Vec<String> = l.iter().map(|v| format!("{v:x}")).collect();
+            s.push_str(&w.join(" "));
+            s.push('\n');
+        }
+        std::fs::write(&self.path, s).unwrap();
+    }
+}
+
 struct Lock<P: Compare> {
     f: Fabric,
     g: GateFabric,
@@ -155,6 +333,9 @@ struct Lock<P: Compare> {
     rng: Rng,
     /// 次の S0 に使える最初の 16 MHz の縁（前のサイクルの終わり）。
     ready: u64,
+    /// トリガの発生源の入力（`set_trigger_inputs`）。
+    trig_in: u8,
+    trace: Option<Trace>,
 }
 
 impl<P: Compare> Lock<P> {
@@ -168,7 +349,22 @@ impl<P: Compare> Lock<P> {
             prev_status: [0; 2],
             rng: Rng::new(0xB05),
             ready: 0,
+            trig_in: 0,
+            trace: None,
         }
+    }
+
+    /// `FC85_FABRIC_TRACE` があれば、HDL の試験台の記録を `<フォルダ>/<name>.trace` に書く。
+    fn traced(mut self, name: &str) -> Self {
+        if let Some(dir) = std::env::var_os("FC85_FABRIC_TRACE") {
+            self.trace = Some(Trace {
+                path: PathBuf::from(dir).join(format!("{name}.trace")),
+                lines: Vec::new(),
+                host: None,
+                host_line: None,
+            });
+        }
+        self
     }
 
     fn slots(&self) -> u64 {
@@ -180,9 +376,92 @@ impl<P: Compare> Lock<P> {
         self.cover.0[i] += yes as u64;
     }
 
+    /// 動作の模型の 1 スロットを、記録の 1 行にする。
+    fn trace_slot(&mut self, a: &SlotRecord, t: TapRec) {
+        let p = &self.pf;
+        let mut pres = 0u32;
+        for q in [8u8, 10, 11, 12, 13, 14, 15] {
+            pres |= (p.module_present(q) as u32) << q;
+        }
+        let trig = (self.trig_in | p.trigger_levels()) & 0x3F;
+        let w0 = 1 | (p.doc_present() as u32) << 1 | (trig as u32) << 2 | pres << 16;
+        let w2 = t.call
+            | (t.port as u32) << 2
+            | t.reply << 6
+            | (t.edge.unwrap_or(0) as u32) << 8
+            | (t.edge.is_some() as u32) << 10
+            | (t.value as u32) << 16;
+        let (aop, aop_ch) = match a.aop {
+            Aop::None => (0, 0),
+            Aop::Host => (1, 0),
+            Aop::SrcStep(c) => (2, c),
+            Aop::DstStep(c) => (3, c),
+            Aop::Count(c) => (4, c),
+            Aop::Reload(c, k) => (5 + k, c),
+        };
+        let (dec, dec_ch) = match a.decision {
+            Decision::None => (0, 0),
+            Decision::Start(c) => (1, c),
+            Decision::Write(c) => (2, c),
+            Decision::CountAfterWrite(c) => (3, c),
+        };
+        let mut w6 = a.s as u32
+            | (a.candidate as u32) << 1
+            | (aop as u32) << 2
+            | (aop_ch as u32) << 5
+            | dec << 6
+            | (dec_ch as u32) << 8
+            | (a.access_done as u32) << 10;
+        let mut w7 = 0;
+        if let Some(x) = a.access {
+            w6 |= 1 << 9
+                | (x.ch as u32) << 11
+                | (x.port as u32) << 12
+                | ((x.dir == Dir::Write) as u32) << 16
+                | (x.word as u32) << 17;
+            w7 = x.addr as u32 | (x.data as u32) << 16;
+        }
+        let phase = |c: usize| match self.f.phase(c) {
+            Phase::Idle => 0u32,
+            Phase::Reload(k) => 1 | (k as u32) << 2,
+            Phase::Run => 2,
+        };
+        let w8 = self.f.status(0) as u32
+            | (self.f.status(1) as u32) << 8
+            | phase(0) << 16
+            | phase(1) << 20
+            | (self.f.irq() as u32) << 24;
+        let w9 = t.starting as u32
+            | (t.abort_head.is_some() as u32) << 1
+            | (t.abort_head.unwrap_or(0) as u32) << 2
+            | (t.abort_tail.is_some() as u32) << 6
+            | (t.abort_tail.unwrap_or(0) as u32) << 7
+            | (t.reset.is_some() as u32) << 11
+            | (t.audio.is_some() as u32) << 12
+            | (t.reset.unwrap_or(0) as u32) << 16;
+        let w10 = t.audio.unwrap_or(0) as u32;
+        let tr = self.trace.as_mut().unwrap();
+        let mut line = [w0, t.lines, w2, 0, 0, 0, w6, w7, w8, w9, w10, a.slot as u32];
+        if let Some((h, known)) = tr.host.take() {
+            line[3..6].copy_from_slice(&h);
+            if !known {
+                tr.host_line = Some(tr.lines.len());
+            }
+        }
+        tr.lines.push(line);
+    }
+
     fn step(&mut self) {
-        use fc85_board::fabric::{Aop, Decision, Phase};
-        let a = self.f.step_slot(&mut self.pf);
+        let (a, tap) = if self.trace.is_some() {
+            let mut tap = Tap {
+                inner: &mut self.pf,
+                rec: Cell::new(TapRec::default()),
+            };
+            let a = self.f.step_slot(&mut tap);
+            (a, Some(tap.rec.get()))
+        } else {
+            (self.f.step_slot(&mut self.pf), None)
+        };
         let b = self.g.step_slot(&mut self.pg);
         assert_eq!(a, b, "スロット {} の記録", a.slot);
         let mut st = [0; 2];
@@ -198,6 +477,9 @@ impl<P: Compare> Lock<P> {
         }
         assert_eq!(self.f.irq(), self.g.irq(), "スロット {} の割込み", a.slot);
         P::compare(&mut self.pf, &mut self.pg, a.slot);
+        if let Some(t) = tap {
+            self.trace_slot(&a, t);
+        }
 
         self.count("スロット", true);
         self.count("アクセス", a.access.is_some());
@@ -264,6 +546,7 @@ impl<P: Compare> Lock<P> {
     }
 
     fn set_trigger_inputs(&mut self, v: u8) {
+        self.trig_in = v;
         self.f.set_trigger_inputs(v);
         self.g.set_trigger_inputs(v);
     }
@@ -281,15 +564,24 @@ impl<P: Compare> Lock<P> {
         let back = 3 + self.rng.below(3);
         let a = self.f.host_begin(n, odd, off, w, &self.pf);
         let b = self.g.host_begin(n, odd, off, w, early, back);
+        if let Some(t) = &mut self.trace {
+            t.begin(odd, off, w, early, back);
+        }
         let mut fa = match a {
             HostStart::BusError => {
                 assert!(!b, "{off:#x} の DTACK");
+                if let Some(t) = &mut self.trace {
+                    t.bus_error();
+                }
                 self.ready = e0 + 8;
                 return HostReply::BusError;
             }
             HostStart::Done(r, waits) => Some((r, waits)),
             HostStart::Pending => None,
         };
+        if let (Some(t), Some((r, waits))) = (&mut self.trace, fa) {
+            t.answer(r, waits);
+        }
         assert!(b, "{off:#x} の DTACK");
         self.count("S0 が q0", !odd);
         self.count("S0 が q2", odd);
@@ -303,7 +595,12 @@ impl<P: Compare> Lock<P> {
                 break;
             }
             self.step();
-            fa = fa.or_else(|| self.f.host_finish());
+            if fa.is_none() {
+                fa = self.f.host_finish();
+                if let (Some(t), Some((r, waits))) = (&mut self.trace, fa) {
+                    t.answer(r, waits);
+                }
+            }
             fb = fb.or_else(|| self.g.host_finish());
         }
         let (r, waits) = fa.expect("動作の模型の答えが来ない");
@@ -377,6 +674,9 @@ impl<P: Compare> Lock<P> {
     /// 終わりに、ポートの中身をもう一度比べる。
     fn finish(mut self) -> Cover {
         P::compare(&mut self.pf, &mut self.pg, 0);
+        if let Some(t) = &self.trace {
+            t.write();
+        }
         self.cover
     }
 }
@@ -409,7 +709,7 @@ fn pulse<P: Compare>(r: &mut Lock<P>) {
 #[test]
 fn scenarios_of_the_fabric_tests_match() {
     // staging → temporal、staging → staging、COUNT の更新の 4 通り、FIFO、文字 ROM。
-    let mut r = Lock::new(FabricPorts::new());
+    let mut r = Lock::new(FabricPorts::new()).traced("scenarios");
     for i in 0..16 {
         r.pf.staging[0x1000 + i] = 0x11u8.wrapping_mul(i as u8 + 1);
         r.pg.staging[0x1000 + i] = 0x11u8.wrapping_mul(i as u8 + 1);
@@ -550,7 +850,7 @@ fn doc_board_long_accesses_match() {
     // DOC 子基板の port 2：書込み・読出しは窓まで延びる。
     let mut p = FabricPorts::new();
     p.doc = true;
-    let mut r = Lock::new(p);
+    let mut r = Lock::new(p).traced("doc_board");
     for (src, dst) in [(0, 2), (2, 0), (7, 2), (2, 6)] {
         r.setup(0, cfg(src, dst, 0x40, 0x80, 6, 0));
         r.start(0);
@@ -766,7 +1066,7 @@ fn long_accesses_timeouts_and_resets_match() {
         p.doc = true;
         p.max_wait = 24;
         p.mark_one_in = 3;
-        let mut r = Lock::new(p);
+        let mut r = Lock::new(p).traced(&format!("long_{seed}"));
         // FORMAT は両側の幅に合わせる（port 1 は 16 bit、port 2・6・9 は 8 bit）。
         for (src, dst, f) in [
             (1, 6, 3),
@@ -821,7 +1121,7 @@ fn long_accesses_timeouts_and_resets_match() {
 /// 擬似乱数の CPU の手順：設定と START、転送中の STOP・設定の書換え・A ファイルの読み書き、
 /// STATUS の読出しと W1C、PORT_RESET、トリガの入力。
 fn random_program(seed: u64, slots: u64) -> Cover {
-    let mut r = Lock::new(MockPorts::new(seed));
+    let mut r = Lock::new(MockPorts::new(seed)).traced(&format!("random_{seed}"));
     let mut rng = Rng::new(seed ^ 0xF00D);
     // ポートの選び方：使えるものを多めに、使えないもの（START の検査で ERROR）も時々。
     let srcs = [0u16, 0, 0, 1, 2, 4, 4, 7, 7, 8, 9, 9, 10, 11, 3];

@@ -1,0 +1,38 @@
+# Data Fabric の HDL の模型
+
+最終試作機の Data Fabric（`docs/spec/fabric.md`）を、部品ごとの Verilog（Verilog-2005）でつないだ独立の模型。エミュレータの動作の模型（`emulator/crates/board/src/fabric.rs`）とスロットごとに突き合わせる（仕様書 §12 の段階 5「HDL の独立の模型」）。今は検証のためのもので、FPGA の HDL（`hardware/`）ではない。ライセンスはルートの `LICENSE`（MIT）。
+
+| ファイル | 中身 |
+|---|---|
+| `fabric_pal.v` | PAL と PROM の module。`tools/fabric/pal/*.pal` と `fabric_logic.py` から生成する（`py tools/fabric/fabric_logic.py --verilog`。手で直さない） |
+| `ttl.v` | TTL・RAM・FIFO の動作の模型（型番ごとに 1 つ。67401 を含む） |
+| `fabric.v` | つなぎ方（module `fabric`）。範囲は門の模型（`fabric_gate`）と同じ |
+| `tb_fabric.v` | 記録を読んで入力を与え、出力を比べる試験台。記録の形式は頭の注 |
+| `tb_67401.v` | 67401 だけの試験台 |
+| `run.py` | 記録を作り、組み、回す。`test_fabric_hdl.py` はその試験（シミュレータがなければ飛ばす） |
+
+## 回し方
+
+```
+py tests/fabric_hdl/run.py            # 記録 74（筋書き、DOC 子基板、延びたアクセス 8、擬似乱数 64）
+py tests/fabric_hdl/run.py --quick    # 擬似乱数を 4 つにする
+py tests/fabric_hdl/run.py --yosys    # Yosys でも読む（PAL の検査、つなぎ方のピンの検査）
+py tests/fabric_hdl/run.py --real-bfile
+```
+
+- 要るもの：cargo と、Icarus Verilog（`iverilog`・`vvp`）。PATH になければ、Windows では WSL の中のもの（`wsl -d <名前>`。名前は環境変数 `FC85_WSL_DISTRO`、既定は `Ubuntu`）。Yosys は任意。
+- 記録は `emulator/target/fabric-hdl/` に書く（試験 `fabric_lockstep` を環境変数 `FC85_FABRIC_TRACE` を付けて回す）。リポジトリには入れない。
+- 試験台は最初の食い違いで、スロットの番号、信号の名前、HDL の値と記録の値を出して止まる。
+
+## 模型の決めごと
+
+- 時刻は 16 MHz の縁だけ。遅れは扱わない（時間の予算は fabric.md §03）。SCLK・MCLK・LCLK とそれをゲートしたクロックで動く部品は、16 MHz の立上りに「この縁でクロックが立つ」の許可を与えて動かす。CPU の書込みの信号で変わる部品は、その信号の立上りで動かす。
+- ポートの向こう（P1A・P2A、STB の先、FIFO、ACRTC、DOC）は試験台が受け持つ（門の模型と同じ境目）。P1A・P2A の答えの登録と預かりと打切り（ABQ）は、門の模型と同じ手順を試験台に書いた。67401 は `ttl.v` にあり、`tb_67401.v` で確かめる。
+- 68000 は fabric.md §07 の縁で動かす。ストローブが早く見えるかは記録のとおり、戻りは F＋4 と F＋5 の縁の間に決めた（記録の「戻り」は使わない）。
+- つなぎのゲート（BUSY、USEL、OKS、HOLD など）は、どの包みに入れるか決まっていないので式で書いた。
+- 電源投入時の値は `fabric.v` の頭の注。
+
+## 突き合わせで分かったこと
+
+- B ファイル（74LS670）の語は、書込みの信号（/GW）が Low の間に入力に従う。fabric.md §03・§07 とエミュレータは「書込みの信号の終わりで変わる」とする。動作中に STEP を書き換えると、ストローブの間の SrcStep・DstStep の番地が食い違う。既定では `FABRIC_BFILE_AT_END` で fabric.md に合わせ、`--real-bfile` で部品のとおりにする [V]。
+- STATUS の読出しの U9–U10 は、fabric.md §09 の 74LS240 では CPU が反転した値を読む。模型は 74LS244 にした [V]。
