@@ -1,10 +1,10 @@
 # A 基板の CPU・メモリ部の回路（最終試作機）
 
-v0.2（2026-12-01）。DR-151〜DR-154。PAL の式は `tools/hostbus/pal/hostbus.pal`、確かめる道具は `tools/hostbus/hostbus_logic.py` と部品ごとの HDL の模型 `tests/hostbus_hdl`。
+v0.3（2026-12-01）。DR-151〜DR-155。PAL の式は `tools/hostbus/pal/hostbus.pal`、確かめる道具は `tools/hostbus/hostbus_logic.py` と部品ごとの HDL の模型 `tests/hostbus_hdl`。
 
 ## 01　前提と範囲
 
-- board.md §02 の「CPU・メモリ」のブロック（HD68000、Boot ROM、Main RAM と、解読・DRAM の制御・割込み・バスエラーのつなぎ）の回路を、ピンまで決める。Staging RAM の CPU の側（DTACK と、書込みに使う X のスロット）もここで決める。Staging RAM の番地の切替、読出しのラッチ、Fabric の側、文字 ROM と port 9 の調停は「Staging RAM・文字 ROM」のブロックで書く [P]。
+- board.md §02 の「CPU・メモリ」のブロック（HD68000、Boot ROM、Main RAM と、解読・DRAM の制御・割込み・バスエラーのつなぎ）の回路を、ピンまで決める。Staging RAM の CPU の側（DTACK と、書込みに使う X のスロット）もここで決める。Staging RAM の番地の切替、読出しのラッチ、Fabric の側、文字 ROM と port 9 の調停は「Staging RAM・文字 ROM」のブロック（[staging.md](staging.md)。DR-155）で書く。
 - 元にする決まり：仕様書 §05（アドレスマップ、待ち、バスエラー）、DR-024（Staging の時分割）、DR-026（ROM の待ち、Main RAM のリフレッシュ）、DR-028（割込み）、DR-052（バスの時間切れ、解読）、DR-079（ブリッジの時間切れ）、DR-081（リフレッシュの見張り）。
 - 書き方は fabric.md §01 と同じ（PALASM。`/X` はピン X が Low になる条件、`:=` は登録出力）。信号の名前の N は Low が有効。
 - 時刻：16 MHz の縁を e（62.5 ns ごと）で数える。68000 のクロック（CLK8）は 16 MHz の 2 分周で、立上りは偶数の縁、立下りは奇数の縁の t_div 後（t_div ≤ 9 ns。03）。バスサイクルの S0 の CPU クロックを at とし（e＝2at）、DTACK を認識する立下りを at＋2.5＋w（w は待ちの数）とする（fabric.md §07 と同じ）。
@@ -47,7 +47,7 @@ ADEC0（PAL20L8A）は A23–A13、AS、FC1、FC0 から次を出す。
 
 - メモリの選択は番地だけで出し、AS を待たない（Boot ROM の /CE と DRC・BCT の入力を早くする）。周辺の窓は AS で切り、周辺が途中の番地で選ばれないようにする [P]。
 - 74LS138：C・B・A＝A18・A17・A16、G1＝VCC、/G2A＝IOAN、/G2B＝A12。出力 0〜7 が ACRTC、DOC、DSP bridge、ADPCM bridge、Temporal、Data Fabric、入力、映像の窓（仕様書 §05）。窓の中の番地（A11 以下）とアクセスの幅は各ブロックが解読し、合えば DTACK（開放コレクタの IODTKN）か VPA（IOVPAN）を返す。合わなければ何も返さず、時間切れでバスエラーになる（DR-052 (2)）。
-- ADEC1（PAL16L8A）：1 ウェイトの領域（W1N：Boot ROM、文字 ROM、差してあるカートリッジ。CARTPN はカートリッジが接地するピン）、Boot ROM の /OE（ROEN：ROM∧AS∧読出し）、カートリッジの読出し（CRDN）。
+- ADEC1（PAL16L8A）：1 ウェイトの領域（W1N：Boot ROM、差してあるカートリッジ。CARTPN はカートリッジが接地するピン）、Boot ROM の /OE（ROEN：ROM∧AS∧読出し）、カートリッジの読出し（CRDN）、Staging RAM と文字 ROM の CPU の読出しのラッチの /OE（SOEN、CROEN：選択∧AS∧読出し）。文字 ROM の DTACK は port 9 との調停器 CRA が出す（staging.md §04・§05。DR-155）。
 - Boot ROM とカートリッジへの書込みは DTACK を返して捨てる（W1N は R/W を見ない。DR-052 (2)）。カートリッジがなければ W1N が出ず、バスエラーになる。
 - 確かめたこと：A23–A12、AS、FC の全部（ADEC1 は R/W と CARTPN も）で、選択が仕様書 §05 の領域と一致し、2 つ以上が同時に出ないこと。IACK の番地（A23–A4＝1）では応答の選択だけが出ること（`hostbus_logic.py`）。
 
@@ -71,14 +71,15 @@ BCT（PAL16R8A、CLK8）の登録出力は CPU の立上りで変わり、68000 
 
 - F1・F0 は枠（500 ns ＝ CPU の 4 クロック）の中の位置で、立上り R の前の値は (R−1) mod 4。0・1 が S のスロット、2・3 が X のスロット（DR-024）。RESN で 3 に戻す。
 - ASQN は前の立上りの AS。1 ウェイトの領域は、AS を 2 つ続けて見た立上り（at＋3）で DTACK を出す。
-- DTACK の集め：74S11 の 3 入力の AND で、BCT の DTKN、DRC の RASCN（Main RAM。07）、各ブロックの IODTKN（開放コレクタ、引上げ）をまとめる。VPA は 74S11 で IACKN と IOVPAN（ACIA の窓など）をまとめる。
+- DTACK の集め：74S11 の 3 入力の AND で、SDTKN（BCT の DTKN と文字 ROM の調停器 CRA の DTKN を、Staging RAM・文字 ROM の部の 74S11 で合わせたもの。staging.md §05）、DRC の RASCN（Main RAM。07）、各ブロックの IODTKN（開放コレクタ、引上げ）をまとめる。VPA は 74S11 で IACKN と IOVPAN（ACIA の窓など）をまとめる。
 - バスの時間切れ（DR-052）：74LS393 を AS が High の間クリアし、/CLK8 で CPU の立上りを数える（AS↓ の後の最初は at＋2）。74LS30 が 63 を解読し（C63N）、BCT が次の立上り（at＋65。64 個目）で BERR を登録する。68000 は at＋65.5 の立下りで認識し、サイクルは 67 クロックで終わる。74LS393 の繰り上がりは 7 bit で最大約 120 ns かかり（A→QD 60 ns×2 [D TITTL81 PDF p.752]）、bit 6 で直接 BERR を出すと 65.5 クロックの立下り（42.5 ns 後）に間に合わない。62 から 63 へは QA だけが変わる（20 ns）。
 - ブリッジの時間切れ（DR-079）：ACRTC と DOC のブリッジが受けて待っているアクセス（BRGN。各ブロックの開放コレクタの線）なら、同じ立上りで BERR ではなく DTACK を出す。窓の番地だけでは決めない（窓の中の外れた番地とバイトのアクセスはバスエラー。エミュレータと同じ）。
 - IACK のサイクルは常に VPA（オートベクタ）で、時間切れの対象でもある（DR-028 (3)）。
 
 | アクセス | 待ち w（at mod 4 ＝ 0、1、2、3） | DTACK の出どころ |
 |---|---|---|
-| Boot ROM、文字 ROM、カートリッジ | 1 | BCT（W1N） |
+| Boot ROM、カートリッジ | 1 | BCT（W1N） |
+| 文字 ROM | 1（port 9 と取り合えば最大 7、STOP で切れた読出しを挟んで 11） | CRA（staging.md §04。DR-155） |
 | Main RAM | 0（リフレッシュと重なれば最大 13。07） | DRC（RASCN） |
 | Staging RAM の読出し | 0、0、2、1 | BCT（X の頭か中ほど。08） |
 | Staging RAM の書込み | 0、3、2、1 | BCT（X の頭だけ。08。DR-152） |
@@ -141,7 +142,7 @@ BCT（PAL16R8A、CLK8）の登録出力は CPU の立上りで変わり、68000 
 - 枠の後半の X のスロット（at mod 4 ＝ 2、3）で、RAM の番地は CPU の番地になる（DR-024）。読出しは X の間 RAM の出力をラッチに通し、X の終わりで保つ [P]。
 - 読出し：BCT は、AS を見た立上りが X の頭（F＝1）か中ほど（F＝2）なら DTACK を出す。S0 が at mod 4 ＝ 1 のとき、X の頭（S0 の 1 クロック後）では AS がまだ High だが、番地は X の頭から 7.5 ns 後に確定していて、X の間にデータが出る（DR-024 の計算）。待ちは 0、0、2、1。
 - 書込み：UDS・LDS は S4（at＋2）の立上りから tCHSL 後に下がる。S0 が at mod 4 ＝ 1 なら S4 は X の中ほどで、X の終わりまで約 65 ns しかなく、HM6264-12 の書込みの幅（tWP）が取れない [V]。そこで書込みは X の頭で AS を見たときだけ受け、その X の間を書込みに使う（XWN。Staging RAM の WE はこの X の間のストローブで出す）。at mod 4 ＝ 1 の書込みは次の X まで待ち、待ちは 3 になる（DR-152）。読出しは変わらない。
-- 書込みの WE の幅：at mod 4 ＝ 0 は X の頭から 69 ns 後のストローブから、ストローブが戻るまで（約 110 ns）。2・3 は X の頭から、ストローブが戻るまで（187 ns）[P][V]。WE と読出しのラッチの細部は Staging RAM・文字 ROM のブロックで決める。
+- 書込みの WE の幅：at mod 4 ＝ 0 は X の頭から 69 ns 後のストローブから、ストローブが戻るまで（約 110 ns）。2・3 は X の頭から、ストローブが戻るまで（187 ns）[P][V]。WE と読出しのラッチの細部は Staging RAM・文字 ROM のブロックで決めた：WE は STC の CWEN（X の q1 から q3）と UDS・LDS の OR で、X の q1 の縁から q3 の縁まで（staging.md §03。DR-155）。
 
 ## 09　時間の予算
 
@@ -153,7 +154,7 @@ S0 の縁（e＝2at）からの時刻。t_div ≤ 9 ns。68000 の値は台帳 h
 | 番地 → ADEC0 → DRC（at＋2 の 16 MHz の縁） | 250 | 62.5＋9＋70＋25＋25＝191.5 | 58.5 |
 | AS → DRC（at＋2 の縁） | 250 | 125＋9＋60＋25＝219 | 31 |
 | AS → BCT（at＋2 の CLK8） | 250＋t_div | 125＋t_div＋60＋25 | 40 |
-| BCT の DTKN → 74S11 → 68000（立下り、tASI） | 62.5 | 15＋7.5＋20＝42.5 | 20 |
+| BCT の DTKN → 74S11（Staging・文字 ROM の部。DR-155）→ 74S11 → 68000（立下り、tASI） | 62.5 | 15＋7.5＋7.5＋20＝50 | 12.5 |
 | DRC の RASCN → 74S11 → 68000 | 62.5＋t_div | 42.5 | 20＋t_div |
 | Main RAM の読出し（RAS から。R は RAS を始めた偶数の縁） | 187.5＋t_div−15（tDICL） | 15＋7.5＋120（tRAC）＝142.5 | 30＋t_div |
 | Main RAM の読出し（CAS から） | 172.5＋t_div | 15＋70（遅延線）＋7（74S32）＋60（tCAC）＝152 | 20.5＋t_div |
@@ -176,9 +177,9 @@ S0 の縁（e＝2at）からの時刻。t_div ≤ 9 ns。68000 の値は台帳 h
 
 ## 10　エミュレータとの関係と確かめ方
 
-- エミュレータ（console.rs の `access`）の待ちは、ROM・文字 ROM・カートリッジの 1、Staging の読出しの 0・0・2・1、バスの時間切れ（65.5 クロックで認識）、ブリッジの時間切れ（63）、VPA で、この回路と同じ。Staging の書込みと Main RAM のリフレッシュは、DR-152 で回路に合わせた（05、07、08）。
+- エミュレータ（console.rs の `access`）の待ちは、ROM・カートリッジの 1、Staging の読出しの 0・0・2・1、バスの時間切れ（65.5 クロックで認識）、ブリッジの時間切れ（63）、VPA で、この回路と同じ。Staging の書込みと Main RAM のリフレッシュは、DR-152 で回路に合わせた（05、07、08）。文字 ROM は port 9 との調停で決まる（staging.md §07。DR-156）。
 - `py tools/hostbus/hostbus_logic.py`：解読の全部、各領域の待ち（at mod 4 と読み書き）、Main RAM（乱数の HSYNC の間隔と位相、見張りの満了、CPU の Main RAM・ROM のサイクルと空き、AS の戻りの遅れを乱数で選ぶ）で、待ちが参照の算法 `RamArbiter`（エミュレータと同じ規則）と一致すること、RAS の長さ・休み・5 行・行のカウンタを確かめる。規則や式をわざと変えると食い違いが出ることも確かめた（`test_hostbus.py`）。
-- 部品ごとの Verilog の模型（`tests/hostbus_hdl`。DR-153）：PAL の 5 個は `hostbus.pal` から生成し（`hostbus_logic.py --verilog`）、TTL・HM4864・遅延線は型番ごとの module で、11 の部品表のとおりにつなぐ。エミュレータの試験 `hostbus_trace` が、68000 のバスサイクル（S0、番地、幅、向き、FC、待ち・BERR・VPA、データ）と HSYNC の始まりの時刻を記録し、試験台が 68000 の時間（ストローブの遅れは乱数。AS の戻りが次の S0 の縁をまたぐものも含む）とブロックの答えを出して回す。サイクルの終わりの縁、解読、Main RAM の読んだ値、Staging の XWN、DRAM の時間（tRAS・tRP・tRAH・tASC、128 行の 2 ms）を比べる。`py tests/hostbus_hdl/run.py` で、起動・ゲーム・乱数のサイクル（見張りだけ、HSYNC、HSYNC を遅くして一続きが 2 つ続くもの、表示を止めたもの）の 6 つの記録が全部一致した（結果は DR-153）。
+- 部品ごとの Verilog の模型（`tests/hostbus_hdl`。DR-153）：PAL の 5 個は `hostbus.pal` から生成し（`hostbus_logic.py --verilog`）、TTL・HM4864・遅延線は型番ごとの module で、11 の部品表のとおりにつなぐ。エミュレータの試験 `hostbus_trace` が、68000 のバスサイクル（S0、番地、幅、向き、FC、待ち・BERR・VPA、データ）と HSYNC の始まりの時刻を記録し、試験台が 68000 の時間（ストローブの遅れは乱数。AS の戻りが次の S0 の縁をまたぐものも含む）とブロックの答えを出して回す。サイクルの終わりの縁、解読、Main RAM の読んだ値、Staging の XWN、DRAM の時間（tRAS・tRP・tRAH・tASC、128 行の 2 ms）を比べる。`py tests/hostbus_hdl/run.py` で、起動・ゲーム・乱数のサイクル（見張りだけ、HSYNC、HSYNC を遅くして一続きが 2 つ続くもの、表示を止めたもの）の 6 つの記録が全部一致した（結果は DR-153）。文字 ROM の DTACK は、調停器 CRA の代わりに試験台が記録の待ちの縁で出し、Staging・文字 ROM の部の 74S11 で BCT の DTKN と合わせて SDTKN にする。ADEC1 の SOEN・CROEN も比べる（DR-155）。
 
 ## 11　部品表
 
@@ -213,5 +214,5 @@ S0 の縁（e＝2at）からの時刻。t_div ≤ 9 ns。68000 の値は台帳 h
 - [V] 遅延線の型番と誤差。行の保持の余裕は 7.5 ns。
 - [V] 74LS30 の遅れ（20 ns とした）と、74S153・74S32・PAL の最小の遅れ（0 とした）。
 - [V] HSYNC と 16 MHz の縁が同じ時刻のときの扱い（取り込まないとした）。
-- [V] 文字 ROM の port 9 との調停：今は 1 ウェイトに固定（emulator.md §03）。Staging RAM・文字 ROM のブロックで決める。
+- 文字 ROM の port 9 との調停は Staging RAM・文字 ROM のブロックで決めた（staging.md §04。DR-155、DR-156）。
 - [P] B 基板へのホストバスの緩衝器の許可と向き、IODTKN・IOVPAN・BRGN の引上げと戻りの速さ（OI-092）は入出力のブロックで決める。

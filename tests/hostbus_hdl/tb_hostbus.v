@@ -10,9 +10,10 @@
 //   f＋2 の縁から 10〜79 ns で戻す（62.5 ns を越えると次の S0 の縁にまだ Low に見える）。遅れは乱数（+seed）。
 // - ブロック：窓（74LS138 の出力と PRGSN）のアクセスは、記録が D なら n ウェイトで DTACK（IODTKN）を、T なら
 //   ブリッジが受けた印（BRGN）を、V なら入力の窓の ACIA の VPA（IOVPAN）を出す。どれも、その窓の選択が
-//   Low のときだけ（解読が外れれば答えない）。B なら何も出さない。ROM・文字 ROM・カートリッジ・Main RAM・
-//   Staging RAM は回路が答える。
-// - 比べること：サイクルの終わり（DTACK の待ち、BERR、VPA）、解読（領域の選択、窓、W1N、ROEN、CRDN、IACKN）、
+//   Low のときだけ（解読が外れれば答えない）。B なら何も出さない。文字 ROM は、Staging・文字 ROM の部の調停器
+//   （CRA。DR-155）の代わりに、記録の待ちの縁で CRA の DTKN を下げ、その部の 74S11 で BCT の DTKN と合わせて
+//   SDTKN にする（CROMN が Low のときだけ）。ROM・カートリッジ・Main RAM・Staging RAM は回路が答える。
+// - 比べること：サイクルの終わり（DTACK の待ち、BERR、VPA）、解読（領域の選択、窓、W1N、ROEN、CRDN、SOEN、CROEN、IACKN）、
 //   Main RAM の読んだ値、Staging の書込みの XWN、DRAM の時間（hm4864 の CHECK）。初めに 74LS148 の 128 通り。
 // - HSYNC は記録の時刻（core の単位）で上げ、4.8 µs（次までの半分より長くしない）で下げる。縁と同じ時刻は
 //   その縁に取り込まない（1 ps 遅らせる。hostbus.md §07）。
@@ -57,17 +58,25 @@ module tb_hostbus;
         end
     endgenerate
 
-    wire clk8, dtackn, berrn, vpan, romn, cromn, stgn, cartn, prgsn, iackn, ramn, w1n, roen, crdn;
-    wire f1, f0, xwn, resn, prstn;
+    wire clk8, dtackn, berrn, vpan, romn, cromn, stgn, cartn, prgsn, iackn, ramn, w1n, roen, crdn, soen, croen;
+    wire f1, f0, xwn, resn, prstn, dtkn, sdtkn;
     wire [2:0] ipln;
     wire [7:0] win_n;
     hostbus dut (
         .c16(c16), .por_rc(por_rc), .a(a), .fc(fc), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .d(d),
         .clk8(clk8), .dtackn(dtackn), .berrn(berrn), .vpan(vpan), .ipln(ipln), .resetn(resetn), .haltn(haltn),
-        .hsync(hsync), .cartpn(cartpn), .iodtkn(iodtkn), .iovpan(iovpan), .brgn(brgn), .irqn(irqn),
+        .hsync(hsync), .cartpn(cartpn), .iodtkn(iodtkn), .dtkn(dtkn), .sdtkn(sdtkn), .iovpan(iovpan),
+        .brgn(brgn), .irqn(irqn),
         .win_n(win_n), .romn(romn), .cromn(cromn), .stgn(stgn), .cartn(cartn), .prgsn(prgsn), .iackn(iackn),
-        .ramn(ramn), .w1n(w1n), .roen(roen), .crdn(crdn), .f1(f1), .f0(f0), .xwn(xwn), .resn(resn),
-        .prstn(prstn));
+        .ramn(ramn), .w1n(w1n), .roen(roen), .crdn(crdn), .soen(soen), .croen(croen), .f1(f1), .f0(f0),
+        .xwn(xwn), .resn(resn), .prstn(prstn));
+
+    // Staging・文字 ROM の部の 74S11 の余りの 1 個：BCT の DTKN と調停器（CRA）の DTKN を合わせる
+    reg cra_dtk = 1'b0;
+    wire cra_dtkn = ~cra_dtk;
+    wire [2:0] stg_s11_y;
+    ttl_74s11 stg_s11 (.a({2'b11, dtkn}), .b({2'b11, cra_dtkn}), .c(3'b111), .y(stg_s11_y));
+    assign sdtkn = stg_s11_y[0];
 
     // ---------------------------------------------------------------- 縁 0
     realtime t0 = 0.0;
@@ -244,6 +253,11 @@ module tb_hostbus;
                     sel_w = (r == R_PRG) ? prgsn : win_n[r - R_WIN];
                     if (sel_w === 0) iodtk = 1'b1;
                 end
+                // 文字 ROM：CRA は DTKN を偶数の縁（f−1）の tCO 後に下げる
+                if (v_kind == "D" && k == v_n && r == R_CROM) begin
+                    wait_until(T(f - 1) + 10.0);
+                    if (cromn === 1'b0) cra_dtk = 1'b1;
+                end
                 wait_until(T(f) - 1.0);
                 dt = (dtackn === 1'b0);
                 be = (berrn === 1'b0);
@@ -289,6 +303,7 @@ module tb_hostbus;
             ldsn = 1'b1;
             #5.0;
             iodtk = 1'b0;
+            cra_dtk = 1'b0;
             iovpa = 1'b0;
             brg = 1'b0;
             dout_en = 1'b0;
@@ -312,9 +327,11 @@ module tb_hostbus;
             if (iackn !== (r != R_IACK)) fail(E_DECODE, "IACKN");
             for (w = 0; w < 8; w = w + 1)
                 if (win_n[w] !== (r != R_WIN + w)) fail(E_DECODE, "74LS138");
-            if (w1n !== !(r == R_ROM || r == R_CROM || (r == R_CART && cart_on))) fail(E_DECODE, "W1N");
+            if (w1n !== !(r == R_ROM || (r == R_CART && cart_on))) fail(E_DECODE, "W1N");
             if (roen !== !(r == R_ROM && v_rw)) fail(E_DECODE, "ROEN");
             if (crdn !== !(r == R_CART && v_rw)) fail(E_DECODE, "CRDN");
+            if (soen !== !(r == R_STG && v_rw)) fail(E_DECODE, "SOEN");
+            if (croen !== !(r == R_CROM && v_rw)) fail(E_DECODE, "CROEN");
         end
     endtask
 

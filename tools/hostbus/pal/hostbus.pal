@@ -9,11 +9,13 @@ PIN A23 A22 A21 A20 A19 A18 A17 A16 A15 A14 A13 GND ASN FC1 ROMN CROMN RAMN STGN
 /PRGSN = /ASN*/A23*/A22*A21*/A20*A19*/A18*/A17*/A16*/A15*/A14*/A13
 /IACKN = /ASN*FC1*FC0
 
-; ADEC1 (PAL16L8A)  ADEC0 の選択から：1 ウェイトで DTACK を返す領域（W1N：Boot ROM、文字 ROM、差してあるカートリッジ。CARTPN はカートリッジが接地するピン）、Boot ROM の /OE（ROEN）、カートリッジの読出し（CRDN）
-PIN ROMN CROMN CARTN CARTPN ASN RW NC NC NC GND NC W1N ROEN CRDN NC NC NC NC NC VCC
-/W1N = /ROMN + /CROMN + /CARTN*/CARTPN
+; ADEC1 (PAL16L8A)  ADEC0 の選択から：1 ウェイトで DTACK を返す領域（W1N：Boot ROM、差してあるカートリッジ。CARTPN はカートリッジが接地するピン。文字 ROM の DTACK は調停器 CRA が出す。DR-155）、Boot ROM の /OE（ROEN）、カートリッジの読出し（CRDN）、Staging RAM と文字 ROM の CPU の読出しのラッチの /OE（SOEN、CROEN。docs/spec/staging.md）
+PIN ROMN CROMN CARTN CARTPN ASN RW STGN NC NC GND NC W1N ROEN CRDN SOEN CROEN NC NC NC VCC
+/W1N = /ROMN + /CARTN*/CARTPN
 /ROEN = /ROMN*/ASN*RW
 /CRDN = /CARTN*/ASN*RW
+/SOEN = /STGN*/ASN*RW
+/CROEN = /CROMN*/ASN*RW
 
 ; BCT (PAL16R8A)  CPU の立上り（CLK8）ごと。枠の位相（F1・F0：枠の中の CPU クロックの番号の 1 つ前。RESN で 3 に戻し、解除の後の最初の立上りが 0。0・1 が S、2・3 が X。DR-024）、前の立上りの AS（ASQN）、DTACK（DTKN：1 ウェイトの領域、Staging の X の頭（読み書き）と X の中ほど（読出し）、ブリッジが受けたアクセスの時間切れ。AS が戻るまで保つ）、バスエラー（BERRN：AS↓ の後の 64 個目の立上り。C63N は 74LS393 の 63 の解読。DR-052）、Staging の CPU の書込みの X（XWN：Staging の書込みの許可へ）。BRGN は ACRTC・DOC のブリッジがアクセスを受けて待っている印（開放コレクタの線。番地の窓だけでは決めない：窓の中の外れた番地やバイトのアクセスはバスエラー。DR-079）
 PIN CLK8 ASN RW W1N STGN C63N BRGN RESN NC GND GND F1 F0 ASQN DTKN BERRN XWN NC NC VCC

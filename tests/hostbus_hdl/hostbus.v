@@ -14,7 +14,9 @@
 // - 行のカウンタ：74LS393（U13）を RCKN の立下りで数える。bit 0–7 が 74S153 のリフレッシュの行。
 // - 74S153×4（U14〜U17）：S1＝RFBN、S0＝遅延線の 30 ns の口。C0・C1 がリフレッシュの行、C2 が列（A1–A8）、
 //   C3 が行（A9–A16）。
-// - 74S11（U18）：DTACK（DTKN・RASCN・IODTKN）、VPA（IACKN・IOVPAN）、RAS（RASCN・RRASN）。
+// - 74S11（U18）：DTACK（SDTKN・RASCN・IODTKN）、VPA（IACKN・IOVPAN）、RAS（RASCN・RRASN）。SDTKN は BCT の DTKN と
+//   文字 ROM の調停器（CRA）の DTKN を、Staging RAM・文字 ROM の部の 74S11 の余りの 1 個で合わせたもの（DR-155。
+//   docs/spec/staging.md §05。試験台が受け持つ）。
 // - 74S32（U19）：CASU＝CASD＋UDS、CASL＝CASD＋LDS、WE＝R/W（緩衝）。
 // - 74LS148（U20）：IRQ1N〜IRQ7N を IPL2–IPL0 に（I0 は引上げ、/EI は接地）。
 // - 74LS14（U21）：電源投入の RC を 2 段で整えて PORN、CPU の RESET を 2 段で周辺に配る（PRSTN）。
@@ -46,6 +48,8 @@ module hostbus (
     input  wire        hsync,
     input  wire        cartpn,    // カートリッジが接地する
     input  wire        iodtkn,    // 各ブロックの DTACK（開放コレクタ）
+    output wire        dtkn,      // BCT の DTACK（Staging・文字 ROM の部へ）
+    input  wire        sdtkn,     // それと文字 ROM の調停器の DTACK を合わせたもの
     input  wire        iovpan,    // ACIA などの VPA（開放コレクタ）
     input  wire        brgn,      // ACRTC・DOC のブリッジが受けて待っている
     input  wire [7:1]  irqn,
@@ -60,6 +64,8 @@ module hostbus (
     output wire        w1n,
     output wire        roen,
     output wire        crdn,
+    output wire        soen,      // Staging RAM の CPU の読出しのラッチの /OE
+    output wire        croen,     // 文字 ROM の CPU の読出しのラッチの /OE
     output wire        f1,
     output wire        f0,
     output wire        xwn,
@@ -94,14 +100,14 @@ module hostbus (
         .ROMN(romn), .CROMN(cromn), .RAMN(ramn), .STGN(stgn), .CARTN(cartn), .IOAN(ioan), .PRGSN(prgsn),
         .IACKN(iackn));
     hb_adec1 u4 (
-        .ROMN(romn), .CROMN(cromn), .CARTN(cartn), .CARTPN(cartpn), .ASN(asn), .RW(rw),
-        .W1N(w1n), .ROEN(roen), .CRDN(crdn));
+        .ROMN(romn), .CROMN(cromn), .CARTN(cartn), .CARTPN(cartpn), .ASN(asn), .RW(rw), .STGN(stgn),
+        .W1N(w1n), .ROEN(roen), .CRDN(crdn), .SOEN(soen), .CROEN(croen));
     ttl_74ls138 u5 (.sel(a[18:16]), .g1(1'b1), .g2an(ioan), .g2bn(a[12]), .yn(win_n));
 
     // ---------------------------------------------------------------- サイクルの終わり
     wire [3:0] u8_q1, u8_q2;
     wire c63n;
-    wire dtkn, bct_berrn, asqn;
+    wire bct_berrn, asqn;
     ttl_74ls393 u8 (.a({u8_q1[3], clk8n}), .clr({asn, asn}), .q1(u8_q1), .q2(u8_q2));
     ttl_74ls30 u9 (.a({2'b11, u8_q2[1:0], u8_q1}), .y(c63n));
     hb_bct u6 (
@@ -148,7 +154,7 @@ module hostbus (
 
     // 74S11：DTACK、VPA、RAS
     wire [2:0] u18_y;
-    ttl_74s11 u18 (.a({rascn, iackn, dtkn}), .b({rrasn, iovpan, rascn}), .c({1'b1, 1'b1, iodtkn}), .y(u18_y));
+    ttl_74s11 u18 (.a({rascn, iackn, sdtkn}), .b({rrasn, iovpan, rascn}), .c({1'b1, 1'b1, iodtkn}), .y(u18_y));
     assign dtackn = u18_y[0];
     assign vpan = u18_y[1];
     wire rasn = u18_y[2];

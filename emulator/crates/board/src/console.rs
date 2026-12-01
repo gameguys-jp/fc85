@@ -172,6 +172,12 @@ pub struct System {
     /// 68000 の ROM の読出しと割込みの問い合わせで、基板を追いつかせるのを後回しにした分（DR-138）。
     #[serde(skip)]
     lazy: Lazy,
+    /// Fabric が port 9（文字 ROM）にアクセスしたスロット（文字 ROM の調停の模型。DR-156）：最後のものの番号
+    /// （スロットの頭の時刻÷`SLOT`）と、そこから前の 64 スロットの印（bit i がスロット `rq9_last − i`）。
+    #[serde(default)]
+    rq9_last: u64,
+    #[serde(default)]
+    rq9_bits: u64,
 }
 
 /// `run_frame`・`run_until` の間（`FabricPorts::deferring`）、基板の状態に左右されない 68000 のアクセスでは
@@ -306,6 +312,8 @@ impl System {
             line_in_now: None,
             line_in_dropped: 0,
             lazy: Lazy::default(),
+            rq9_last: 0,
+            rq9_bits: 0,
         }
     }
 
@@ -325,7 +333,11 @@ impl System {
     /// 1 スロット（Main RAM のリフレッシュの模型を除く）。
     #[inline(always)]
     fn slot(&mut self) {
-        self.fabric.step_slot(&mut self.ports);
+        let head = self.ports.now();
+        let rec = self.fabric.step_slot(&mut self.ports);
+        if rec.access.is_some_and(|a| a.port == 9) {
+            self.mark_rq9(head / SLOT);
+        }
         let (vblank, _) = self.ports.acrtc.video.blank_levels();
         if vblank && !self.vblank_prev {
             if self.temporal_sync {
@@ -702,6 +714,65 @@ impl System {
         }
     }
 
+    /// Fabric が port 9 にアクセスしたスロットを覚える（`slot` から。スロットは増える順）。
+    #[cold]
+    fn mark_rq9(&mut self, slot: u64) {
+        let d = slot - self.rq9_last;
+        self.rq9_bits = if d >= 64 { 0 } else { self.rq9_bits << d } | 1;
+        self.rq9_last = slot;
+    }
+
+    /// スロット `slot`（頭の時刻÷`SLOT`）で Fabric が port 9 にアクセスしたか（文字 ROM の調停器の RQ9。
+    /// 64 スロットより前は分からず false）。
+    pub fn rq9_slot(&self, slot: u64) -> bool {
+        slot <= self.rq9_last
+            && self.rq9_last - slot < 64
+            && self.rq9_bits >> (self.rq9_last - slot) & 1 != 0
+    }
+
+    /// 文字 ROM の待ち（DR-155、DR-156）。調停器（staging.md §04 の CRA）は 16 MHz の縁ごとに動き、Fabric の
+    /// port 9 の読出しが先：スロット k の q2 の縁で要求（`rq9(k)`）を見て ROM の番地を Fabric にし、2 スロット目の
+    /// 後の q1 の縁で CPU に戻す（1 スロットで止まった読出しは次の q2 の縁）。CPU の要求（AS）は S0 の縁（e0＝2at）
+    /// から 4 つ目の縁から見え、CPU に戻してから 4 つ目の縁でラッチを閉じ、その次の偶数の縁で DTACK を出す。
+    /// 取り合いがなければ 1 ウェイト。S0 の前で要求のない最後のスロットの終わり（番地は CPU、数えは 1）から縁ごとに
+    /// 回す（tools/staging/staging_logic.py の `emulator_waits` と同じ。そこで回路と突き合わせた）。
+    pub fn char_rom_waits(at: u64, mut rq9: impl FnMut(u64) -> bool) -> u32 {
+        let e0 = 2 * at;
+        let mut j = e0 / 4;
+        while j > 0 && rq9(j - 1) {
+            j -= 1;
+        }
+        let (mut ms, mut sec, mut k) = (false, false, 1u8);
+        let mut n = 4 * j;
+        loop {
+            let q = n % 4;
+            if ms {
+                if q == 2 {
+                    if rq9(n / 4) {
+                        sec = true;
+                    } else {
+                        ms = false;
+                        k = 0;
+                    }
+                } else if q == 1 && sec {
+                    ms = false;
+                    k = 0;
+                }
+            } else if q == 2 && rq9(n / 4) {
+                (ms, sec, k) = (true, false, 0);
+            } else if n >= e0 + 4 {
+                if k == 3 {
+                    let dtack = n + n % 2;
+                    return ((dtack - e0 - 4) / 2) as u32;
+                }
+                k += 1;
+            } else {
+                k = 1;
+            }
+            n += 1;
+        }
+    }
+
     /// Main RAM のリフレッシュとの取り合いの待ち（DR-026、DR-081、DR-152）。RAS は S4 の縁から始めたいが、
     /// リフレッシュの一続きの間とその後の休みは待つ（`vclock::main_ram_start`）。
     fn main_ram_waits(&mut self, at: u64) -> u32 {
@@ -733,6 +804,14 @@ impl System {
             }
             0x01_0000..=0x01_FFFF => {
                 self.sync(at);
+                // 調停器が見る port 9 の要求のスロットまで基板を進める（68000 は DTACK まで待つので、次のアクセス
+                // より前。DR-156）。書込みも同じ待ちで、値は捨てる
+                let w = Self::char_rom_waits(at, |k| {
+                    while self.ports.now() <= k * SLOT {
+                        self.step_slot();
+                    }
+                    self.rq9_slot(k)
+                });
                 let i = ((addr - 0x1_0000) >> 1) as usize & 0x7FFF;
                 let v = match lanes(addr, size) {
                     (true, _) => {
@@ -741,7 +820,7 @@ impl System {
                     }
                     (false, _) => 0xFF,
                 };
-                ok(v, 1)
+                ok(v, w)
             }
             0x10_0000..=0x11_FFFF => {
                 self.sync_ram(at);

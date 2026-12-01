@@ -42,6 +42,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `docs/spec/board.md` | 基板の分け方と外形の見積り（最終試作機と量産計画）。筐体の設計の条件。配置図は `docs/spec/img/` |
 | `docs/spec/fabric.md` | Data Fabric（最終試作機）の回路と部品表。PAL の式は `tools/fabric/pal/*.pal`、PROM の中身は `tools/fabric/fabric_logic.py`（DR-084。下の「エミュレータの実装方針」） |
 | `docs/spec/hostbus.md` | A 基板の CPU・メモリ部の回路（解読、DTACK・BERR、割込み、Main RAM とリフレッシュ）。PAL の式は `tools/hostbus/pal/hostbus.pal`、確かめるのは `py tools/hostbus/hostbus_logic.py`（DR-151）と部品ごとの HDL の模型 `py tests/hostbus_hdl/run.py`（DR-153）。エミュレータの待ちはこの回路に合わせる（DR-152） |
+| `docs/spec/staging.md` | A 基板の Staging RAM・文字 ROM の部の回路（番地の切替、ラッチ、緩衝器、port 9 との調停）。PAL の式は `tools/staging/pal/staging.pal`、確かめるのは `py tools/staging/staging_logic.py`（DR-155）。エミュレータの文字 ROM の待ちはこの調停に合わせる（DR-156） |
 | `docs/spec/registers.toml` | 68000 から見た番地とレジスタの正（DR-100。下の「フォルダ構成」） |
 | `docs/story/` | 開発史・メーカーの出自・音源の差し替えなど。なぜそうなったか |
 | `docs/parts/` | 実在部品の台帳と供給調査。事実だけを書き、本機での使い方は仕様書に書く |
@@ -108,7 +109,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - ファームウェアと SDK は Python 3 の標準ライブラリだけ。`py firmware/charrom/build.py`（文字 ROM）、`py firmware/boot/build.py`（Boot ROM と、BIOS の約束を試すカートリッジ `build/abitest.bin`。DR-094）。ROM のイメージ（`build/`）はリポジトリに入れない。起動の試験（`console_boot.rs`）はこれを読み、なければ飛ばす。68000 と TMS32010 のアセンブラは `sdk/m68kasm`・`sdk/dspasm`（DR-062）。
 - サンプル（`sdk/samples/`）：SAMPLE 1 `game`、2 `dsp`、3 `patches`、4 `video`、5 `bend`、6 `showcase`、7 `raster`、8 `echo`、9 `midi`、10 `sampler`、11 `dspwave`。7〜11 は C で、GCC がなければ組まずに 2 を返す。組み方と動かし方は `README.md` の「動かし方」。
 - 新しい ROM は `py sdk/tools/new_rom.py <フォルダ> [--title 題] [--lang c|asm]`（ひな形 `sdk/template/`）。C の ROM（既定）は外の GCC で組む（Ubuntu・WSL なら `gcc-m68k-linux-gnu`。DR-103）。C の手引きと周辺の見出し（`acrtc.h` など）は `sdk/docs/c.md`、ROM が守ること・頼ってよいことは `sdk/docs/guarantees.md`（出典の要約で、出典が正）、BIOS の約束は `sdk/docs/bios-abi.md`（DR-057。版 2 は DR-094・DR-095。保証しないことは §11）。Python から窓口を使う道具は `sdk/tools/fc85emu.py`（DR-102）。
-- Python の試験は `py -m unittest discover -s <dir>` を、`sdk/m68kasm`・`sdk/dspasm`・`sdk/c`・`sdk/tools`・`sdk/template`・`sdk/samples/` の各サンプル・`firmware`・`tools/fabric`・`tools/hostbus`・`tools/regmap`・`emulator/embed`・`tests/fabric_hdl`・`tests/hostbus_hdl`（シミュレータがなければ飛ばす）で（`emulator/embed` は cargo で release を組み、Node と wasm32 の target があれば WebAssembly も突き合わせる）。
+- Python の試験は `py -m unittest discover -s <dir>` を、`sdk/m68kasm`・`sdk/dspasm`・`sdk/c`・`sdk/tools`・`sdk/template`・`sdk/samples/` の各サンプル・`firmware`・`tools/fabric`・`tools/hostbus`・`tools/staging`・`tools/regmap`・`emulator/embed`・`tests/fabric_hdl`・`tests/hostbus_hdl`（シミュレータがなければ飛ばす）で（`emulator/embed` は cargo で release を組み、Node と wasm32 の target があれば WebAssembly も突き合わせる）。
 - 仮想機が停止するのは許容するが、PCアプリは停止させない。ホスト側の安全層（音声リミッタ、DC除去、表示保持）は仮想機の挙動を変えない別層にする。
 - 開発段階：0 仕様・資料 → 1 Chip sandbox → 2 Data Fabric → 3 Console → 4 AV/HCI → 5 PCB/拡張。各段階の合格条件は仕様書§12の表を参照。
 - 検証目標：正常系はビット列一致（V2）と独立実装との比較（V3）。

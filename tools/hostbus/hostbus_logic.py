@@ -4,8 +4,9 @@ PAL の式は `pal/hostbus.pal`（PALASM。読み方は tools/fabric/palasm.py�
 16 MHz の縁ごとに回す模型（74S74・74LS393・74LS30 の振る舞いを足したもの）を作り、
 
 - 番地の解読：A23–A12・AS・FC の全部で、選択がアドレスマップ（仕様書 §05）と合うか
-- バスサイクル：Boot ROM・文字 ROM・カートリッジ（1 ウェイト）、Staging RAM（枠の位相と読み書きで
-  0〜3 ウェイト）、時間切れ（DR-052、DR-079）が仕様の待ちになるか
+- バスサイクル：Boot ROM・カートリッジ（1 ウェイト）、Staging RAM（枠の位相と読み書きで
+  0〜3 ウェイト）、時間切れ（DR-052、DR-079）が仕様の待ちになるか。文字 ROM の DTACK は Staging・文字 ROM の部の
+  調停器が出す（DR-155。tools/staging）
 - Main RAM とリフレッシュ：乱数の HSYNC と CPU のアクセスで、待ちが参照の算法（`RamArbiter`。
   エミュレータと同じ規則）と同じか、DRAM の RAS の決まり（長さ、プリチャージ、5 行）を守るか
 
@@ -134,16 +135,15 @@ def check_decode(pals):
                     errors.append('IACK の番地で選択が出る')
                 for cartpn in (False, True):
                     for rw in (False, True):
-                        e1 = {k: o[k] for k in ('ROMN', 'CROMN', 'CARTN')}
+                        e1 = {k: o[k] for k in ('ROMN', 'CROMN', 'CARTN', 'STGN')}
                         e1.update(CARTPN=cartpn, ASN=asn, RW=rw)
                         p = comb(a1, e1)
-                        w1 = got in ('ROM', 'CROM') or got == 'CART' and not cartpn
+                        w1 = got == 'ROM' or got == 'CART' and not cartpn
                         if p['W1N'] == w1:
                             errors.append(f'{a:03X}: W1N')
-                        if p['ROEN'] == (got == 'ROM' and not asn and rw):
-                            errors.append(f'{a:03X}: ROEN')
-                        if p['CRDN'] == (got == 'CART' and not asn and rw):
-                            errors.append(f'{a:03X}: CRDN')
+                        for pin, region in (('ROEN', 'ROM'), ('CRDN', 'CART'), ('SOEN', 'STG'), ('CROEN', 'CROM')):
+                            if p[pin] == (got == region and not asn and rw):
+                                errors.append(f'{a:03X}: {pin}')
                         n += 1
     return n, errors
 
@@ -210,7 +210,7 @@ class Board:
         if self.rfs.q['RFBN'] and not r_next['RFBN']:
             self.bursts += 1
         if even:
-            w1n = region not in ('ROM', 'CROM', 'CART')
+            w1n = region not in ('ROM', 'CART')
             bct_in = dict(ASN=asn, RW=rw, W1N=w1n, STGN=region != 'STG',
                           C63N=not self.c63_seen, BRGN=region not in ('ACRTC', 'DOC'), RESN=self.resn)
             self.bct.q = self.bct.next(bct_in)
@@ -294,14 +294,14 @@ def check_cycles(pals, rng):
     errors = []
     n = 0
     exp_stg = {True: [0, 0, 2, 1], False: [0, 3, 2, 1]}
-    for region, rw in [('ROM', True), ('ROM', False), ('CROM', True), ('CART', True),
+    for region, rw in [('ROM', True), ('ROM', False), ('CART', True),
                        ('STG', True), ('STG', False), (None, True), ('ACRTC', True), ('DOC', False)]:
         for phase in range(4):
             b = Board(pals)
             cpu = Cpu(b, rng)
             cpu.idle(phase + 8)
             at, w, berr = cpu.cycle(region, rw)
-            if region in ('ROM', 'CROM', 'CART'):
+            if region in ('ROM', 'CART'):
                 exp = (1, False)
             elif region == 'STG':
                 exp = (exp_stg[rw][at % 4], False)

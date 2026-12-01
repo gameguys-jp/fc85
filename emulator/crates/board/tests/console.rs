@@ -216,6 +216,82 @@ fn staging_waits_follow_the_500ns_frame() {
 }
 
 #[test]
+fn char_rom_arbiter_waits() {
+    // DR-155、DR-156（staging.md §04）：取り合いがなければどの位相でも 1 ウェイト。Fabric が port 9 を R9 R9 W の
+    // 繰返しで読むと最大 7、STOP で切れた読出し（R9 と空き）が 1 つ挟まると最大 11
+    // （tools/staging/staging_logic.py の worst_wait と同じ並び）
+    for at in 100..108 {
+        assert_eq!(System::char_rom_waits(at, |_| false), 1, "at {at}");
+    }
+    let (mut dense, mut drop) = (0, 0);
+    for cut in [None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(5)] {
+        let mut slots = Vec::new();
+        for i in 0..16 {
+            if Some(i) == cut {
+                slots.extend([true, false]);
+            } else {
+                slots.extend([true, true, false]);
+            }
+        }
+        for e0 in (8..4 * slots.len() as u64 - 160).step_by(2) {
+            let w = System::char_rom_waits(e0 / 2, |k| slots.get(k as usize) == Some(&true));
+            if cut.is_none() {
+                dense = dense.max(w);
+            } else {
+                drop = drop.max(w);
+            }
+        }
+    }
+    assert_eq!((dense, drop), (7, 11));
+    // 2 スロット目の後の q1 の縁で CPU に戻し、4 つ目の縁で閉じ、次の偶数の縁で DTACK：スロット 10・11 が
+    // port 9 で、S0 がスロット 11 の q0（縁 44）なら、q1(12)＝縁 49 で戻して縁 53 で閉じ、縁 54 で DTACK
+    assert_eq!(System::char_rom_waits(22, |k| k == 10 || k == 11), 3);
+}
+
+#[test]
+fn char_rom_waits_follow_the_fabric() {
+    // Fabric が文字 ROM から Temporal RAM へ続けて読む間、CPU の文字 ROM の読出しは、記録した port 9 の要求の
+    // スロットから調停器の算法で決まる待ちになる（DR-156）
+    let mut c = Cpu::new();
+    c.sys.ports.char_rom[0] = 0x5A;
+    let f = 0x25_0000;
+    for (off, v) in [
+        (0x00, 9),
+        (0x02, 6),
+        (0x06, 0),
+        (0x0C, 4000),
+        (0x0E, 1),
+        (0x12, 0),
+        (0x1A, 0),
+    ] {
+        c.ww(f + off, v);
+    }
+    c.idle(8);
+    c.ww(f + 0x1C, 1);
+    let mut hist = [0u32; 12];
+    for i in 0..300u64 {
+        let at = c.clock;
+        let w = match c.rd(0x01_0000, Size::Byte) {
+            BusReply::Ok { data, waits } => {
+                assert_eq!(data, 0x5A);
+                waits
+            }
+            r => panic!("{r:?}"),
+        };
+        assert_eq!(
+            w,
+            System::char_rom_waits(at, |k| c.sys.rq9_slot(k)),
+            "at {at}"
+        );
+        hist[w as usize] += 1;
+        c.clock += i % 3;
+    }
+    assert!(hist[1] > 0, "{hist:?}");
+    assert!(hist[2..].iter().sum::<u32>() > 100, "{hist:?}");
+    assert!(hist[8..].iter().all(|&n| n == 0), "{hist:?}");
+}
+
+#[test]
 fn vpa_cycles_take_10_to_19_clocks() {
     // 台帳 HD68000.md §2.5：E の位相 10 通りで 10〜19 クロックが 1 回ずつ
     let mut totals: Vec<u32> = (0..10).map(|at| 4 + System::vpa_waits(at)).collect();

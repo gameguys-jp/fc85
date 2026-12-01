@@ -61,7 +61,7 @@ module hb_adec0 (
     );
 endmodule
 
-// ADEC1（PAL16L8A）  ADEC0 の選択から：1 ウェイトで DTACK を返す領域（W1N：Boot ROM、文字 ROM、差してあるカートリッジ。CARTPN はカートリッジが接地するピン）、Boot ROM の /OE（ROEN）、カートリッジの読出し（CRDN）
+// ADEC1（PAL16L8A）  ADEC0 の選択から：1 ウェイトで DTACK を返す領域（W1N：Boot ROM、差してあるカートリッジ。CARTPN はカートリッジが接地するピン。文字 ROM の DTACK は調停器 CRA が出す。DR-155）、Boot ROM の /OE（ROEN）、カートリッジの読出し（CRDN）、Staging RAM と文字 ROM の CPU の読出しのラッチの /OE（SOEN、CROEN。docs/spec/staging.md）
 module hb_adec1 (
     input  wire ROMN,    // ピン 1、入力
     input  wire CROMN,   // ピン 2、入力
@@ -69,13 +69,15 @@ module hb_adec1 (
     input  wire CARTPN,  // ピン 4、入力
     input  wire ASN,     // ピン 5、入力
     input  wire RW,      // ピン 6、入力
+    input  wire STGN,    // ピン 7、入力
     output wire W1N,     // ピン 12、組合せの出力
     output wire ROEN,    // ピン 13、組合せの出力
-    output wire CRDN     // ピン 14、組合せの出力
+    output wire CRDN,    // ピン 14、組合せの出力
+    output wire SOEN,    // ピン 15、組合せの出力
+    output wire CROEN    // ピン 16、組合せの出力
 );
     assign W1N = ~(1'b0
         | (~ROMN)
-        | (~CROMN)
         | (~CARTN & ~CARTPN)
     );
     assign ROEN = ~(1'b0
@@ -83,6 +85,12 @@ module hb_adec1 (
     );
     assign CRDN = ~(1'b0
         | (~CARTN & ~ASN & RW)
+    );
+    assign SOEN = ~(1'b0
+        | (~STGN & ~ASN & RW)
+    );
+    assign CROEN = ~(1'b0
+        | (~CROMN & ~ASN & RW)
     );
 endmodule
 
