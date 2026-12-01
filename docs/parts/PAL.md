@@ -58,6 +58,8 @@
 | 74LS670（2026-11-27 追記） | 読出しの番地→Q 45、読出しの許可→出力の禁止 35 | [D TITTL85V2 p.3-1273] |
 | 74ALS534（2026-11-27 追記） | 74ALS534A：tSU 10、tH 0（0〜70 °C）。CLK→Q 16、tPZL 18 は、走査の表の列の読み方が確かでない [V]。1984年の第 1 巻の索引に載る。日立の HD74ALS は 1984年の早見表で 16 品種と数えるだけで、品種の一覧がない（[review-digital.md](review-digital.md) §4.2）。74ALS534 がその中にあるかは [V] | [D TITTL84V1 p.3-131] |
 | 登録の出力の帰還（2026-11-27 追記） | 登録の PAL の出力を同じ PAL の組合せの出力に使うと、遅れは tCO＋tPD（A 品で 15＋25＝40）。資料は帰還の遅れを別に書かない（推定） | — |
+| AmPAL22V10（2026-12-01 追記） | 1983年の AMD の手引きが「この本で紹介する」新しい世代の品。データシートは Advanced Information で、開発中の品と断る。24 ピン、入力 12・出力 10、出力ごとの積項は 8・10・12・14・16・16・14・12・10・8。標準品と高速品があり、高速品は典型 15 ns とする。表の値は典型だけ（tPD 18、tCO 10、tS 18）で、最大は空欄。ICC は典型 120、最大 180 mA。1985年の AMD の Bipolar Microprocessor Logic and Interface は PAL の章に 16 系（16L8・16R8・16R6・16R4・16H8・16LD8・16HD8 と A 品）と 18R4 を載せ、22V10 は Am7990 のデータシートの「Am22V10 で 2 つのフリップフロップを省ける」という 1 文だけ。MMI85 と NSPLDG85 には 22V10 がない。MMIPAL86 は 32VX10 を「22V10 の上位互換」と書くだけ | [D AMDPAL83 p.iii, p.vii, p.2-35, p.2-39, p.2-40]（A）、[D AMDBMLI85 p.11-32]（B）、[D MMIPAL86 PDF126]（C） |
+| IDT72401〜72404（2026-12-01 追記） | CMOS の 64×4・64×5 の FIFO。IDT72401・72402 は MMI 67401・67402 と足も動作も同じとする。最大のシフトの速さは 72401・72402 が 15 MHz、72403・72404 が 25 MHz。資料は 1986年 7月付けの 2 頁で、注文の表は「Consult Factory」 | [D IDTCMOS86 p.4-75, p.4-76, PDF418]（C） |
 
 ## 資料
 
@@ -75,5 +77,7 @@
 | NS83IBL | A | National Interface/Bipolar LSI/Bipolar Memory/Programmable Logic Data Book；22-4、22-5、22-7 | 1983 | …/national/_dataBooks/1983_National_Interface-Bipolar_LSI-Bipolar_Memory_Programmable_Logic_Data_Book.pdf |
 | NSPLDG85 | B | National Programmable Logic Design Guide；42–43、282–283 | 1985 | …/national/_dataBooks/1985_National_Programmable_Logic_Design_Guide.pdf |
 | NSLOG84V1 | A | National Logic Databook Vol. 1；74LS534 がないことの確認 | 1984 | …/national/_dataBooks/1984_National_Logic_Databook_Volume_1.pdf |
-| AMDBMLI85 | B | AMD Bipolar Microprocessor Logic and Interface；12-7、12-8 | 1985 | …/amd/_dataBooks/1985_AMD_Bipolar_Microprocessor_Logic_and_Interface.pdf |
+| AMDBMLI85 | B | AMD Bipolar Microprocessor Logic and Interface；12-7、12-8、11-32（2026-12-01） | 1985 | …/amd/_dataBooks/1985_AMD_Bipolar_Microprocessor_Logic_and_Interface.pdf |
 | MOTSTTL83 | A | Motorola Schottky TTL Data；索引、PDF628 | 1983 | …/motorola/_dataBooks/1983_Motorola_Schottky_TTL_Data.pdf |
+| AMDPAL83 | A | AMD Programmable Array Logic Handbook；iii、vii、2-35〜2-40（2026-12-01） | 1983 | …/amd/programmable_logic/1983_AMD_Programmable_Array_Logic_Handbook.pdf |
+| IDTCMOS86 | C | IDT High-Speed CMOS Data Book（1986年 8月刷り）；4-75、4-76、PDF418（2026-12-01） | 1986 | …/idt/_dataBooks/1986_IDT_High-Performance_CMOS_Data_Book.pdf |
