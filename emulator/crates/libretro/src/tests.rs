@@ -12,6 +12,8 @@ use super::*;
 struct Seen {
     /// 最後の映像：幅、高さ、pitch、中身の FNV-1a。
     video: Option<(c_uint, c_uint, usize, u64)>,
+    /// 最後の映像の中身（pitch×高さ byte）。
+    last: Vec<u8>,
     videos: usize,
     audio_frames: usize,
     /// 受けた音の L・R の絶対値の最大。
@@ -24,6 +26,7 @@ struct Seen {
 
 static SEEN: Mutex<Seen> = Mutex::new(Seen {
     video: None,
+    last: Vec::new(),
     videos: 0,
     audio_frames: 0,
     audio_peak: 0,
@@ -34,6 +37,8 @@ static SEEN: Mutex<Seen> = Mutex::new(Seen {
 });
 static SYSTEM_DIR: Mutex<Option<CString>> = Mutex::new(None);
 static AREA: Mutex<&'static CStr> = Mutex::new(c"view");
+/// 選択肢 fc85_composite の値（DR-141。機能 composite のときだけ聞かれる）。
+static COMPOSITE: Mutex<&'static CStr> = Mutex::new(c"disabled");
 static UPDATED: AtomicBool = AtomicBool::new(false);
 static PAD: AtomicU16 = AtomicU16::new(0);
 static POLLS: AtomicUsize = AtomicUsize::new(0);
@@ -151,6 +156,9 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
                 } else if key == c"fc85_audio_in" {
                     v.value = lock(&AUDIO_IN).as_ptr();
                     true
+                } else if key == c"fc85_composite" {
+                    v.value = lock(&COMPOSITE).as_ptr();
+                    true
                 } else {
                     false
                 }
@@ -200,6 +208,8 @@ unsafe extern "C" fn video(data: *const c_void, w: c_uint, h: c_uint, pitch: usi
     let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), pitch * h as usize) };
     let mut s = seen();
     s.video = Some((w, h, pitch, fnv(bytes)));
+    s.last.clear();
+    s.last.extend_from_slice(bytes);
     s.videos += 1;
 }
 
@@ -399,6 +409,9 @@ fn a_frontend_session() {
     // SAFETY: path は 0 で終わる
     assert!(!unsafe { retro_load_game(&info) }, "読めないベンド点は誤り");
 
+    #[cfg(feature = "composite")]
+    composite_session(&dir, &cart);
+
     // MIDI（DR-126）：来た byte を送り返す Boot ROM に替える。MIDI IN の byte はフレームの頭に線に来て、
     // ACIA が送り返した byte は前の byte からの µs を付けて書かれる
     retro_unload_game();
@@ -487,6 +500,138 @@ fn a_frontend_session() {
     retro_run(); // ゲームがなくても止まらない
     retro_deinit();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// XRGB8888 の絵の輝度（(2R + 5G + B) / 8）を、横 `step` 画素ずつ平均して並べる。
+#[cfg(feature = "composite")]
+fn luma(bytes: &[u8], step: usize) -> Vec<f64> {
+    bytes
+        .chunks_exact(4 * step)
+        .map(|px| {
+            px.chunks_exact(4)
+                .map(|p| (2.0 * f64::from(p[2]) + 5.0 * f64::from(p[1]) + f64::from(p[0])) / 8.0)
+                .sum::<f64>()
+                / step as f64
+        })
+        .collect()
+}
+
+/// 2 つの並びの相関係数。
+#[cfg(feature = "composite")]
+fn correlation(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len() as f64;
+    let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+    let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        ab += (x - ma) * (y - mb);
+        aa += (x - ma) * (x - ma);
+        bb += (y - mb) * (y - mb);
+    }
+    ab / (aa * bb).sqrt()
+}
+
+/// コンポジットの鎖（DR-141）。バンドルがなければ画面に知らせてテレビの模型のまま、選択肢を入れ直すまで
+/// 開かない。手元に `emulator/embed/build/composite/fc85-K0-C`（`py emulator/embed/build.py --composite`）が
+/// あれば system のフォルダに写して鎖を開き、渡し始めのフレームはテレビの模型の 320×240、次のフレームから
+/// 前のフレームの鎖の表示（640×240）を出す。鎖の絵は、同じフレームのテレビの模型の絵と輝度が似ている。
+#[cfg(feature = "composite")]
+fn composite_session(dir: &std::path::Path, game: &[u8]) {
+    let set = |v: &'static CStr| {
+        *lock(&COMPOSITE) = v;
+        UPDATED.store(true, Ordering::SeqCst);
+    };
+    let opened = || lock(&CORE).as_ref().unwrap().comp.is_some();
+    // 明るい絵の SAMPLE 6（なければ渡されたゲーム）
+    let cart = std::fs::read(repo("sdk/samples/showcase/build/showcase.bin"))
+        .unwrap_or_else(|_| game.to_vec());
+    let info = RetroGameInfo {
+        path: std::ptr::null(),
+        data: cart.as_ptr().cast(),
+        size: cart.len(),
+        meta: std::ptr::null(),
+    };
+    *lock(&AREA) = c"view";
+    // SAFETY: 中身は cart
+    assert!(unsafe { retro_load_game(&info) });
+    run(60);
+    set(c"enabled");
+    run(1);
+    assert!(!opened());
+    assert!(
+        seen().messages.iter().any(|m| m.contains(COMPOSITE_DIR)),
+        "{:?}",
+        seen().messages
+    );
+    assert_eq!(last_video().0, 320, "開けなければテレビの模型");
+    let bundle = repo("emulator/embed/build/composite/fc85-K0-C");
+    if !bundle.join("manifest.json").is_file() {
+        eprintln!(
+            "コンポジットのバンドルがない（py emulator/embed/build.py --composite）。鎖は飛ばす"
+        );
+        set(c"disabled");
+        retro_unload_game();
+        return;
+    }
+    let to = dir.join(COMPOSITE_DIR);
+    std::fs::create_dir_all(&to).unwrap();
+    for f in ["manifest.json", "data.bin"] {
+        std::fs::copy(bundle.join(f), to.join(f)).unwrap();
+    }
+    run(1);
+    assert!(!opened(), "選択肢を入れ直すまで開き直さない");
+    set(c"disabled");
+    run(1);
+    set(c"enabled");
+    let t = std::time::Instant::now();
+    run(1);
+    eprintln!("鎖を開いて 1 フレーム：{:?}", t.elapsed());
+    assert!(opened(), "{:?}", seen().messages);
+    let (w, h, pitch, _) = last_video();
+    assert_eq!((w, h, pitch), (320, 240, 1280), "渡し始めはテレビの模型");
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let tv_now = || {
+        let mut pic = Vec::new();
+        lock(&CORE)
+            .as_mut()
+            .unwrap()
+            .m
+            .screen_xrgb(Area::View, &mut pic);
+        luma(
+            &pic.iter().flat_map(|p| p.to_le_bytes()).collect::<Vec<_>>(),
+            1,
+        )
+    };
+    // 次のフレームは、このフレームの鎖の表示（SAMPLE 6 で輝度の相関は約 0.84〜0.89、平均の差は 1 % ほど。
+    // 輝度の縁が約 1.6 ドット右にずれ、にじむので 1 にはならない）
+    let mut tv = luma(&seen().last, 1);
+    for _ in 0..4 {
+        run(1);
+        let (w, h, pitch, _) = last_video();
+        assert_eq!((w, h, pitch), (640, 240, 2560), "鎖の表示");
+        let comp = luma(&seen().last, 2);
+        let r = correlation(&tv, &comp);
+        let (a, b) = (mean(&tv), mean(&comp));
+        eprintln!("輝度の相関 {r:.3}、平均 テレビ {a:.1}・鎖 {b:.1}");
+        assert!(r > 0.8, "鎖の絵がテレビの模型の絵と似ない（相関 {r:.3}）");
+        assert!(
+            (a - b).abs() < 0.1 * a,
+            "平均の輝度 テレビ {a:.1}・鎖 {b:.1}"
+        );
+        tv = tv_now();
+    }
+    let t = std::time::Instant::now();
+    run(60);
+    eprintln!("鎖を通して 60 フレーム：{:?}", t.elapsed());
+    assert_eq!(last_video().0, 640);
+    // 範囲が view でなければ通さない。切れば閉じる
+    *lock(&AREA) = c"active";
+    UPDATED.store(true, Ordering::SeqCst);
+    run(1);
+    assert_eq!(last_video().0, 256);
+    set(c"disabled");
+    run(1);
+    assert!(!opened());
+    retro_unload_game();
 }
 
 /// `fc85_libretro.info`（フロントエンドがコアを読まずに見る説明）が、コアの名乗りと ROM の名前に合う。
