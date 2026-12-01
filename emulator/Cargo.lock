@@ -242,7 +242,7 @@ dependencies = [
 [[package]]
 name = "compositesim_rt"
 version = "0.1.0"
-source = "git+https://github.com/gameguys-jp/CompositeSim?rev=d60c8caabdb95b06bb1c378cd1e5c4973e51ab40#d60c8caabdb95b06bb1c378cd1e5c4973e51ab40"
+source = "git+https://github.com/gameguys-jp/CompositeSim?rev=596248f4a514610e57287f7351b8825690b7187d#596248f4a514610e57287f7351b8825690b7187d"
 dependencies = [
  "ash",
  "bytemuck",
@@ -256,7 +256,7 @@ dependencies = [
 [[package]]
 name = "compositesim_slow"
 version = "0.1.0"
-source = "git+https://github.com/gameguys-jp/CompositeSim?rev=d60c8caabdb95b06bb1c378cd1e5c4973e51ab40#d60c8caabdb95b06bb1c378cd1e5c4973e51ab40"
+source = "git+https://github.com/gameguys-jp/CompositeSim?rev=596248f4a514610e57287f7351b8825690b7187d#596248f4a514610e57287f7351b8825690b7187d"
 
 [[package]]
 name = "console_error_panic_hook"

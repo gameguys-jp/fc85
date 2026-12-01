@@ -53,7 +53,7 @@ CART_MAGIC = b"CART"            # カートリッジの見出し（bios-abi.md �
 # emulator/crates/composite/Cargo.toml の rev のコミット（試験で突き合わせる）。rev を上げたら、
 # 同じコミットのリリースのタグと sha256 に直す。名前は fc85-K<ドットと fsc の相>-<モード>。モード C は
 # 減らしても忠実な版（PC の GPU 向け）、L は軽い版（携帯機の GPU 向け。受像機の段 2 を 4fsc で回す）。
-COMPOSITE_TAG = "fc85-d60c8ca"
+COMPOSITE_TAG = "fc85-596248f"
 COMPOSITE_URL = f"https://github.com/gameguys-jp/CompositeSim/releases/download/{COMPOSITE_TAG}/"
 COMPOSITE_BUNDLES = {
     "fc85-K0-C": "0a8d1a220afffb472bbd28d401b9f8af0d7e74edf3ec6c97d66643c26f2c8902",

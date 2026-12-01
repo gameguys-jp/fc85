@@ -606,9 +606,10 @@ fn composite_session(dir: &std::path::Path, game: &[u8]) {
             1,
         )
     };
-    // 鎖の表示は、作業のスレッドが済ませた最新のブロック（ふつうは 1 つ前のフレーム。深さ 1 では待たないので、
-    // GPU が遅れればもっと前）。直前の 3 フレームのテレビの模型の絵のどれかと似る（SAMPLE 6 で輝度の相関は約
+    // 鎖の表示は、渡した後に読む作業のスレッドが済ませた最新のブロックで、1 つ前のフレーム（渡すときに 1 つ前が
+    // 済むのを待つ。DR-145）。直前の 3 フレームのテレビの模型の絵のどれかと似る（SAMPLE 6 で輝度の相関は約
     // 0.84〜0.89、平均の差は 1 % ほど。輝度の縁が約 1.6 ドット右にずれ、にじむので 1 にはならない）
+    let lag = || lock(&CORE).as_ref().unwrap().stats.last;
     let mut history = std::collections::VecDeque::from([tv_now()]);
     let mut shown = 0;
     for _ in 0..10 {
@@ -616,6 +617,11 @@ fn composite_session(dir: &std::path::Path, game: &[u8]) {
         let (w, h, pitch, _) = last_video();
         if w == 640 {
             assert_eq!((h, pitch), (240, 2560), "鎖の表示");
+            assert!(
+                lag().is_some_and(|l| l <= 1),
+                "enabled は 2 フレーム以上遅れない（{:?}）",
+                lag()
+            );
             let comp = luma(&seen().last, 2);
             let (r, a) = history
                 .iter()
@@ -640,21 +646,13 @@ fn composite_session(dir: &std::path::Path, game: &[u8]) {
         history.push_front(tv_now());
         history.truncate(3);
     }
-    assert!(shown >= 8, "鎖の表示が 10 フレームのうち {shown}");
+    assert!(shown >= 9, "鎖の表示が 10 フレームのうち {shown}");
     let t = std::time::Instant::now();
     run(60);
     eprintln!("鎖を通して 60 フレーム：{:?}", t.elapsed());
     assert_eq!(last_video().0, 640);
-    let lag = || lock(&CORE).as_ref().unwrap().stats.last;
-    assert!(
-        lag().is_some_and(|l| l >= 1),
-        "enabled は遅れる（{:?}）",
-        lag()
-    );
-    eprintln!(
-        "enabled の深さ {}（遅れが揺れる機械では 2。DR-143）",
-        lock(&CORE).as_ref().unwrap().stats.depth
-    );
+    assert_eq!(lag(), Some(1), "enabled は 1 フレーム遅れる");
+    assert_eq!(lock(&CORE).as_ref().unwrap().stats.depth, 1);
     // enabled (no delay)：このフレームを鎖が済ませるのを待って出す（DR-142）。鎖の絵は、前のフレームより
     // このフレームのテレビの模型の絵に似る
     set(c"enabled (no delay)");

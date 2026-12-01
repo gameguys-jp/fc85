@@ -1441,3 +1441,13 @@
 | 理由 | Rust・Python・GCC を入れずに、ブラウザだけで動かして見てもらえる。毎回ソースから組むので、頁と master がずれず、組んだものをリポジトリに入れない方針もそのまま。Pages は HTTPS なので AudioWorklet・Web MIDI・マイクが使え、頁は SharedArrayBuffer を使わないので COOP・COEP の見出しが要らない。MIT と Apache-2.0 は、組み込んで配るときに著作権の表示とライセンスの文を添えることを求める。手元で `--site` の頁を `serve.py --root` で配り、Chrome（開発機）で SAMPLE 1 が 59.8 fps（実時間の 100 %）、仮想機の時間は 39 %、説明とライセンスの一覧のリンクが届くのを確かめた [V]。GitHub の上での組立ては、最初の push で確かめる [V] |
 | 却下した案 | 組んだ WebAssembly・ROM を gh-pages の枝や docs/ に入れる：リポジトリが組立ての結果で膨らみ、ソースとずれる。ほかの置き場（Cloudflare Pages など）：アカウントと設定が増える。開発用の欄を消す：手元で組んだ ROM を公開の頁で試す口がなくなる。C のサンプルを外して GCC を省く：SAMPLE 7〜11 が見られない。binaryen を apt で入れる：Ubuntu 24.04 の版は古く、いまの rustc の出す WebAssembly の機能に追いつかないおそれがある |
 | 影響 | .github/workflows/pages.yml、emulator/embed（build.py の `--site`・`make_site`・`third_party`、index.html、serve.py の `--root`、test_embed.py の `SiteTest`）、README.md、docs/impl/emulator.md §02、sdk/docs/emulator-api.md §08、CLAUDE.md |
+
+## DR-145　コンポジットの鎖は深さ 1 のまま「渡してから読む」順にし、いつも 1 フレーム遅れにする
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-01 |
+| 決定 | エージェントが決めた（ユーザーが方向を承認。細部は要見直し）[P]。fc85-composite の待たない組み方（enabled）は、深さ 1 のまま、フレームを鎖に渡して（submit）から、鎖の作業のスレッドが済ませた最新の表示を読む（read_rgba）。DR-143 の、遅れが揺れたら深さを 2 にする切替え（`Pace`）は除く。`set_depth` で深さ 2 を選んだときは、今までどおり読んでから渡す。あわせて CompositeSim の依存を 596248f（リリース fc85-596248f。バンドルは d60c8ca と同じバイト列で sha256 も同じ）に上げる |
+| 理由 | CompositeSim の submit は、深さ 1 では 1 つ前のブロックが済むのを待つ。読んでから渡すと、読む時点で作業のスレッドが前のフレームを済ませていなければ 2 つ前を出す。これが DR-143 の揺れの原因だった（CompositeSim のセッションの調べ。向こうのヘッダの勧める順も 596248f で直った）。渡してから読めば、止まる時間は同じで、読む表示はいつも 1 つ前になる。Pocket S（DR-142 の測り方、SAMPLE 6、モード L）で、600 フレームの集計 5 回の遅れはすべて 1 フレーム（初めの集計の 1 枚だけ表示なし）、表示の間隔は 16.71 ms（25 ms を超えたもの 0）、12 秒の録画で隣り合うフレームが同じ絵だったのは 0 回、画面づくりは平均 0.26〜0.33 ms、エミュレートは平均 6.5 ms。GPU は約 79 % で、596248f では 295 MHz（d60c8ca は 348 MHz）、USB の入力は平均 4.8 W（d60c8ca の深さ 1 は 5.2 W。満充電、同じ測り方）[V]。遅れは約 33 ms から約 17 ms になる。PC（libretro の試験）でも、鎖の表示の 10 フレームのすべてが 1 フレーム以内 |
+| 却下した案 | DR-143 の切替えを残す：渡してから読めば遅れが 2 にならないので働かない。いつも深さ 2：要らない 1 フレームが増える |
+| 影響 | emulator/crates/composite（`frame`。`Pace` を除く）、emulator/crates/libretro（深さを変えたときの記録を除く。試験は遅れが 1 フレーム以内か）、emulator/crates/host、emulator/embed/build.py（`COMPOSITE_TAG`）、emulator/Cargo.lock、docs/impl/emulator.md §02、sdk/docs/emulator-api.md §08、docs/open-issues.md（OI-107） |
