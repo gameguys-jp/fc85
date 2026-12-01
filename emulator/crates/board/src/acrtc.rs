@@ -17,15 +17,23 @@
 //!   間に合わないチップの bit は 1（浮いた LS・ALS の入力）、書込みで間に合わないチップの bit は前の値の
 //!   まま [P][V]。読みの CAS̄↓ は中央＋40 ns、書きの CAS̄↓ は中央＋90 ns、RAS̄↓ は始まり＋100 ns、RAS̄↑ は
 //!   サイクルの終わり（review-digital.md §5.1 の範囲から選んだ）[P]。
-//! - Fabric の出力（DACK、R/W、データ）は、アクセスを始めるスロットの頭（P1A のクロック）の 20 ns 後に
-//!   変わる [P]。DACK を戻すのも、P1A のクロックの 20 ns 後。
+//! - ブリッジの調停（A 基板の ABR。video.md §04、DR-158）：P1A はアクセスを始めるスロットの頭（q0 の縁）で
+//!   DACKN を出す。ABR はそれを次の縁で見て R/W・RS の切替（FS）を Fabric にし、その 2 縁後（q3）に
+//!   ACRTC の DACK（FO）を出す。P1A が DACKN を戻した次の縁で DACK を戻し、切替はその 1 縁後、FSD は
+//!   さらに 1 縁後に戻る。68000 のアクセスの CQ は、S4 からの偶数の縁で FS も FSD も出ていなければ立て、
+//!   AS の戻り（次の S0 の縁で見える [P]）まで保つ。CQ の間は FS を出さない。同じ縁なら 68000 が先。
+//!   CS は CQ の縁の半周期後（74S74）の 20 ns 後に下がり、ACRTC は 40 ns のセットアップを満たす 2CLK の
+//!   立上り（T1）でレジスタを読み書きする [P]。ABR の DACK は縁の 15 ns 後（PAL16R8A の tCO の最大）に変わる。
+//!   DMA の R/W とデータは、DACK の前に切り替わっているものとする。
 //! - ACRTC は、立上りの 40 ns 前の DACK を見る（tDAKS）。DREQ は立上りの 50 ns 後（tDRQD2）、DTACK は
-//!   70 ns 後（tDDTZL）、DONE は 50 ns 後（tDND）に変わる。どれも表の値 [D U85 p.314–315]。DTACK と
-//!   DONE が DACK＝H から戻る時刻（tDDTLH、tDNLZ）は扱わず、Tn の立上りで戻す（次のアクセスまでに
-//!   同期化の FF を抜けるので、結果は変わらない。host-acrtc-interface.md §7.3）。
+//!   70 ns 後（tDDTZL）、DONE は 50 ns 後（tDND）に変わる。どれも表の値 [D U85 p.314–315]。同期化の
+//!   1 段目に入る DTACK は、ACRTC の DTACK と FO の OR（74S32。7 ns）で、FO の間に ACRTC が DTACK を
+//!   出したら下がり、FO を戻すと上がる。ACRTC の DTACK と DONE が DACK＝H から戻る時刻（tDDTLH、tDNLZ）は
+//!   扱わず、Tn の立上りで戻す（DTACK は FO で切れ、DONE は次のアクセスまでに同期化の FF を抜けるので、
+//!   結果は変わらない。host-acrtc-interface.md §7.3）。
 //! - ブリッジの FF（74LS175）は 16 MHz の立上りで、10 ns 前の値を取る [P]。DREQ と DTACK は 2 段、DONE は
 //!   1 段（DR-016）。判定点の個体と温度のばらつきと、判定点のすぐ近くの縁のメタステーブルは `sync`（DR-088）。
-//! - P1A は 16 MHz の立上りで、2 段目の DTACK（その立上りの前の値）を見たら DACK を戻し、データバスの語と
+//! - P1A は 16 MHz の立上りで、2 段目の DTACK（その立上りの前の値）を見たら DACKN を戻し、データバスの語と
 //!   DONE の FF を取り込む。アクセスはそのスロットで終わる（Fabric は次のスロットの頭で次を決める）。
 //!   P1A の判定点は PAL のもの（`sync::Family::Pal`）。P1A の中の登録どうしの食い違いは扱わない [V]。
 //! - RDY1（Fabric の準備の信号）は、スロットの中ほど（q2 の立上り、MCLK↑）に RDY（PAL20R4A）が取り込む
@@ -53,6 +61,14 @@ const T_DRQD: Time = 756;
 const T_DDTZL: Time = 1058;
 /// tDND（50 ns）。
 const T_DND: Time = 756;
+/// ABR（PAL16R8A）の tCO の最大（15 ns）。
+const T_ABR: Time = 227;
+/// 74S32 の遅れの最大（7 ns）。
+const T_S32: Time = 106;
+/// CQ の縁から CS↓ まで：C16N の立上り（半周期）で 74S74 に取り、74S32 で AS と OR する（20 ns）[P]。
+pub(crate) const T_CS: Time = PERIOD_16M / 2 + 302;
+/// tCSS（40 ns）：CS↓ から ACRTC が認識する 2CLK の立上り（T1）まで。
+pub(crate) const T_CSS: Time = 605;
 /// 同期化の FF の番号（`sync` の擬似乱数と個体のばらつきの鍵）：DREQ の 2 段、DTACK の 2 段、DONE。
 const ID_DREQ: [u32; 2] = [0xAC00_0001, 0xAC00_0002];
 const ID_DTACK: [u32; 2] = [0xAC00_0003, 0xAC00_0004];
@@ -137,6 +153,26 @@ impl Pin {
     }
 }
 
+/// 68000 の ACRTC のアクセス（DR-158）：CQ を待ち、T1 でレジスタを読み書きする。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct CpuAccess {
+    /// S4 の縁。ここから偶数の縁ごとに CQ を立てられるかを見る。
+    s4: Time,
+    /// この縁より前に CQ が立たなければ、68000 はバスエラーで終わる。
+    deadline: Time,
+    rs: bool,
+    /// 書込みの語（読出しは `None`）。
+    write: Option<u16>,
+    /// CQ を立てた縁と T1（2CLK が止まっていれば `None`）。
+    cq: Option<Time>,
+    t1: Option<Time>,
+    /// T1 でレジスタを読み書きする（AS が先に戻れば ACRTC は CS を見ない）。
+    take: bool,
+    /// 読み書きを済ませた。読出しの値。
+    done: bool,
+    read: u16,
+}
+
 /// ブリッジと P1A。ACRTC と VRAM を持つ。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcrtcBridge {
@@ -177,8 +213,26 @@ pub struct AcrtcBridge {
     #[serde(skip)]
     calm_from: CalmHint,
     rdy1: bool,
-    /// P1A が DACK を出している。
+    /// P1A が DACKN を出している（ABR は次の縁で見る）。
     active: bool,
+    /// Fabric が打ち切った。P1A は次の q0 の縁で DACKN を戻す。
+    #[serde(default)]
+    abort_q0: bool,
+    /// ABR（DR-158）：R/W・RS の切替が Fabric（FS）、その 1 縁遅れ（FSD）、ACRTC の DACK（FO）。
+    #[serde(default)]
+    fs: bool,
+    #[serde(default)]
+    fsd: bool,
+    #[serde(default)]
+    fo: bool,
+    /// ACRTC の DTACK のピン（最後の 2CLK の立上りの後）。同期化に入る DTACK（`dtack`）は FO と合わせる。
+    #[serde(default)]
+    acdt: bool,
+    /// 68000 のアクセス（CQ か T1 を待つ）と、CQ の区間（立てた縁、戻す縁）。
+    #[serde(default)]
+    cpu: Option<CpuAccess>,
+    #[serde(default)]
+    cq: Option<(Time, Time)>,
     /// このスロットで終わったアクセス（読んだ語、DONE）。
     reply: Option<(u16, bool)>,
     /// `reply` が来た 16 MHz の縁（0〜3 が q0〜q3）。q1〜q3 なら P1A が預かり、次のスロットに数える（DR-091）。
@@ -241,6 +295,13 @@ impl AcrtcBridge {
             calm_from: CalmHint::default(),
             rdy1: false,
             active: false,
+            abort_q0: false,
+            fs: false,
+            fsd: false,
+            fo: false,
+            acdt: false,
+            cpu: None,
+            cq: None,
             reply: None,
             reply_edge: 0,
             dack_slots: 0,
@@ -341,12 +402,57 @@ impl AcrtcBridge {
         self.reply_edge
     }
 
-    /// Fabric がアクセスを打ち切った（時間切れ、STOP）。次のスロットの頭で DACK を戻す。
+    /// Fabric がアクセスを打ち切った（時間切れ、STOP）。P1A は次のスロットの頭（q0 の縁）で DACKN を戻し、
+    /// ABR はその次の縁で DACK を戻す。
     pub fn abort(&mut self) {
         if self.active {
-            self.active = false;
-            self.dack.set(false, self.now + T_OUT);
+            self.abort_q0 = true;
         }
+    }
+
+    /// 68000 の ACRTC のアクセスを始める（DR-158）。`s4` は S4 の縁、`deadline` までに CQ が立たなければ
+    /// 立てない。`write` は書込みの語（バイトの書込みは同じバイトを両方のレーンに並べた語）。
+    pub fn cpu_begin(&mut self, s4: Time, deadline: Time, rs: bool, write: Option<u16>) {
+        self.cpu = Some(CpuAccess {
+            s4,
+            deadline,
+            rs,
+            write,
+            cq: None,
+            t1: None,
+            take: true,
+            done: false,
+            read: 0,
+        });
+    }
+
+    /// 68000 のアクセスの CQ を立てた縁と T1（2CLK が止まっていれば `None`）。まだなら `None`。
+    pub fn cpu_cq(&self) -> Option<(Time, Option<Time>)> {
+        self.cpu.and_then(|c| c.cq.map(|q| (q, c.t1)))
+    }
+
+    /// CQ を戻す縁（AS の戻りを見る縁）と、T1 でレジスタを読み書きするか（AS が T1 より先に戻れば、ACRTC は
+    /// CS を見ない）。
+    pub fn cpu_release(&mut self, end: Time, take: bool) {
+        if let Some((a, _)) = self.cq {
+            self.cq = Some((a, end));
+        }
+        if let Some(c) = &mut self.cpu
+            && !c.done
+        {
+            c.take = take;
+            c.done = !take;
+        }
+    }
+
+    /// T1 の読み書きを済ませたら、読出しの値。
+    pub fn cpu_done(&self) -> Option<u16> {
+        self.cpu.filter(|c| c.done).map(|c| c.read)
+    }
+
+    /// 68000 のアクセスを終える（CQ の区間は残す）。
+    pub fn cpu_end(&mut self) {
+        self.cpu = None;
     }
 
     /// `t0` から 1 スロット進める。`starting` は、このスロットで始まる port 1 のアクセス。
@@ -355,32 +461,40 @@ impl AcrtcBridge {
         self.reply = None;
         self.reply_edge = 0;
         if let Some(a) = starting {
-            self.active = true;
             self.bus_write = a.dir == Dir::Write;
             self.bus_data = a.data;
-            self.dack.set(true, t0 + T_OUT);
         }
-        if self.active {
+        if self.active || starting.is_some() {
             self.dack_slots += 1;
         } else if self.quiet(t0) {
             self.run_quiet(end);
             return;
         }
         // 16 MHz の 4 つの縁と 2CLK の立上りを時刻の順に。同じ時刻なら 16 MHz の縁を先にする。止まった 2CLK の
-        // 次の立上りは `Time::MAX`
+        // 次の立上りは `Time::MAX`。縁では、ABR（P1A の前の DACKN を見る）、P1A の順に進める
         for q in 0..4 {
             let f = t0 + q * PERIOD_16M;
             while self.clk.next() < f {
                 self.acrtc_edge();
             }
-            if !self.active && self.calm(f) {
-                // `ff_edge` の落ち着いた道で、P1A が何もしていないとき
-                if q == 2 {
-                    self.rdy1 = self.dreq.level;
-                }
-                continue;
+            if self.abr_live() {
+                self.abr_edge(f, q);
             }
-            self.ff_edge(f, q);
+            // P1A：打切り（ABQ）は q0 の縁で DACKN を戻し、答えない
+            if q == 0 && self.abort_q0 {
+                self.abort_q0 = false;
+                self.active = false;
+            }
+            if self.active || !self.calm(f) {
+                self.ff_edge(f, q);
+            } else if q == 2 {
+                // `ff_edge` の落ち着いた道で、P1A が何もしていないとき
+                self.rdy1 = self.dreq.level;
+            }
+            // port 1 のアクセスが OP に入る q0 の縁で DACKN を出す（この縁では答えない）
+            if q == 0 && starting.is_some() {
+                self.active = true;
+            }
         }
         while self.clk.next() < end {
             self.acrtc_edge();
@@ -396,17 +510,20 @@ impl AcrtcBridge {
         t >= self.busy_until || t >= self.calm_from.0
     }
 
-    /// ピンが変わらないスロットか（DR-133）：P1A が何もしておらず、どの段も落ち着き（`calm`）、
-    /// どの 2CLK でも DACK＝H に見え（tDAKS）、ACRTC は表示だけか DMA を設定しておらず（`dma_inert`）、
-    /// DREQ・DTACK・DONE の線が出力と同じ。このスロットでは、16 MHz の縁は RDY1 を取るだけで、2CLK は
-    /// ACRTC と出力段を進めるだけになる。
+    /// ピンが変わらないスロットか（DR-133）：P1A も ABR も何も出しておらず、68000 のアクセスもなく
+    /// （DR-158）、どの段も落ち着き（`calm`）、どの 2CLK でも DACK＝H に見え（tDAKS）、ACRTC は表示だけか
+    /// DMA を設定しておらず（`dma_inert`）、DTACK のピンも出ておらず、DREQ・DTACK・DONE の線が出力と
+    /// 同じ。このスロットでは、16 MHz の縁は RDY1 を取るだけで、2CLK は ACRTC と出力段を進めるだけになる。
     #[inline(always)]
     fn quiet(&self, t0: Time) -> bool {
         self.calm(t0)
+            && !(self.fs | self.fsd | self.fo)
+            && self.cpu.is_none()
             && !self.dack.level
             && t0 >= self.dack.at.saturating_add(T_DAKS)
             && (self.acrtc.display_only() || self.acrtc.dma_inert())
             && !self.dtack.level
+            && !self.acdt
             && !self.done.level
             && self.dreq.level == self.acrtc.dreq()
     }
@@ -597,6 +714,53 @@ impl AcrtcBridge {
             .sum()
     }
 
+    /// ABR が縁ごとに進める状態があるか：P1A の DACKN、FS・FSD・FO、CQ を待つ 68000 のアクセス。
+    #[inline]
+    fn abr_live(&self) -> bool {
+        self.active || self.fs || self.fsd || self.fo || self.cpu.is_some_and(|c| c.cq.is_none())
+    }
+
+    /// CQ が縁 `e` の後に出ているか。
+    fn cq_on(&self, e: Time) -> bool {
+        self.cq.is_some_and(|(a, b)| a <= e && e < b)
+    }
+
+    /// 16 MHz の立上り：ABR（tools/video/pal/video.pal。DR-158）。P1A の DACKN（`active`）は、この縁の前の値。
+    fn abr_edge(&mut self, t: Time, q: Time) {
+        let cq_old = t.checked_sub(PERIOD_16M).is_some_and(|e| self.cq_on(e));
+        // CQ：偶数の縁で、68000 が要求していて（S4 から）、FS も FSD も出ていなければ立てる
+        if q.is_multiple_of(2)
+            && !(self.fs || self.fsd)
+            && let Some(c) = self.cpu
+            && c.cq.is_none()
+            && c.s4 <= t
+            && t < c.deadline
+        {
+            let t1 = self.edge_at_or_after(t + T_CS + T_CSS);
+            self.cpu = Some(CpuAccess {
+                cq: Some(t),
+                t1,
+                ..c
+            });
+            self.cq = Some((t, Time::MAX));
+        }
+        let cq_new = self.cq_on(t);
+        let dkf = self.active;
+        let fs = (dkf && (self.fs || !(cq_old || cq_new))) || (self.fs && self.fo);
+        let fo = dkf && self.fs && self.fsd;
+        if fo != self.fo {
+            self.dack.set(fo, t + T_ABR);
+            if !fo && self.dtack.set(false, t + T_ABR + T_S32) {
+                // 同期化に入る DTACK（74S32）は FO を戻すと上がる
+                self.busy_until = self.busy_until.max(t + T_ABR + T_S32 + SETTLE);
+                self.calm_from = CalmHint::default();
+            }
+        }
+        self.fsd = self.fs;
+        self.fs = fs;
+        self.fo = fo;
+    }
+
     /// 16 MHz の立上り：同期化の FF と P1A。
     fn ff_edge(&mut self, t: Time, q: Time) {
         // ピンが変わってから `SETTLE` の後は、どの段もピンと同じ値で、取る側はピンの値を取る。その前も、
@@ -618,7 +782,6 @@ impl AcrtcBridge {
             };
             self.reply = Some((v, done));
             self.reply_edge = q as u8;
-            self.dack.set(false, t + T_OUT);
         }
     }
 
@@ -704,11 +867,22 @@ impl AcrtcBridge {
         (dtack2, done)
     }
 
-    /// 2CLK の立上り：ACRTC を 1 周期進める。
+    /// 2CLK の立上り：ACRTC を 1 周期進める。68000 のアクセスの T1 なら、先にレジスタを読み書きする。
     fn acrtc_edge(&mut self) {
         let Some(e) = self.clk.take_before(Time::MAX) else {
             return;
         };
+        if let Some(c) = &mut self.cpu
+            && c.take
+            && !c.done
+            && c.t1.is_some_and(|t1| t1 <= e)
+        {
+            match c.write {
+                Some(v) => self.acrtc.write(c.rs, v),
+                None => c.read = self.acrtc.read(c.rs),
+            }
+            c.done = true;
+        }
         let dack = self.dack.value(e.saturating_sub(T_DAKS));
         self.acrtc.set_dack(dack, self.bus_write, self.bus_data);
         if self.dram.tracking() || self.vram_read.bits() | self.vram_write.bits() != 0 {
@@ -718,11 +892,15 @@ impl AcrtcBridge {
         }
         self.video
             .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
+        // 同期化に入る DTACK は、FO の間に ACRTC が DTACK を出したら下がる（前のアクセスの残りは見ない）
+        let acdt = self.acrtc.dma_dtack();
+        let rose = acdt && !self.acdt;
+        self.acdt = acdt;
         let changed = self.dreq.set(self.acrtc.dreq(), e + T_DRQD)
-            | self.dtack.set(self.acrtc.dma_dtack(), e + T_DDTZL)
+            | (rose && self.fo && self.dtack.set(true, e + T_DDTZL + T_S32))
             | self.done.set(self.acrtc.done(), e + T_DND);
         if changed {
-            self.busy_until = e + T_DDTZL + SETTLE;
+            self.busy_until = e + T_DDTZL + T_S32 + SETTLE;
             self.calm_from = CalmHint::default();
         }
     }

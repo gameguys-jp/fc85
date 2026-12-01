@@ -24,6 +24,7 @@ use fc85_chips::hd68000::{Bus, BusReply, Hd68000, IackReply, RunState, Size};
 use fc85_core::time::{PERIOD_2CLK, PERIOD_8M, PERIOD_21M, SLOT, Time};
 use serde::{Deserialize, Serialize};
 
+use crate::acrtc;
 use crate::adpcm::AdpcmCtrl;
 use crate::analog::{self, Analog, SigWiring, TICK};
 use crate::bend::{Bends, FifoPins, Mode, RomLines, SyncStages};
@@ -56,11 +57,10 @@ const BERR_WAITS: u64 = (BERR_HALF_CLOCKS - 5) / 2;
 fn palette_copy(p: Time) -> Time {
     (16 * p).div_ceil(PERIOD_8M) * PERIOD_8M
 }
-/// ACRTC の CS：S4 の立上りで登録する FF の遅れ（20 ns）、ACRTC の CS のセットアップ（40 ns）、
-/// DTACK の遅れ（tDTKZL の中央 35 ns）、68000 の DTACK のセットアップ（20 ns）。host-acrtc-interface.md §5。
-const ACRTC_CS: Time = 302;
-const ACRTC_CS_SETUP: Time = 605;
+/// ACRTC の DTACK：遅れ（tDTKZL の中央 35 ns）、ADC（PAL16L8A）の遅れ（0〜25 ns の中央）、68000 の DTACK の
+/// セットアップ（20 ns）。host-acrtc-interface.md §5、video.md §04。CS の遅れは `acrtc::T_CS`・`T_CSS`。
 const ACRTC_DTACK: Time = 529;
+const ADC_DTACK: Time = 189;
 const CPU_DTACK_SETUP: Time = 302;
 
 /// 音声の出力の既定の標本化周波数（ホストへ渡す）。
@@ -256,16 +256,17 @@ fn upper_lane(v: u8, size: Size) -> u16 {
     }
 }
 
-/// ACRTC のアクセスの T1（ACRTC が CS を認識する 2CLK の立上り）と、68000 の待ち（基板の 2CLK）。`edge` は
-/// 2CLK の立上りの 1 つ（位相の基準）。CS は S4 の立上りで登録し（DR-016）、T1 の次の立上りの後に DTACK が
-/// 出る（host-acrtc-interface.md §5.1。遅れは中央の値）。
+/// DMA に待たされない ACRTC のアクセスの T1（ACRTC が CS を認識する 2CLK の立上り）と、68000 の待ち（基板の
+/// 2CLK）。`edge` は 2CLK の立上りの 1 つ（位相の基準）。CQ は S4 の縁で立ち（DR-158）、T1 の次の立上りの
+/// 後に DTACK が出る（host-acrtc-interface.md §5.1。遅れは中央の値）。
 pub fn acrtc_timing(s0: Time, edge: Time) -> (Time, u32) {
     let (t1, dtack) = acrtc_cycle(s0, edge, PERIOD_2CLK);
     let (_, waits) = doc::host_recognize(s0, dtack);
     (t1, waits)
 }
 
-/// 2CLK の周期 `p` のときの T1 と、68000 が DTACK を取り込める最初の時刻（セットアップの後）。
+/// 2CLK の周期 `p` のときの、DMA に待たされないアクセスの T1 と、68000 が DTACK を取り込める最初の時刻
+/// （セットアップの後）。
 pub fn acrtc_cycle(s0: Time, edge: Time, p: Time) -> (Time, Time) {
     let at_or_after = |t: Time| {
         if t <= edge {
@@ -274,8 +275,14 @@ pub fn acrtc_cycle(s0: Time, edge: Time, p: Time) -> (Time, Time) {
             edge + (t - edge).div_ceil(p) * p
         }
     };
-    let t1 = at_or_after(s0 + 2 * PERIOD_8M + ACRTC_CS + ACRTC_CS_SETUP);
-    (t1, t1 + p + ACRTC_DTACK + CPU_DTACK_SETUP - 1)
+    let t1 = at_or_after(s0 + 2 * PERIOD_8M + acrtc::T_CS + acrtc::T_CSS);
+    (t1, acrtc_dtack(t1, p))
+}
+
+/// T1 から、68000 が DTACK を取り込める最初の時刻：ACRTC は T1 の次の立上りの後に DTACK を出し、ADC を
+/// 通って 68000 に届く。
+fn acrtc_dtack(t1: Time, p: Time) -> Time {
+    t1 + p + ACRTC_DTACK + ADC_DTACK + CPU_DTACK_SETUP - 1
 }
 
 /// 1 回のアクセスの結果（値と待ち）。`None` は DTACK を返さない（バスの時間切れでバスエラー）。
@@ -921,47 +928,71 @@ impl System {
         }
     }
 
-    /// ACRTC（DR-016）：CS を S4 の立上りで登録し、ACRTC が 2CLK の立上り（T1）で認識し、次の立上りの
-    /// 後に DTACK を出す（host-acrtc-interface.md §5.1、遅れは中央の値）。
+    /// ACRTC（DR-016、DR-158）：ブリッジの調停（ABR）が S4 からの偶数の縁で CQ を立て（Fabric の DMA の語が
+    /// R/W と RS を使っていれば、その切替が戻るまで待つ）、CS は CQ の縁の半周期後に出る。ACRTC は 2CLK の
+    /// 立上り（T1）で認識し、次の立上りの後に DTACK を出し、ADC を通って 68000 に届く
+    /// （host-acrtc-interface.md §5.1、遅れは中央の値）。CQ は、AS の戻りを見る次の S0 の縁まで保つ [P]。
     ///
     /// 映像のクロックを遅くすると待ちが延び、DTACK の認識が S0 から 65.5 クロックの立下りに間に合わなければ
     /// バスの時間切れ（DR-052）で、この窓では DTACK で終わる（DR-079。読出しは $FFFF）。T1 が AS の戻る前
     /// （S0 から 66.5 クロック [P]）なら ACRTC はそのアクセスを受ける（読出しの副作用、書込み）[P][V]。
-    /// クロックが止まっていれば ACRTC は CS を見ない。
+    /// クロックが止まっていれば ACRTC は CS を見ない。バイトの読出しは選ばれず（ADC）バスエラー。バイトの
+    /// 書込みは、68000 が両方のレーンに出す同じバイトを ACRTC が語として受け、DTACK も BRG も出ないので
+    /// バスエラーで終わる（その 67 クロックの間、CQ が DMA を止める。video.md §04）。
     fn acrtc(&mut self, at: u64, addr: u32, size: Size, write: Option<u16>) -> Access {
         self.sync(at);
-        if size == Size::Byte {
+        if size == Size::Byte && write.is_none() {
             return None;
         }
         let rs = addr & 2 != 0;
         let s0 = at * PERIOD_8M;
-        let bridge = &self.ports.acrtc;
-        let (Some(edge), Some(p)) = (bridge.edge_at_or_after(s0), bridge.period_2clk()) else {
-            return self.bridge_timeout(addr, write.is_some());
-        };
-        let (t1, dtack) = acrtc_cycle(s0, edge, p);
         let berr = s0 + BERR_HALF_CLOCKS * PERIOD_8M / 2;
-        let waits = if dtack < berr {
-            let (recognized, waits) = doc::host_recognize(s0, dtack);
-            (recognized < berr).then_some(waits)
-        } else {
-            None
-        };
-        if waits.is_none() && t1 >= s0 + (2 * u64::from(BERR_CYCLE_CLOCKS) - 1) * PERIOD_8M / 2 {
-            return self.bridge_timeout(addr, write.is_some());
-        }
-        self.sync_time(t1);
-        let a = &mut self.ports.acrtc.acrtc;
-        let v = match write {
-            Some(v) => {
-                a.write(rs, v);
-                0
+        let cycle_end = s0 + u64::from(BERR_CYCLE_CLOCKS) * PERIOD_8M;
+        let as_up = cycle_end - PERIOD_8M / 2;
+        let w = write.map(|v| match size {
+            Size::Byte => (v & 0xFF) * 0x0101,
+            Size::Word => v,
+        });
+        // S4 の縁を含むスロットの前まではまとめて進め（CQ は S4 より前には立たない）、CQ が立つまで基板を進める
+        let s4 = s0 + 2 * PERIOD_8M;
+        self.sync_time(s4);
+        self.ports.acrtc.cpu_begin(s4, berr, rs, w);
+        let t1 = loop {
+            if let Some((_, t1)) = self.ports.acrtc.cpu_cq() {
+                break t1;
             }
-            None => a.read(rs),
+            if self.ports.now() >= berr {
+                // DMA が R/W を離さないまま：CQ も BRG も出ず、バスエラー
+                self.ports.acrtc.cpu_end();
+                return None;
+            }
+            self.step_slot();
         };
-        match waits {
-            Some(w) => Some((v, w)),
-            None => self.bridge_timeout(addr, write.is_some()),
+        let waits = match (t1, self.ports.acrtc.period_2clk()) {
+            (Some(t1), Some(p)) if size == Size::Word && acrtc_dtack(t1, p) < berr => {
+                let (recognized, waits) = doc::host_recognize(s0, acrtc_dtack(t1, p));
+                (recognized < berr).then_some(waits)
+            }
+            _ => None,
+        };
+        let (end, take) = match (waits, t1) {
+            (Some(w), _) => (s0 + (4 + u64::from(w)) * PERIOD_8M, true),
+            (None, Some(t1)) => (cycle_end, t1 < as_up),
+            (None, None) => (cycle_end, false),
+        };
+        self.ports.acrtc.cpu_release(end, take);
+        if let Some(t1) = t1.filter(|_| take) {
+            self.sync_time(t1);
+            while self.ports.acrtc.cpu_done().is_none() && self.ports.now() <= t1 {
+                self.step_slot();
+            }
+        }
+        let v = self.ports.acrtc.cpu_done().unwrap_or(0);
+        self.ports.acrtc.cpu_end();
+        match (size, waits) {
+            (Size::Byte, _) => None,
+            (_, Some(w)) => Some((if write.is_some() { 0 } else { v }, w)),
+            (_, None) => self.bridge_timeout(addr, write.is_some()),
         }
     }
 

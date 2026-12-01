@@ -2,7 +2,8 @@
 
 書き方は docs/spec/fabric.md §01 のとおり（/ は否定、* は AND、+ は OR、:= は登録出力）。
 
-- 1 つの PAL は、見出しのコメント `; 名前 (型番)  説明` で始める。
+- 1 つの PAL は、見出しのコメント `; 名前 (型番)  説明` で始める。型番は MMI の名（PAL16R8A など）か、
+  TI の B 品（TIBPAL16R8-15C）。
 - 次に `PIN` の行に、ピン 1 から順に信号の名前を並べる。電源は GND・VCC、使わないピンは NC。
   登録出力の PAL のピン 1 はクロック、/OE のピンは、いつも出すなら GND。
 - 式は `/X = 積和`（組合せの出力）、`/X := 積和`（登録出力。クロックの立上りで取り込む）、
@@ -35,7 +36,7 @@ TERMS = {'O': 7, 'B': 7, 'R': 8}
 TABLE_MAX = 10
 
 NAME = r'[A-Za-z][A-Za-z0-9_]*'
-HEADER = re.compile(r'^;\s*(' + NAME + r')\s*\((PAL(?:16|20)[LR][468])(A-2|A)?\)')
+HEADER = re.compile(r'^;\s*(' + NAME + r')\s*\(((?:TIB)?PAL(?:16|20)[LR][468])(A-2|A|-15C)?\)')
 EQ = re.compile(r'^(?:IF\s*\(([^)]*)\)\s*)?/(' + NAME + r')\s*(:=|=)\s*(.*)$')
 
 
@@ -75,15 +76,15 @@ class Pal:
 
     def __init__(self, name, part, grade, comment):
         self.name = name
-        self.part = part            # 'PAL20L8' など
-        self.grade = grade or ''    # 'A'、'A-2'
+        self.part = part            # 'PAL20L8'、'TIBPAL16R8' など
+        self.grade = grade or ''    # 'A'、'A-2'、'-15C'（TI の B 品）
         self.comment = comment
         self.pins = []
         self.eqs = []
 
     @property
     def roles(self):
-        return DEVICES[self.part]
+        return DEVICES[self.part.removeprefix('TIB')]
 
     def pin_of(self, name):
         return self.pins.index(name) + 1

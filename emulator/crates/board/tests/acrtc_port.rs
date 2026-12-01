@@ -229,18 +229,19 @@ impl Rig {
 }
 
 /// port 1 のアクセスを始めたスロットの頭 `t0` から、P1A が ACRTC の答え（同期化した DTACK）を見る 16 MHz の縁
-/// までの手計算（emulator.md §03 の port 1 の時刻）。DACK は頭の 20 ns（302 単位）後に出る。ACRTC は 40 ns
-/// （605）前の DACK を見る 2CLK の立上り（T1）の次の立上り（T3）の 70 ns（1058）後に DTACK を出す。ブリッジの
-/// FF（74LS175）は 16 MHz の縁の 10 ns（151）前の値を取り、P1A は `stages` 段目の出力を次の縁で見る（0 段は
-/// DTACK のピンを P1A の判定点 20 ns（302）前で見る）。2CLK の立上りは `clk0`＋k×PERIOD_2CLK。返す値は
-/// （アクセスの何スロット目か、縁 q0〜q3）。
+/// までの手計算（emulator.md §03 の port 1 の時刻）。P1A は頭（q0）で DACKN を出し、ABR が q3 の縁で ACRTC の
+/// DACK（FO）にし、15 ns（227 単位）後に出る（DR-158）。ACRTC は 40 ns（605）前の DACK を見る 2CLK の立上り（T1）
+/// の次の立上り（T3）の 70 ns（1058）後に DTACK を出し、74S32（7 ns、106）を通る。ブリッジの FF（74LS175）は
+/// 16 MHz の縁の 10 ns（151）前の値を取り、P1A は `stages` 段目の出力を次の縁で見る（0 段は DTACK を P1A の
+/// 判定点 20 ns（302）前で見る）。2CLK の立上りは `clk0`＋k×PERIOD_2CLK。返す値は（アクセスの何スロット目か、
+/// 縁 q0〜q3）。
 ///
-/// 2 段では、T1 は頭の 60 ns 後から 2CLK の 1 周期（186 ns）の間に来て、P1A が答えを見るのは 3 スロット目の
-/// q0（T1 が頭から 109 ns まで）、q1（171 ns まで）、q2（234 ns まで）、q3（それより後）。
+/// 2 段では、T1 は頭の 242.5 ns 後から 2CLK の 1 周期（186 ns）の間に来て、P1A が答えを見るのは 3 スロット目の
+/// q3（T1 が頭から 289 ns まで）か、4 スロット目の q0（352 ns まで）、q1（414 ns まで）、q2（それより後）。
 fn answer_by_hand(t0: Time, clk0: Time, stages: u64) -> (u64, u8) {
     let after = |t: Time, first: Time, p: Time| first + (t.saturating_sub(first)).div_ceil(p) * p;
-    let t1 = after(t0 + 302 + 605, clk0, PERIOD_2CLK);
-    let dtack = t1 + PERIOD_2CLK + 1058;
+    let t1 = after(t0 + 3 * PERIOD_16M + 227 + 605, clk0, PERIOD_2CLK);
+    let dtack = t1 + PERIOD_2CLK + 1058 + 106;
     let seen = if stages == 0 {
         after(dtack + 302, 0, PERIOD_16M)
     } else {
@@ -271,15 +272,16 @@ fn dwt_from_staging_ram_fills_the_rectangle() {
     assert_eq!(r.p.acrtc.vram.0[0x100..0x104], words[..4]);
     assert_eq!(r.p.acrtc.vram.0[0x140..0x144], words[4..]);
     assert_eq!(r.p.acrtc.acrtc.error_counts(), (0, 0));
-    // DACK を出してから同期化した DTACK を見るのは、いつも 3 スロット目（host-acrtc-interface.md §7.2 の計算を
-    // 本機のスロットに当てはめたもの。emulator.md §03）。その縁が q0 なら 3 スロット、q1〜q3 なら次のスロットに
-    // 数えて 4 スロット（DR-091）。6 回目（スロット 43 に始めた）だけ、T1 が頭から 238 ns で q3 になる
+    // P1A が DACKN を出してから同期化した DTACK を見るのは、3 スロット目の q3 か 4 スロット目
+    // （host-acrtc-interface.md §7.2 の計算を本機のスロットと ABR に当てはめたもの。emulator.md §03、DR-158）。
+    // 3 スロット目の q3 と 4 スロット目の q0 なら 4 スロット、4 スロット目の q1〜q3 なら次のスロットに数えて
+    // 5 スロット（DR-091）。3 回目と 7 回目（スロット 29・61 に始めた）が q1 になる
     r.check_answers_by_hand(0, 2);
-    assert_eq!(r.port1_lengths(), vec![3, 3, 3, 3, 3, 4, 3, 3]);
-    // Staging RAM は S のスロットでしか読めないので、要素は 6 か 8 スロットに 1 つ（4 スロットのアクセスは
-    // S のスロットを待つ 8 スロットの間に入り、DR-091 の前と同じ）
+    assert_eq!(r.port1_lengths(), vec![4, 4, 5, 4, 4, 4, 5, 4]);
+    // Staging RAM は S のスロットでしか読めないので、要素は 8 スロットに 1 つ（5 スロットのアクセスも、S の
+    // スロットを待つ 8 スロットの間に入る。DR-158 の前は 6 か 8）
     let gaps = r.start_gaps();
-    assert!(gaps.iter().all(|g| *g == 6 || *g == 8), "{gaps:?}");
+    assert!(gaps.iter().all(|g| *g == 8), "{gaps:?}");
 }
 
 #[test]
@@ -302,11 +304,11 @@ fn drd_to_staging_ram_reads_the_rectangle() {
 }
 
 #[test]
-fn one_word_takes_six_or_seven_slots_from_temporal_ram() {
-    // Temporal RAM（逐次、S のスロットを待たない）から。位相をずらしても、要素は 6 か 7 スロットに 1 つ（次の
-    // DREQ の同期化が、中ほどの取込みに間に合うかで決まる）。port 1 のアクセスは、答えの縁が 3 スロット目の q0 なら
-    // 3 スロット、q1〜q3 なら 4 スロット（DR-091）。答えが遅い語は次の DREQ も遅く、DR-091 の前も 7 スロットだった
-    // ので、要素の間隔はほぼ変わらない（位相 400 の初めの 3 語だけ 6 から 7 になる）
+fn one_word_takes_seven_or_eight_slots_from_temporal_ram() {
+    // Temporal RAM（逐次、S のスロットを待たない）から。位相をずらしても、要素は 7 か 8 スロットに 1 つ（次の
+    // DREQ の同期化が、中ほどの取込みに間に合うかで決まる）。port 1 のアクセスは、答えの縁が 3 スロット目の q3 か
+    // 4 スロット目の q0 なら 4 スロット、4 スロット目の q1〜q3 なら 5 スロット（DR-091）。DR-158 の前（DACK を
+    // 頭で出していた）は、3〜4 スロットのアクセスで要素は 6 か 7 スロットに 1 つ
     for phase in (0..PERIOD_2CLK).step_by(400) {
         let mut r = Rig::new();
         r.p.acrtc.set_phase(phase);
@@ -322,10 +324,10 @@ fn one_word_takes_six_or_seven_slots_from_temporal_ram() {
         r.check_answers_by_hand(phase, 2);
         let l = r.port1_lengths();
         assert_eq!(l.len(), 16, "位相 {phase}");
-        assert!(l.iter().all(|n| (3..=4).contains(n)), "位相 {phase}：{l:?}");
+        assert!(l.iter().all(|n| (4..=5).contains(n)), "位相 {phase}：{l:?}");
         let gaps = r.start_gaps();
         assert!(
-            gaps.iter().all(|g| (6..=7).contains(g)),
+            gaps.iter().all(|g| (7..=8).contains(g)),
             "位相 {phase}：{gaps:?}"
         );
         r.acrtc_finish();
@@ -361,10 +363,10 @@ fn fewer_sync_stages_shorten_port1_accesses() {
         assert_eq!(l.len(), 16);
         total.push(l.iter().sum::<u64>());
     }
-    // 16 回のアクセスの計：2 段は 52 スロット（3 スロット目の q0 の答えが 12 回、q1・q3 が 4 回）、1 段と 0 段は
-    // 49（答えが 2 スロット目の q2・q3 に早まっても、P1A が預かって 3 スロット目に数える。4 スロットは 1 回）。
-    // DR-091 の前は、2 スロット目の答えをそのスロットに数え、48・43・45 だった
-    assert_eq!(total, vec![52, 49, 49]);
+    // 16 回のアクセスの計：2 段は 73 スロット（3 スロット目の q3 の答えが 7 回で 4 スロット、4 スロット目の
+    // q1・q2 が 9 回で 5 スロット）、1 段と 0 段は 64（答えが 3 スロット目の q1〜q3 に早まっても、P1A が預かって
+    // 4 スロット目に数える）。DR-158 の前（DACK を頭で出していた）は 52・49・49、DR-091 の前は 48・43・45
+    assert_eq!(total, vec![73, 64, 64]);
 }
 
 #[test]

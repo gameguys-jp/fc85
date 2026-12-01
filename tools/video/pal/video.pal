@@ -1,0 +1,28 @@
+; VTM (TIBPAL16R8-15C)  VRAM の時刻。映像系の 21.47727 MHz（C21）の立上りごと。P1・P0 は 4 分周の数（P1 が ACRTC の 2CLK。立下りがメモリサイクルの頭と中ほど）、P2 はメモリサイクルの後半の印で、前半・後半とも 3 つ目の立上りで ACRTC の MCYC（前半 L）を取り直し、4 つ目で反転する。位相 φ＝4·P2＋2·P1＋P0（頭の立上りが 0）。RAS（RASN）は φ3〜7、読出しの CAS（CASN）は φ5〜0、書込みは φ6〜0（WE は φ3〜7。早い書込み）、HSYNC が L（リフレッシュと属性のサイクル）では CAS を出さない。描画の読出し（DRAW L、MRD H）では DRAM の Dout から MAD への緩衝器（BUFN。74S244）を φ6〜0 で出し、CAS と一緒に戻す（ACRTC の読出しの保持 tMRDH のため。日立の応用資料も緩衝器を CAS で開く）。番地のラッチ（74S373×2）の出力は、行（MAD7–0）を P2 が L の間、列（MAD15–8）を COEN（P2 の反転）が L の間に出す（docs/spec/video.md §03）
+PIN C21 MCYC MRD DRAW HSYNC NC NC NC NC GND GND P0 P1 P2 RASN CASN WEN BUFN COEN VCC
+/P0 := P0
+/P1 := P1*P0 + /P1*/P0
+/P2 := /P1*/P2 + P1*/P0*/MCYC + P1*P0*P2
+/RASN := /P2*P1 + P2*/P1 + P2*/P0
+/CASN := P2*/P1*/P0*MRD*HSYNC + P2*/P1*P0*/MRD*HSYNC + /CASN*P2*/P1*P0 + /CASN*P2*P1
+/WEN := /P2*P1*/MRD + P2*/P1*/MRD + P2*/P0*/MRD
+/BUFN := P2*/P1*P0*MRD*/DRAW*HSYNC + /BUFN*P2*P1
+/COEN := /P1*P2 + P1*/P0*MCYC + P1*P0*/P2
+
+; ABR (PAL16R8A)  ACRTC のブリッジの調停。16 MHz の縁（C16）ごと。CPU の要求（AS・SEL。SEL は ADC が窓と番地と幅から作る）は偶数の縁（CLK8 が L の縁）でだけ見る。CQ（CQN）は CPU の CS の登録で、AS が戻るまで保つ。CS のピンは、CQN を C16N の立上り（半周期後）で 74S74 に取り直し、74S32 で ASN と OR したもの（CPU の書込みの R/W のセットアップ 50 ns のため）。WQ（WQN）は CQ と同じ縁で取る書込みの印（CPU の D の 74LS245 を CQ の戻りまで開き、ACRTC が CS の立上りで取る値を保つ）。Fabric の DACK（B 基板の P1A の DACKN が DKFN で届く）は、R/W と RS の切替（FS。74S157 の選択）を出してから 2 縁後に ACRTC の DACK（FON）にし、DKFN が戻ったのを見た縁で戻す。FS は FO の戻りの 1 縁後に、FSD（FS の 1 縁遅れ）はさらに 1 縁後に戻り、CQ は FS も FSD も戻ってから立てる（どちらも R/W のセットアップ 50 ns のため）。同じ縁に両方が来れば CPU が先。Fabric の読出しの値は、ACRTC の D から 74LS373×2 のラッチ（RL が H の間は通す）で取り、同期化した DTACK（DTS）を見た縁で閉じ、ラッチの出力（RHN）を FO の縁から、FO の戻りの 3 縁後より後の最初の q0 の縁（IL が取り込む SCLK）まで FD に出す。Fabric の書込みは FD から 74LS244×2（FWN）で、FO の縁から FO の戻りの 1 縁後まで（docs/spec/video.md §04）
+PIN C16 CLK8 F0 ASN SELN DKFN OPW DTS RW GND GND CQN FSN FSDN FON RL RHN FWN WQN VCC
+/CQN := /CLK8*/ASN*/SELN*/CQN + /CLK8*/ASN*/SELN*FSN*FSDN + CLK8*/CQN
+/FSN := /DKFN*CQN*CLK8 + /DKFN*CQN*ASN + /DKFN*CQN*SELN + /DKFN*CQN*/FSDN + /FSN*/DKFN + /FSN*/FON
+/FSDN := /FSN
+/FON := /DKFN*/FSN*/FSDN
+/RL := /FON*/OPW*DTS + /RL*/RHN
+/RHN := /DKFN*/FSN*/FSDN*/OPW + /RHN*CLK8 + /RHN*/F0 + /RHN*/FSN + /RHN*/FSDN
+/FWN := /DKFN*/FSN*/FSDN*OPW + /FSN*/FON*OPW
+/WQN := /CLK8*/ASN*/SELN*/RW*/CQN + /CLK8*/ASN*/SELN*/RW*FSN*FSDN + CLK8*/WQN
+
+; ADC (PAL16L8A)  ACRTC の窓の解読と CPU への答え。組合せ。WINN は 74LS138 の ACRTC の窓（hostbus.md §04）、Z1・Z2 は 74S260 の 5 入力の NOR（A6–A2、A11–A7 がどれも L で H）。SEL（SELN）は、窓の中の AR・SR（A1＝0）とデータ（A1＝1）の番地で、読出しは語（UDS・LDS が両方 L）のとき、書込みは幅によらず（UDS・LDS は S4 の後に下がるので、S4 の縁では幅が分からない。バイトの書込みは 68000 が同じバイトを両方のレーンに出すので、ACRTC には語の書込みとして届く）。CPU の D と ACRTC の D の間の 74LS245×2 の許可（CBN）は、CQ の間で、読出しは AS が戻るまで、書込みは CQ が戻るまで（WQ）。向き（DIR）は WQN（H で ACRTC から CPU へ。AS の後に R/W が戻っても向きを変えない）。DTACK（IODTKN）とブリッジの待ちの印（BRGN。DR-079）は、CQ の間に AS が L で語のアクセスのときだけ、開放コレクタの代わりに 3 ステートで L を出す
+PIN WINN Z1 Z2 RW UDSN LDSN ASN CQN ACDTN GND WQN SELN CBN IODTKN BRGN NC NC NC NC VCC
+/SELN = /WINN*Z1*Z2*/RW + /WINN*Z1*Z2*/UDSN*/LDSN
+/CBN = /CQN*/ASN + /CQN*/WQN
+IF (/CQN*/ASN*/ACDTN*/UDSN*/LDSN) /IODTKN = /CQN
+IF (/CQN*/ASN*/UDSN*/LDSN) /BRGN = /CQN

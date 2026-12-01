@@ -328,27 +328,141 @@ fn vpa_cycles_take_10_to_19_clocks() {
 }
 
 #[test]
-fn acrtc_accesses_take_2_to_4_waits() {
-    // host-acrtc-interface.md §5.2：S4 で CS を登録し DTACK を直結すると 2〜4 ウェイト。中央の遅れの
-    // 条件で 2：5%、3：67%、4：28%（2CLK の位相が一様のとき）。模型は FF の遅れを 20 ns としたので
-    // 2 が 6%、4 が 27% になる
+fn acrtc_accesses_take_3_or_4_waits() {
+    // host-acrtc-interface.md §5.2：S4 で CS を登録し DTACK を直結すると 2〜4 ウェイト（中央の遅れの条件で
+    // 2：5%、3：67%、4：28%）。A 基板の ABR（DR-158）は S4 の縁で CQ を立て、CS をその半周期後の 74S74 から
+    // 出す（S0＋3780＋774）。ACRTC の DTACK は ADC（PAL16L8A、中央 12.5 ns）を通る。T1 は S0＋5159 以後の
+    // 最初の 2CLK の立上り（x＝T1−5159 は 0〜2815 で一様）で、DTACK を取り込めるのは T1＋2816＋1019 の後の
+    // 最初の立下り：x ≤ 1400 なら S0＋10395（3 ウェイト）、それより後なら S0＋12285（4 ウェイト）
     let mut hist = [0u32; 8];
     for phase in 0..PERIOD_2CLK {
         let (_, w) = acrtc_timing(0, phase);
         hist[w as usize] += 1;
     }
-    assert_eq!(hist, [0, 0, 172, 1890, 754, 0, 0, 0]);
-    // バスの上でも 2〜4
+    assert_eq!(hist, [0, 0, 0, 1401, 1415, 0, 0, 0]);
+    // バスの上でも 3〜4
     let mut c = Cpu::new();
     for _ in 0..50 {
         match c.rd(0x20_0000, Size::Word) {
-            BusReply::Ok { waits, .. } => assert!((2..=4).contains(&waits)),
+            BusReply::Ok { waits, .. } => assert!((3..=4).contains(&waits)),
             r => panic!("{r:?}"),
         }
         c.clock += 1;
     }
     // SR（上位バイトは 1）。初期は CED・WFR・WFE
     assert_eq!(c.rw(0x20_0000), 0xFF23);
+}
+
+/// ACRTC の書込み FIFO（AR＝0）にコマンドとパラメータを書く。満杯（SR の WFR＝0）なら待つ。
+fn acrtc_fifo(c: &mut Cpu, words: &[u16]) {
+    c.ww(0x20_0000, 0);
+    for &w in words {
+        while c.rw(0x20_0000) & 0x02 == 0 {
+            c.idle(4);
+        }
+        c.ww(0x20_0002, w);
+    }
+}
+
+#[test]
+fn acrtc_accesses_and_port1_dma_wait_for_each_other() {
+    // ブリッジの調停（ABR、DR-158。video.md §04）：Fabric の DMA の語が ACRTC の R/W と RS を使っている間、
+    // 68000 の ACRTC のアクセスは CQ を立てられず、切替（FS）とその 1 縁遅れ（FSD）が戻るまで待つ（S4 から
+    // 最大 16 縁＝8 クロック）。CQ の間は DMA の DACK が出ない。どちらの値も崩れない
+    let mut c = Cpu::new();
+    // ACRTC：DMA を許し（サイクルスチール）、画面 0 の MW を 0x40、STR＝1（acrtc_port.rs の Rig と同じ）
+    c.acrtc(0x02, 0x2A00);
+    c.acrtc(0xC2, 0x40);
+    c.acrtc(0x04, 0xC000);
+    // RWP＝0x1000、DWT で 256 語×1 行
+    acrtc_fifo(&mut c, &[0x080C, 0x0001, 0x080D, 0x0000, 0x2800, 255, 0]);
+    for i in 0..256 {
+        c.sys.ports.temporal.mem[i] = i as u8;
+    }
+    // Fabric のチャネル 0：Temporal RAM（port 7）から port 1 へ 256 語、8 bit をゼロ拡張
+    let f = 0x25_0000;
+    for (off, v) in [
+        (0x00, 7),
+        (0x02, 1),
+        (0x06, 0),
+        (0x0A, 0),
+        (0x0C, 256),
+        (0x0E, 1),
+        (0x10, 1),
+        (0x12, 2),
+        (0x1A, 0),
+    ] {
+        c.ww(f + off, v);
+    }
+    c.sys.slot_trace = Some(Vec::new());
+    c.ww(f + 0x1C, 1);
+    let mut hist = [0u32; 16];
+    for i in 0..400u64 {
+        match c.rd(0x20_0000, Size::Word) {
+            BusReply::Ok { data, waits } => {
+                assert_eq!(data >> 8, 0xFF, "SR の上位バイト");
+                hist[waits as usize] += 1;
+            }
+            r => panic!("{r:?}"),
+        }
+        c.clock += i % 5;
+    }
+    // 待たされなければ 3〜4 ウェイト。DMA の語を待つと、上限の 4＋8＝12 まで延びる
+    assert!(hist[..3].iter().all(|&n| n == 0), "{hist:?}");
+    assert!(hist[13..].iter().all(|&n| n == 0), "{hist:?}");
+    assert!(hist[3] + hist[4] > 50, "{hist:?}");
+    assert!(hist[5..].iter().sum::<u32>() > 100, "{hist:?}");
+    assert!(hist[12] > 0, "{hist:?}");
+    for _ in 0..100_000 {
+        if c.sys.fabric.status(0) & 0x01 == 0 {
+            break;
+        }
+        c.idle(8);
+    }
+    assert_eq!(c.sys.fabric.status(0), 0x02, "DONE");
+    for _ in 0..1000 {
+        if c.sys.ports.acrtc.acrtc.idle() {
+            break;
+        }
+        c.idle(8);
+    }
+    assert!((0..256).all(|i| c.sys.ports.acrtc.vram.0[0x1000 + i] == i as u16));
+    // port 1 のアクセスの長さ（スロット）：待たされなければ 4〜5（acrtc_port.rs）。CQ を待つ語は延びるが、
+    // エミュレータの CQ は S4 から次の S0 まで（待ち 4 で 12 縁＝3 スロット）なので、8 スロットを超えない
+    let mut lens = [0u32; 16];
+    let mut n = 0;
+    for r in c.sys.slot_trace.as_ref().unwrap() {
+        if r.access.is_some_and(|a| a.port == 1) {
+            n += 1;
+            if r.access_done {
+                lens[n] += 1;
+                n = 0;
+            }
+        }
+    }
+    assert_eq!(lens.iter().sum::<u32>(), 256);
+    assert!(lens[..4].iter().all(|&n| n == 0), "{lens:?}");
+    assert!(lens[9..].iter().all(|&n| n == 0), "{lens:?}");
+    assert!(lens[6..].iter().sum::<u32>() > 0, "{lens:?}");
+}
+
+#[test]
+fn byte_writes_reach_the_acrtc_as_words_and_end_in_a_bus_error() {
+    // ADC は書込みを幅によらず選ぶ（S4 の縁では UDS・LDS が見えない）。68000 はバイトの書込みで同じバイトを
+    // 両方のレーンに出すので、ACRTC は語として受ける。DTACK と BRG は語のときだけなので、バスエラー
+    // （67 クロック）で終わる（video.md §04、DR-158）。0x08 は FIFO に 0x0808（WPR、XMIN）として入る
+    let mut c = Cpu::new();
+    // CCR と OMR（STR＝1）を書いて、コマンドを実行させる（acrtc_port.rs の Rig と同じ）
+    c.acrtc(0x02, 0x2A00);
+    c.acrtc(0x04, 0xC000);
+    c.ww(0x20_0000, 0);
+    assert_eq!(c.wr(0x20_0002, Size::Byte, 0x08), BERR);
+    c.ww(0x20_0002, 0x0123);
+    c.idle(200);
+    assert_eq!(c.sys.ports.acrtc.acrtc.param(8), 0x0123);
+    // バイトの読出しは選ばれず、ACRTC に届かない
+    assert_eq!(c.rd(0x20_0003, Size::Byte), BERR);
+    assert_eq!(c.sys.log.bus_errors, 2);
 }
 
 #[test]
