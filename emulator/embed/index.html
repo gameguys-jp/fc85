@@ -15,7 +15,8 @@
   ?doc=0 で DOC の子基板を外す。MIDI の装置は Web MIDI で選ぶ（DR-126）。Audio IN はマイクか音のファイル（DR-130）。
   仮想機は Web Worker（worker.js）で回し、音は AudioWorklet（audio.js）で鳴らす。進める速さは音の時計に
   合わせる（DR-107）。この頁は釦と描画だけ（OffscreenCanvas が使えれば描画も Worker）。
-  ライセンスは MIT（リポジトリの LICENSE）。
+  公開の頁（GitHub Pages）は、.github/workflows/pages.yml が build.py --site で組んで置く（DR-144）。
+  ライセンスは MIT（リポジトリの LICENSE）。WebAssembly に組み込む外のクレートの一覧は build/third_party.txt。
 -->
 <style>
   :root {
@@ -49,11 +50,18 @@
   #msg { color: var(--warn); min-height: 1.5em; }
   .help, #stat { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
   #stat.slow { color: var(--warn); }
+  .lead { margin: 0 0 10px; }
+  a { color: var(--accent); }
+  details { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
+  summary { cursor: pointer; color: var(--muted); }
 </style>
 </head>
 <body>
 <main>
   <h1>fc85 WebAssembly</h1>
+  <p class="lead">1985 年に最終試作機まで完成したが、発売されなかった日本の家庭用多目的コンピュータ fc85（架空の機械）の
+    エミュレータを、ブラウザだけで動かす。サンプルを選んで「始める」を押す。仕様・開発史・ソースは
+    <a href="https://github.com/gameguys-jp/fc85">GitHub の gameguys-jp/fc85</a>。</p>
   <div class="screen"><canvas id="screen" width="320" height="240" tabindex="0"></canvas></div>
   <div id="msg" role="status"></div>
   <div id="stat"></div>
@@ -64,50 +72,60 @@
       <button id="reset" disabled>リセット</button>
       <button id="save" disabled>状態を保存</button>
       <button id="load" disabled>状態を戻す</button>
-      <button id="bench" disabled>速さを測る</button>
-    </div>
-    <div class="row">
-      <label>Boot ROM <input type="file" id="boot" accept=".bin"></label>
-      <label>文字 ROM <input type="file" id="chars" accept=".bin"></label>
     </div>
     <div class="row">
       <label>サンプル <select id="sample"><option value="">なし（Boot ROM の内蔵のデモ）</option></select></label>
+      <a id="sampleDoc" target="_blank" rel="noopener" hidden>説明</a>
       <label><input type="checkbox" id="doc" checked> DOC の子基板</label>
-    </div>
-    <div class="row">
-      <label>カートリッジのファイル <input type="file" id="cart" accept=".bin"></label>
-    </div>
-    <div class="row">
-      <label>ベンド <input type="text" id="bend" size="28" placeholder="mode bend" spellcheck="false" autocomplete="off"></label>
-      <button id="bendGo" disabled>実行</button>
-    </div>
-    <div class="row">
-      <button id="midiOn">MIDI を使う</button>
-      <label>MIDI IN <select id="midiIn" disabled><option value="all">すべて</option><option value="">なし</option></select></label>
-      <label>MIDI OUT <select id="midiOut" disabled><option value="">なし</option></select></label>
-    </div>
-    <div class="row">
-      <label>Audio IN <select id="ain">
-        <option value="">なし</option><option value="mic">マイク・ライン入力</option><option value="file">音のファイル</option>
-      </select></label>
-      <input type="file" id="ainFile" accept="audio/*,.wav" hidden>
     </div>
     <p class="help">十字キー、Z = A、X = B、C = C、Enter = START（ホストと同じ）。画面を押してから。
       ゲームパッドは、十字か左の棒、下の釦 = A、右 = B、左 = C、START（つないで釦を押すと読み始める）。
-      サンプルを選び直すと、その場で読み込み直す。サンプルの使い方は sdk/samples/&lt;名前&gt;/README.md。
-      「速さを測る」は、今の場面を写した別の仮想機を 240 フレーム止まらずに進めた 1 フレームの時間（実時間は約 16.7 ms）。
-      読み込んでから十数秒は、ブラウザが機械語を組み直すので遅い。
-      「ベンド」は仕様書 §11 のベンド点の命令で、ホストの --bend と同じ書き方（例 mode bend、clock doc 4000000。
-      使い方は sdk/samples/bend/README.md）。読み込み直すと通常に戻る。
-      「MIDI を使う」で、ブラウザの Web MIDI の装置を選ぶ（ブラウザが許可を求める）。MIDI IN の byte は仮想機の
-      ACIA（31.25 kbit/s）に入り、ROM が送った MIDI OUT は、その時刻の音が鳴るときに送る（SysEx は送らない）。
-      「Audio IN」は背面の音声入力（DR-129）：マイク・ライン入力（ブラウザが許可を求める。エコーの除去と自動の
-      音量は切る）か、音のファイル（ブラウザが読める形式）。0 dBFS が ±1 V で、ミキサと DOC の A/D に入る。</p>
+      サンプルを選び直すと、その場で読み込み直す。サンプルの使い方は、欄の横の「説明」（GitHub の README）。
+      読み込んでから十数秒は、ブラウザが機械語を組み直すので遅い。</p>
+    <details>
+      <summary>ほかの操作（ROM・カートリッジのファイル、ベンド、MIDI、Audio IN、速さ）</summary>
+      <div class="row">
+        <label>Boot ROM <input type="file" id="boot" accept=".bin"></label>
+        <label>文字 ROM <input type="file" id="chars" accept=".bin"></label>
+      </div>
+      <div class="row">
+        <label>カートリッジのファイル <input type="file" id="cart" accept=".bin"></label>
+      </div>
+      <div class="row">
+        <label>ベンド <input type="text" id="bend" size="28" placeholder="mode bend" spellcheck="false" autocomplete="off"></label>
+        <button id="bendGo" disabled>実行</button>
+      </div>
+      <div class="row">
+        <button id="midiOn">MIDI を使う</button>
+        <label>MIDI IN <select id="midiIn" disabled><option value="all">すべて</option><option value="">なし</option></select></label>
+        <label>MIDI OUT <select id="midiOut" disabled><option value="">なし</option></select></label>
+      </div>
+      <div class="row">
+        <label>Audio IN <select id="ain">
+          <option value="">なし</option><option value="mic">マイク・ライン入力</option><option value="file">音のファイル</option>
+        </select></label>
+        <input type="file" id="ainFile" accept="audio/*,.wav" hidden>
+      </div>
+      <div class="row">
+        <button id="bench" disabled>速さを測る</button>
+      </div>
+      <p class="help">Boot ROM・文字 ROM・カートリッジは、手元で組んだファイルに替えられる（次に「始める」を押したとき）。
+        「ベンド」は仕様書 §11 のベンド点の命令で、ホストの --bend と同じ書き方（例 mode bend、clock doc 4000000。
+        使い方は <a href="https://github.com/gameguys-jp/fc85/blob/master/sdk/samples/bend/README.md" target="_blank" rel="noopener">bend の README</a>）。読み込み直すと通常に戻る。
+        「MIDI を使う」で、ブラウザの Web MIDI の装置を選ぶ（ブラウザが許可を求める）。MIDI IN の byte は仮想機の
+        ACIA（31.25 kbit/s）に入り、ROM が送った MIDI OUT は、その時刻の音が鳴るときに送る（SysEx は送らない）。
+        「Audio IN」は背面の音声入力（DR-129）：マイク・ライン入力（ブラウザが許可を求める。エコーの除去と自動の
+        音量は切る）か、音のファイル（ブラウザが読める形式）。0 dBFS が ±1 V で、ミキサと DOC の A/D に入る。
+        「速さを測る」は、今の場面を写した別の仮想機を 240 フレーム止まらずに進めた 1 フレームの時間（実時間は約 16.7 ms）。</p>
+    </details>
   </section>
+  <p class="help">ライセンス：fc85 は <a href="https://github.com/gameguys-jp/fc85/blob/master/LICENSE">MIT</a>。
+    WebAssembly に組み込んだ外の Rust のライブラリとそのライセンスは <a href="build/third_party.txt">third_party.txt</a>。</p>
 </main>
 <script type="module">
 const $ = (id) => document.getElementById(id);
 const canvas = $("screen");
+const REPO = "https://github.com/gameguys-jp/fc85";
 const KEYS = { ArrowUp: 0x01, ArrowDown: 0x02, ArrowLeft: 0x04, ArrowRight: 0x08,
                KeyZ: 0x10, KeyX: 0x20, KeyC: 0x40, Enter: 0x80 };
 
@@ -292,16 +310,25 @@ async function listSamples() {
     const o = document.createElement("option");
     o.value = c.file;
     o.textContent = `${c.title}（${c.name}）`;
+    o.dataset.name = c.name;
     if (params.get("sample") === c.name) o.selected = true;
     $("sample").append(o);
   }
+  showSampleDoc();
+}
+/** 選んだサンプルの README（GitHub）へのリンク。 */
+function showSampleDoc() {
+  const name = $("sample").selectedOptions[0]?.dataset.name;
+  $("sampleDoc").hidden = !name;
+  if (name) $("sampleDoc").href = `${REPO}/blob/master/sdk/samples/${name}/README.md`;
 }
 listSamples();
 $("sample").onchange = () => {
   $("cart").value = "";
+  showSampleDoc();
   if (worker) $("start").click();
 };
-$("cart").onchange = () => { if ($("cart").files.length) $("sample").value = ""; };
+$("cart").onchange = () => { if ($("cart").files.length) { $("sample").value = ""; showSampleDoc(); } };
 
 $("reset").onclick = () => worker.postMessage({ type: "reset" });
 $("save").onclick = () => worker.postMessage({ type: "save" });

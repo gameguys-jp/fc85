@@ -46,7 +46,9 @@
 
 ## 動かし方
 
-Rust（1.88 以降。edition 2024 と let-chains を使う）と Python 3 が要ります。ROM のイメージはリポジトリに入れていないので、先に組みます。
+ブラウザで試すなら https://gameguys-jp.github.io/fc85/ （WebAssembly。組み立ては要りません。master のソースから組んで置いています。DR-144）。
+
+手元で組むには、Rust（1.88 以降。edition 2024 と let-chains を使う）と Python 3 が要ります。ROM のイメージはリポジトリに入れていないので、先に組みます。
 
 ```
 py firmware/charrom/build.py

@@ -51,7 +51,8 @@
 | ネイティブの速さ | `cargo run --release -p fc85-api --example speed -- <boot.bin> <char.bin> [cart.bin か -] [フレーム数]`（`speed.mjs` と同じ手順。Android の端末では、NDK の clang を `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER`・`CC_aarch64_linux_android` に、`llvm-ar` を `AR_aarch64_linux_android` に指定して `--target aarch64-linux-android` で組み、adb で `/data/local/tmp` に送って動かす。libretro のコアも同じ指定で `-p fc85-libretro`） |
 | 窓口を動かす | `cargo run --release -p fc85-api -- [--mcp] [--cart cart.bin]`（標準入出力。手順は sdk/docs/emulator-api.md） |
 | Web の GUI | `cargo run --release -p fc85-api -- --http [--cart cart.bin]` → http://127.0.0.1:8085/（DR-101） |
-| 組込み | `py emulator/embed/build.py [--native] [--libretro] [--wasm-opt PATH] [--no-wasm-opt] [--roms]`（WebAssembly・C の ABI・libretro のコア。DR-104。WebAssembly は binaryen の wasm-opt が PATH か環境変数 WASM_OPT にあれば -O3 をかける。DR-108。試しの頁が読む Boot ROM・文字 ROM・組んであるサンプルのカートリッジを `build/` に写す。`--roms` は写すだけ。DR-115）、`py emulator/embed/serve.py`（WebAssembly の試しの頁）、試験 `py -m unittest discover -s emulator/embed` |
+| 組込み | `py emulator/embed/build.py [--native] [--libretro] [--wasm-opt PATH] [--no-wasm-opt] [--roms]`（WebAssembly・C の ABI・libretro のコア。DR-104。WebAssembly は binaryen の wasm-opt が PATH か環境変数 WASM_OPT にあれば -O3 をかける。DR-108。試しの頁が読む Boot ROM・文字 ROM・組んであるサンプルのカートリッジを `build/` に写す。`--roms` は写すだけ。DR-115。`--site DIR` は公開用の頁を DIR に作る。DR-144）、`py emulator/embed/serve.py [--root DIR]`（WebAssembly の試しの頁）、試験 `py -m unittest discover -s emulator/embed` |
+| 公開の頁 | https://gameguys-jp.github.io/fc85/ 。`.github/workflows/pages.yml` が master への push ごとに組んで置く（DR-144） |
 | 書式 | `cargo fmt --all` |
 | lint | `cargo clippy --all-targets -- -D warnings` |
 
@@ -882,6 +883,7 @@ SST と合わない 5735 件の内訳（§03 の [V] の行）：
 | 状態の往復 | `capi` の `state_round_trip_and_memory` | 保存して右を押して 30 フレーム進めた画面・音・フレームが、戻して同じに進めたものと同じ。`peek`・`poke` の往復、Boot ROM の版の語が 2 | 合格 |
 | 誤りの返し方 | `capi` の `errors_are_returned_not_raised` | NULL の仮想機、小さすぎる出力、ない範囲・空間、壊れた状態が -1 と文で返る。ROM なし（68000 がすぐ止まる）でもフレームが進む | 合格 |
 | 見出し | `capi` の `header_declares_every_export`、`test_embed.py` の `test_header_compiles_as_c99` | `fc85emu.h` の関数と Rust が出す関数が同じ名前の組、定数と PAD のビットが同じ。見出しが GCC の `-std=c99 -pedantic -Wall -Wextra -Werror` で通る | 合格 |
+| 公開の頁（DR-144） | `test_embed.py` の `SiteTest` | `make_site` が、頁と Worker が読む同じ所のファイル（`.js`、`build/` の WebAssembly・ROM・一覧・カートリッジ・`third_party.txt`）と LICENSE.txt を置き、外のクレートの一覧に serde と Apache License の文があって自分のクレートがない。組み直すと前の頁を作り直す。組んでいないサンプルがあれば何も作らず、前に作った頁でないフォルダは消さない | 合格 |
 | C の ABI と WebAssembly の一致 | `test_embed.py` の `test_native_and_webassembly_agree` | 共有ライブラリを ctypes で、WebAssembly を Node で、同じ手順で動かし、画面・音・状態の大きさ・状態を戻した後の結果・PC がビットまで同じ。RGBA の画面（`fc85_screen_rgba`、DR-107）が 0x00RRGGBB の画面の並べ替えで、足りない領域は -1 | 合格 |
 | libretro のコア | `libretro` の `a_frontend_session`、`test_embed.py` の `test_libretro_core_exports_the_api` | 呼び返しの代わりで libretro の API の順に呼ぶ：選択肢 4 つ（DR-130 から）、入力の説明 16、320×240・pitch 1280、約 801 組／フレーム、状態の往復で同じ画面と PC、Main RAM の番地が状態を戻しても・リセットしても同じ、範囲を変えると形を知らせて 256×192、横の `.bends` で Bend モード、Boot ROM がなければ失敗して画面に知らせる。共有ライブラリが libretro の関数 25 個を出す | 合格 |
 | Web MIDI（手動。DR-126） | `serve.py` で配った頁を Chrome で `?sample=midi`（SAMPLE 9）にし、`navigator.requestMIDIAccess` を模した IN と OUT（`send` の data と時刻を記録する）をつなぐ | 模した IN の 2 音が鳴って画面の鍵盤に出る。THRU で CC 1 とピッチベンドが、パッドの A でノートオン・オフが OUT に送られる。`send` の時刻は呼んだときより約 70〜95 ms 先（音の先回り）で、ノートオンとオフの間は押した長さ（400 ms）にほぼ等しい。SysEx の許可は求めない | 合格（2026-11-27。実物の装置は [V]） |

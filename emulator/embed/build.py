@@ -9,6 +9,10 @@
   py emulator/embed/build.py --libretro libretro のコア（emulator/target/release/ の fc85_libretro.dll など）
   py emulator/embed/build.py --roms     Boot ROM・文字 ROM・サンプルのカートリッジを写すだけ（サンプルを組み
                                         直したとき）
+  py emulator/embed/build.py --site DIR WebAssembly を組み、静的に配る頁（GitHub Pages。DR-144）を DIR に作る：
+                                        頁、WebAssembly、ROM、すべてのサンプル、外のクレートのライセンスの一覧
+                                        （build/third_party.txt）、LICENSE.txt。ROM とすべてのサンプルを先に組んで
+                                        おき、wasm-opt も要る（.github/workflows/pages.yml がこの順で組む）
   py emulator/embed/build.py --composite [名前]
                                         コンポジットの鎖のバンドル（DR-141。既定は PC 向けの fc85-K0-C、携帯機は
                                         fc85-K0-L）を CompositeSim のリリースから取り、sha256 を表の値と突き合わせて
@@ -59,6 +63,12 @@ COMPOSITE_DEFAULT = "fc85-K0-C"
 COMPOSITE_FILES = ("manifest.json", "data.bin")
 COMPOSITE_DIR = os.path.join(BUILD, "composite")
 COMPOSITE_MAX_BYTES = 64 << 20  # 取る zip の大きさの上限（バンドルは約 2 MB）
+
+# 静的に配る頁（DR-144）。頁のファイル（この folder）と build/ のファイル
+PAGE_FILES = ("index.html", "worker.js", "fc85emu.js", "audio.js")
+SITE_BUILD = ("fc85emu.wasm", "boot.bin", "char.bin", "carts.json")
+THIRD_PARTY = "third_party.txt"
+LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE")
 
 
 class BuildError(Exception):
@@ -202,16 +212,18 @@ def copy_samples(dst_dir=BUILD, samples=SAMPLES):
     return len(carts)
 
 
-def build_wasm(copy_firmware=True, optimize=True, wasm_opt=None):
+def build_wasm(copy_firmware=True, optimize=True, wasm_opt=None, require_opt=False):
     """WebAssembly を組んで build/ に置き、その道を返す。optimize なら、wasm-opt があれば -O3 で最適化する
-    （なければ最適化を省き、標準エラーに知らせる）。"""
+    （なければ最適化を省き、標準エラーに知らせる。require_opt なら誤りにする）。"""
     if not has_wasm_target():
         raise BuildError(f"Rust の {WASM_TARGET} がない（rustup target add {WASM_TARGET}）")
+    exe = find_wasm_opt(wasm_opt) if optimize else None
+    if optimize and require_opt and not exe:
+        raise BuildError("wasm-opt（binaryen）がない（公開する頁は最適化する。WASM_OPT か --wasm-opt で示す）")
     cargo(["build", "--release", "--target", WASM_TARGET, "-p", "fc85-capi"])
     os.makedirs(BUILD, exist_ok=True)
     src = os.path.join(EMULATOR, "target", WASM_TARGET, "release", "fc85emu.wasm")
     dst = os.path.join(BUILD, "fc85emu.wasm")
-    exe = find_wasm_opt(wasm_opt) if optimize else None
     if exe:
         r = subprocess.run([exe, "-O3", src, "-o", dst], capture_output=True)
         if r.returncode != 0:
@@ -222,6 +234,10 @@ def build_wasm(copy_firmware=True, optimize=True, wasm_opt=None):
         shutil.copyfile(src, dst)
     if copy_firmware:
         copy_roms()
+    try:
+        third_party(os.path.join(BUILD, THIRD_PARTY))   # 頁のリンク先（手元でも見られるように）
+    except BuildError as e:
+        print(f"外のクレートのライセンスの一覧を書けない：{e}", file=sys.stderr)
     return dst
 
 
@@ -232,6 +248,95 @@ def copy_roms():
         if os.path.exists(path):
             shutil.copyfile(path, os.path.join(BUILD, name))
     return copy_samples()
+
+
+def third_party(dst, package="fc85-capi", target=WASM_TARGET):
+    """package を target で組んだときに入る外のクレート（ワークスペースの外。通常と組立ての依存）の名前・版・
+    ライセンス・リポジトリと、クレートに入っているライセンスの文（同じ文は 1 度だけ）を dst に書き、クレートの
+    名前の並びを返す。ライセンスの文が入っていないクレートがあれば誤りにする（人が確かめる）。"""
+    r = subprocess.run(["cargo", "metadata", "--format-version", "1", "--filter-platform", target],
+                       cwd=EMULATOR, capture_output=True)
+    if r.returncode != 0:
+        raise BuildError("cargo metadata が失敗した：" + r.stderr.decode("utf-8", "replace")[-2000:])
+    meta = json.loads(r.stdout)
+    pkgs = {p["id"]: p for p in meta["packages"]}
+    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+    members = set(meta["workspace_members"])
+    root = next((i for i in members if pkgs[i]["name"] == package), None)
+    if root is None:
+        raise BuildError(f"ワークスペースに {package} がない")
+    seen, todo = set(), [root]
+    while todo:
+        i = todo.pop()
+        if i in seen:
+            continue
+        seen.add(i)
+        todo += [d["pkg"] for d in nodes[i]["deps"]
+                 if any(k["kind"] in (None, "build") for k in d["dep_kinds"])]
+    crates = sorted((pkgs[i] for i in seen - members), key=lambda p: (p["name"], p["version"]))
+    texts, lines, bare = {}, [], []
+    for p in crates:
+        d = os.path.dirname(p["manifest_path"])
+        files = sorted(f for f in os.listdir(d)
+                       if f.upper().startswith(LICENSE_NAMES) and os.path.isfile(os.path.join(d, f)))
+        if not files:
+            bare.append(p["name"])
+        refs = []
+        for f in files:
+            with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
+                text = fh.read().replace("\r\n", "\n").strip()
+            refs.append(f"{f} [{texts.setdefault(text, len(texts) + 1)}]")
+        lines.append(f"{p['name']} {p['version']}  {p.get('license') or '?'}  {p.get('repository') or ''}".rstrip())
+        lines.append("    " + ", ".join(refs))
+    if bare:
+        raise BuildError("ライセンスの文が入っていないクレート：" + ", ".join(bare))
+    head = [
+        f"fc85 の WebAssembly（fc85emu.wasm）に組み込んだ、外の Rust のクレート {len(crates)} 個と、そのライセンス。",
+        "Rust の標準ライブラリ（MIT OR Apache-2.0。https://github.com/rust-lang/rust）も入る。",
+        "fc85 自身は MIT（LICENSE.txt。https://github.com/gameguys-jp/fc85）。",
+        "",
+        f"Third-party Rust crates ({len(crates)}) compiled into fc85emu.wasm, with their licenses. The Rust",
+        "standard library (MIT OR Apache-2.0) is also included. fc85 itself is MIT (LICENSE.txt).",
+        "Each [n] refers to a license text below.",
+        "",
+    ]
+    body = []
+    for text, n in sorted(texts.items(), key=lambda t: t[1]):
+        body += ["", "=" * 72, f"[{n}]", "=" * 72, "", text]
+    with open(dst, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(head + lines + body) + "\n")
+    return [p["name"] for p in crates]
+
+
+def make_site(dst, build_dir=BUILD, samples=SAMPLES):
+    """静的に配る頁（GitHub Pages。DR-144）を dst に作り、置いたファイルの数を返す：頁（index.html と .js）、
+    build/ の WebAssembly・Boot ROM・文字 ROM・サンプルのカートリッジと一覧、外のクレートのライセンス
+    （build/third_party.txt）、fc85 の LICENSE（LICENSE.txt）、.nojekyll。sdk/samples のすべてのサンプルが
+    一覧にあることを求める。dst は作り直すので、ないか、前に作った頁（.nojekyll がある）だけを受ける。"""
+    missing = [f for f in SITE_BUILD if not os.path.isfile(os.path.join(build_dir, f))]
+    if missing:
+        raise BuildError("build/ にない：" + ", ".join(missing) + "（ROM を組んでから build.py）")
+    with open(os.path.join(build_dir, "carts.json"), encoding="utf-8") as f:
+        carts = json.load(f)
+    want = sorted(n for n in os.listdir(samples) if os.path.isfile(os.path.join(samples, n, "build.py")))
+    absent = sorted(set(want) - {c["name"] for c in carts})
+    if absent:
+        raise BuildError("組んでいないサンプル：" + ", ".join(absent) + "（C のサンプルは 68000 の GCC が要る）")
+    if os.path.exists(dst):
+        if os.listdir(dst) and not os.path.isfile(os.path.join(dst, ".nojekyll")):
+            raise BuildError(f"{dst} は空でなく、前に作った頁でもない（消さない）")
+        shutil.rmtree(dst)
+    os.makedirs(os.path.join(dst, "build", "carts"))
+    for name in PAGE_FILES:
+        shutil.copyfile(os.path.join(HERE, name), os.path.join(dst, name))
+    for name in SITE_BUILD:
+        shutil.copyfile(os.path.join(build_dir, name), os.path.join(dst, "build", name))
+    for c in carts:
+        shutil.copyfile(os.path.join(build_dir, c["file"]), os.path.join(dst, "build", c["file"]))
+    third_party(os.path.join(dst, "build", THIRD_PARTY))
+    shutil.copyfile(os.path.join(REPO, "LICENSE"), os.path.join(dst, "LICENSE.txt"))
+    open(os.path.join(dst, ".nojekyll"), "w").close()
+    return sum(len(fs) for _, _, fs in os.walk(dst))
 
 
 def main(argv=None):
@@ -248,6 +353,8 @@ def main(argv=None):
                          "リリースから取って build/composite/ に開く。--libretro と一緒なら、コアを機能 composite で組む")
     ap.add_argument("--composite-zip", metavar="ZIP",
                     help="--composite で、リリースから取らずに手元の zip を使う（sha256 は同じく確かめる）")
+    ap.add_argument("--site", metavar="DIR",
+                    help="WebAssembly を組み、静的に配る頁（DR-144）を DIR に作る（ROM とすべてのサンプルを先に組む）")
     a = ap.parse_args(argv)
     if a.composite_zip and not a.composite:
         ap.error("--composite-zip は --composite と一緒に使う")
@@ -260,7 +367,10 @@ def main(argv=None):
             print(build_libretro(composite=bool(a.composite)))
         if a.roms:
             print(f"サンプルのカートリッジ {copy_roms()} 本を {os.path.join(BUILD, 'carts')} に写した")
-        if not (a.native or a.libretro or a.roms or a.composite):
+        if a.site:
+            print(build_wasm(optimize=not a.no_wasm_opt, wasm_opt=a.wasm_opt, require_opt=True))
+            print(f"頁 {make_site(a.site)} 個のファイルを {a.site} に置いた")
+        elif not (a.native or a.libretro or a.roms or a.composite):
             print(build_wasm(optimize=not a.no_wasm_opt, wasm_opt=a.wasm_opt))
     except BuildError as e:
         print(e, file=sys.stderr)

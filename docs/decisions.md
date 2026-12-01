@@ -1431,3 +1431,13 @@
 | 理由 | 深さ 1 は、鎖が済ませた最新の表示を出すので、鎖の 1 ブロックが 1 フレームより長くかかることがある機械では遅れが 1 と 2 フレームの間で揺れ、同じフレームを 2 回出したり 1 枚飛ばしたりする。Pocket S（DR-142 の測り方）の 12 秒の画面の録画で、隣り合うフレームが同じ絵だったのは、鎖なし 0 回、深さ 1 で 7 回、深さ 2 に変えた後は 0 回 [V]。深さ 2 に変えた後は、600 フレームのすべてが 2 フレーム遅れ、表示は 60 fps のまま（落ちなし）、GPU は 80 %（348 MHz）のまま、画面づくりは平均 2.8 ms から 0.3 ms に減った（前のブロックを待たない）。変えたのは起動して数秒の後。PC（libretro の試験）は深さ 1 のまま。2 フレーム（約 33 ms）遅れると、音が絵より約 33 ms 先に出るが、音が先のずれに人が気づき始めるのはおよそ 45 ms から（推定。放送の目安） |
 | 却下した案 | いつも深さ 2：PC では要らない 1 フレームが増える。Android で組んだときだけ深さ 2：速い Android 機でも遅れ、遅い PC では揺れる。選択肢の値で選ばせる：揺れるかどうかは機械と負荷で決まり、使う人には分からない。揺れが止んだら深さ 1 に戻す：深さ 1 と 2 を行き来すると、その度に同じフレームを出すか飛ばす。音を 2 フレーム遅らせてそろえる：ボタンから音までも遅れる |
 | 影響 | emulator/crates/composite（`Pace`、`depth`）、emulator/crates/libretro、sdk/docs/emulator-api.md §08、docs/impl/emulator.md §02、docs/open-issues.md（OI-107） |
+
+## DR-144　WebAssembly の頁を GitHub Pages で公開し、push ごとにソースから組む
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-01 |
+| 決定 | エージェントが決めた（ユーザーが方向を承認。細部は要見直し）[P]。WebAssembly の頁（emulator/embed/index.html）を GitHub Pages（https://gameguys-jp.github.io/fc85/ ）で公開する。`.github/workflows/pages.yml` が master への push ごとに Ubuntu で、文字 ROM・Boot ROM・すべてのサンプル（C のサンプルは `gcc-m68k-linux-gnu`）・WebAssembly（wasm-opt は手元と同じ binaryen version_133。sha256 を確かめる）を組み、`build.py --site` で作った頁を置く。`--site` は wasm-opt がないとき、組んでいないサンプルがあるときに止まる。頁には、始めの説明と GitHub へのリンク、選んだサンプルの README（GitHub）へのリンク、ライセンスの行を足し、ROM・カートリッジのファイル、ベンド、MIDI、Audio IN、「速さを測る」は「ほかの操作」にたたむ（要素の id と URL の `?sample=` などは変えない）。WebAssembly に組み込む外のクレート（`cargo metadata` で fc85-capi の wasm32 の通常と組立ての依存をたどる。いま 18 個、MIT・Apache-2.0・Zlib・Unlicense などの選択）の名前・版・ライセンス・リポジトリと、クレートに入っているライセンスの文（同じ文は 1 度）を `build/third_party.txt` に書き、頁から指す。ライセンスの文が入っていないクレートがあれば止まる。ROM のイメージとカートリッジは頁には置くが、リポジトリには入れない。コンポジットの鎖は WebAssembly にないので頁にもない |
+| 理由 | Rust・Python・GCC を入れずに、ブラウザだけで動かして見てもらえる。毎回ソースから組むので、頁と master がずれず、組んだものをリポジトリに入れない方針もそのまま。Pages は HTTPS なので AudioWorklet・Web MIDI・マイクが使え、頁は SharedArrayBuffer を使わないので COOP・COEP の見出しが要らない。MIT と Apache-2.0 は、組み込んで配るときに著作権の表示とライセンスの文を添えることを求める。手元で `--site` の頁を `serve.py --root` で配り、Chrome（開発機）で SAMPLE 1 が 59.8 fps（実時間の 100 %）、仮想機の時間は 39 %、説明とライセンスの一覧のリンクが届くのを確かめた [V]。GitHub の上での組立ては、最初の push で確かめる [V] |
+| 却下した案 | 組んだ WebAssembly・ROM を gh-pages の枝や docs/ に入れる：リポジトリが組立ての結果で膨らみ、ソースとずれる。ほかの置き場（Cloudflare Pages など）：アカウントと設定が増える。開発用の欄を消す：手元で組んだ ROM を公開の頁で試す口がなくなる。C のサンプルを外して GCC を省く：SAMPLE 7〜11 が見られない。binaryen を apt で入れる：Ubuntu 24.04 の版は古く、いまの rustc の出す WebAssembly の機能に追いつかないおそれがある |
+| 影響 | .github/workflows/pages.yml、emulator/embed（build.py の `--site`・`make_site`・`third_party`、index.html、serve.py の `--root`、test_embed.py の `SiteTest`）、README.md、docs/impl/emulator.md §02、sdk/docs/emulator-api.md §08、CLAUDE.md |

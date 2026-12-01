@@ -1,0 +1,64 @@
+# WebAssembly の頁（emulator/embed/index.html）を GitHub Pages に置く（DR-144）。
+# master に push するたびに、ROM・すべてのサンプル・WebAssembly を組み直し、build.py --site で作った頁を置く。
+# 手で回すときは Actions の画面の「Run workflow」。リポジトリの Settings → Pages の Source が「GitHub Actions」であること。
+name: pages
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  BINARYEN: version_133   # 手元で使う wasm-opt と同じ版（DR-108）
+  BINARYEN_SHA256: 2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 道具（68000 の GCC、Rust の wasm32、binaryen）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-m68k-linux-gnu
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+          tar=binaryen-$BINARYEN-x86_64-linux.tar.gz
+          curl -sSfL -o "$RUNNER_TEMP/$tar" "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/$tar"
+          echo "$BINARYEN_SHA256  $RUNNER_TEMP/$tar" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tar" -C "$RUNNER_TEMP"
+          echo "WASM_OPT=$RUNNER_TEMP/binaryen-$BINARYEN/bin/wasm-opt" >> "$GITHUB_ENV"
+
+      - name: ROM とサンプル
+        run: |
+          python3 firmware/charrom/build.py
+          python3 firmware/boot/build.py
+          for s in sdk/samples/*/build.py; do python3 "$s"; done
+
+      - name: 頁
+        run: python3 emulator/embed/build.py --site _site
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

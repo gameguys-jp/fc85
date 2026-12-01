@@ -364,6 +364,69 @@ class EmbedTest(unittest.TestCase):
         self.assertEqual(lib.retro_get_region(), 0)
 
 
+class SiteTest(unittest.TestCase):
+    """静的に配る頁（DR-144）。頁・build/ のファイル・外のクレートのライセンスの一覧を置き、組んでいない
+    サンプルがあれば作らない。前に作った頁でないフォルダは消さない。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="fc85-site-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def fake_build(self, built, unbuilt=()):
+        """サンプル（どれも build.py を持つ）のうち built だけを組んだ build/ を作り、(build, samples) を返す。"""
+        samples = os.path.join(self.tmp, "samples")
+        out = os.path.join(self.tmp, "build")
+        for n in list(built) + list(unbuilt):
+            os.makedirs(os.path.join(samples, n, "build"))
+            open(os.path.join(samples, n, "build.py"), "w").close()
+        for n in built:
+            with open(os.path.join(samples, n, "build", n + ".bin"), "wb") as f:
+                f.write(b"CART" + bytes(12) + n.upper().ljust(16).encode("ascii") + b"\x4e\x75")
+        build.copy_samples(out, samples)
+        for f in ("fc85emu.wasm", "boot.bin", "char.bin"):
+            with open(os.path.join(out, f), "wb") as fh:
+                fh.write(f.encode("ascii"))
+        return out, samples
+
+    def test_the_site_has_what_the_page_loads(self):
+        if shutil.which("cargo") is None:
+            self.skipTest("cargo がない")
+        out, samples = self.fake_build(["alpha", "beta"])
+        site = os.path.join(self.tmp, "site")
+        build.make_site(site, out, samples)
+        build.make_site(site, out, samples)      # 前に作った頁は作り直す
+        have = {str(p.relative_to(site)).replace(os.sep, "/") for p in pathlib.Path(site).rglob("*") if p.is_file()}
+        self.assertEqual(have, {"index.html", "worker.js", "fc85emu.js", "audio.js", "LICENSE.txt", ".nojekyll",
+                                "build/fc85emu.wasm", "build/boot.bin", "build/char.bin", "build/carts.json",
+                                "build/carts/alpha.bin", "build/carts/beta.bin", "build/third_party.txt"})
+        # 頁と Worker が読む同じ所のファイル（./x.js と build/…）は、すべて置いてある
+        for name in build.PAGE_FILES:
+            text = pathlib.Path(build.HERE, name).read_text(encoding="utf-8")
+            for ref in re.findall(r"[\"'`](?:\./)?((?:build/)?[\w-]+\.(?:js|wasm|bin|json|txt))[\"'`]", text):
+                if ref.startswith("build/") or ref.endswith(".js"):
+                    self.assertIn(ref, have, f"{name} が読む {ref} が頁にない")
+        lic = pathlib.Path(site, "build", "third_party.txt").read_text(encoding="utf-8")
+        self.assertIn("\nserde ", lic)
+        self.assertIn("Apache License", lic)
+        self.assertNotIn("fc85-core", lic, "自分のクレートは載せない")
+
+    def test_an_unbuilt_sample_stops_the_site(self):
+        out, samples = self.fake_build(["alpha"], unbuilt=["gamma"])
+        site = os.path.join(self.tmp, "site")
+        with self.assertRaisesRegex(build.BuildError, "gamma"):
+            build.make_site(site, out, samples)
+        self.assertFalse(os.path.exists(site))
+
+    def test_an_unrelated_folder_is_not_removed(self):
+        out, samples = self.fake_build(["alpha"])
+        site = os.path.join(self.tmp, "site")
+        os.makedirs(site)
+        pathlib.Path(site, "keep.txt").write_text("x")
+        with self.assertRaises(build.BuildError):
+            build.make_site(site, out, samples)
+        self.assertTrue(os.path.isfile(os.path.join(site, "keep.txt")))
+
+
 class CompositeBundleTest(unittest.TestCase):
     """コンポジットの鎖のバンドルを取る口（DR-141）。ネットワークには出ない。"""
 
