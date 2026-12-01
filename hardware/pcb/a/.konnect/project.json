@@ -1,0 +1,19 @@
+{
+  "default_passives": {
+    "bulk_cap": "electrolytic, radial, through-hole",
+    "decoupling_cap": "100nF ceramic, through-hole, 2.54 mm lead pitch",
+    "pull_up": "carbon film 1/4 W, axial, through-hole"
+  },
+  "design_rules": [
+    "v1 is a model of the 1985 final prototype board (fc85 DR-146, DR-147): use only parts available in 1985 (docs/parts, docs/spec), all through-hole (DIP, radial, axial), no surface-mount parts. 4 layers: outer layers signal, inner layers GND and +5 V. Routing rules follow the 1983 Burroughs patent: 0.2 mm (8 mil) trace and space, two tracks between DIP pins, 16 mil routing grid, 100 mil part grid. Via size is provisional. Do not change the logic from docs/spec and the HDL model; netlists must match the HDL model."
+  ],
+  "fab_constraints": {
+    "fab_house": "none (v1 is a design model; DR-147)",
+    "layer_count": 4,
+    "min_clearance_mm": 0.2,
+    "min_trace_width_mm": 0.2,
+    "min_via_drill_mm": 0.6
+  },
+  "naming_conventions": {},
+  "sourcing": {}
+}
