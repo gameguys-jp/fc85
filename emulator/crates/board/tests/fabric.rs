@@ -1364,6 +1364,32 @@ fn config_writes_take_effect_after_the_strobe() {
 }
 
 #[test]
+fn bfile_writes_take_effect_during_the_strobe() {
+    // B ファイル（74LS670）の語は、書込みの信号（WBFN）が Low の間に入力に従う。ストローブの縁（S4 ＝ q0(c−1)
+    // か q2(c−1)）から解読（t_div＋tCHSL＋HDEC0＋HDEC1 ≤ 135）と書込みの許可 → Q（50）の後、c ＝ n＋2 の
+    // LCLK の和のラッチには必ず新しい値が入る。q0 の位相の c−1 は決まらず、エミュレータは古い値とする
+    // （fabric.md §07、DR-150）。ほかの設定のレジスタ（c＋2）より 2 スロット早い。
+    for (reg, odd) in [
+        (SRC_STEP, false),
+        (SRC_STEP, true),
+        (DST_STEP, false),
+        (DST_STEP, true),
+    ] {
+        let mut r = Rig::new();
+        r.run(4);
+        let n = 5;
+        cycle(&mut r, n, odd, reg, Some(0x1234));
+        let pick = |src: u16, dst: u16| if reg == SRC_STEP { src } else { dst };
+        r.run_to(n + 2);
+        let g = r.f.regs(0);
+        assert_eq!(pick(g.src_step, g.dst_step), 0, "{reg:#x} {odd}");
+        r.step();
+        let g = r.f.regs(0);
+        assert_eq!(pick(g.src_step, g.dst_step), 0x1234, "{reg:#x} {odd}");
+    }
+}
+
+#[test]
 fn trigger_needs_four_slots_before_start() {
     // TRIGGER の発生源を、入力が High のもの（1：VBlank）へ替えると、選択器の後の同期化に立上りが伝わる。
     // TRIGGER（S0 のスロット nT）は nT＋4 の頭で変わり、U36 が LCLK(nT＋4)、STS が LCLK(nT＋5) で取り込み、

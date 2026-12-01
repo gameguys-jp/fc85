@@ -143,27 +143,31 @@ module fabric (
     wire imm1 = trg1[2:0] == 3'd0;
 
     // B ファイル（BF0–BF3、74LS670）：書込みの番地は A6（チャネル）と A4（DST の STEP）、読出しは AFC1 の BA1・BA0。
-    // 出さないときは引上げで 0xFFFF。74LS670 の語は /GW が Low の間に変わる（書込みの信号の始まりから新しい値が
-    // 読める）。fabric.md §03・§07 とエミュレータは「書込みの信号の終わりで変わる」とするので、突き合わせでは
-    // FABRIC_BFILE_AT_END でそちらに合わせる（run.py の既定。tests/fabric_hdl/README.md）[V]。
-`ifdef FABRIC_BFILE_AT_END
-    localparam BF_AT_END = 1;
+    // 出さないときは引上げで 0xFFFF。74LS670 の語は /GW が Low の間に入力に従い、書込みの信号の始まりから新しい
+    // 値が読める。実機では、ストローブの縁（S4）から HDEC0・HDEC1 の解読と 74LS670 の書込みの許可 → Q の後、
+    // 取込みのスロット c の LCLK の和のラッチに必ず新しい値が入り、q0 の位相の c−1 は決まらない（fabric.md §07、
+    // DR-150）。模型の遅れは 0 なので、/GW（WBFN）の立下りだけを 21 ns 遅らせる：試験台の時間（16 MHz の縁が
+    // 10 ns、ストローブは縁の 4 ns 後か、1 つ後の縁の 4 ns 後）で、4 通りとも LCLK(c−1) の後、LCLK(c) の前に
+    // 新しい値が出る（エミュレータと同じく c−1 は古い値）。立上りは遅らせない（語は同じ値を保つ）。
+    wire WBFN_GW;
+`ifdef SYNTHESIS
+    assign WBFN_GW = WBFN;
 `else
-    localparam BF_AT_END = 0;
+    assign #(0, 21) WBFN_GW = WBFN;
 `endif
     wire BENN, BA1, BA0, SLOEN, HWOEN, PSCN, PDCN, HRCN;
     wire [15:0] bbus;
 `ifndef SYNTHESIS
     pullup pu_b [15:0] (bbus);      // 引上げ（論理合成では外す）
 `endif
-    ttl_74ls670 #(.AT_END(BF_AT_END)) bf0 (.wad({cpu_a[6], cpu_a[4]}), .gwn(WBFN), .d(id[3:0]), .rad({BA1, BA0}),
-                                           .grn(BENN), .q(bbus[3:0]));
-    ttl_74ls670 #(.AT_END(BF_AT_END)) bf1 (.wad({cpu_a[6], cpu_a[4]}), .gwn(WBFN), .d(id[7:4]), .rad({BA1, BA0}),
-                                           .grn(BENN), .q(bbus[7:4]));
-    ttl_74ls670 #(.AT_END(BF_AT_END)) bf2 (.wad({cpu_a[6], cpu_a[4]}), .gwn(WBFN), .d(id[11:8]), .rad({BA1, BA0}),
-                                           .grn(BENN), .q(bbus[11:8]));
-    ttl_74ls670 #(.AT_END(BF_AT_END)) bf3 (.wad({cpu_a[6], cpu_a[4]}), .gwn(WBFN), .d(id[15:12]), .rad({BA1, BA0}),
-                                           .grn(BENN), .q(bbus[15:12]));
+    ttl_74ls670 bf0 (.wad({cpu_a[6], cpu_a[4]}), .gwn(WBFN_GW), .d(id[3:0]), .rad({BA1, BA0}),
+                     .grn(BENN), .q(bbus[3:0]));
+    ttl_74ls670 bf1 (.wad({cpu_a[6], cpu_a[4]}), .gwn(WBFN_GW), .d(id[7:4]), .rad({BA1, BA0}),
+                     .grn(BENN), .q(bbus[7:4]));
+    ttl_74ls670 bf2 (.wad({cpu_a[6], cpu_a[4]}), .gwn(WBFN_GW), .d(id[11:8]), .rad({BA1, BA0}),
+                     .grn(BENN), .q(bbus[11:8]));
+    ttl_74ls670 bf3 (.wad({cpu_a[6], cpu_a[4]}), .gwn(WBFN_GW), .d(id[15:12]), .rad({BA1, BA0}),
+                     .grn(BENN), .q(bbus[15:12]));
 
     // PORT_RESET（PRST）と AUDIO_N（WAUD は HDEC1 から外へ）
     wire RST2N, RST3N, RST4N, RST5N, RST6N, RST7N, RST10N;

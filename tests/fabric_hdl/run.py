@@ -2,7 +2,6 @@
 
     py tests/fabric_hdl/run.py            # 全部（筋書き、DOC 子基板、延びたアクセス 8、擬似乱数 64）
     py tests/fabric_hdl/run.py --quick    # 擬似乱数を 4 つにする
-    py tests/fabric_hdl/run.py --real-bfile   # B ファイルを 74LS670 の実際の動作にする（下の注）
 
 1. エミュレータの試験 fabric_lockstep を、環境変数 FC85_FABRIC_TRACE を付けて回し、動作の模型が見た入力と
    したことの記録を emulator/target/fabric-hdl/*.trace に書く（リポジトリには入れない）。
@@ -12,10 +11,6 @@
 
 シミュレータは PATH の iverilog・vvp か、Windows では WSL の中のもの（`wsl -d <名前>`。名前は環境変数
 FC85_WSL_DISTRO、既定は Ubuntu）。標準ライブラリだけを使う。
-
-注：74LS670 の語は書込みの信号（/GW）が Low の間に入力に従うが、fabric.md §03・§07 とエミュレータは「書込みの
-信号の終わりで変わる」とする。既定では、B ファイルを書込みの信号の終わりで変える（FABRIC_BFILE_AT_END）。
---real-bfile は部品のとおりにする（動作中の STEP の書換えで食い違う）。
 """
 import argparse
 import os
@@ -90,7 +85,6 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--quick', action='store_true', help='擬似乱数の記録を 4 つにする')
     ap.add_argument('--no-cargo', action='store_true', help='記録を作り直さない（前の記録を使う）')
-    ap.add_argument('--real-bfile', action='store_true', help='B ファイルを 74LS670 の実際の動作にする')
     ap.add_argument('--yosys', action='store_true',
                     help='Yosys でも読む（PAL の module の検査と、つなぎ方のピンの名前と数の検査）')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 2, help='同時に回す vvp の数')
@@ -115,11 +109,10 @@ def main(argv=None):
 
     src = ' '.join(shlex.quote(sim.path(HERE / s)) for s in SOURCES)
     out = sim.path(OUT)
-    define = '' if a.real_bfile else '-DFABRIC_BFILE_AT_END'
     lines = [
         'set -e',
         f'cd {out}',
-        f'iverilog -g2005 -Wall {define} -s tb_fabric -o tb_fabric.vvp {src} {shlex.quote(sim.path(HERE / "tb_fabric.v"))}',
+        f'iverilog -g2005 -Wall -s tb_fabric -o tb_fabric.vvp {src} {shlex.quote(sim.path(HERE / "tb_fabric.v"))}',
         f'iverilog -g2005 -Wall -s tb_67401 -o tb_67401.vvp {shlex.quote(sim.path(HERE / "ttl.v"))} '
         f'{shlex.quote(sim.path(HERE / "tb_67401.v"))}',
         'vvp -n tb_67401.vvp > tb_67401.log 2>&1 || true',
@@ -133,7 +126,7 @@ def main(argv=None):
             'echo "yosys: PAL"',
             f'yosys -q -p "read_verilog {pal}; hierarchy -check; proc; check -assert" 2>&1 | grep -v tri-state || true',
             'echo "yosys: fabric"',
-            f'yosys -q -p "read_verilog -DSYNTHESIS -DFABRIC_BFILE_AT_END {src}; hierarchy -check -top fabric" 2>&1'
+            f'yosys -q -p "read_verilog -DSYNTHESIS {src}; hierarchy -check -top fabric" 2>&1'
             ' | grep -v -e tri-state -e "Replacing memory" || true',
         ]
     code, text = sim.run('\n'.join(lines) + '\n')
@@ -164,8 +157,7 @@ def main(argv=None):
         failed += 1
         print(f'{n}：')
         print('  ' + '\n  '.join(l for l in text.splitlines() if l.strip()) if text else '  出力がない')
-    mode = '74LS670 のとおり' if a.real_bfile else '書込みの信号の終わり（fabric.md）'
-    print(f'突き合わせ：記録 {len(names)}、スロット {slots}、食い違い {failed}（B ファイル：{mode}）')
+    print(f'突き合わせ：記録 {len(names)}、スロット {slots}、食い違い {failed}')
     return 1 if failed else 0
 
 

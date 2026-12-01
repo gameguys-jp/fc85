@@ -117,7 +117,7 @@ struct GateBus {
     data: u16,
     /// `host_finish` で答えた。
     answered: bool,
-    /// ストローブの終わりの書込みを済ませた（読出しは初めから済み）。
+    /// 書込みの信号で変わるもの（`strobe_end`）を済ませた（読出しは初めから済み）。
     stored: bool,
 }
 
@@ -661,15 +661,26 @@ impl GateFabric {
         (true, true, 0)
     }
 
-    /// ストローブの終わりで変わるもの（設定のレジスタ、B ファイル、PORT_RESET、AUDIO_N）。S7（F＋2 の縁）の
+    /// 書込みの信号で変わるもの。設定のレジスタ、PORT_RESET、AUDIO_N は終わりで変わり、S7（F＋2 の縁）の
     /// 後の SCLK の前に効かせる（実機では、ストローブの戻りと解読の遅れで、S7 のスロットの LCLK から次の
-    /// スロットの SCLK までのどこか。fabric.md §07）。
+    /// スロットの SCLK までのどこか。fabric.md §07）。B ファイル（74LS670）は /GW（WBFN）が Low の間に入力に
+    /// 従い、ストローブの縁 ts から解読と通り抜けの後、ts＋2 より後の最初の LCLK の和のラッチに必ず入る：
+    /// そのスロット ⌈(ts＋2)／4⌉ の頭で効かせる（DR-150）。
     fn strobe_end<P: Ports + ?Sized>(&mut self, ports: &mut P) {
         for k in 0..2 {
             let b = if k == 0 { self.old } else { self.bus };
             let Some(b) = b else { continue };
-            let Some(f) = b.f else { continue };
-            if b.stored || self.slot < (f + 2) / 4 + 1 {
+            if b.stored {
+                continue;
+            }
+            let bfile = b.write.is_some() && !b.afile && !Self::decode(b.offset, false).1.wbfn;
+            let due = if bfile {
+                (b.ts + 5) / 4
+            } else {
+                let Some(f) = b.f else { continue };
+                (f + 2) / 4 + 1
+            };
+            if self.slot < due {
                 continue;
             }
             if let Some(v) = b.write

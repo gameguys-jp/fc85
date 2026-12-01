@@ -278,11 +278,8 @@ endmodule
 
 // 74LS670：4 語 × 4 bit のレジスタファイル。書込みの口（WB・WA、/GW）と、読出しの口（RB・RA、/GR。3 ステート）が
 // 別。語はラッチで、/GW が Low の間は入力に従い、読出しの口にもその値が出る。INIT は 4 語とも同じ値。
-// AT_END ＝ 1 は、/GW の立上り（書込みの信号の終わり）で語を変える。部品の動作ではなく、fabric.md §03・§07 の
-// 「書込みの信号の終わりで変わる」に合わせて突き合わせるためのもの。
 module ttl_74ls670 #(
-    parameter [3:0] INIT = 4'h0,
-    parameter       AT_END = 0
+    parameter [3:0] INIT = 4'h0
 ) (
     input  wire [1:0] wad,   // WB、WA
     input  wire       gwn,
@@ -294,17 +291,8 @@ module ttl_74ls670 #(
     reg [3:0] mem [0:3];
     integer i;
     initial for (i = 0; i < 4; i = i + 1) mem[i] = INIT;
-    generate
-        if (AT_END) begin : at_end
-            wire lo;
-            ttl_edge ed (.clk(gwn), .was_low(lo));
-            always @(posedge gwn)
-                if (lo) mem[wad] <= d;
-        end else begin : latch
-            always @*
-                if (~gwn) mem[wad] = d;
-        end
-    endgenerate
+    always @*
+        if (~gwn) mem[wad] = d;
     assign q = grn ? 4'bz : mem[rad];
 endmodule
 

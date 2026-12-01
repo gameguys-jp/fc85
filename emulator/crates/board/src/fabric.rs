@@ -21,7 +21,8 @@
 //! 取込みのスロットは c ＝ (at＋3＋書込み)÷2：
 //! - CTRL と STATUS の W1C は、c＋1 のスロットの頭の判断と状態の登録から効く（START を受けるかは、c の頭で
 //!   止まっていたか）。ほかの書込み（設定のレジスタ、PORT_RESET、AUDIO_N）は、ストローブの終わりの後の
-//!   c＋2 のスロットの頭から効く。
+//!   c＋2 のスロットの頭から効く。B ファイル（SRC_STEP・DST_STEP。74LS670）は書込みの信号の間に入力に従うので、
+//!   c のスロットの頭から効く（DR-150）。
 //! - 読出しは、c のスロットの後の値（STATUS、MODULES）。
 //! - A ファイルの語（SRC_ADDR・DST_ADDR・COUNT）は、g ＝ c＋1 のスロットで許可される。
 //! - DTACK は q3(c) か q3(g) で認識され、待ちは 2r−at−1（r は c か g）。
@@ -333,7 +334,7 @@ enum HostEffect {
     Ctrl { ch: u8, value: u16, check: u64 },
     /// STATUS の W1C（REQ）。
     W1c { ch: u8, value: u16 },
-    /// ストローブの終わりで変わるもの（設定のレジスタ、PORT_RESET、AUDIO_N）。
+    /// 書込みの信号で変わるもの（設定のレジスタ、PORT_RESET、AUDIO_N は終わりで、B ファイルは間に）。
     Strobe { offset: u16, value: u16 },
 }
 
@@ -720,6 +721,12 @@ impl Fabric {
                         },
                     ),
                     0x000..=0x07F if reg == 0x1E => (capture + 1, HostEffect::W1c { ch: c, value }),
+                    // B ファイル（74LS670）：語は /GW が Low の間に入力に従う。書込みのストローブ（S4 の縁）から
+                    // 解読と通り抜けを経て、c の LCLK の和のラッチには必ず新しい値が入る（q0 の位相の c−1 は
+                    // 決まらず、古い値とする。fabric.md §07、DR-150）
+                    0x000..=0x07F if reg == 0x0E || reg == 0x10 => {
+                        (capture, HostEffect::Strobe { offset, value })
+                    }
                     _ => (capture + 2, HostEffect::Strobe { offset, value }),
                 };
                 self.host_effects.push(HostPending { due, effect });

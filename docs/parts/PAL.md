@@ -56,6 +56,7 @@
 | 74S189、74S283、63S281A | 74S189 tAA 35、tWP 25、tDSW 25（0〜70 °C）。74S283 A・B→C4 12、C0→C4 11、C0→Σ 18。63S281A tAA 28 | [D NS83IBL p.22-4, 22-5, 22-7]、[D TITTL85V2 p.3-921]、[D MMI85 p.3-18] |
 | 74S02、74S30、74S32、74S157（2026-11-27 追記） | 74S02 5.5（tPLH・tPHL）。74S30 6（tPLH）・7（tPHL）。74S32 7（tPLH）。74S157 データ→Y 7.5、選択→Y 15。ICC の典型・最大（ICCH と ICCL の平均）は 74S02 22・37、74S30 4・8、74S32 28・50、74S157 50・78 mA。いずれも VCC 5 V、25 °C | [D TITTL85V2 p.3-22, 3-146, 3-155, 3-595] |
 | 74LS670（2026-11-27 追記） | 読出しの番地→Q 45、読出しの許可→出力の禁止 35 | [D TITTL85V2 p.3-1273] |
+| 74LS670 の書込み（2026-12-01 追記） | 書込みの許可（/GW）→Q 45（tPLH）・50（tPHL）、データ→Q 45・40（VCC 5 V、25 °C の最大値）。/GW の幅 25 以上、データの tSU 10・tH 15、書込みの番地の tSU 15・tH 5（0〜70 °C）。語はラッチで、/GW が Low の間は入力に従う。1985年の本の同じ頁と照合していない [V] | [D SDLS193 p.4, p.5]（C） |
 | 74ALS534（2026-11-27 追記） | 74ALS534A：tSU 10、tH 0（0〜70 °C）。CLK→Q 16、tPZL 18 は、走査の表の列の読み方が確かでない [V]。1984年の第 1 巻の索引に載る。日立の HD74ALS は 1984年の早見表で 16 品種と数えるだけで、品種の一覧がない（[review-digital.md](review-digital.md) §4.2）。74ALS534 がその中にあるかは [V] | [D TITTL84V1 p.3-131] |
 | 登録の出力の帰還（2026-11-27 追記） | 登録の PAL の出力を同じ PAL の組合せの出力に使うと、遅れは tCO＋tPD（A 品で 15＋25＝40）。資料は帰還の遅れを別に書かない（推定） | — |
 | AmPAL22V10（2026-12-01 追記） | 1983年の AMD の手引きが「この本で紹介する」新しい世代の品。データシートは Advanced Information で、開発中の品と断る。24 ピン、入力 12・出力 10、出力ごとの積項は 8・10・12・14・16・16・14・12・10・8。標準品と高速品があり、高速品は典型 15 ns とする。表の値は典型だけ（tPD 18、tCO 10、tS 18）で、最大は空欄。ICC は典型 120、最大 180 mA。1985年の AMD の Bipolar Microprocessor Logic and Interface は PAL の章に 16 系（16L8・16R8・16R6・16R4・16H8・16LD8・16HD8 と A 品）と 18R4 を載せ、22V10 は Am7990 のデータシートの「Am22V10 で 2 つのフリップフロップを省ける」という 1 文だけ。MMI85 と NSPLDG85 には 22V10 がない。MMIPAL86 は 32VX10 を「22V10 の上位互換」と書くだけ | [D AMDPAL83 p.iii, p.vii, p.2-35, p.2-39, p.2-40]（A）、[D AMDBMLI85 p.11-32]（B）、[D MMIPAL86 PDF126]（C） |
@@ -80,4 +81,5 @@
 | AMDBMLI85 | B | AMD Bipolar Microprocessor Logic and Interface；12-7、12-8、11-32（2026-12-01） | 1985 | …/amd/_dataBooks/1985_AMD_Bipolar_Microprocessor_Logic_and_Interface.pdf |
 | MOTSTTL83 | A | Motorola Schottky TTL Data；索引、PDF628 | 1983 | …/motorola/_dataBooks/1983_Motorola_Schottky_TTL_Data.pdf |
 | AMDPAL83 | A | AMD Programmable Array Logic Handbook；iii、vii、2-35〜2-40（2026-12-01） | 1983 | …/amd/programmable_logic/1983_AMD_Programmable_Array_Logic_Handbook.pdf |
+| SDLS193 | C | TI SN54LS670・SN74LS670 のデータシート（1974年 3月、1988年 3月の改版）；4、5（2026-12-01） | 1988 | https://www.ti.com/lit/ds/symlink/sn74ls670.pdf |
 | IDTCMOS86 | C | IDT High-Speed CMOS Data Book（1986年 8月刷り）；4-75、4-76、PDF418（2026-12-01） | 1986 | …/idt/_dataBooks/1986_IDT_High-Performance_CMOS_Data_Book.pdf |
