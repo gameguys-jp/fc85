@@ -20,7 +20,8 @@ PAL の式は `pal/video.pal`（PALASM。読み方は tools/fabric/palasm.py）�
 
 出力段（§05〜§08。DR-161）は output_logic.py。
 
-`py tools/video/video_logic.py` で全部を回す（--seed、--cases）。
+`py tools/video/video_logic.py` で全部を回す（--seed、--cases）。`--verilog` は HDL の模型（tests/video_hdl）が使う
+Verilog の PAL（video_pal.v。video.pal の 11 個の全部）を書き、`--check` はそれが今の式と同じかを見る（DR-167）。
 """
 import argparse
 import math
@@ -29,10 +30,13 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent / 'fabric'))
 import palasm  # noqa: E402
 
 PAL_FILE = HERE / 'pal' / 'video.pal'
+VERILOG_OUT = ROOT / 'tests' / 'video_hdl' / 'video_pal.v'
+REGEN_V = 'py tools/video/video_logic.py --verilog'
 
 P = 62.5                       # 16 MHz の縁の間隔（ns）
 TAU = 1000.0 / 21.47727        # VTM の立上りの間隔
@@ -734,12 +738,57 @@ def check_budget():
     return errors
 
 
+def verilog_source(pals):
+    """PAL ごとの module（vid_<名前>）。"""
+    out = [
+        '// A 基板の映像の部の PAL の式（生成したファイル。手で直さない）。',
+        '//',
+        '// 元は tools/video/pal/video.pal（PALASM の式。docs/spec/video.md）。作り直すには、リポジトリの根で',
+        f'// `{REGEN_V}` を実行する。今の式と同じかは `py -m unittest discover -s tools/video` で確かめる。',
+        '//',
+        '// 1 つの PAL を 1 つの module にし、口はピン（名前は式のまま、ピンの値）。出力は反転する（`/X := 積和` のピン X',
+        '// は積和の否定）。ピン 1 のクロックは、その縁（clk）と許可（ce）に直した（VTM は 21.47727 MHz、VLD・VIQ・VSY は',
+        '// DCK、ABR・VPC・VPR は 16 MHz。ce は 1）。登録出力の電源投入時の値は INIT_<名前>（既定 1）。つなぎ方は',
+        '// tests/video_hdl/video.v。',
+        '',
+        '`timescale 1ns / 1ps',
+        '`default_nettype none',
+        '',
+    ]
+    for p in pals.values():
+        out.append(palasm.verilog_module(p, prefix='vid_'))
+        out.append('')
+    out.append('`default_nettype wire')
+    return '\n'.join(out) + '\n'
+
+
+def stale():
+    """生成した Verilog が今の式と違えば、その説明を返す。"""
+    want = verilog_source(load())
+    have = VERILOG_OUT.read_bytes().decode('utf-8') if VERILOG_OUT.exists() else ''
+    if want != have:
+        return [f'{VERILOG_OUT.relative_to(ROOT).as_posix()} が古い（{REGEN_V}）']
+    return []
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--cases', type=int, default=24)
     ap.add_argument('--budget', action='store_true', help='時間の予算の表を出す')
+    ap.add_argument('--verilog', action='store_true', help='tests/video_hdl/video_pal.v を書く')
+    ap.add_argument('--check', action='store_true', help='video_pal.v が今の式と同じか')
     args = ap.parse_args(argv)
+    if args.verilog:
+        VERILOG_OUT.parent.mkdir(parents=True, exist_ok=True)
+        VERILOG_OUT.write_bytes(verilog_source(load()).encode('utf-8'))
+        print(f'wrote {VERILOG_OUT.relative_to(ROOT).as_posix()}')
+        return 0
+    if args.check:
+        errs = stale()
+        for e in errs:
+            print(e)
+        return 1 if errs else 0
     if args.budget:
         for key, _, avail, delay in budget():
             print(f'{key:12s} avail {avail:7.1f}  delay {delay:7.1f}  margin {avail - delay:6.1f}')

@@ -1,5 +1,5 @@
-// A 基板の CPU・メモリ部、Staging RAM・文字 ROM の部、入出力の部の HDL の模型に使う TTL・メモリ・遅延線・A/D の部品
-// （動作の模型）。1 つの型番を 1 つの module にする。
+// A 基板の HDL の模型（CPU・メモリ部、Staging RAM・文字 ROM の部、入出力の部、映像の部。映像の部は tests/video_hdl が
+// 使う）の TTL・メモリ・遅延線・A/D の部品（動作の模型）。1 つの型番を 1 つの module にする。
 //
 // - 口の名前はデータブックのピンの名前に合わせる（負の論理は末尾の n）。
 // - 登録の部品は、クロックのピンの縁で動く。遅れは、回路がそれに頼るところ（74S74 の CLK→Q、遅延線）だけを
@@ -199,9 +199,10 @@ module delay_line #(
 `endif
 endmodule
 
-// HM4864A-12：64K×1 の DRAM（DIN と DOUT は結んで dq）。RAS の立下りで行、CAS の立下りで列を取り込み、
-// WE が Low なら書き（早い書込み）、High なら CAS が Low の間に読んだ値を出す。RAS だけのサイクルは行の
-// リフレッシュ（行の番地の下位 7 bit で 128 行。2 ms ごと [D MEM8505 p.192]）。
+// HM4864A-12：64K×1 の DRAM。DIN（din）と DOUT（dout。3 ステート）は別のピンで、Main RAM は結ぶ。RAS の
+// 立下りで行、CAS の立下りで列を取り込み、WE が Low なら DIN を書き（早い書込み）、High なら CAS が Low の間に
+// 読んだ値を DOUT に出す。RAS だけのサイクルは行のリフレッシュ（行の番地の下位 7 bit で 128 行。2 ms ごと
+// [D MEM8505 p.192]）。
 // CHECK が 1 の個体は、tRAS ≥ 120、tRP ≥ 90、tRAH ≥ 15（RAS の立下りの後、番地が変わらない）、tASC ≥ 0、
 // 128 行の 2 ms を確かめ、食い違いを errors に数える [D MEM8505 p.192]。
 module hm4864 #(
@@ -211,11 +212,12 @@ module hm4864 #(
     input  wire       casn,
     input  wire       wen,
     input  wire [7:0] a,
-    inout  wire       dq
+    input  wire       din,
+    output wire       dout
 );
 `ifdef SYNTHESIS
     // Yosys ではつなぎ方だけを見る（64K bit の配列を展開させない）
-    assign dq = 1'bz;
+    assign dout = 1'bz;
 `else
     reg mem [0:65535];
     reg [7:0] row = 8'h00;
@@ -223,13 +225,13 @@ module hm4864 #(
     reg out_v = 1'b0;
     integer i;
     initial for (i = 0; i < 65536; i = i + 1) mem[i] = 1'b0;
-    assign dq = out_en ? out_v : 1'bz;
+    assign dout = out_en ? out_v : 1'bz;
 
     always @(negedge rasn) row = a;
     always @(negedge casn)
         if (rasn === 1'b0) begin
             if (wen === 1'b0) begin
-                mem[{row, a}] = dq;
+                mem[{row, a}] = din;
                 out_en = 1'b0;
             end else begin
                 out_v = mem[{row, a}];
@@ -573,6 +575,127 @@ module adc0809 #(
             end
         end
     end
+`endif
+endmodule
+
+// ---------------------------------------------------------------- 映像の部（docs/spec/video.md。DR-167）
+// 74LS157（パレットの番地）は ttl_74s157、74LS244 は ttl_74s244、74S373・74LS373 は ttl_74x373 を使う（働きは同じ）。
+
+// 74S00：4 個の 2 入力の NAND。
+module ttl_74s00 (
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] y
+);
+    assign y = ~(a & b);
+endmodule
+
+// 74S260：2 個の 5 入力の NOR。
+module ttl_74s260 (
+    input  wire [4:0] a,
+    input  wire [4:0] b,
+    output wire       y1,
+    output wire       y2
+);
+    assign y1 = ~|a;
+    assign y2 = ~|b;
+endmodule
+
+// 74LS175：4 個の D FF（共通の CLK と /CLR。/CLR は非同期）。Q と /Q。
+module ttl_74ls175 #(
+    parameter [3:0] INIT = 4'h0
+) (
+    input  wire       clk,
+    input  wire       clrn,
+    input  wire [3:0] d,
+    output wire [3:0] q,
+    output wire [3:0] qn
+);
+    reg [3:0] r = INIT;
+    always @(posedge clk or negedge clrn)
+        if (~clrn) r <= 4'h0;
+        else r <= d;
+    assign q = r;
+    assign qn = ~r;
+endmodule
+
+// 74LS194：4 bit の双方向のシフトレジスタ。d[0]〜d[3] が A〜D、q[0]〜q[3] が QA〜QD。S1・S0 が 00 で保つ、01 で
+// 右へ（QA ← SR）、10 で左へ（QA ← QB、QD ← SL）、11 で読込み。/CLR は非同期。
+module ttl_74ls194 (
+    input  wire       clk,
+    input  wire       clrn,
+    input  wire       s1,
+    input  wire       s0,
+    input  wire       sr,
+    input  wire       sl,
+    input  wire [3:0] d,
+    output wire [3:0] q
+);
+    reg [3:0] r = 4'h0;
+    always @(posedge clk or negedge clrn)
+        if (~clrn) r <= 4'h0;
+        else case ({s1, s0})
+            2'b01: r <= {r[2:0], sr};
+            2'b10: r <= {sl, r[3:1]};
+            2'b11: r <= d;
+            default: r <= r;
+        endcase
+    assign q = r;
+endmodule
+
+// 74LS169：4 bit の同期の上下カウンタ。/LOAD は同期。/ENP と /ENT が両方 Low なら、U/D が High で上へ、Low で
+// 下へ数える。/RCO は /ENT が Low で、上なら 15、下なら 0 のとき Low。
+module ttl_74ls169 (
+    input  wire       clk,
+    input  wire       loadn,
+    input  wire       ud,
+    input  wire       enpn,
+    input  wire       entn,
+    input  wire [3:0] d,
+    output wire [3:0] q,
+    output wire       rcon
+);
+    reg [3:0] r = 4'h0;
+    always @(posedge clk)
+        if (~loadn) r <= d;
+        else if (~enpn & ~entn) r <= ud ? r + 4'h1 : r - 4'h1;
+    assign q = r;
+    assign rcon = ~(~entn & (ud ? (r == 4'hF) : (r == 4'h0)));
+endmodule
+
+// 74LS374：8 個の D FF（3 ステートの出力）。/OE が High なら z。
+module ttl_74ls374 (
+    input  wire       clk,
+    input  wire       oen,
+    input  wire [7:0] d,
+    output wire [7:0] q
+);
+    reg [7:0] r = 8'h00;
+    always @(posedge clk) r <= d;
+    assign q = oen ? 8'hzz : r;
+endmodule
+
+// Am27LS03：16 語×4 bit の RAM（74LS189 と同じピン）。/CS が Low で /WE が Low の間、語 A に D を書き（通す）、
+// /WE が High なら語 A の反転を出す。書込みの間と /CS が High のときは、出力が浮く（z）[D AMDMEM84 p.3-27]。
+// 電源投入の中身は INIT（資料にない [V]。使う側がエミュレータに合わせる）。
+module am27ls03 #(
+    parameter [3:0] INIT = 4'h0
+) (
+    input  wire [3:0] a,
+    input  wire       csn,
+    input  wire       wen,
+    input  wire [3:0] d,
+    output wire [3:0] qn
+);
+`ifdef SYNTHESIS
+    assign qn = 4'hz;
+`else
+    reg [3:0] mem [0:15];
+    integer i;
+    initial for (i = 0; i < 16; i = i + 1) mem[i] = INIT;
+    always @(csn or wen or a or d)
+        if (~csn & ~wen) mem[a] = d;
+    assign qn = (~csn & wen) ? ~mem[a] : 4'hz;
 `endif
 endmodule
 

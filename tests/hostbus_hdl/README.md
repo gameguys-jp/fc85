@@ -7,7 +7,7 @@
 | `hostbus_pal.v` | CPU・メモリ部の PAL の module（ADEC0、ADEC1、BCT、DRC、RFS）。`tools/hostbus/pal/hostbus.pal` から生成する（`py tools/hostbus/hostbus_logic.py --verilog`。手で直さない。古くないかは `--check` と `tools/hostbus` の試験） |
 | `staging_pal.v` | Staging・文字 ROM の部の PAL の module（STC、CRA）。`tools/staging/pal/staging.pal` から生成する（`py tools/staging/staging_logic.py --verilog`。古くないかは `--check` と `tools/staging` の試験） |
 | `input_pal.v` | 入出力の部の PAL の module（DEC、IRQ、IRD、SEQ、BUF）。`tools/input/pal/input.pal` から生成する（`py tools/input/input_logic.py --verilog`。古くないかは `--check` と `tools/input` の試験） |
-| `ttl.v` | TTL・HM4864・HM6264・MBM27256・遅延線・ADC0809 の動作の模型（型番ごとに 1 つ） |
+| `ttl.v` | TTL・HM4864・HM6264・MBM27256・Am27LS03・遅延線・ADC0809 の動作の模型（型番ごとに 1 つ。映像の部の模型 `../video_hdl` も使う） |
 | `hostbus.v` | CPU・メモリ部のつなぎ方（module `hostbus`）。部品は hostbus.md §11 の表のとおり（B 基板への緩衝器は入出力の部の側） |
 | `staging.v` | Staging・文字 ROM の部のつなぎ方（module `staging`）。部品は staging.md §08 の表のとおり |
 | `input.v` | 入出力の部のつなぎ方（module `inp`）。部品は input.md §11 の表のうち、ACIA・PC900・MIDI の 7407・いつも開く番地と制御の 74LS244 と拡張の 74LS244 を除くもの（BUF と B 基板へのデータの 74LS245×2 は入れる） |

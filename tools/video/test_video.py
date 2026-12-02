@@ -33,6 +33,15 @@ class VideoPal(unittest.TestCase):
     def test_timing_budget(self):
         self.assertEqual(vl.check_budget(), [])
 
+    def test_the_generated_verilog_is_current(self):
+        self.assertEqual(vl.stale(), [])
+
+    def test_verilog_modules_have_the_pins(self):
+        src = vl.verilog_source(self.pals)
+        for name in ('vtm', 'abr', 'adc', 'vld', 'fad', 'viq', 'vsy', 'vpc', 'vdc', 'vpr', 'vrd'):
+            self.assertIn(f'module vid_{name}', src)
+        self.assertIn('input  wire ce,', src)
+
     def _mutated(self, old, new):
         text = vl.PAL_FILE.read_text(encoding='utf-8')
         self.assertEqual(text.count(old), 1)

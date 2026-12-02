@@ -136,7 +136,9 @@ module tb_hostbus;
         T = t0 + e * P;
     endfunction
 
-    task wait_until(input real t);
+    // いくつもの流れから呼ぶ task は automatic にする（Icarus は task の呼出しを別の流れにするので、同じ時刻に
+    // 2 つの流れが呼ぶと、静的な引数が後の呼出しの値で上書きされる。DR-167）
+    task automatic wait_until(input real t);
         if (t > $realtime) #(t - $realtime);
     endtask
 
@@ -153,7 +155,7 @@ module tb_hostbus;
                E_WAITS = 7, E_XWN_W = 8, E_XWN_R = 9, E_HANG = 10, E_RAM_DATA = 11, E_DECODE = 12,
                E_STG_DATA = 13, E_CROM_DATA = 14, E_INP_DATA = 15, E_AXIS = 16, E_IRQ = 17, E_BD = 18,
                E_ACIA_D = 19, E_OC = 20, E_LINE = 21;
-    task fail(input integer code, input [8 * 8:1] sig);
+    task automatic fail(input integer code, input [8 * 8:1] sig);
         begin
             errors = errors + 1;
             if (errors <= 10) begin

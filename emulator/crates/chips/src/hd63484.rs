@@ -1244,6 +1244,26 @@ impl Hd63484 {
         (self.disp.dot, self.disp.raster)
     }
 
+    /// 描画のまだ済んでいないメモリサイクルの数と、先頭のサイクル（語番地、書く値、書込みか）。HDL の模型に
+    /// 渡す記録が、2CLK ごとにどのサイクルが済んだかを知るために使う（DR-167）。読出しの値は持たない。
+    pub fn mem_queue(&self) -> (usize, Option<(u32, u16, bool)>) {
+        (
+            self.ops.len(),
+            self.ops.front().map(|o| (o.addr, o.data, o.write)),
+        )
+    }
+
+    /// HSYNC と VSYNC のピンが Low か（HSYNC はラインの頭から 2×HSW の 2CLK、VSYNC はラスタ 0 から VSW の
+    /// ラスタ）。STR＝0 ではどちらも Low とする [P]（毎メモリサイクルのリフレッシュが RAS だけのサイクルになる。
+    /// HDL の模型に渡す記録が使う。DR-167）。
+    pub fn sync_pins(&self) -> (bool, bool) {
+        if self.omr & OMR_STR == 0 {
+            return (true, true);
+        }
+        let f = self.frame();
+        (self.disp.dot < f.hsync, self.disp.raster < f.vsync)
+    }
+
     /// 次の 2CLK から数えて、DISP1 が落ちうる（ドットが DSK＋背景かウィンドウの横の範囲の終わりになる）か、
     /// ラインが終わる（ドットが 0 に戻り、ラインの段取りをし直す）2CLK までの数（1 以上）。その前の 2CLK では、
     /// DISP1 は出ている状態から出ない状態へ変わらず、ラスタも変わらない（DR-136、DR-162。出力段の HBlank と

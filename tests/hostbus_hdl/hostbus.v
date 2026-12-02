@@ -170,7 +170,7 @@ module hostbus (
     generate
         for (k = 0; k < 16; k = k + 1) begin : ram
             hm4864 #(.CHECK(k == 0)) chip (
-                .rasn(rasn), .casn(k >= 8 ? casun : casln), .wen(wen), .a(ma), .dq(d[k]));
+                .rasn(rasn), .casn(k >= 8 ? casun : casln), .wen(wen), .a(ma), .din(d[k]), .dout(d[k]));
         end
     endgenerate
 

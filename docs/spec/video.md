@@ -1,13 +1,13 @@
 # A 基板の映像の部の回路（最終試作機）
 
-v0.3（2026-12-02）。DR-158、DR-159、DR-161、DR-162、DR-164。v0.3 で、映像の窓の書込みの DTACK（PAL_CTRL・VIDEO_IRQ・LINE・LINE_CMP）を VDC から入力の部の WQ（[input.md](input.md) §05）に移し、VDC の DTACK を読出しの IODTKN とパレットの書込みの PDTKN に分けた（08、09）。v0.1（2026-12-01）は ACRTC の 2 つのバス（VRAM の制御と、CPU・Fabric とのブリッジ）だけだった。v0.2 で、表示の読出しから先（表示のラッチ、画素、パレット、カーソル・点滅、ブランキング、RGB、同期、ラスタの番号と映像の割込み、パレットと割込みの CPU の窓）を足した（05〜08）。v0.1 の §05〜§08 は §09〜§12 になった。PAL の式は `tools/video/pal/video.pal`、確かめる道具は `tools/video/video_logic.py`（03・04）と `tools/video/output_logic.py`（05〜08）。
+v0.4（2026-12-02）。DR-158、DR-159、DR-161、DR-162、DR-164、DR-167。v0.4 で、VRAM の側と出力の段を部品ごとの Verilog の模型（`tests/video_hdl`）にし、エミュレータの記録と突き合わせた（10）。v0.3 で、映像の窓の書込みの DTACK（PAL_CTRL・VIDEO_IRQ・LINE・LINE_CMP）を VDC から入力の部の WQ（[input.md](input.md) §05）に移し、VDC の DTACK を読出しの IODTKN とパレットの書込みの PDTKN に分けた（08、09）。v0.1（2026-12-01）は ACRTC の 2 つのバス（VRAM の制御と、CPU・Fabric とのブリッジ）だけだった。v0.2 で、表示の読出しから先（表示のラッチ、画素、パレット、カーソル・点滅、ブランキング、RGB、同期、ラスタの番号と映像の割込み、パレットと割込みの CPU の窓）を足した（05〜08）。v0.1 の §05〜§08 は §09〜§12 になった。PAL の式は `tools/video/pal/video.pal`、確かめる道具は `tools/video/video_logic.py`（03・04）と `tools/video/output_logic.py`（05〜08）。
 
 ## 01　前提と範囲
 
 - board.md §02 の「映像」のブロックの回路を、ピンまで決める。HD63484-8（ACRTC）の VRAM の側（HM4864A-12×16 の RAS・CAS・WE、番地の切替、描画の読出しの緩衝器）、ホストの側（68000 と Fabric の port 1 の取り合い、CS・DACK・R/W・RS、データの緩衝器とラッチ、DTACK）、出力の段（表示のラッチ、画素のシフトレジスタと横のズーム、パレット、カーソル・点滅、ブランキング、RGB、BA7230LS への同期）、ラスタの番号と映像の割込み、映像の窓（パレット、PAL_CTRL、VIDEO_IRQ、LINE、LINE_CMP）。
 - 元にする決まり：仕様書 §05（ACRTC の窓、VRAM 128 KiB、映像の窓 270000–27003F）・§06（port 1）・§07（映像）、DR-016（CS の登録と同期化の FF）、DR-022（DMA の手順）、DR-027（パレットの 2 面と DIRECT）、DR-052（バスの時間切れ）、DR-053（映像の割込みとレジスタの規則）、DR-069（出力の段）、DR-079（ブリッジの窓の時間切れ）、DR-091（P1A の答えの数え方）。ACRTC の時刻は台帳 [HD63484.md](../parts/HD63484.md) と [host-acrtc-interface.md](../parts/host-acrtc-interface.md) §2・§3。B 基板の側（P1A の DACKN、OP の向き OPW、FD、U45–U47、IL）は [fabric.md](fabric.md) §03（スロットの中の時刻）・§06（P1A の式）・§08（ポートの側）。窓の選択（74LS138 の出力 0 と 7）は [hostbus.md](hostbus.md) §04。RGB エンコーダは台帳 [BA7230LS.md](../parts/BA7230LS.md)。
 - 書き方は hostbus.md §01 と同じ。ブリッジとパレットの書込みは 16 MHz の縁 n で数え、スロット k＝n div 4、位相 q＝n mod 4（q0 がスロットの頭）。68000 の立上りは偶数の縁で、S0 の縁を e0 とすると S2＝e0＋2、S4＝e0＋4。VRAM の側は映像系の 21.47727 MHz の立上り（間隔 τ＝46.56 ns）で数え、ACRTC のメモリサイクル（2CLK の 2 周期、8τ＝372.5 ns）の中の位相を φ0〜φ7 と書く（φ0 はサイクルの頭の 2CLK↓）。出力の段はドットの時刻 DCK（φ3 と φ7 で立ち上がる）で動き、メモリサイクル m の前半のドットを 2m、後半を 2m＋1、ドット n の DCK の立上りを E(n) と書く（E(2m) は φ3、E(2m＋1) は φ7）。
-- PCB v1 の合格の条件（pcb.md §03）の 1（ピンまで決まった回路）と 3（時間の予算）にあたる。2（HDL の模型とエミュレータの一致）はまだで、エミュレータは同じ規則に合わせた（DR-159、DR-162。10）。
+- PCB v1 の合格の条件（pcb.md §03）の 1（ピンまで決まった回路）と 3（時間の予算）にあたる。2（HDL の模型とエミュレータの一致）は、VRAM の側と出力の段（03、05〜08）で済み（DR-167）、ブリッジ（04）はまだ。エミュレータは同じ規則に合わせた（DR-159、DR-162。10）。
 
 ## 02　構成
 
@@ -427,6 +427,7 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
   - VDC（8,192 通り）・VRD（128 通り）・FAD（2,048 通り）は入力の全部の組合せで、意図した論理と同じ。VPR は乱数の書込みと出来事の 6 通り（書込み 2,945）で、エミュレータの `write_irq` と同じ規則。書込みの終わりで EN・DIRECT の和積がひげを出さない。
   - 時間の予算（09）の o_・p_ の 33 の経路に負の余裕がない。
   - 式をわざと変えると（HSD＝0 の読込みを 1 縁早める、ブランキングを B1 で切る、点滅を落とす、VB を同じラスタの DISP1 で作る、VSYNC の間も BFP を出す、ARM の間も書込みを受ける、DTACK を偶数の縁で出す、DIRECT で表の WE を 2 度出す、VPR の重なりの項を落とす、PSEL を R/W で絞る）食い違いが出る（`test_output.py` の 18 件のうち 10 件）。
+- 部品ごとの HDL の模型（`py tests/video_hdl/run.py`。DR-167）：VTM・74LS373×2・HM4864A×16・74S244×2（03）と、05〜08 の部品（ブリッジの ABR・ADC と緩衝器を除く）を Verilog でつなぎ、エミュレータの記録（ACRTC のメモリサイクルとピン、2CLK ごとの色と LINE・VBlank・HBlank・保留、映像の窓のバスサイクル、初めと終わりの VRAM）で回した。起動、ゲーム、乱数の画面 2 通り（横のズーム、HSD、カーソル、点滅、単一・インタリーブのアクセス、ウィンドウ、CLR・SCLR の描画、パレットの語とバイトの書込み、DIRECT、VIDEO_IRQ・LINE_CMP・LINE の読み書き）の 3 フレームずつ（メモリサイクル 53.9 万、比べた画素 99.9 万、2CLK の状態 107.7 万、映像の窓のバスサイクル 7,889）で、画素、表示のラッチと描画の読出しの語、終わりの VRAM、状態と保留、同期、DTACK の待ちと読んだ値がエミュレータと同じで、DRAM の時間（tRAS・tRP・tRAH・tASC・リフレッシュ）も守る [V]。式をわざと変えると（描画の読出しの緩衝器を 1 立上りで戻す、HSD の 1 と 2 の取込みを入れ替える、点滅を落とす、DIRECT の書込みで DK を立てない、LINE_CMP の一致を逆に見る、VB を逆に取る）食い違う（`test_video_hdl.py`）。ただし、AS の戻りが次の S0 の縁より遅れると（12）、写しの始まりが 1 スロット遅れ、パレットの書込みの待ちが 2 増えることがある（`--as-late`。エミュレータは S0 の縁で見るとした [P]）。
 - エミュレータの試験：tests/acrtc_port.rs（DACK の 3 縁の遅れを入れた答えの手計算、アクセスの長さ、要素の間隔）、tests/console.rs（`acrtc_accesses_take_3_or_4_waits`、`acrtc_accesses_and_port1_dma_wait_for_each_other`、`byte_writes_reach_the_acrtc_as_words_and_end_in_a_bus_error`、`palette_writes_wait_for_the_copy_in_hsync`、`palette_byte_writes_land_as_words_and_write_only_registers_do_not_answer_reads`）、tests/video.rs（`palette_copy_moves_one_entry_per_slot`、`direct_writes_flash_the_old_colour_then_black_then_the_new`、`vblank_follows_the_previous_raster_and_hblank_follows_disp1`、`line_cmp_picks_one_raster_by_the_low_8_bits`）、tests/video_clock.rs（映像のクロックを下げたときの時間切れの境）、chips の tests/hd63484.rs（`zoom_repeats_addresses_and_rasters`）。
 
 ## 11　部品表
@@ -472,7 +473,7 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 - [V] 描画の読出しの緩衝器（74S244）を φ1 で戻すので、ACRTC が次のサイクルの番地を MAD に出し始める時刻と重なりうる。重なりは最大 約 74 ns（τ＋tCO＋74S244 の離れ）から ACRTC の出始めの時間を引いたもので、出始めの最小は資料にない。φ0 で戻すと tMRDH が取れない。
 - [V] 16 MHz の発振器のデューティ（45〜55 % とした）。CS の 74S74 の余裕（10.1 ns）と、表のパレットの WE の幅（2.5 ns）が決まる。
 - [V] 68000 の AS と DS が同時に戻るとした（CPU の書込みのデータの保持、13.0 ns）。
-- [V] AS の戻りを見る縁：AS↑ は S7 の立下りの 0〜79 ns 後で、ABR・VPC は S0 か S2 の縁で見る。どちらでも回路は正しく、CQ の長さ（Fabric の待ち）と、写しの始まりが 2 縁変わる。エミュレータは S0 とした [P]。
+- [V] AS の戻りを見る縁：AS↑ は S7 の立下りの 0〜79 ns 後で、ABR・VPC は S0 か S2 の縁で見る。どちらでも回路は正しく、CQ の長さ（Fabric の待ち）と、写しの始まりが 2 縁変わる。エミュレータは S0 とした [P]。HDL の模型で S2 になると、写しの始まりが 1 スロット遅れ、そこで待つパレットの書込みの待ちが 2 増えた（10。DR-167）。
 - [V] CPU の読出しのデータが DTACK より先に出る時間（tDTKDL）と、DMA の読出しの ACRTC の離れ（tRDZ を DACK↑ から数えた）は、台帳の値の読み方による。
 - [V] IL の保持（RHN を q0 の縁で戻す）は、FD の線の容量と U45 の替わりの遅れに頼る（staging.md §09 と同じ）。
 - [V] リフレッシュの番地が MAD7–0 に出ること（emulator.md §03）。

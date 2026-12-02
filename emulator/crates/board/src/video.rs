@@ -83,6 +83,38 @@ fn blank_frame() -> Vec<u16> {
     vec![0; RASTER_W * RASTER_H]
 }
 
+/// HDL の模型（tests/video_hdl）に渡す記録の 1 つ（DR-167）：2CLK ごとの ACRTC の表示のピンと、出力段の結果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProbeRec {
+    /// 2CLK の立上りの時刻。
+    pub t: Time,
+    /// 表示が動いているか（OMR の STR）。
+    pub running: bool,
+    pub dot: u16,
+    pub raster: u16,
+    pub out: DisplayOut,
+    /// HSYNC・VSYNC のピンが Low か（`Hd63484::sync_pins`）。
+    pub hsync: bool,
+    pub vsync: bool,
+    /// この 2CLK で済んだ描画のメモリサイクル（語番地、書く値、書込みか）。読出しの値は持たない。
+    pub mem: Option<(u32, u16, bool)>,
+    /// 画面に書いた色（$0RGB。表示が止まっていれば 0）。
+    pub color: u16,
+    /// この 2CLK の後の VBlank、HBlank、保留（VIDEO_IRQ の bit 9–8）、LINE。
+    pub vblank: bool,
+    pub hblank: bool,
+    pub pending: u16,
+    pub line: u16,
+}
+
+/// 記録を取っている間の材料。記録を取る間は `run_plain` を使わない（2CLK を 1 つずつ進める）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Probe {
+    pub recs: Vec<ProbeRec>,
+    /// 前の 2CLK の後の、描画のまだ済んでいないメモリサイクルの数と先頭（`Hd63484::mem_queue`）。
+    queue: (usize, Option<(u32, u16, bool)>),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Video {
     /// 裏のパレット（CPU が書く）と、表のパレット（表示が使う）。`$0RGB`。
@@ -158,6 +190,9 @@ pub struct Video {
     pub frame_at: Time,
     #[serde(default)]
     pub frame_prev: Time,
+    /// HDL の模型に渡す記録（DR-167）。`Some` の間だけ取る。保存には入れない。
+    #[serde(skip)]
+    pub probe: Option<Box<Probe>>,
 }
 
 impl Default for Video {
@@ -201,6 +236,7 @@ impl Video {
             hsync_prev: 0,
             frame_at: 0,
             frame_prev: 0,
+            probe: None,
         }
     }
 
@@ -214,6 +250,9 @@ impl Video {
         if !acrtc.display_running() {
             // STR＝0：DISP1 が出ないので HBlank は 1。HSYNC が来ないので VBlank と LINE は保つ [P]
             self.hblank_edge(true);
+            if self.probe.is_some() {
+                self.record(acrtc, t, 0);
+            }
             return;
         }
         let (dot, raster) = acrtc.beam();
@@ -268,6 +307,44 @@ impl Video {
             self.frame[usize::from(raster) * RASTER_W + usize::from(dot)] = color;
         }
         self.hblank_edge(!o.disp1);
+        if self.probe.is_some() {
+            self.record(acrtc, t, color);
+        }
+    }
+
+    /// 記録を 1 つ足す（DR-167）。描画のメモリサイクルは、まだ済んでいないサイクルの数が 1 つ減った 2CLK に、
+    /// 前の先頭のサイクルが済んだとする（`Hd63484::tick` は、空のときだけ次の段階を作り、作った 2CLK には
+    /// サイクルを済ませない）。
+    #[cold]
+    #[inline(never)]
+    fn record(&mut self, acrtc: &Hd63484, t: Time, color: u16) {
+        let (dot, raster) = acrtc.beam();
+        let (hsync, vsync) = acrtc.sync_pins();
+        let rec = ProbeRec {
+            t,
+            running: acrtc.display_running(),
+            dot,
+            raster,
+            out: acrtc.display_out(),
+            hsync,
+            vsync,
+            mem: None,
+            color,
+            vblank: self.vblank,
+            hblank: self.hblank,
+            pending: self.pending,
+            line: self.raster,
+        };
+        let q = acrtc.mem_queue();
+        let Some(p) = self.probe.as_mut() else {
+            return;
+        };
+        let mem = match p.queue {
+            (n, Some(op)) if n > 0 && q.0 + 1 == n => Some(op),
+            _ => None,
+        };
+        p.queue = q;
+        p.recs.push(ProbeRec { mem, ..rec });
     }
 
     /// 表示のラッチとシフトレジスタ（74LS377×2、74LS194×4、74LS169）を 1 ドット進め、画素の番号を返す。
@@ -410,6 +487,7 @@ impl Video {
             && self.pend.is_none()
             && self.copy.is_none()
             && self.writes.is_empty()
+            && self.probe.is_none()
     }
 
     /// `Hd63484::run_plain` で進めた `n` 個の 2CLK（`o` はそのピン。区間の中は同じ）を、`tick` を続けて
