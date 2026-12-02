@@ -116,19 +116,20 @@ fn word_registers_reject_byte_access_and_byte_devices_reject_odd_addresses() {
         let mut c = Cpu::new(r.when);
         let a = r.addr;
         if r.bits == 8 {
-            // 8 bit の装置は上位バイトレーン（偶数番地）だけ
+            // 8 bit の装置は上位バイトレーン（偶数番地）だけ。ただし ACIA（0x260014・0x260016）の書込みは、
+            // DEC が幅を見ずに VPA を返し、68000 が奇数番地のバイトも D15–D8 に出すので受ける（input.md §04）
             assert_eq!(
                 c.rd(a + 1, Size::Byte),
                 BERR,
                 "{} の奇数番地の読出し",
                 r.name
             );
-            assert_eq!(
-                c.wr(a + 1, Size::Byte, 0),
-                BERR,
-                "{} の奇数番地の書込み",
-                r.name
-            );
+            let odd = c.wr(a + 1, Size::Byte, 0);
+            if a & !2 == 0x26_0014 {
+                assert!(is_ok(odd), "{} の奇数番地の書込み：{odd:?}", r.name);
+            } else {
+                assert_eq!(odd, BERR, "{} の奇数番地の書込み", r.name);
+            }
         } else {
             for b in [a, a + 1] {
                 if r.read_effect.is_none() {

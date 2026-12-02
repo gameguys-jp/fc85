@@ -1,6 +1,6 @@
 # A 基板の映像の部の回路（最終試作機）
 
-v0.2（2026-12-02）。DR-158、DR-159、DR-161、DR-162。v0.1（2026-12-01）は ACRTC の 2 つのバス（VRAM の制御と、CPU・Fabric とのブリッジ）だけだった。v0.2 で、表示の読出しから先（表示のラッチ、画素、パレット、カーソル・点滅、ブランキング、RGB、同期、ラスタの番号と映像の割込み、パレットと割込みの CPU の窓）を足した（05〜08）。v0.1 の §05〜§08 は §09〜§12 になった。PAL の式は `tools/video/pal/video.pal`、確かめる道具は `tools/video/video_logic.py`（03・04）と `tools/video/output_logic.py`（05〜08）。
+v0.3（2026-12-02）。DR-158、DR-159、DR-161、DR-162、DR-164。v0.3 で、映像の窓の書込みの DTACK（PAL_CTRL・VIDEO_IRQ・LINE・LINE_CMP）を VDC から入力の部の WQ（[input.md](input.md) §05）に移し、VDC の DTACK を読出しの IODTKN とパレットの書込みの PDTKN に分けた（08、09）。v0.1（2026-12-01）は ACRTC の 2 つのバス（VRAM の制御と、CPU・Fabric とのブリッジ）だけだった。v0.2 で、表示の読出しから先（表示のラッチ、画素、パレット、カーソル・点滅、ブランキング、RGB、同期、ラスタの番号と映像の割込み、パレットと割込みの CPU の窓）を足した（05〜08）。v0.1 の §05〜§08 は §09〜§12 になった。PAL の式は `tools/video/pal/video.pal`、確かめる道具は `tools/video/video_logic.py`（03・04）と `tools/video/output_logic.py`（05〜08）。
 
 ## 01　前提と範囲
 
@@ -258,7 +258,8 @@ IF (/HBLPN) /IRQ2N = /HBLPN
 
 ; VDC (PAL20L8A)
 /PSELN = /VWINN*Z2*/A6*/A5
-IF (/VWINN*Z2*/A6*/ASN*/UDSN*/LDSN) /IODTKN = /A5*/RW*/DKN + A5*/A4*/A3*/A2*/A1*/RW + A5*/A4*/A3*/A2*A1 + A5*/A4*/A3*A2*/A1 + A5*/A4*/A3*A2*A1*/RW
+IF (/VWINN*Z2*/A6*/ASN*RW*/UDSN*/LDSN) /IODTKN = A5*/A4*/A3*/A2*A1 + A5*/A4*/A3*A2*/A1
+IF (/VWINN*Z2*/A6*/A5*/ASN*/RW*/UDSN*/LDSN) /PDTKN = /DKN
 /LRDN = /VWINN*Z2*/A6*A5*/A4*/A3*A2*/A1*RW*/ASN*/UDSN*/LDSN
 /IRDN = /VWINN*Z2*/A6*A5*/A4*/A3*/A2*A1*RW*/ASN*/UDSN*/LDSN
 /RDN = /VWINN*Z2*/A6*A5*/A4*/A3*A2*/A1*RW*/ASN*/UDSN*/LDSN + /VWINN*Z2*/A6*A5*/A4*/A3*/A2*A1*RW*/ASN*/UDSN*/LDSN
@@ -303,7 +304,7 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 | 270028–27003F | — | バスエラー | バスエラー |
 
 - VWINN は 74LS138 の映像の窓（hostbus.md §04 の出力 7）。Z2 は ADC と同じ 74S260 の NOR（A11–A7）。窓の中は A6＝0 の 64 byte。
-- PSEL（PSELN）はパレットの番地で、幅にも R/W にもよらない（VPC が R/W と合わせて S4 の縁で見る）。DTACK（IODTKN）は語のアクセスだけで、パレットの書込みは DK の後、PAL_CTRL・VIDEO_IRQ・LINE・LINE_CMP の書込みと VIDEO_IRQ・LINE の読出しはすぐ。書込みは UDS・LDS が S4 の後に下がるので 1 ウェイト、読出しは 0 ウェイト。開放コレクタの代わりに 3 ステートで L を出す（04 の ADC と同じ）。
+- PSEL（PSELN）はパレットの番地で、幅にも R/W にもよらない（VPC が R/W と合わせて S4 の縁で見る）。DTACK は語のアクセスだけで、VIDEO_IRQ・LINE の読出しは IODTKN ですぐ（0 ウェイト）、パレットの書込みは PDTKN で DK の後。2 本は同じ線で、許可が重ならない（IODTKN は読出し、PDTKN はパレットの番地の書込みの間だけ出す）。開放コレクタの代わりに 3 ステートで L を出す（04 の ADC と同じ）。PAL_CTRL・VIDEO_IRQ・LINE・LINE_CMP の書込みの DTACK は、入力の部の DEC の WSN（VWINN の 0x20–0x26 の語の書込み）を IRQ が CPU の立上りで取った WQ を、74S03 で AS と合わせて出す（1 ウェイト。[input.md](input.md) §05、DR-164）。v0.2 では VDC が書込みの UDS・LDS から組合せで DTACK を出していたので、DS↓ と S4 の縁の後の立下りの間の時間で 0 か 1 ウェイトに揺れうる。また、VDC が許可の間に H を出す 3 ステートの線を、WQ の開放コレクタと分け合えない。
 - 書込み専用のレジスタ（パレット、PAL_CTRL、LINE_CMP）の読出しには答えず、バスエラーになる。DR-053 の「書込み専用のレジスタは読むと 0」には、0 を出す緩衝器と DTACK の項が要るので、映像の窓だけ例外にした [P]（DR-161。registers.toml の access `wo`）。
 - 読出し：LRDN（LINE）と IRDN（VIDEO_IRQ）は下の 8 bit の 74LS244×2 の許可（LINE は L7–L0、VIDEO_IRQ は 5 bit の GND と EN2–EN0）、RDN は VRD の許可で、VRD が上の 8 bit を出す（LINE は D8 に L8、VIDEO_IRQ は D15 に VB、D14 に HB、D9 に HBLP、D8 に VBLP、ほかは 0）。
 - 書込み：CMPCKN は LINE_CMP の 74LS377 の /G、RWSN は PAL_CTRL と VIDEO_IRQ の書込み（VPR が A1 で分ける）。データの保持は、DS↑ の後に VDC の出力が戻るのがデータの替わり（tSHDO）より先であることに頼る（09 の p_cmp）。
@@ -391,11 +392,11 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 | p_addr_hold | 表の番地の保持：WE↑（縁＋tCO）≦ FS・番地の戻り（1 縁後） | 62.5 | 15.0 | 47.5 |
 | p_crco | 74LS163 の RCO（数え：C16＋CLK→RCO、TK：C16＋tCO＋ENT→RCO）→ VPC の CRCO（次の縁、tSU） | 37.5 | 35.0 | 2.5 |
 | p_tk | CP・TK（C16＋tCO）→ 74LS163 の /CLR・ENP・ENT（次の縁、tSU） | 42.5 | 15.0 | 27.5 |
-| p_dtack | DK（奇数の縁＋tCO）→ VDC → DTACK → 68000（2 縁後の立下り、tASI） | 105.0 | 40.0 | 65.0 |
-| p_ds_dtack | 書込みの UDS・LDS（S4＋t_div＋tCHSL）→ VDC → DTACK（S4 の 3 縁後、tASI） | 167.5 | 94.0 | 73.5 |
+| p_dtack | DK（奇数の縁＋tCO）→ VDC（PDTKN）→ DTACK → 68000（2 縁後の立下り、tASI） | 105.0 | 40.0 | 65.0 |
+| p_rd_dtack | VIDEO_IRQ・LINE の読出し：AS（S2＋t_div＋tCHSL）→ ADEC0 → 74LS138（VWINN）→ VDC（IODTKN）→ 74S11 → 68000（S4 の立下り、tASI）。書込みの DTACK は input.md §09 の w_dtack | 167.5 | 164.5 | 3.0 |
 | p_cmp | LINE_CMP・VPR の書込みの終わり：CMPCKN・RWSN の戻り（DS↑＋VDC）が、データの替わり（DS↑＋tSHDO）より先 | 30.0 | 25.0 | 5.0 |
 
-- 余裕の薄いところは、ブリッジの CS の半周期の 74S74（10.1 ns。16 MHz のデューティで決まる [V]）、DTS から ABR・P1A（12.5）、書込みのデータの保持（13.0。AS と DS が同時に戻るとした [V]）、VRAM の描画の書込みのデータ（11.1）と列の番地（16.6）、表のパレットの WE の幅（2.5。1 縁の幅で、16 MHz のデューティにもよる）、写しの番地の RCO（2.5）、LINE_CMP と VPR の書込みの終わり（5.0）。
+- 余裕の薄いところは、ブリッジの CS の半周期の 74S74（10.1 ns。16 MHz のデューティで決まる [V]）、DTS から ABR・P1A（12.5）、書込みのデータの保持（13.0。AS と DS が同時に戻るとした [V]）、VRAM の描画の書込みのデータ（11.1）と列の番地（16.6）、表のパレットの WE の幅（2.5。1 縁の幅で、16 MHz のデューティにもよる）、写しの番地の RCO（2.5）、LINE_CMP と VPR の書込みの終わり（5.0）、VIDEO_IRQ・LINE の読出しの DTACK（3.0。ADEC0 の 25 と 74LS138 の /G2A の 38 は hostbus.md §09 の値。入力の窓の r_dtack は CPU の立上りから数えて 9.0）。
 - b_cs_rw は、CS の 74S74 がなければ −11.5 ns になる。DR-016 の「S4 の立上りで CS を登録する」は、R/W が 74S157 を通る分を数えていなかった（DR-158）。p_rw も、R/W を VDC に通すと −4 ns になるので、VPC に直に入れた（DR-161）。
 
 ## 10　エミュレータとの関係と確かめ方

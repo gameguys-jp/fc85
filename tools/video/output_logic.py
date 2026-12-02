@@ -543,11 +543,12 @@ def vdc_intent(e):
     off = sum(int(e[f'A{i}']) << i for i in range(1, 6))
     rw, dk = e['RW'], not e['DKN']
     acc = win and as_ and word
-    dtack = (off < 0x20 and not rw and dk) or (off == 0x20 and not rw) or off in (0x22, 0x24) or \
-        (off == 0x26 and not rw)
+    # 書込みの DTACK（PAL_CTRL・VIDEO_IRQ・LINE・LINE_CMP）は入力の部の WQ と 74S03（tools/input）。VDC は
+    # 読出しの IODTKN とパレットの書込みの PDTKN を、互いに重ならない許可で同じ線に出す
     return {
         'PSELN': (not (win and off < 0x20), True),
-        'IODTKN': (not dtack, acc),
+        'IODTKN': (not (off in (0x22, 0x24)), acc and rw),
+        'PDTKN': (not dk, acc and not rw and off < 0x20),
         'LRDN': (not (acc and rw and off == 0x24), True),
         'IRDN': (not (acc and rw and off == 0x22), True),
         'RDN': (not (acc and rw and off in (0x22, 0x24)), True),
@@ -803,10 +804,11 @@ def budget():
         ('p_crco', '74LS163 の RCO（数え：C16＋CLK→RCO、TK：C16＋tCO＋ENT→RCO）→ VPC の CRCO（次の縁、tSU）',
          P - t['PAL_TSU'], max(t['LS163_RCO'], t['PAL_TCO'] + t['LS163_ENT_RCO'])),
         ('p_tk', 'CP・TK（C16＋tCO）→ 74LS163 の /CLR・ENP・ENT（次の縁、tSU）', P - t['LS163_TSU'], t['PAL_TCO']),
-        ('p_dtack', 'DK（奇数の縁＋tCO）→ VDC → DTACK → 68000（2 縁後の立下り、tASI）', 2 * P - t['ASI'],
+        ('p_dtack', 'DK（奇数の縁＋tCO）→ VDC（PDTKN）→ DTACK → 68000（2 縁後の立下り、tASI）', 2 * P - t['ASI'],
          t['PAL_TCO'] + t['PAL_TPD']),
-        ('p_ds_dtack', '書込みの UDS・LDS（S4＋t_div＋tCHSL）→ VDC → DTACK（S4 の 3 縁後、tASI）',
-         3 * P - t['ASI'], t['T_DIV'] + t['CHSL'] + t['PAL_TPD']),
+        ('p_rd_dtack', 'VIDEO_IRQ・LINE の読出し：AS（S2＋t_div＋tCHSL）→ ADEC0 → 74LS138（VWINN）→ VDC（IODTKN）'
+         '→ 74S11 → 68000（S4 の立下り、tASI）。書込みの DTACK は入力の部の WQ（tools/input の w_dtack）',
+         3 * P - t['ASI'], t['T_DIV'] + t['CHSL'] + 25.0 + 38.0 + t['PAL_TPD'] + 7.5),
         ('p_cmp', 'LINE_CMP・VPR の書込みの終わり：CMPCKN・RWSN の戻り（DS↑＋VDC）が、データの替わり（DS↑＋tSHDO）より先',
          t['SHDO'], t['PAL_TPD']),
     ]

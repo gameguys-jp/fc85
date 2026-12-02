@@ -1245,16 +1245,18 @@ impl System {
         }
     }
 
-    /// 入力と ACIA（仕様書 §09、DR-028、DR-053）。
+    /// 入力と ACIA（仕様書 §09、DR-028、DR-053。回路は input.md §04・§05、DR-164）。語の書込みは、DEC の WSN を
+    /// IRQ が CPU の立上りで取った WQ で DTACK を返すので 1 待ち。
     fn input_regs(&mut self, at: u64, addr: u32, size: Size, write: Option<u16>) -> Access {
         self.sync(at);
         let off = addr & 0xFF;
-        if off == 0x14 || off == 0x16 {
-            // ACIA は VPA のサイクル。上位バイトレーン（UDS）だけ
-            if !lanes(addr, size).0 {
+        if off & 0xFE == 0x14 || off & 0xFE == 0x16 {
+            // ACIA は VPA のサイクルで、D15–D8 につながる。読出しは上位バイトレーン（UDS）だけ。書込みは DEC が
+            // 幅を見ずに VPA を返し、68000 は奇数番地のバイトも両方のレーンに出すので、0x15・0x17 も受ける
+            if write.is_none() && !lanes(addr, size).0 {
                 return None;
             }
-            let rs = off == 0x16;
+            let rs = off & 0xFE == 0x16;
             let waits = Self::vpa_waits(at);
             return match write {
                 Some(v) => {
@@ -1276,7 +1278,7 @@ impl System {
             (0x00, None) => ok(i.port_a, 0),
             (0x02, None) => ok(i.port_b, 0),
             (0x04..=0x12, None) => ok(i.axis[((off - 4) / 2) as usize], 0),
-            (0x00..=0x12, Some(_)) => ok(0, 0),
+            (0x00..=0x12, Some(_)) => ok(0, 1),
             (0x18, None) => {
                 let midi = if self.acia.irq() { INPUT_MIDI } else { 0 };
                 let cart = if self.cart.is_some() { INPUT_CART } else { 0 };
@@ -1284,12 +1286,12 @@ impl System {
             }
             (0x18, Some(v)) => {
                 i.status &= !(v & (INPUT_PORT_A | INPUT_PORT_B | INPUT_EXTRIG));
-                ok(0, 0)
+                ok(0, 1)
             }
             (0x1A, None) => ok(i.enable, 0),
             (0x1A, Some(v)) => {
                 i.enable = v & (INPUT_PORT_A | INPUT_PORT_B | INPUT_EXTRIG);
-                ok(0, 0)
+                ok(0, 1)
             }
             _ => None,
         }
@@ -1328,7 +1330,7 @@ impl System {
         if size == Size::Byte {
             return None;
         }
-        // 書込みは VDC が UDS・LDS を待つので 1 待ち
+        // 書込みの DTACK は入力の部の WQ（DEC の WSN を CPU の立上りで取る）なので 1 待ち（input.md §05）
         let v = &mut self.ports.acrtc.video;
         match (off, write) {
             (0x20, Some(x)) => {
@@ -1533,7 +1535,8 @@ impl System {
     }
 
     /// RESET 命令：周辺をリセットする [P]（DR-052）。ACRTC、DSP と ADPCM の CTRL、本体 DAC、映像と
-    /// 入力の割込みの許可、DOC（子基板の RESET）。ACIA には RESET の端子がない。Fabric は扱わない [V]。
+    /// 入力の割込みの許可、入力の保留（IRQ の PAL は RSTN で全部を 0 にする。input.md §05）、DOC（子基板の
+    /// RESET）。ACIA には RESET の端子がない。Fabric は扱わない [V]。
     pub fn peripheral_reset(&mut self) {
         let p = &mut self.ports;
         p.touch_doc();
@@ -1550,6 +1553,7 @@ impl System {
         }
         self.dsp_irq_en = false;
         self.input.enable = 0;
+        self.input.status = 0;
         self.temporal_sync = false;
         self.temporal_rsync = false;
         self.ports.temporal.hold = false;

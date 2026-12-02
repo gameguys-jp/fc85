@@ -627,6 +627,58 @@ fn the_acia_receives_midi_and_raises_level_5() {
 }
 
 #[test]
+fn input_window_follows_the_circuit() {
+    // input.md §04・§05（DR-164）：語の読出しは 0 待ち、語の書込みは WQ の DTACK で 1 待ち。バイトはバスエラー
+    let mut c = Cpu::new();
+    for a in [0x26_0000, 0x26_0004, 0x26_0018, 0x26_001A] {
+        assert!(
+            matches!(c.rd(a, Size::Word), BusReply::Ok { waits: 0, .. }),
+            "{a:#x}"
+        );
+        assert!(
+            matches!(c.wr(a, Size::Word, 0), BusReply::Ok { waits: 1, .. }),
+            "{a:#x}"
+        );
+        assert_eq!(c.wr(a, Size::Byte, 0), BERR, "{a:#x}");
+        assert_eq!(c.rd(a + 1, Size::Byte), BERR, "{a:#x}");
+    }
+    for a in [0x26_001C, 0x26_001E, 0x26_0020] {
+        assert_eq!(c.rd(a, Size::Word), BERR, "{a:#x}");
+        assert_eq!(c.wr(a, Size::Word, 0), BERR, "{a:#x}");
+    }
+    // 映像の窓の書込みも同じ WQ で 1 待ち
+    for a in [0x27_0020, 0x27_0022, 0x27_0024, 0x27_0026] {
+        assert!(
+            matches!(c.wr(a, Size::Word, 0), BusReply::Ok { waits: 1, .. }),
+            "{a:#x}"
+        );
+    }
+    // ACIA：DEC は書込みに幅を見ずに VPA を返し、68000 は奇数番地のバイトも D15–D8 に出す。読出しは UDS だけ
+    assert!(matches!(
+        c.wr(0x26_0015, Size::Byte, 0x03),
+        BusReply::Ok { .. }
+    ));
+    assert!(matches!(
+        c.wr(0x26_0015, Size::Byte, 0x15),
+        BusReply::Ok { .. }
+    ));
+    assert!(matches!(
+        c.wr(0x26_0017, Size::Byte, 0xF8),
+        BusReply::Ok { .. }
+    ));
+    c.idle(2600);
+    assert_eq!(c.sys.midi_out.pop_front().map(|(_, b)| b), Some(0xF8));
+    assert_eq!(c.rd(0x26_0017, Size::Byte), BERR);
+    // RESET（RSTN）は IRQ の PAL の保留も許可も 0 にする
+    c.ww(0x26_001A, 0x000B);
+    c.sys.set_ports(0x1234, 0x5678);
+    assert_eq!(c.rw(0x26_0018) & 0x0B, 0x03);
+    c.sys.peripheral_reset();
+    assert_eq!(c.rw(0x26_0018) & 0x0B, 0);
+    assert_eq!(c.rw(0x26_001A), 0);
+}
+
+#[test]
 fn host_midi_arrives_at_its_time_and_sent_bytes_carry_theirs() {
     // DR-126：ホストの MIDI IN は時刻を付けて線に置き、ACIA は 1 byte ずつ 320 µs（2560 クロック）で受ける。
     // 送り終えた byte には時刻が付く

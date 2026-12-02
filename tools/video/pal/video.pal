@@ -77,10 +77,11 @@ PIN C16 ASN PSELN CLK8 F0 HS1 CRCO DIRECT RW GND GND HS2 ARMN CP WBN FSN WFN DKN
 /DKN := /WBN*/DIRECT + TK*/CP + /DKN*CLK8 + /DKN*/ASN
 /TK := WFN
 
-; VDC (PAL20L8A)  映像の窓（74LS138 の出力 7。hostbus.md §04）の解読と答え。組合せ。Z2 は ADC と同じ 74S260 の NOR（A11–A7）。窓の中は A6＝0 の 64 byte。PSEL（PSELN）はパレットの番地（幅にも R/W にもよらない。VPC が R/W と合わせて S4 の縁で見る。R/W は S2 の後に替わるので VDC を通さない）。DTACK（IODTKN）は語のアクセスで、パレットの書込みは DK の後、PAL_CTRL・LINE_CMP の書込み、VIDEO_IRQ・LINE の読み書き。書込みは UDS・LDS を待つので 1 ウェイトになる。パレット・PAL_CTRL・LINE_CMP の読出しと、ほかの番地は答えず、バスエラーになる。LRDN・IRDN は LINE と VIDEO_IRQ の読出しの 74LS244 の許可、RDN は VRD の許可、CMPCKN は LINE_CMP の 74LS377 の /G、RWSN は PAL_CTRL と VIDEO_IRQ の書込み（VPR が A1 で分ける）（docs/spec/video.md §08）
-PIN VWINN Z2 A6 A5 A4 A3 A2 A1 ASN RW UDSN GND LDSN DKN IODTKN PSELN LRDN IRDN RDN CMPCKN RWSN NC NC VCC
+; VDC (PAL20L8A)  映像の窓（74LS138 の出力 7。hostbus.md §04）の解読と答え。組合せ。Z2 は ADC と同じ 74S260 の NOR（A11–A7）。窓の中は A6＝0 の 64 byte。PSEL（PSELN）はパレットの番地（幅にも R/W にもよらない。VPC が R/W と合わせて S4 の縁で見る。R/W は S2 の後に替わるので VDC を通さない）。DTACK は語のアクセスで、IODTKN は VIDEO_IRQ・LINE の読出し（3 ステートで、読出しの間だけ出す）、PDTKN はパレットの書込みの DK の後（同じ線。書込みの間だけ出す）。PAL_CTRL・VIDEO_IRQ・LINE・LINE_CMP の書込みの DTACK は、入力の部の DEC の WSN を IRQ が CPU の立上りで取った WQ を 74S03 で AS と合わせて出す（1 ウェイト。docs/spec/input.md §05）。パレット・PAL_CTRL・LINE_CMP の読出しと、ほかの番地は答えず、バスエラーになる。LRDN・IRDN は LINE と VIDEO_IRQ の読出しの 74LS244 の許可、RDN は VRD の許可、CMPCKN は LINE_CMP の 74LS377 の /G、RWSN は PAL_CTRL と VIDEO_IRQ の書込み（VPR が A1 で分ける）（docs/spec/video.md §08）
+PIN VWINN Z2 A6 A5 A4 A3 A2 A1 ASN RW UDSN GND LDSN DKN IODTKN PSELN LRDN IRDN RDN CMPCKN RWSN PDTKN NC VCC
 /PSELN = /VWINN*Z2*/A6*/A5
-IF (/VWINN*Z2*/A6*/ASN*/UDSN*/LDSN) /IODTKN = /A5*/RW*/DKN + A5*/A4*/A3*/A2*/A1*/RW + A5*/A4*/A3*/A2*A1 + A5*/A4*/A3*A2*/A1 + A5*/A4*/A3*A2*A1*/RW
+IF (/VWINN*Z2*/A6*/ASN*RW*/UDSN*/LDSN) /IODTKN = A5*/A4*/A3*/A2*A1 + A5*/A4*/A3*A2*/A1
+IF (/VWINN*Z2*/A6*/A5*/ASN*/RW*/UDSN*/LDSN) /PDTKN = /DKN
 /LRDN = /VWINN*Z2*/A6*A5*/A4*/A3*A2*/A1*RW*/ASN*/UDSN*/LDSN
 /IRDN = /VWINN*Z2*/A6*A5*/A4*/A3*/A2*A1*RW*/ASN*/UDSN*/LDSN
 /RDN = /VWINN*Z2*/A6*A5*/A4*/A3*A2*/A1*RW*/ASN*/UDSN*/LDSN + /VWINN*Z2*/A6*A5*/A4*/A3*/A2*A1*RW*/ASN*/UDSN*/LDSN

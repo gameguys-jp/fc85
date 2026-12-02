@@ -91,7 +91,7 @@ BCT（PAL16R8A、CLK8）の登録出力は CPU の立上りで変わり、68000 
 
 ## 06　割込み
 
-- 74LS148 で 7 本の要求を IPL2–IPL0 にする（EI は接地）。レベルは DR-028 (4)：6＝映像、5＝ACIA、4＝DOC、3＝Data Fabric と ADPCM bridge、2＝DSP bridge、1＝入力、7＝予約（引上げ）。各レベルの線は開放コレクタの OR（引上げ付き）で、レベル 3 は 2 つの出どころをまとめる [P]。
+- 74LS148 で 7 本の要求を IPL2–IPL0 にする（EI は接地）。レベルは DR-028 (4)：6＝映像、5＝ACIA、4＝DOC、3＝Data Fabric と ADPCM bridge、2＝DSP bridge、1＝入力、7＝予約（引上げ）。各レベルの線は開放コレクタの OR（引上げ付き）で、レベル 3 は 2 つの出どころをまとめる [P]。レベル 1 は拡張の端子の IRQ も同じ線（DR-164、input.md §05）。
 - 応答はすべてオートベクタ（IACKN → VPA。05）。
 
 ## 07　Main RAM
@@ -215,4 +215,4 @@ S0 の縁（e＝2at）からの時刻。t_div ≤ 9 ns。68000 の値は台帳 h
 - [V] 74LS30 の遅れ（20 ns とした）と、74S153・74S32・PAL の最小の遅れ（0 とした）。
 - [V] HSYNC と 16 MHz の縁が同じ時刻のときの扱い（取り込まないとした）。
 - 文字 ROM の port 9 との調停は Staging RAM・文字 ROM のブロックで決めた（staging.md §04。DR-155、DR-156）。
-- [P] B 基板へのホストバスの緩衝器の許可と向き、IODTKN・IOVPAN・BRGN の引上げと戻りの速さ（OI-092）は入出力のブロックで決める。
+- [P] B 基板へのホストバスの緩衝器の許可と向き、IODTKN・IOVPAN・BRGN の引上げと戻りの速さ（OI-092）は入出力のブロックで決める。2026-12-02：[input.md](input.md) §08 で決めた（DR-164。BUF の BDEN・BDIR、引上げは 1 kΩ）。戻りの速さは [V]。
