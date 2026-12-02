@@ -30,7 +30,24 @@
 //!   （S0 は縁 2at。種類 D は n ウェイトの DTACK、B はバスエラーで n はサイクルのクロック数）。`R <at>`：RESET 命令。
 //!
 //! `<名前>.vram0.hex`・`<名前>.vram.hex`：初めと終わりの VRAM（64K 語、1 行に 1 語。`$readmemh`）。
+//!
+//! ブリッジ（video.md §04。DR-168）の記録。ブリッジ（`AcrtcBridge::probe`。取る間は `quiet` の道を使わない）が
+//! 出来事を取る。時刻はどれも core の時刻（10 進）、値は 16 進。
+//! - `<名前>.acpu`：ACRTC の窓（200000–200FFF）の 68000 のバスサイクル。形は `.cpu` の `C` の行と同じ。
+//! - `<名前>.brg`：`V 1` の後に、起きた順（`E` のほかは時刻の順）に
+//!   - `Q <縁> <T1>`：ABR が CQ を立てた（T1 は ACRTC が CS を認識する 2CLK の立上り。2CLK が止まっていれば −1）。
+//!   - `E <縁> <受けたか>`：CQ を戻す縁（AS の戻りを見る S0 の縁）と、ACRTC が T1 でアクセスを受けるか。
+//!   - `K <立上り> <RS> <書込みか> <値>`：ACRTC が T1 でレジスタを読み書きした（値は書いた語か読んだ語）。
+//!   - `D <縁> <出す>`：ABR の DACK（FO）が変わった。
+//!   - `S <q0 の縁> <書込みか> <語>`：P1A が DACKN を出した（port 1 のアクセスの始まり。書込みは ACRTC へ）。
+//!   - `Y <縁> <語> <DONE>`：P1A が同期化した DTACK を見て DACKN を戻した縁（d）と、取った語と DONE。
+//!   - `X <q0 の縁>`：Fabric の打切りで P1A が DACKN を戻した。
+//!   - `A <立上り> <DREQ> <DTACK> <DONE> <語>`：ACRTC の DMA のピンが変わった 2CLK の立上りと、その後の値（どれも
+//!     1 が出ている）、DMA の読出しの語。
+//!   - `R <q2 の縁> <RDY1>`：RDY1（中ほどで取る、同期化した DREQ）が変わった。
+//!   - `Z <時刻>`：記録の終わり（基板を進めた時刻）。最後の行。
 
+use fc85_board::acrtc::{BridgeEvent, BridgeProbe};
 use fc85_board::console::{BOOT_ROM_BYTES, Console, System};
 use fc85_board::video::ProbeRec;
 use fc85_chips::hd68000::{Bus, BusReply, IackReply, RunState, Size};
@@ -55,6 +72,11 @@ fn video_window(addr: u32) -> bool {
     addr & 0xFF_0000 == 0x27_0000
 }
 
+/// ACRTC の窓（74LS138 の出力 0、A12＝0。hostbus.md §04）。
+fn acrtc_window(addr: u32) -> bool {
+    addr & 0xFF_F000 == 0x20_0000
+}
+
 fn lanes(addr: u32, size: Size) -> u8 {
     match size {
         Size::Word => 3,
@@ -63,18 +85,23 @@ fn lanes(addr: u32, size: Size) -> u8 {
     }
 }
 
-/// 映像の窓のバスサイクルの記録。
+/// 映像の窓と ACRTC の窓のバスサイクルの記録。
 #[derive(Default)]
 struct CpuLog {
     out: String,
     /// 数：パレットの語の書込み、バスエラー、読出し（DTACK）、レジスタの書込み（DTACK）、RESET 命令。
     counts: [u64; 5],
+    /// ACRTC の窓（`.acpu`）。
+    aout: String,
+    /// 数：語の読出し、語の書込み、バイトの書込み（バスエラー）、ほかのバスエラー、5 ウェイト以上（DMA を待った）。
+    acounts: [u64; 5],
 }
 
 impl CpuLog {
     fn cycle(&mut self, at: u64, addr: u32, size: Size, w: Option<u16>, r: BusReply) {
         let addr = addr & 0xFF_FFFF;
-        if !video_window(addr) {
+        let acrtc = acrtc_window(addr);
+        if !video_window(addr) && !acrtc {
             return;
         }
         let ds = lanes(addr, size);
@@ -99,6 +126,25 @@ impl CpuLog {
             }
             BusReply::BusError { clocks } => ('B', clocks, wbus.unwrap_or(0)),
         };
+        if acrtc {
+            let k = match (kind, w.is_some(), size) {
+                ('D', false, _) => 0,
+                ('D', true, _) => 1,
+                ('B', true, Size::Byte) => 2,
+                _ => 3,
+            };
+            self.acounts[k] += 1;
+            if kind == 'D' && n >= 5 {
+                self.acounts[4] += 1;
+            }
+            writeln!(
+                self.aout,
+                "C {at} {addr:06X} {ds} {} {kind} {n} {data:04X}",
+                u8::from(w.is_none())
+            )
+            .unwrap();
+            return;
+        }
         let k = match (kind, w.is_some(), addr & 0x3F < 0x20) {
             ('B', _, _) => 1,
             (_, false, _) => 2,
@@ -331,17 +377,93 @@ impl Vid {
     }
 }
 
-fn probe_on(sys: &mut System) {
-    sys.ports.acrtc.video.probe = Some(Box::default());
+/// ブリッジの記録を `.brg` の行にする（DR-168）。
+#[derive(Default)]
+struct Brg {
+    out: String,
+    /// 数：CQ、T1 の読み書き、DMA の書込み、DMA の読出し、答え、打切り、RDY1 の変化、DONE の付いた答え。
+    counts: [u64; 8],
 }
 
-/// 出力段の記録を取り出す（`all` でなければ、たまっていれば）。
-fn drain(sys: &mut System, vid: &mut Vid, all: bool) {
+impl Brg {
+    fn feed(&mut self, events: Vec<BridgeEvent>) {
+        let b = u8::from;
+        for ev in events {
+            match ev {
+                BridgeEvent::Cq { t, t1 } => {
+                    let t1 = t1.map_or(-1, |x| x as i64);
+                    writeln!(self.out, "Q {t} {t1}").unwrap();
+                    self.counts[0] += 1;
+                }
+                BridgeEvent::Release { end, take } => {
+                    writeln!(self.out, "E {end} {}", b(take)).unwrap();
+                }
+                BridgeEvent::Take {
+                    e,
+                    rs,
+                    write,
+                    value,
+                } => {
+                    writeln!(self.out, "K {e} {} {} {value:04X}", b(rs), b(write)).unwrap();
+                    self.counts[1] += 1;
+                }
+                BridgeEvent::Dack { t, on } => writeln!(self.out, "D {t} {}", b(on)).unwrap(),
+                BridgeEvent::Start { t, write, data } => {
+                    writeln!(self.out, "S {t} {} {data:04X}", b(write)).unwrap();
+                    self.counts[if write { 2 } else { 3 }] += 1;
+                }
+                BridgeEvent::Reply { t, data, done } => {
+                    writeln!(self.out, "Y {t} {data:04X} {}", b(done)).unwrap();
+                    self.counts[4] += 1;
+                    if done {
+                        self.counts[7] += 1;
+                    }
+                }
+                BridgeEvent::Abort { t } => {
+                    writeln!(self.out, "X {t}").unwrap();
+                    self.counts[5] += 1;
+                }
+                BridgeEvent::Pins {
+                    e,
+                    dreq,
+                    dtack,
+                    done,
+                    data,
+                } => writeln!(
+                    self.out,
+                    "A {e} {} {} {} {data:04X}",
+                    b(dreq),
+                    b(dtack),
+                    b(done)
+                )
+                .unwrap(),
+                BridgeEvent::Rdy { t, on } => {
+                    writeln!(self.out, "R {t} {}", b(on)).unwrap();
+                    self.counts[6] += 1;
+                }
+            }
+        }
+    }
+}
+
+fn probe_on(sys: &mut System) {
+    sys.ports.acrtc.video.probe = Some(Box::default());
+    sys.ports.acrtc.probe = Some(Box::<BridgeProbe>::default());
+}
+
+/// 出力段とブリッジの記録を取り出す（`all` でなければ、たまっていれば）。
+fn drain(sys: &mut System, vid: &mut Vid, brg: &mut Brg, all: bool) {
     if let Some(p) = sys.ports.acrtc.video.probe.as_mut()
         && (all || p.recs.len() >= DRAIN)
     {
         let recs = std::mem::take(&mut p.recs);
         vid.feed(recs);
+    }
+    if let Some(p) = sys.ports.acrtc.probe.as_mut()
+        && (all || p.events.len() >= DRAIN)
+    {
+        let events = std::mem::take(&mut p.events);
+        brg.feed(events);
     }
 }
 
@@ -395,7 +517,7 @@ fn boot(cart: Option<&str>) -> Option<Console> {
 }
 
 /// 電源投入から CPU クロック `until` まで、68000 を動かす。
-fn run_cpu(c: &mut Console, log: &mut CpuLog, vid: &mut Vid, until: u64) {
+fn run_cpu(c: &mut Console, log: &mut CpuLog, vid: &mut Vid, brg: &mut Brg, until: u64) {
     if c.cpu.clock == 0 {
         let mut r = Rec {
             sys: &mut c.sys,
@@ -412,7 +534,7 @@ fn run_cpu(c: &mut Console, log: &mut CpuLog, vid: &mut Vid, until: u64) {
             c.cpu.step(&mut r);
         }
         assert_ne!(c.cpu.state, RunState::Halted, "68000 が止まった");
-        drain(&mut c.sys, vid, false);
+        drain(&mut c.sys, vid, brg, false);
     }
     c.sys.sync(c.cpu.clock);
 }
@@ -434,6 +556,7 @@ struct Drv<'a> {
     sys: &'a mut System,
     log: &'a mut CpuLog,
     vid: &'a mut Vid,
+    brg: &'a mut Brg,
     rng: Rng,
     at: u64,
 }
@@ -450,7 +573,7 @@ impl Drv<'_> {
             BusReply::BusError { clocks } => clocks,
         };
         self.at += u64::from(len) + self.rng.next(3);
-        drain(self.sys, self.vid, false);
+        drain(self.sys, self.vid, self.brg, false);
         r
     }
 
@@ -467,7 +590,30 @@ impl Drv<'_> {
     fn idle(&mut self, n: u64) {
         self.at += n;
         self.sys.sync(self.at);
-        drain(self.sys, self.vid, false);
+        drain(self.sys, self.vid, self.brg, false);
+    }
+
+    /// SR（ACRTC の状態）を読む。
+    fn sr(&mut self) -> u16 {
+        match self.cycle(0x20_0000, Size::Word, None) {
+            BusReply::Ok { data, .. } => data,
+            r => panic!("SR: {r:?}"),
+        }
+    }
+
+    /// ACRTC の書込み FIFO にコマンドとパラメータを書く（SR の WFR を見て待つ）。
+    fn acrtc_fifo(&mut self, words: &[u16]) {
+        self.ww(0x20_0000, 0);
+        for &w in words {
+            while self.sr() & 0x02 == 0 {}
+            self.ww(0x20_0002, w);
+        }
+    }
+
+    /// Fabric のチャネル 0 も ACRTC のコマンドも済んでいるか。
+    fn dma_idle(&mut self) -> bool {
+        self.sys.sync(self.at);
+        self.sys.fabric.status(0) & 0x01 == 0 && self.sys.ports.acrtc.acrtc.idle()
     }
 
     /// 描画のコマンドを実行していないか。
@@ -652,8 +798,192 @@ fn window_access(d: &mut Drv) {
     }
 }
 
+/// ブリッジの筋書きで 68000 が書き換えてよい ACRTC のレジスタ（点滅とカーソル。DMA にも描画にも関わらない）。
+const SAFE_REGS: [u16; 4] = [0x90, 0x98, 0x9A, 0x9C];
+
+/// ACRTC の窓のアクセスを乱数で 1 つ出す（DR-168）。データの口は、AR を害のないレジスタにしてから使う。バイトの
+/// 書込みは DMA の間には出さない（CQ が 67 クロック立ったままで、port 1 のアクセスが時間切れになる。video.md §04）。
+fn acrtc_access(d: &mut Drv) {
+    let base = 0x20_0000;
+    let reg = SAFE_REGS[d.rng.next(4) as usize];
+    let mut x = d.rng.next(100);
+    if (70..80).contains(&x) && !d.dma_idle() {
+        x = 0;
+    }
+    match x {
+        0..=39 => {
+            d.cycle(base, Size::Word, None);
+        }
+        40..=54 => {
+            d.ww(base, reg);
+            d.cycle(base + 2, Size::Word, None);
+        }
+        55..=69 => {
+            d.ww(base, reg);
+            let v = d.rng.next(0x1_0000) as u16;
+            d.cycle(base + 2, Size::Word, Some(v));
+        }
+        70..=79 => {
+            // バイトの書込み（同じバイトを並べた語が届き、バスエラー）：AR に、続けてデータに
+            let lane = d.rng.next(2) as u32;
+            d.cycle(base + lane, Size::Byte, Some(reg));
+            let v = d.rng.next(0x100) as u16;
+            let lane = d.rng.next(2) as u32;
+            d.cycle(base + 2 + lane, Size::Byte, Some(v));
+        }
+        80..=87 => {
+            // バイトの読出し：選ばれずバスエラー
+            let off = d.rng.next(4) as u32;
+            d.cycle(base + off, Size::Byte, None);
+        }
+        _ => {
+            // 窓の中の外れた番地（Z1・Z2 で外れる）
+            let off = 4 << d.rng.next(10);
+            let w = (d.rng.next(2) == 0).then_some(0x1234);
+            d.cycle(base + off, Size::Word, w);
+        }
+    }
+}
+
+/// Fabric のチャネル 0 を設定して始める（acrtc_port.rs の `channel_format` と同じ順）。
+#[allow(clippy::too_many_arguments)]
+fn channel(
+    d: &mut Drv,
+    src: u16,
+    dst: u16,
+    src_addr: u16,
+    dst_addr: u16,
+    count: u16,
+    step: u16,
+    format: u16,
+) {
+    let f = 0x25_0000;
+    for (off, v) in [
+        (0x00, src),
+        (0x02, dst),
+        (0x06, src_addr),
+        (0x0A, dst_addr),
+        (0x0C, count),
+        (0x0E, step),
+        (0x10, step),
+        (0x12, format),
+        (0x1A, 0),
+        (0x1C, 1),
+    ] {
+        d.ww(f + off, v);
+    }
+}
+
+/// port 1 の DMA を 1 つ始める（DR-168）：Temporal RAM（8 bit をゼロ拡張）か Staging RAM から DWT で VRAM へ、か、
+/// DRD で VRAM から Staging RAM へ。語の数と RWP は乱数。
+fn start_dma(d: &mut Drv) {
+    let n = 1 + d.rng.next(48) as u16;
+    let rwp = d.rng.next(0x3000) as u32;
+    d.acrtc_fifo(&[
+        0x080C,
+        (rwp >> 12) as u16,
+        0x080D,
+        ((rwp & 0xFFF) << 4) as u16,
+    ]);
+    let addr = 2 * d.rng.next(0x700) as u16;
+    match d.rng.next(3) {
+        0 => {
+            d.acrtc_fifo(&[0x2800, n - 1, 0]);
+            channel(d, 7, 1, addr / 2, 0, n, 1, 2);
+        }
+        1 => {
+            d.acrtc_fifo(&[0x2800, n - 1, 0]);
+            channel(d, 0, 1, addr, 0, n, 2, 1);
+        }
+        _ => {
+            d.acrtc_fifo(&[0x2400, n - 1, 0]);
+            channel(d, 1, 0, 0, 0x1000 + addr, n, 2, 1);
+        }
+    }
+}
+
+/// ブリッジの筋書き（DR-168）：案B の画面を動かし、DMA を許して（CCR の DDM・DRC）、port 1 の DMA を続けながら、
+/// 68000 が ACRTC の窓を乱数で叩く。
+fn random_bridge(name: &'static str, seed: u64, len: u64) -> Scenario {
+    let mut rng = Rng(seed);
+    let mut sys = System::new();
+    for w in sys.ports.acrtc.vram.0.iter_mut() {
+        *w = rng.next(0x1_0000) as u16;
+    }
+    for b in sys.ports.temporal.mem.iter_mut() {
+        *b = rng.next(0x100) as u8;
+    }
+    for b in sys.ports.staging.iter_mut() {
+        *b = rng.next(0x100) as u8;
+    }
+    let vram0 = sys.ports.acrtc.vram.0.to_vec();
+    probe_on(&mut sys);
+    let (mut log, mut vid, mut brg) = (CpuLog::default(), Vid::default(), Brg::default());
+    {
+        let mut d = Drv {
+            sys: &mut sys,
+            log: &mut log,
+            vid: &mut vid,
+            brg: &mut brg,
+            rng,
+            at: 8,
+        };
+        for (r, v) in CASE_B {
+            d.acrtc(r, v);
+        }
+        d.acrtc(0x02, 0x2A00);
+        let end = d.at + len;
+        while d.at < end {
+            if d.dma_idle() {
+                // DMA の合間に、バイトの書込みを含むアクセスを出す
+                for _ in 0..d.rng.next(4) {
+                    acrtc_access(&mut d);
+                }
+                start_dma(&mut d);
+            }
+            match d.rng.next(100) {
+                0..=59 => acrtc_access(&mut d),
+                60..=84 => {
+                    let n = 1 + d.rng.next(20);
+                    d.idle(n);
+                }
+                _ => {
+                    let n = 1 + d.rng.next(300);
+                    d.idle(n);
+                }
+            }
+        }
+        let at = d.at;
+        d.sys.sync(at);
+    }
+    finish(name, sys, log, vid, brg, vram0)
+}
+
+/// 筋書きの終わり：記録を取り出して閉じる。
+fn finish(
+    name: &'static str,
+    mut sys: System,
+    log: CpuLog,
+    mut vid: Vid,
+    mut brg: Brg,
+    vram0: Vec<u16>,
+) -> Scenario {
+    drain(&mut sys, &mut vid, &mut brg, true);
+    vid.finish();
+    writeln!(brg.out, "Z {}", sys.ports.now()).unwrap();
+    let vram = sys.ports.acrtc.vram.0.to_vec();
+    Scenario {
+        name,
+        log,
+        vid,
+        brg,
+        vram0,
+        vram,
+    }
+}
+
 /// 乱数の画面：VRAM を乱数で埋め、案B の画面を動かして、描画・表示の設定・映像の窓のアクセスを混ぜる。
-fn random_display(seed: u64, len: u64) -> (CpuLog, Vid, Vec<u16>, Vec<u16>) {
+fn random_display(name: &'static str, seed: u64, len: u64) -> Scenario {
     let mut sys = System::new();
     let mut rng = Rng(seed);
     for w in sys.ports.acrtc.vram.0.iter_mut() {
@@ -661,13 +991,13 @@ fn random_display(seed: u64, len: u64) -> (CpuLog, Vid, Vec<u16>, Vec<u16>) {
     }
     let vram0 = sys.ports.acrtc.vram.0.to_vec();
     probe_on(&mut sys);
-    let mut log = CpuLog::default();
-    let mut vid = Vid::default();
+    let (mut log, mut vid, mut brg) = (CpuLog::default(), Vid::default(), Brg::default());
     {
         let mut d = Drv {
             sys: &mut sys,
             log: &mut log,
             vid: &mut vid,
+            brg: &mut brg,
             rng,
             at: 8,
         };
@@ -702,10 +1032,7 @@ fn random_display(seed: u64, len: u64) -> (CpuLog, Vid, Vec<u16>, Vec<u16>) {
         let at = d.at;
         d.sys.sync(at);
     }
-    drain(&mut sys, &mut vid, true);
-    vid.finish();
-    let vram = sys.ports.acrtc.vram.0.to_vec();
-    (log, vid, vram0, vram)
+    finish(name, sys, log, vid, brg, vram0)
 }
 
 fn hex16(words: &[u16]) -> String {
@@ -721,20 +1048,9 @@ struct Scenario {
     name: &'static str,
     log: CpuLog,
     vid: Vid,
+    brg: Brg,
     vram0: Vec<u16>,
     vram: Vec<u16>,
-}
-
-fn from_console(name: &'static str, mut c: Console, log: CpuLog, mut vid: Vid) -> Scenario {
-    drain(&mut c.sys, &mut vid, true);
-    vid.finish();
-    Scenario {
-        name,
-        log,
-        vid,
-        vram0: vec![0; 0x1_0000],
-        vram: c.sys.ports.acrtc.vram.0.to_vec(),
-    }
 }
 
 fn scenarios(quick: bool) -> Vec<Scenario> {
@@ -748,23 +1064,21 @@ fn scenarios(quick: bool) -> Vec<Scenario> {
             eprintln!("{name}: ROM がないので飛ばす");
             continue;
         };
-        let mut log = CpuLog::default();
-        let mut vid = Vid::default();
-        run_cpu(&mut c, &mut log, &mut vid, f(len));
-        out.push(from_console(name, c, log, vid));
+        let (mut log, mut vid, mut brg) = (CpuLog::default(), Vid::default(), Brg::default());
+        run_cpu(&mut c, &mut log, &mut vid, &mut brg, f(len));
+        out.push(finish(name, c.sys, log, vid, brg, vec![0; 0x1_0000]));
     }
     for (name, seed) in [
         ("random_display", 0x1985_0C0D_E0E0_7777_u64),
         ("random_display2", 0x0BAD_F00D_2468_1357),
     ] {
-        let (log, vid, vram0, vram) = random_display(seed, f(3));
-        out.push(Scenario {
-            name,
-            log,
-            vid,
-            vram0,
-            vram,
-        });
+        out.push(random_display(name, seed, f(3)));
+    }
+    for (name, seed) in [
+        ("random_bridge", 0x5EED_AC0D_1985_0001_u64),
+        ("random_bridge2", 0x7777_0C0D_D3AC_2468),
+    ] {
+        out.push(random_bridge(name, seed, f(3)));
     }
     out
 }
@@ -778,8 +1092,10 @@ fn video_traces() {
         let random = name.starts_with("random");
         // 表示の読出し、リフレッシュ、属性のサイクルと、色の付いた画素がある（短いと BIOS はまだ表示を始めない）
         if random || !quick {
-            // ゲームは初めの数フレームでは色を付けない（パレットが黒のまま VRAM を消す）
-            let lit = if name == "game" { 0 } else { 1000 };
+            // ゲームは初めの数フレームでは色を付けない（パレットが黒のまま VRAM を消す）。ブリッジの筋書きは
+            // パレットを書かない
+            let dark = name == "game" || name.starts_with("random_bridge");
+            let lit = if dark { 0 } else { 1000 };
             assert!(
                 v.kinds[1] > 1000 && v.kinds[4] > 100 && v.kinds[5] > 10 && v.lit >= lit,
                 "{name}: 種類 {:?}、色 {}",
@@ -787,7 +1103,23 @@ fn video_traces() {
                 v.lit
             );
         }
-        if random && !quick {
+        let (b, a) = (&s.brg.counts, &s.log.acounts);
+        if name.starts_with("random_bridge") {
+            // DMA の両向き、DONE の付いた答え、CQ、68000 の読み書き、バイトの書込み、DMA を待ったアクセス
+            let n = if quick { 50 } else { 200 };
+            assert!(
+                b[2] > n
+                    && b[3] > n
+                    && b[7] > 10
+                    && b[0] > 4 * n
+                    && a[0] > n
+                    && a[1] > n
+                    && a[2] > 10
+                    && a[4] > 10,
+                "{name}: ブリッジ {b:?}、ACRTC の窓 {a:?}"
+            );
+        }
+        if name.starts_with("random_display") && !quick {
             // 描画の読み書き、横のズーム、穴、ずらした描画のサイクル、ウィンドウ、カーソル、映像の窓のアクセス
             assert!(
                 v.kinds[6] > 100
@@ -814,10 +1146,18 @@ fn video_traces() {
             std::fs::write(d.join(format!("{name}.cpu")), format!("V 1\n{}", s.log.out)).unwrap();
             std::fs::write(d.join(format!("{name}.vram0.hex")), hex16(&s.vram0)).unwrap();
             std::fs::write(d.join(format!("{name}.vram.hex")), hex16(&s.vram)).unwrap();
+            std::fs::write(d.join(format!("{name}.brg")), format!("V 1\n{}", s.brg.out)).unwrap();
+            std::fs::write(
+                d.join(format!("{name}.acpu")),
+                format!("V 1\n{}", s.log.aout),
+            )
+            .unwrap();
             eprintln!(
                 "{name}: メモリサイクル {:?}（何もしない・表示・繰り返し・穴・リフレッシュ・属性・描画の読み・書き）、\
                  組にならない 2CLK {}、ずらした描画 {}、色の付いた画素 {}、DISP2 {}、CUD {}、\
-                 映像の窓 {c:?}（パレット・バスエラー・読出し・レジスタの書込み・RESET）",
+                 映像の窓 {c:?}（パレット・バスエラー・読出し・レジスタの書込み・RESET）、\
+                 ブリッジ {b:?}（CQ・T1・DMA の書込み・読出し・答え・打切り・RDY1・DONE）、\
+                 ACRTC の窓 {a:?}（読出し・書込み・バイトの書込み・ほかのバスエラー・5 ウェイト以上）",
                 v.kinds, v.singles, v.shifted, v.lit, v.disp2, v.cud
             );
         }

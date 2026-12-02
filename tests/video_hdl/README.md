@@ -1,29 +1,33 @@
 # A 基板の映像の部の HDL の模型
 
-最終試作機の A 基板の映像の部（`docs/spec/video.md`）のうち、VRAM の側（§03：VTM、番地のラッチ、HM4864A-12×16、描画の読出しの緩衝器）と出力の段（§05〜§08：表示のラッチ、画素のシフトレジスタと横のズーム、パレット、カーソル・点滅、ブランキング、RGB、同期、ラスタの番号と映像の割込み、パレットの書込みと写し、映像の窓）を、部品ごとの Verilog（Verilog-2005）でつないだ独立の模型。エミュレータ（`emulator/crates/board/src/video.rs` と `emulator/crates/chips/src/hd63484.rs`）の ACRTC のメモリサイクルと 2CLK ごとの出力段の状態、映像の窓のバスサイクルの記録と突き合わせる（DR-167）。ACRTC のブリッジ（§04。ABR・ADC と緩衝器、CPU の ACRTC のアクセスと port 1 の DMA）は、まだ入れていない。今は検証のためのもので、FPGA の HDL（`hardware/`）ではない。ライセンスはルートの `LICENSE`（MIT）。
+最終試作機の A 基板の映像の部（`docs/spec/video.md`）を、部品ごとの Verilog（Verilog-2005）でつないだ独立の模型。VRAM の側（§03：VTM、番地のラッチ、HM4864A-12×16、描画の読出しの緩衝器）と出力の段（§05〜§08：表示のラッチ、画素のシフトレジスタと横のズーム、パレット、カーソル・点滅、ブランキング、RGB、同期、ラスタの番号と映像の割込み、パレットの書込みと写し、映像の窓）は、エミュレータ（`emulator/crates/board/src/video.rs` と `emulator/crates/chips/src/hd63484.rs`）の ACRTC のメモリサイクルと 2CLK ごとの出力段の状態、映像の窓のバスサイクルの記録と突き合わせる（DR-167）。ACRTC のブリッジ（§04：ABR・ADC、CS の 74S74・74S32、R/W・RS の 74S157、データの 74LS245・74LS373・74LS244、同期化の 74LS175）は、別の模型で、エミュレータ（`emulator/crates/board/src/acrtc.rs` の `AcrtcBridge`）のブリッジの出来事（CQ、T1、DACK、port 1 のアクセスと答え、ACRTC の DMA のピン、RDY1）と ACRTC の窓のバスサイクルの記録と突き合わせる（DR-168）。今は検証のためのもので、FPGA の HDL（`hardware/`）ではない。ライセンスはルートの `LICENSE`（MIT）。
 
 | ファイル | 中身 |
 |---|---|
-| `video_pal.v` | 映像の部の PAL の module（VTM、ABR、ADC、VLD、FAD、VIQ、VSY、VPC、VDC、VPR、VRD）。`tools/video/pal/video.pal` から生成する（`py tools/video/video_logic.py --verilog`。手で直さない。古くないかは `--check` と `tools/video` の試験）。ABR・ADC はまだ使わない |
+| `video_pal.v` | 映像の部の PAL の module（VTM、ABR、ADC、VLD、FAD、VIQ、VSY、VPC、VDC、VPR、VRD）。`tools/video/pal/video.pal` から生成する（`py tools/video/video_logic.py --verilog`。手で直さない。古くないかは `--check` と `tools/video` の試験）。ABR・ADC はブリッジの模型が使う |
 | `video.v` | VRAM の側と出力の段のつなぎ方（module `video`）。部品は video.md §02・§11 の表のとおり。TTL とメモリは `../hostbus_hdl/ttl.v` |
 | `tb_video.v` | 記録を読み、ACRTC と 68000 の代わりをして回し、出てきたものを比べる試験台。決めごとは頭の注 |
+| `bridge.v` | ブリッジのつなぎ方（module `vbridge`）。部品は video.md §02・§04 のとおり（74S260 と 74S74 は基板では VDC・HS1 と分け合うが、ここでは別に置く） |
+| `tb_bridge.v` | ブリッジの記録を読み、ACRTC、B 基板（P1A と Fabric の OP・FD）、68000 の代わりをして回し、出てきたものを比べる試験台。決めごとは頭の注 |
 | `run.py` | 記録を作り、組み、回す。シミュレータの探し方は `../hostbus_hdl/run.py` を使う。`test_video_hdl.py` はその試験（シミュレータがなければ飛ばす。PAL の式をわざと変えると食い違うことも確かめる） |
 
 ## 回し方
 
 ```
-py tests/video_hdl/run.py            # 記録 4（起動、ゲーム、乱数の画面 2 通り。どれも 3 フレーム）
+py tests/video_hdl/run.py            # 記録 6（起動、ゲーム、乱数の画面 2 通り、乱数のブリッジ 2 通り。どれも 3 フレーム）を両方の試験台で
 py tests/video_hdl/run.py --quick    # 記録の長さを 4 分の 1 にする
+py tests/video_hdl/run.py --part bridge  # ブリッジの試験台だけ（video は VRAM の側と出力段だけ）
 py tests/video_hdl/run.py --yosys    # Yosys でも読む（PAL の検査、つなぎ方のピンの検査）
-py tests/video_hdl/run.py --seed 7   # 68000 のストローブの遅れの乱数を変える
-py tests/video_hdl/run.py --as-late  # AS の戻りを次の S0 の縁より遅らせるものも混ぜる（パレットの書込みの待ちが食い違いうる）
+py tests/video_hdl/run.py --seed 7   # 68000 のストローブの遅れと、試験台の遅れの乱数を変える
+py tests/video_hdl/run.py --as-late  # AS の戻りを次の S0 の縁より遅らせるものも混ぜる（パレットの書込みの待ちが食い違いうる。video だけ）
 ```
 
 - 要るもの：cargo と、Icarus Verilog（`iverilog`・`vvp`）。PATH になければ、Windows では WSL の中のもの（`wsl -d <名前>`。名前は環境変数 `FC85_WSL_DISTRO`、既定は `Ubuntu`）。Yosys は任意。
-- 記録は `emulator/target/video-hdl/` に書く（試験 `video_trace` を環境変数 `FC85_VIDEO_TRACE` を付けて回す。形式は `video_trace.rs` の頭の注）。筋書きごとに、ACRTC のメモリサイクルと 2CLK ごとの色・状態（`.vid`）、映像の窓のバスサイクル（`.cpu`）、初めと終わりの VRAM（`.vram0.hex`・`.vram.hex`）。リポジトリには入れない。起動とゲームの記録は、Boot ROM とサンプルを組んでいなければ作らない。
+- 記録は `emulator/target/video-hdl/` に書く（試験 `video_trace` を環境変数 `FC85_VIDEO_TRACE` を付けて回す。形式は `video_trace.rs` の頭の注）。筋書きごとに、ACRTC のメモリサイクルと 2CLK ごとの色・状態（`.vid`）、映像の窓のバスサイクル（`.cpu`）、初めと終わりの VRAM（`.vram0.hex`・`.vram.hex`）、ブリッジの出来事（`.brg`）、ACRTC の窓のバスサイクル（`.acpu`）。リポジトリには入れない。起動とゲームの記録は、Boot ROM とサンプルを組んでいなければ作らない。
 - 乱数の画面は、VRAM を乱数で埋め、案B の画面にウィンドウを足して動かし、表示の設定（横のズーム、HSD、カーソル、点滅、単一・インタリーブのアクセスと ACP、DSK・CSK、ウィンドウの表示とブランク）、描画（CLR と SCLR）、映像の窓のアクセス（パレットの語とバイトの書込み、DIRECT、VIDEO_IRQ・LINE_CMP・LINE の書込み、VIDEO_IRQ・LINE の読出し、バスエラーになるアクセス）を混ぜる。
+- 乱数のブリッジは、VRAM・Temporal RAM・Staging RAM を乱数で埋め、案B の画面を動かし、CCR で DMA を許して（DDM・DRC）、port 1 の DMA を続ける（Temporal RAM の 8 bit をゼロ拡張して、か Staging RAM の語を DWT で VRAM へ、DRD で VRAM から Staging RAM へ。語の数と RWP は乱数）。その間に 68000 が ACRTC の窓を乱数で叩く（SR の読出し、AR の書込み、害のないレジスタの読み書き、選ばれずバスエラーになるバイトの読出しと窓の中の外れた番地。AR・データへのバイトの書込みは、CQ が 67 クロック立ったままで port 1 のアクセスが時間切れになるので、DMA の合間にだけ出す）。
 - 試験台は食い違いを 10 件まで出し（10 件を越えたらそこで終える）、最後に `RESULT PASS` か `RESULT FAIL` を出す。
-- かかる時間（WSL の Icarus、4 本を並べて回す）：全部で 1 分半ほど（3 フレームの記録 1 本はメモリサイクル 13 万、画素 25 万）、`--quick` で 1 分ほど（どちらも cargo と組立てを含む）。
+- かかる時間（WSL の Icarus、並べて回す）：全部で 2 分ほど（3 フレームの記録 1 本はメモリサイクル 13 万、画素 25 万、ブリッジの 16 MHz の縁 80 万。乱数のブリッジは port 1 のアクセス 1 万 3 千、CQ 1 万 4 千）、`--quick` で 1 分半ほど（どちらも cargo と組立てを含む）。
 
 ## 模型の決めごと
 
@@ -39,9 +43,20 @@ py tests/video_hdl/run.py --as-late  # AS の戻りを次の S0 の縁より遅�
 - 同期（CSYNC・BFP・PCP）は、DCK ごとに video.md §06 の規則（HSYNC の終わりからのドットの数）と比べる。
 - 試験台の task のうち、いくつもの流れから呼ぶもの（`wait_until`、`fail`）は automatic にする。Icarus は task の呼出しを別の流れにするので、静的な引数だと、同じ時刻に呼んだ別の流れの値で上書きされる（`../hostbus_hdl/tb_hostbus.v` も同じに直した）。
 
+### ブリッジ
+
+- 遅れは、エミュレータの時刻に合わせるところだけを入れた：CS の 74S74 の CLK→Q を 20 ns（CQ の縁から CS↓ まで 51.25 ns。エミュレータの `T_CS`）、74LS175 の D を 10 ns 遅らせて入れる（縁の 10 ns 前までに変わった値を取る。エミュレータの LS の判定点）。ほかは 0 で、時間の予算は video.md §09。
+- ACRTC の CPU のアクセスは、記録の T1 から、読出しの語（次の 2CLK の立上りの 10 ns 後）と DTACK（T1＋2CLK＋1020 単位。エミュレータの `acrtc_dtack` が、ADC と 68000 の取込みの準備まで含める）を出し、CS↑ の 10〜90 ns 後に戻す。DMA の DTACK はエミュレータと同じ 2CLK の立上り＋1164 単位に出し、DACK↑ の 25〜90 ns 後に戻す（tDDTLH。b_dtk_dma の 75 ns を少し越えるまで）。
+- B 基板の OP の向き（OPW）は、そのアクセスの q0 の 35〜75 ns 後から IL が取り込む q0 まで保ち（`video_logic.py` と同じ。q1 の縁では前の値でもよい）、それ以外の q0 では乱数にする。port 1 のアクセスのないスロットでは、ほかのポートの語を FD に乱数で出し、ラッチの出力（RHN）と重ならないかを見る。
+- 74LS175 の 1 段目の D が C16 の縁の ±0.2 ns で変わると、エミュレータは準安定の乱数でどちらにも決めるので、その後 6 縁の間は同期化に関わる比べ（RDY1、DTS、DONE、RL）を飛ばして数える（3 フレームの乱数のブリッジで 1 本あたり 320 回ほど縁の近くで変わり、そのうち 35 回ほどの比べを飛ばす）。
+- 記録の終わり（`Z`）より後の縁は比べない（終わりにかかる port 1 のアクセスは、回路の側では続く）。
+
 ## 突き合わせで分かったこと
 
-- 回路の側の食い違いは、まだない（DR-167）。食い違ったのは記録と試験台の側だけだった：
+- ブリッジは、組んだ最初からエミュレータと合った（DR-168）。食い違ったのは試験台と筋書きの側だけだった：
+  - CPU の書込みの語を CS↑ の時刻ちょうどに見ていたので、AS↑ で 74LS245 を閉じる式（WQ の項を除いたもの）でも、閉じる前の値を見て通った。ACRTC の保持の分、3 ns 後に見るようにした。
+  - 乱数の筋書きが DMA の間にバイトの書込みを出すと、CQ が 67 クロック立ったままで port 1 のアクセスが時間切れになり、DMA が進まなかった（video.md §04 の「バイトのアクセス」のとおり）。DMA の合間にだけ出すようにした。
+- VRAM の側と出力段の回路の側の食い違いは、まだない（DR-167）。食い違ったのは記録と試験台の側だけだった：
   - エミュレータは表示が止まっている間のメモリサイクルの位相を持たないので、表示の動き始めで半周期ずれ、試験台の VTM が 1 サイクルの間、短い RAS（46.6 ns）を出した。止まっている間の位相を動き始めに合わせて記録するようにした。
   - バスエラーで終わるバイトのパレットの書込みを、記録に 1 バイトのまま書いていた（68000 は両方のレーンに出す）。
   - 試験台の `wait_until` が静的な task で、同じ時刻に別の流れが呼ぶと、早く目覚めた。

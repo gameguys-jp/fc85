@@ -153,6 +153,49 @@ impl Pin {
     }
 }
 
+/// HDL の模型（tests/video_hdl の tb_bridge.v）に渡すブリッジの記録の 1 つ（DR-168）。時刻は core の単位。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BridgeEvent {
+    /// ABR が CQ を立てた 16 MHz の縁と T1（2CLK が止まっていれば `None`）。
+    Cq { t: Time, t1: Option<Time> },
+    /// CQ を戻す縁（AS の戻りを見る縁）と、T1 でレジスタを読み書きするか。
+    Release { end: Time, take: bool },
+    /// ACRTC が 68000 のアクセスを受けた 2CLK の立上り（T1）と RS、書込みか、値（書いた語か読んだ語）。
+    Take {
+        e: Time,
+        rs: bool,
+        write: bool,
+        value: u16,
+    },
+    /// ABR の DACK（FO）が変わった縁。
+    Dack { t: Time, on: bool },
+    /// P1A が DACKN を出した q0 の縁、向き（ACRTC への書込みか）、書込みの語。
+    Start { t: Time, write: bool, data: u16 },
+    /// P1A が同期化した DTACK を見た縁（d）、語、DONE。
+    Reply { t: Time, data: u16, done: bool },
+    /// Fabric の打切りで P1A が DACKN を戻した q0 の縁。
+    Abort { t: Time },
+    /// ACRTC の DREQ・DTACK（DMA）・DONE のピンが変わった 2CLK の立上りと、その後の値、DMA の読出しの語。
+    Pins {
+        e: Time,
+        dreq: bool,
+        dtack: bool,
+        done: bool,
+        data: u16,
+    },
+    /// RDY1 が変わった q2 の縁。
+    Rdy { t: Time, on: bool },
+}
+
+/// ブリッジの記録（DR-168）。取る間は `quiet` の道（`run_quiet` と `can_run_quiet`）を使わない。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BridgeProbe {
+    pub events: Vec<BridgeEvent>,
+    /// 最後に書いた ACRTC のピン（DREQ、DTACK、DONE）と RDY1。
+    pins: (bool, bool, bool),
+    rdy1: bool,
+}
+
 /// 68000 の ACRTC のアクセス（DR-158）：CQ を待ち、T1 でレジスタを読み書きする。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct CpuAccess {
@@ -256,6 +299,9 @@ pub struct AcrtcBridge {
     /// VRAM の個体と温度（DR-072 の `dram unit`・`dram temp` と同じ値。通常モードは個体 0・25 °C）。
     #[serde(default)]
     access_env: DramEnv,
+    /// HDL の模型に渡すブリッジの記録（DR-168）。`Some` の間だけ取る。保存には入れない。
+    #[serde(skip)]
+    pub probe: Option<Box<BridgeProbe>>,
 }
 
 fn board_21m() -> Time {
@@ -311,6 +357,15 @@ impl AcrtcBridge {
             vram_read: AccessTime::default(),
             vram_write: AccessTime::default(),
             access_env: DramEnv::default(),
+            probe: None,
+        }
+    }
+
+    /// ブリッジの記録に 1 つ足す（取っていなければ何もしない。DR-168）。
+    #[inline]
+    fn note(&mut self, ev: BridgeEvent) {
+        if let Some(p) = self.probe.as_mut() {
+            p.events.push(ev);
         }
     }
 
@@ -437,6 +492,9 @@ impl AcrtcBridge {
         if let Some((a, _)) = self.cq {
             self.cq = Some((a, end));
         }
+        if self.probe.is_some() {
+            self.note(BridgeEvent::Release { end, take });
+        }
         if let Some(c) = &mut self.cpu
             && !c.done
         {
@@ -466,7 +524,7 @@ impl AcrtcBridge {
         }
         if self.active || starting.is_some() {
             self.dack_slots += 1;
-        } else if self.quiet(t0) {
+        } else if self.quiet(t0) && self.probe.is_none() {
             self.run_quiet(end);
             return;
         }
@@ -484,6 +542,7 @@ impl AcrtcBridge {
             if q == 0 && self.abort_q0 {
                 self.abort_q0 = false;
                 self.active = false;
+                self.note(BridgeEvent::Abort { t: f });
             }
             if self.active || !self.calm(f) {
                 self.ff_edge(f, q);
@@ -491,9 +550,24 @@ impl AcrtcBridge {
                 // `ff_edge` の落ち着いた道で、P1A が何もしていないとき
                 self.rdy1 = self.dreq.level;
             }
+            if q == 2
+                && let Some(p) = self.probe.as_mut()
+                && p.rdy1 != self.rdy1
+            {
+                p.rdy1 = self.rdy1;
+                p.events.push(BridgeEvent::Rdy {
+                    t: f,
+                    on: self.rdy1,
+                });
+            }
             // port 1 のアクセスが OP に入る q0 の縁で DACKN を出す（この縁では答えない）
             if q == 0 && starting.is_some() {
                 self.active = true;
+                self.note(BridgeEvent::Start {
+                    t: f,
+                    write: self.bus_write,
+                    data: self.bus_data,
+                });
             }
         }
         while self.clk.next() < end {
@@ -532,7 +606,7 @@ impl AcrtcBridge {
     /// `quiet` のまま（どの条件も、時刻が進むと成り立ち続けるか、ホストか P1A でしか変わらない。DR-136）。
     #[inline]
     pub fn can_run_quiet(&self) -> bool {
-        !self.active && self.quiet(self.now)
+        !self.active && self.probe.is_none() && self.quiet(self.now)
     }
 
     /// `can_run_quiet` の間の、`end` までのスロットを、`run_slot(t0, None)` を続けて呼んだのと同じに進める
@@ -747,12 +821,14 @@ impl AcrtcBridge {
                 ..c
             });
             self.cq = Some((t, Time::MAX));
+            self.note(BridgeEvent::Cq { t, t1 });
         }
         let cq_new = self.cq_on(t);
         let dkf = self.active;
         let fs = (dkf && (self.fs || !(cq_old || cq_new))) || (self.fs && self.fo);
         let fo = dkf && self.fs && self.fsd;
         if fo != self.fo {
+            self.note(BridgeEvent::Dack { t, on: fo });
             self.dack.set(fo, t + T_ABR);
             if !fo && self.dtack.set(false, t + T_ABR + T_S32) {
                 // 同期化に入る DTACK（74S32）は FO を戻すと上がる
@@ -786,6 +862,7 @@ impl AcrtcBridge {
             };
             self.reply = Some((v, done));
             self.reply_edge = q as u8;
+            self.note(BridgeEvent::Reply { t, data: v, done });
         }
     }
 
@@ -886,6 +963,13 @@ impl AcrtcBridge {
                 None => c.read = self.acrtc.read(c.rs),
             }
             c.done = true;
+            let ev = BridgeEvent::Take {
+                e,
+                rs: c.rs,
+                write: c.write.is_some(),
+                value: c.write.unwrap_or(c.read),
+            };
+            self.note(ev);
         }
         let dack = self.dack.value(e.saturating_sub(T_DAKS));
         self.acrtc.set_dack(dack, self.bus_write, self.bus_data);
@@ -900,6 +984,19 @@ impl AcrtcBridge {
         let acdt = self.acrtc.dma_dtack();
         let rose = acdt && !self.acdt;
         self.acdt = acdt;
+        if let Some(p) = self.probe.as_mut() {
+            let pins = (self.acrtc.dreq(), acdt, self.acrtc.done());
+            if pins != p.pins {
+                p.pins = pins;
+                p.events.push(BridgeEvent::Pins {
+                    e,
+                    dreq: pins.0,
+                    dtack: pins.1,
+                    done: pins.2,
+                    data: self.acrtc.dma_data(),
+                });
+            }
+        }
         let changed = self.dreq.set(self.acrtc.dreq(), e + T_DRQD)
             | (rose && self.fo && self.dtack.set(true, e + T_DDTZL + T_S32))
             | self.done.set(self.acrtc.done(), e + T_DND);

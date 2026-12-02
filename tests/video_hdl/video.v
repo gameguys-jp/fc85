@@ -1,13 +1,13 @@
 // A 基板の映像の部の模型（docs/spec/video.md。DR-167）：VRAM の側（§03）と、出力の段・ラスタの番号と映像の割込み・
 // パレットの書込みと映像の窓（§05〜§08）。ACRTC のブリッジ（§04。ABR・ADC と 74S157・74S32・74LS245・74LS373・
-// 74LS244・74LS175 の同期化）はまだ入れない。ACRTC（HD63484）は試験台が記録からピンを出す。
+// 74LS244・74LS175 の同期化）は別の模型 bridge.v（DR-168）。ACRTC（HD63484）は試験台が記録からピンを出す。
 //
 // - 部品は video.md §02・§11 の表のとおり。PAL は video_pal.v（tools/video/pal/video.pal から生成）、TTL とメモリは
 //   tests/hostbus_hdl/ttl.v。
 // - ACRTC のピンの値は、HSYNC・VSYNC・AS・DISP1N・DISP2N・CUD1N・CUD2N が Low で効く。MCYC はメモリサイクルの前半で
 //   Low、DRAW は描画のサイクルで Low、MRD は書込みで Low。
 // - 74S260 の Z1（A6–A2）はブリッジの ADC が使うので、ここでは出すだけ。74S74 のブリッジの半分（CS の半周期の
-//   遅れ）は、まだつながない。
+//   遅れ）はつながない（bridge.v が別に持つ）。
 // - 74S74 の CLK→Q（DCK、AV、HS1）だけに遅れ（TPD）を与える。DCK で動く登録の部品が、21.47727 MHz の同じ縁で
 //   変わる VTM の出力を落ち着いた値で見るため。
 // - 登録の PAL の電源投入時の値は、ACRTC が止まっている（HSYNC・VSYNC が Low）状態にそろえる [P]。
@@ -199,7 +199,7 @@ module video (
         .IRQ2N(irq6n));
 
     // ---------------------------------------------------------------- パレットの書込みと映像の窓（§08）
-    // 74S74 の残りの半分：HS1（HSYNC を C16 で取る。もう半分はブリッジの CS の遅れで、まだつながない）
+    // 74S74 の残りの半分：HS1（HSYNC を C16 で取る。もう半分はブリッジの CS の遅れで、bridge.v が別に持つ）
     wire hs1, hs1_nc, hs2, armn, dkn;
     wire pseln, lrdn, irdn, rdn;
     ttl_74s74 #(.TPD(3.0)) u_hs1 (
