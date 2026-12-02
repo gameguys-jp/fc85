@@ -1,0 +1,54 @@
+; BDC (PAL16L8A)  B 基板の ADPCM の窓（0x230000。A 基板の 74LS138 の出力 3 の Y3N）と Temporal の窓（0x240000。出力 4 の Y4N）の解読。組合せ。Z1 は 74S260 の NOR（A11–A7）、Z2 は同じ 74S260 のもう片方の NOR（A6・A5・A3）。ADPCM は 0x00 CTRL、0x02 STATUS、DOC 子基板がなければ 0x10 DAC_CTRL、0x12 DAC_STATUS、0x14 DAC_DATA、Temporal は 0x00 W、0x02 R、0x04 CTRL、0x06 DIST。VSELN は窓の中の正しい番地（語かは BWQ が UDS・LDS で見る）。読出しの許可は RTWN・RTRN・RTDN（74LS374×2 ずつ）、RTCN（CTRL の下位の 74LS244）、RAN（ADPCM の 0x00・0x02・0x10・0x12 の下位の 74LS253×4）、RDDN（DAC_DATA の 74LS244×2）、RHN（上位 8 bit を RMX が出す読出し）。どの出力も B 基板の AS（ASN）で切る：Y3N・Y4N は AS が戻ってから 63 ns ほど遅れて戻るので、その間に次のサイクルの番地に変わると解読がひげを出し、外れた番地のバスエラーの終わりで BWQ がストローブを出しうる。AS で切れば、AS が戻った後の番地の変化は出力に出ない（docs/spec/bports.md §03）
+PIN Y3N Y4N Z1 Z2 A4 A2 A1 RW DOC GND ASN VSELN RTWN RTRN RTCN RTDN RAN RDDN RHN VCC
+/VSELN = /ASN*/Y3N*Z1*Z2*/A4*/A2 + /ASN*/Y3N*Z1*Z2*A4*/A2*/DOC + /ASN*/Y3N*Z1*Z2*A4*/A1*/DOC
++ /ASN*/Y4N*Z1*Z2*/A4
+/RTWN = /ASN*/Y4N*Z1*Z2*/A4*RW*/A2*/A1
+/RTRN = /ASN*/Y4N*Z1*Z2*/A4*RW*/A2*A1
+/RTCN = /ASN*/Y4N*Z1*Z2*/A4*RW*A2*/A1
+/RTDN = /ASN*/Y4N*Z1*Z2*/A4*RW*A2*A1
+/RAN = /ASN*/Y3N*Z1*Z2*RW*/A4*/A2 + /ASN*/Y3N*Z1*Z2*RW*A4*/A2*/DOC
+/RDDN = /ASN*/Y3N*Z1*Z2*RW*A4*A2*/A1*/DOC
+/RHN = /ASN*/Y3N*Z1*Z2*RW*/A4*/A2 + /ASN*/Y3N*Z1*Z2*RW*A4*/A2*/DOC + /ASN*/Y4N*Z1*Z2*/A4*RW*A2*/A1
+
+; BWQ (PAL20R8A)  2 つの窓の DTACK と書込みのストローブ。16 MHz の縁（C16）ごと。PH1・PH0 は TIM の位相（縁で見る値は q0 の縁で 3、q2 の縁で 1）。ASQ は AS を q2 の縁でだけ取り直したもの（q0 の縁では前の q2 の縁の値）。WQ は窓の正しい語のアクセスを q0 の縁で認めたもの（ASQ と VSEL と UDS・LDS。S0 が q2 なら S0 から 6 つ目の縁、q0 なら 8 つ目の縁）で、次の q0 の縁で落とす。74S03 で AS と合わせて IODTKN（開放コレクタ）に出し、68000 は次の立下り（q1）で見る（待ちは 1 か 2。読出しはいつも q3 の立下りで取る）。WPN は語の書込みを認めた q0 の縁から 1 周期 L（Temporal の 0x06 は受けるだけで出さない）で、74S138 の /G2A。WC2–WC0 は 74S138 の C・B・A（0 ACTRL、1 ASTAT、2 TW、3 TR、4 DCTRL、5 DSTAT、6 DDATA、7 TCTRL）。ストローブは q0＋26 から q1＋26 まで出て、受ける側は q1 の縁で取る（docs/spec/bports.md §03）
+PIN C16 PH1 PH0 ASN VSELN UDSN LDSN RW A4 A2 A1 GND GND Y3N NC NC WC0 WC1 WC2 WPN WQ ASQ NC VCC
+/ASQ := /PH1*PH0*ASN + PH1*/ASQ + /PH0*/ASQ
+/WQ := WQ*PH1*PH0 + /WQ*/PH1 + /WQ*/PH0 + /WQ*/ASQ + /WQ*VSELN + /WQ*UDSN + /WQ*LDSN
+/WPN := PH1*PH0*ASQ*/VSELN*/UDSN*/LDSN*/RW*/WQ*/Y3N + PH1*PH0*ASQ*/VSELN*/UDSN*/LDSN*/RW*/WQ*/A2
++ PH1*PH0*ASQ*/VSELN*/UDSN*/LDSN*/RW*/WQ*/A1
+/WC2 := /Y3N*/A4 + Y3N*/A2
+/WC1 := /Y3N*/A2
+/WC0 := /A1*/Y3N + /A1*/A2
+
+; TA (PAL20R8A)  Temporal RAM のポインタの進めと一致の印。C16 の縁ごと。IW・IR は Fabric の port 6 の書込み（T6WN）と port 7 の読出し（T7RN）を q0 の縁（WPHN が L）で取ったもので、q1 の縁で 74LS163A×4 の ENP に効く。CW・CR（L で有効）は q1 の縁で IW・IR を受け、次の q0 の縁まで保つ。q1 の縁でポインタを消すとき（TB の CLRWN・CLRRN）と CPU の CLEAR（TCN と BD0）では受けない。OVR・UND（L で有効）は次の q0 の縁で CW・CR と 74LS688×2 の一致（EQN）から立て（68000 が CTRL を取る q3 の立下りから離すため）、CPU の CTRL の書込み（q1 の縁の TCN）の CLEAR（BD0）と W1C（BD8・BD9）で消す。電源投入（RESN）で消す。EQS（L で有効）は q0 の縁の一致（CTRL の bit 4 の読出し）。PCLR（L で有効）は CPU の CLEAR を次の q0 の縁まで保ち、TB がそこでポインタの消去を出す（docs/spec/bports.md §04）
+PIN C16 WPHN NC T6WN T7RN EQN TCN BD0 BD8 BD9 RESN GND GND CLRWN PCLRN EQSN UNDN OVRN CRN CWN IR IW CLRRN VCC
+/IW := WPHN + T6WN
+/IR := WPHN + T7RN
+/CWN := IW*CLRWN*CLRRN*TCN + IW*CLRWN*CLRRN*/BD0 + /CWN*WPHN
+/CRN := IR*CLRWN*CLRRN*TCN + IR*CLRWN*CLRRN*/BD0 + /CRN*WPHN
+/OVRN := RESN*/WPHN*/CWN*/EQN + RESN*/OVRN*TCN + RESN*/OVRN*/BD0*/BD8
+/UNDN := RESN*/WPHN*/CRN*/EQN + RESN*/UNDN*TCN + RESN*/UNDN*/BD0*/BD9
+/EQSN := /WPHN*/EQN + WPHN*/EQSN
+/PCLRN := /TCN*BD0 + WPHN*/PCLRN
+
+; TB (PAL20R8A)  Temporal RAM の CTRL と、ポインタの消去。C16 の縁ごと。SYNC・RSYNC・HOLD は CPU の CTRL の書込み（q1 の縁の TCN）で BD1–BD3 を取り、68000 の RESET（RSTN）で消す。HOLD は 74S00 で SEL（書込みの側）と合わせて Temporal RAM の 74S138 の G1 を止める。CLRWN・CLRRN（L で有効）は q0 の縁で出して q1 の縁で 74LS163A の /CLR に効く：PORT_RESET（PRST の RST6N・RST7N。q0 の縁で L か、前の q1〜q3 の縁で L を CPW・CPR が覚えた）、CPU の CLEAR（TA の PCLRN）、VBlank の立上り（74S74 が SCLK で取った VB1 と、q0 の縁ごとの前の値 VB2。SYNC なら両方、RSYNC なら R だけ）。電源投入（RESN）の間は PRST が RST6N・RST7N を L にするので、カウンタの電源投入時の値も消える（68000 の RESET 命令では消さない）（docs/spec/bports.md §04）
+PIN C16 WPHN TCN BD1 BD2 BD3 RSTN RST6N RST7N VB1 PCLRN GND GND NC CLRRN CLRWN CPRN CPWN HOLD RSYNC SYNC VB2N NC VCC
+/VB2N := /WPHN*VB1 + WPHN*/VB2N
+/SYNC := /RSTN + /TCN*/BD1 + TCN*/SYNC
+/RSYNC := /RSTN + /TCN*/BD2 + TCN*/RSYNC
+/HOLD := /RSTN + /TCN*/BD3 + TCN*/HOLD
+/CPWN := WPHN*/RST6N + WPHN*/CPWN
+/CPRN := WPHN*/RST7N + WPHN*/CPRN
+/CLRWN := /WPHN*/CPWN + /WPHN*/RST6N + /WPHN*/PCLRN + /WPHN*VB1*VB2N*SYNC
+/CLRRN := /WPHN*/CPRN + /WPHN*/RST7N + /WPHN*/PCLRN + /WPHN*VB1*VB2N*SYNC + /WPHN*VB1*VB2N*RSYNC
+
+; RMX (PAL16L8A)  読出しの上位 8 bit（BD15–BD8）。組合せ、3 ステート（BDC の RHN が L の間だけ出す）。Temporal の CTRL（RTCN が L）は BD8 OVERRUN、BD9 UNDERRUN。ADPCM の窓は A4・A1 で、0x02 STATUS は BD8 UNDERRUN（UNDA）、BD9 半分空き（HALF）、BD10 V̄C̄K̄ のレベル（VCKS。同期化したもの）、0x12 DAC_STATUS は BD8 UNDERRUN（UNDDN が L）、0x00・0x10 は 0。BD11–BD15 はいつも 0（docs/spec/bports.md §03）
+PIN RHN RTCN A4 A1 UNDA HALF VCKS UNDDN OVRN GND UNDN BD8 BD9 BD10 BD11 BD12 BD13 BD14 BD15 VCC
+IF (/RHN) /BD8 = /RTCN*OVRN + RTCN*/A1 + RTCN*/A4*/UNDA + RTCN*A4*UNDDN
+IF (/RHN) /BD9 = /RTCN*UNDN + RTCN*A4 + RTCN*/A1 + RTCN*/HALF
+IF (/RHN) /BD10 = /RTCN + A4 + /A1 + /VCKS
+IF (/RHN) /BD11 = A4 + /A4
+IF (/RHN) /BD12 = A4 + /A4
+IF (/RHN) /BD13 = A4 + /A4
+IF (/RHN) /BD14 = A4 + /A4
+IF (/RHN) /BD15 = A4 + /A4

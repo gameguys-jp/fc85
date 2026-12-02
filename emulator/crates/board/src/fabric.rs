@@ -770,6 +770,22 @@ impl Fabric {
         }
     }
 
+    /// スロット `slot` の頭までに効く PORT_RESET の書込み（まだ効いていないもの）の bit の和。Temporal RAM の CPU の
+    /// 読出しが、次のスロットの頭の消去を見るため（DR-169）。
+    pub fn port_reset_due(&self, slot: u64) -> u16 {
+        self.host_effects
+            .iter()
+            .filter(|e| e.due <= slot)
+            .map(|e| match e.effect {
+                HostEffect::Strobe {
+                    offset: 0x100,
+                    value,
+                } => value,
+                _ => 0,
+            })
+            .fold(0, |a, v| a | v)
+    }
+
     /// 後のスロットで効く CPU の書込み（スロットの頭）。
     #[cold]
     #[inline(never)]

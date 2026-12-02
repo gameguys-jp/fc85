@@ -351,16 +351,7 @@ impl System {
                 });
             }
         }
-        let (vblank, _) = self.ports.acrtc.video.blank_levels();
-        if vblank && !self.vblank_prev {
-            if self.temporal_sync {
-                self.ports.temporal.wptr = 0;
-            }
-            if self.temporal_sync || self.temporal_rsync {
-                self.ports.temporal.rptr = 0;
-            }
-        }
-        self.vblank_prev = vblank;
+        self.temporal_edge(head / SLOT);
         if self.analog.due(self.ports.now()) {
             self.line();
         }
@@ -368,6 +359,22 @@ impl System {
             let s = self.mix();
             self.audio_out.push(s);
             self.next_sample += self.sample_period;
+        }
+    }
+
+    /// スロット `j` の終わり：Temporal RAM の VBlank の立上りを覚え、次のスロットの q1 の縁の消去をする（回路では
+    /// 74S74 が SCLK で取った VBLANK の立上りを q0 の縁で見て、2 つ後のスロットの q1 で消す。bports.md §04、DR-169）。
+    #[inline(always)]
+    fn temporal_edge(&mut self, j: u64) {
+        let (vblank, _) = self.ports.acrtc.video.blank_levels();
+        if vblank && !self.vblank_prev {
+            self.ports.temporal.vblank_rose(j);
+        }
+        self.vblank_prev = vblank;
+        if self.ports.temporal.pending() {
+            self.ports
+                .temporal
+                .boundary(j + 1, self.temporal_sync, self.temporal_rsync);
         }
     }
 
@@ -415,11 +422,13 @@ impl System {
     /// 今から `t` までに、まとめて進められるスロットの数（DR-136）。Fabric がアクセスを始めず（`Fabric::waiting`）、
     /// ほかの部品もスロットごとの手順がいらない（`FabricPorts::can_run_idle`）間で、音声クロックの拍のスロットを
     /// 含まない。LINE OUT の刻みと音の標本は、途中のスロットの終わりでも `slot` と同じに処理する（DR-137）。
-    /// Temporal RAM の VBlank の同期は数えない。`None` はまとめられない状態、`Some(0)` は次のスロットに拍がある。
+    /// Temporal RAM の VBlank の同期と、待っている消去は数えない。`None` はまとめられない状態、`Some(0)` は次の
+    /// スロットに拍がある。
     #[inline(never)]
     fn idle_span(&self, t: Time) -> Option<u64> {
         if self.temporal_sync
             || self.temporal_rsync
+            || self.ports.temporal.pending()
             || !self.ports.can_run_idle()
             || !self.fabric.waiting(&self.ports, self.ports.audio.level())
         {
@@ -459,13 +468,17 @@ impl System {
                 self.output();
             }
             self.fabric.skip_wait_slots(bulk);
+            // まとめた間の VBlank の立上りは、SYNC・RSYNC が下りていて、CPU も CTRL を書かないので効かない
+            self.vblank_prev = self.ports.acrtc.video.blank_levels().0;
         }
         // 最後のスロットより前に刻みも標本もなければ（短い区間はたいていそう）、終わりに 1 度だけ処理する
         let last = self.ports.now() + (n - bulk).saturating_sub(1) * SLOT;
         let at_end = self.analog.due_after().is_some_and(|l| l >= last) && self.next_sample >= last;
         for _ in bulk..n {
+            let j = self.ports.now() / SLOT;
             self.ports.run_idle_slots(1);
             self.fabric.wait_slot(&self.ports, true);
+            self.temporal_edge(j);
             if !at_end {
                 self.output();
             }
@@ -473,7 +486,6 @@ impl System {
         if at_end {
             self.output();
         }
-        self.vblank_prev = self.ports.acrtc.video.blank_levels().0;
         true
     }
 
@@ -1089,7 +1101,14 @@ impl System {
         }
     }
 
-    /// ADPCM bridge と本体 DAC（DR-017、DR-019、DR-053）。
+    /// ADPCM の窓と Temporal の窓の待ち（BWQ。bports.md §03、DR-169）：DTACK は窓の正しい語のアクセスを q0 の縁で
+    /// 認めて出し、68000 は次の立下り（q1）で見る。S0 が q2（`at` が奇数）なら 1、q0 なら 2。
+    pub fn bports_waits(at: u64) -> u32 {
+        if at % 2 == 1 { 1 } else { 2 }
+    }
+
+    /// ADPCM bridge と本体 DAC（DR-017、DR-019、DR-053）。待ちは BWQ（DR-169）。値を読む時点と書込みが効く時点は
+    /// まだ S0 の前のスロットの終わり（回路に合わせるのは DR-170 の段）。
     fn adpcm_bridge(&mut self, at: u64, addr: u32, size: Size, write: Option<u16>) -> Access {
         self.sync(at);
         if size == Size::Byte {
@@ -1100,7 +1119,8 @@ impl System {
         if off >= 0x10 && p.doc {
             return None;
         }
-        match (off, write) {
+        let waits = Self::bports_waits(at);
+        let r = match (off, write) {
             (0x00, Some(v)) => {
                 p.adpcm_port.set_ctrl(AdpcmCtrl {
                     reset: v & 1 != 0,
@@ -1161,53 +1181,57 @@ impl System {
             }
             (0x14, None) => ok(p.main_dac.latch, 0),
             _ => None,
-        }
+        };
+        r.map(|(v, _)| (v, waits))
     }
 
-    /// Temporal RAM のポインタ（DR-053）。Capture RAM（0x240020〜）は [O] でバスエラー。
+    /// Temporal RAM のポインタ（DR-053）。Capture RAM（0x240020〜）は [O] でバスエラー。回路（bports.md §03・§04、
+    /// DR-169）の時点に合わせる：S0 のスロットを K とすると、書込みのストローブは q1(K+2) の縁で効き（スロット K+1 の
+    /// 終わりまで進めてから）、68000 が q3(K+2) で取る読出しは、アクセス K までと q1(K+1) の消去の後の値（スロット K
+    /// の終わりまで進め、K+1 の頭の PORT_RESET を足す）。
     fn temporal(&mut self, at: u64, addr: u32, size: Size, write: Option<u16>) -> Access {
-        self.sync(at);
-        if size == Size::Byte {
+        let off = addr & 0x3F;
+        if size == Size::Byte || off > 0x06 {
+            self.sync(at);
             return None;
         }
-        let t = &mut self.ports.temporal;
-        match (addr & 0x3F, write) {
-            (0x00, Some(v)) => t.wptr = v,
-            (0x00, None) => return ok(t.wptr, 0),
-            (0x02, Some(v)) => t.rptr = v,
-            (0x02, None) => return ok(t.rptr, 0),
-            (0x04, Some(v)) => {
-                if v & 1 != 0 {
-                    t.wptr = 0;
-                    t.rptr = 0;
-                    t.overrun = false;
-                    t.underrun = false;
+        let k = at / 2;
+        let waits = Self::bports_waits(at);
+        if let Some(v) = write {
+            self.sync(2 * k + 4);
+            let m = k + 2;
+            let t = &mut self.ports.temporal;
+            match off {
+                0x00 => t.cpu_load(m, true, v),
+                0x02 => t.cpu_load(m, false, v),
+                0x04 => {
+                    t.cpu_ctrl(m, v);
+                    self.temporal_sync = v & 2 != 0;
+                    self.temporal_rsync = v & 4 != 0;
                 }
-                self.temporal_sync = v & 2 != 0;
-                self.temporal_rsync = v & 4 != 0;
-                t.hold = v & 8 != 0;
-                // W1C（DR-067）
-                if v & 0x100 != 0 {
-                    t.overrun = false;
-                }
-                if v & 0x200 != 0 {
-                    t.underrun = false;
-                }
+                // 0x06（DIST）は DTACK を返すだけ
+                _ => {}
             }
-            (0x04, None) => {
-                let v = u16::from(self.temporal_sync) << 1
+            return ok(0, waits);
+        }
+        self.sync(2 * k + 2);
+        let reset = self.fabric.port_reset_due(k + 1);
+        let t = &self.ports.temporal;
+        let (w, r, ovr, und) = t.view(k + 1, (reset & 0x40 != 0, reset & 0x80 != 0));
+        let v = match off {
+            0x00 => w,
+            0x02 => r,
+            0x04 => {
+                u16::from(self.temporal_sync) << 1
                     | u16::from(self.temporal_rsync) << 2
                     | u16::from(t.hold) << 3
-                    | u16::from(t.wptr == t.rptr) << 4
-                    | u16::from(t.overrun) << 8
-                    | u16::from(t.underrun) << 9;
-                return ok(v, 0);
+                    | u16::from(w == r) << 4
+                    | u16::from(ovr) << 8
+                    | u16::from(und) << 9
             }
-            (0x06, None) => return ok(t.wptr.wrapping_sub(t.rptr), 0),
-            (0x06, Some(_)) => {}
-            _ => return None,
-        }
-        ok(0, 0)
+            _ => w.wrapping_sub(r),
+        };
+        ok(v, waits)
     }
 
     /// Data Fabric のレジスタ（DR-046 (10)、fabric.md §07）。HACK・REQ の規則（DR-098）：効くスロットと待ちは

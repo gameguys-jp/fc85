@@ -40,6 +40,11 @@ use serde::{Deserialize, Serialize};
 ///   OVERRUN（書く側が読む側に追いついた。この先は読んでいない値を上書きする）、読出しで一致したら
 ///   UNDERRUN（読む側が書く側に追いついた。この先は前の周の値を読む）を立てる。
 /// - HOLD（CTRL bit 3）は書込みの /WE を止める。ポインタは進む（フィールドの保持）。
+///
+/// 回路（docs/spec/bports.md §04、DR-169）では、スロット a のアクセスのポインタの進めは q1(a+1)、一致の判定は
+/// q0(a+2) の縁。`write`・`read` はそれをアクセスのときにまとめてする。q1(a+1) の縁で起きること（ポインタの消去、
+/// CPU の W・R・CTRL の書込み）がそれとぶつかるときのために、Fabric のアクセス（`write_at`・`read_at`）は判定の前の
+/// 印を `last` に覚え、消去なら取り消し、W・R の書込みなら新しい値で判定をやり直し、W1C なら判定を残す。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemporalRam {
     pub mem: Vec<u8>,
@@ -56,6 +61,29 @@ pub struct TemporalRam {
     /// 読出しでポインタが一致した（W1C）。
     #[serde(default)]
     pub underrun: bool,
+    /// 最後の Fabric のアクセスと、その判定の前の印。
+    #[serde(default)]
+    pub last: Option<TemporalLast>,
+    /// VBlank の立上りでポインタを消すスロット（q1。立ち上がったスロットの 2 つ後。SYNC・RSYNC はそのときの値）。
+    #[serde(default)]
+    pub vblank_at: Option<u64>,
+    /// CPU の CLEAR でポインタを消すスロット（q1。書込みが効いたスロットの次）。
+    #[serde(default)]
+    pub clear_at: Option<u64>,
+    /// 最後に W と R を消したスロット（q1。同じ縁の CPU の W・R の書込みより消去が勝つ）。
+    #[serde(default)]
+    pub cleared: [u64; 2],
+}
+
+/// Fabric の最後のアクセス（`TemporalRam::last`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemporalLast {
+    /// アクセスのスロット。
+    pub slot: u64,
+    /// port 6（書込み。判定は OVERRUN）か port 7（読出し。UNDERRUN）か。
+    pub write: bool,
+    /// 判定の前の印。
+    pub before: bool,
 }
 
 /// 電源投入時の SRAM の中身の模様（16 bit の LFSR の下位 8 bit）[P]。
@@ -82,7 +110,154 @@ impl TemporalRam {
             hold: false,
             overrun: false,
             underrun: false,
+            last: None,
+            vblank_at: None,
+            clear_at: None,
+            cleared: [u64::MAX; 2],
         }
+    }
+
+    /// スロット `slot` の Fabric の書込み（port 6）。
+    pub fn write_at(&mut self, v: u8, slot: u64) {
+        let before = self.overrun;
+        self.write(v);
+        self.last = Some(TemporalLast {
+            slot,
+            write: true,
+            before,
+        });
+    }
+
+    /// スロット `slot` の Fabric の読出し（port 7）。
+    pub fn read_at(&mut self, slot: u64) -> u8 {
+        let before = self.underrun;
+        let v = self.read();
+        self.last = Some(TemporalLast {
+            slot,
+            write: false,
+            before,
+        });
+        v
+    }
+
+    fn set_flag(&mut self, write: bool, v: bool) {
+        if write {
+            self.overrun = v;
+        } else {
+            self.underrun = v;
+        }
+    }
+
+    /// スロット `s` の q1 の縁の出来事が、アクセス s−1 の判定（q0(s+1)）にかかるなら、その記録。
+    fn pending_check(&self, s: u64) -> Option<TemporalLast> {
+        self.last.filter(|l| l.slot.wrapping_add(1) == s)
+    }
+
+    /// スロット `s` の q1 の縁でポインタを消す（W・R のどちらかでも、アクセス s−1 の判定を取り消す）。
+    pub fn clear_pointers(&mut self, s: u64, w: bool, r: bool) {
+        if w {
+            self.wptr = 0;
+            self.cleared[0] = s;
+        }
+        if r {
+            self.rptr = 0;
+            self.cleared[1] = s;
+        }
+        if (w || r)
+            && let Some(l) = self.pending_check(s)
+        {
+            self.set_flag(l.write, l.before);
+            self.last = None;
+        }
+    }
+
+    /// VBlank がスロット `j` で立ち上がった（スロットの終わりのレベルで見る）。
+    pub fn vblank_rose(&mut self, j: u64) {
+        self.vblank_at = Some(j + 2);
+    }
+
+    /// スロット `s` の頭（q0・q1 の縁）までの、待っている消去（スロット s−1 の終わりに呼ぶ）。
+    pub fn boundary(&mut self, s: u64, sync: bool, rsync: bool) {
+        let (mut w, mut r) = (false, false);
+        if self.clear_at.is_some_and(|c| c <= s) {
+            self.clear_at = None;
+            w = true;
+            r = true;
+        }
+        if let Some(v) = self.vblank_at
+            && v <= s
+        {
+            self.vblank_at = None;
+            if v == s {
+                w |= sync;
+                r |= sync || rsync;
+            }
+        }
+        self.clear_pointers(s, w, r);
+    }
+
+    /// 待っている消去があるか（スロットをまとめて進めない）。
+    pub fn pending(&self) -> bool {
+        self.vblank_at.is_some() || self.clear_at.is_some()
+    }
+
+    /// CPU の W（`write_ptr`）か R の書込み。スロット `m` の q1 の縁で効く。同じ縁の消去が勝ち、アクセス m−1 の
+    /// 進めより勝つ。アクセス m−1 の判定は新しい値でやり直す。
+    pub fn cpu_load(&mut self, m: u64, write_ptr: bool, v: u16) {
+        let i = usize::from(!write_ptr);
+        if self.cleared[i] == m {
+            return;
+        }
+        if write_ptr {
+            self.wptr = v;
+        } else {
+            self.rptr = v;
+        }
+        if let Some(l) = self.pending_check(m) {
+            self.set_flag(l.write, l.before || self.wptr == self.rptr);
+        }
+    }
+
+    /// CPU の CTRL の書込みの CLEAR・HOLD・W1C（スロット `m` の q1 の縁）。CLEAR は印を消してアクセス m−1 の判定を
+    /// 取り消し、ポインタを次のスロットの q1 で消す。W1C の後もアクセス m−1 の判定（q0(m+1)）は印を立てうる。
+    pub fn cpu_ctrl(&mut self, m: u64, v: u16) {
+        if v & 1 != 0 {
+            self.overrun = false;
+            self.underrun = false;
+            self.last = None;
+            self.clear_at = Some(m + 1);
+        }
+        self.hold = v & 8 != 0;
+        // W1C（DR-067）
+        let hit = self.wptr == self.rptr;
+        for (bit, write) in [(0x100, true), (0x200, false)] {
+            if v & bit != 0 {
+                self.set_flag(write, false);
+                if let Some(l) = self.pending_check(m).filter(|l| l.write == write) {
+                    self.last = Some(TemporalLast { before: false, ..l });
+                    self.set_flag(write, hit);
+                }
+            }
+        }
+    }
+
+    /// CPU の読出し（S0 のスロット K、68000 が取るのは q3(K+2)）が見る W・R・OVERRUN・UNDERRUN。スロット K の
+    /// 終わりまで進めた後に、`s`＝K＋1 の頭で効く PORT_RESET（`reset`：W、R）を足す（回路ではアクセス K の進めと
+    /// q1(K+1) の消去の後の W・R、q0(K+2) の判定の後の印）。
+    pub fn view(&self, s: u64, reset: (bool, bool)) -> (u16, u16, bool, bool) {
+        let w = if reset.0 { 0 } else { self.wptr };
+        let r = if reset.1 { 0 } else { self.rptr };
+        let (mut ovr, mut und) = (self.overrun, self.underrun);
+        if (reset.0 || reset.1)
+            && let Some(l) = self.pending_check(s)
+        {
+            if l.write {
+                ovr = l.before;
+            } else {
+                und = l.before;
+            }
+        }
+        (w, r, ovr, und)
     }
 
     pub fn write(&mut self, v: u8) {
@@ -524,11 +699,12 @@ impl Ports for FabricPorts {
                 self.adpcm.shift_in(a.data & 0xFF);
                 0
             }
+            // アクセスは `run_slot` の後（`now` はスロットの終わり）
             (6, Dir::Write) => {
-                self.temporal.write(a.data as u8);
+                self.temporal.write_at(a.data as u8, self.now / SLOT - 1);
                 0
             }
-            (7, Dir::Read) => self.temporal.read() as u16,
+            (7, Dir::Read) => self.temporal.read_at(self.now / SLOT - 1) as u16,
             (9, Dir::Read) => {
                 self.char_lines
                     .read(&self.char_rom, (a.addr & 0x7FFF) as usize) as u16
@@ -591,12 +767,8 @@ impl Ports for FabricPorts {
             self.adpcm.reset();
             self.adpcm_port.restart_byte();
         }
-        if on(6) {
-            self.temporal.wptr = 0;
-        }
-        if on(7) {
-            self.temporal.rptr = 0;
-        }
+        // スロットの頭（`run_slot` の前）。回路では PRST が L の間、q1 の縁ごとに消し、最後が q1(c+2)（DR-169）
+        self.temporal.clear_pointers(self.now / SLOT, on(6), on(7));
         if on(10) {
             self.audio_in.reset();
         }

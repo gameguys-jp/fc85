@@ -1,0 +1,830 @@
+"""B 基板のポートのつなぎ（docs/spec/bports.md、DR-169）の PAL の式と時間を確かめる。
+
+PAL の式は `pal/bports.pal`（BDC、BWQ、TA、TB、RMX）。ほかの部品（74S260、74S138×2、74S03、74S00、74S74、
+74LS163A×8、74S157×4、74LS688×2、74LS374×6、74LS283×4、74LS240×2、74LS244、HM6264P-10×8）は、ここで
+振る舞いの模型にする。ADPCM と本体 DAC の中身（ADPCM の窓の読出しの値）は次の段で足す。
+
+- BDC・RMX（組合せ）：入力の全部の組合せで、意図した論理と同じか。BWQ の WC2–WC0 も番地の全部で。
+- 窓の答え（`check_bus`）：68000 のバスサイクル（2 つの窓の正しい語・外れた番地・バイトの読み書き、ほかの
+  番地、内部の動作）を S0 の位相を混ぜて乱数で並べ、16 MHz の縁ごとに BWQ を回す。AS・UDS・LDS・解読の
+  遅れが縁の tSU にかかる縁では、入力を乱数で取る。正しい語のアクセスだけが DTACK を受け、待ちが S0 が q2 なら
+  1、q0 なら 2 か。語の書込み（Temporal の 0x06 を除く）だけが、DTACK を出す q0 の縁で 1 周期のストローブを
+  出し、そのときの WC が番地の符号か。
+- Temporal RAM（`check_temporal`）：TA・TB・74LS163A×8・74LS688・74S74（SEL、VB1）・SRAM・74LS374 を縁ごとに
+  回し、Fabric の port 6・7 のアクセス、CPU の W・R・CTRL の書込みと W・R・CTRL・DIST の読出し、VBlank の
+  立上り（非同期）、PORT_RESET、68000 の RESET を乱数で混ぜる。スロットの規則（エミュレータの模型。下の
+  `TemporalRef`）とスロットごとに同じか。ポインタが q1 の縁でだけ変わり、SRAM のアクセスの間は番地と SEL が
+  正しいか。
+- 時間の予算（`--budget`）。
+
+`py tools/bports/bports_logic.py` で全部を回す（--seed）。
+"""
+import argparse
+import random
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / 'fabric'))
+import palasm  # noqa: E402
+
+PAL_FILE = HERE / 'pal' / 'bports.pal'
+P = 62.5                       # 16 MHz の周期（ns）
+
+A_OFFS = (0x00, 0x02)                   # ADPCM の窓（DOC 子基板によらない）
+A_DAC_OFFS = (0x10, 0x12, 0x14)         # 本体 DAC（DOC 子基板がないときだけ）
+T_OFFS = (0x00, 0x02, 0x04, 0x06)       # Temporal の窓
+# 74S138 のストローブの符号（WC2–WC0）
+CODES = {(3, 0x00): 0, (3, 0x02): 1, (4, 0x00): 2, (4, 0x02): 3,
+         (3, 0x10): 4, (3, 0x12): 5, (3, 0x14): 6, (4, 0x04): 7}
+
+
+def load(text=None):
+    pals = palasm.load(PAL_FILE) if text is None else palasm.parse(text, PAL_FILE.name)
+    return {p.name: p for p in pals}
+
+
+def pal_comb(pal, env):
+    """組合せの PAL の出力：{名前: (値, 出しているか)}。"""
+    comb, oe, _ = pal.eval(env)
+    return {k: (comb[k], oe[k]) for k in comb}
+
+
+def exhaustive(pal, names, intent, label, skip=None):
+    errors = []
+    for v in range(1 << len(names)):
+        e = {k: bool(v >> i & 1) for i, k in enumerate(names)}
+        if skip and skip(e):
+            continue
+        got = pal_comb(pal, e)
+        for k, (val, oe) in intent(e).items():
+            g = got[k]
+            if g[1] != oe or (oe and g[0] != val):
+                errors.append(f'{label} {k}：入力 {v:04X}、{g}、意図 {(val, oe)}')
+    return errors
+
+
+def window_valid(win, off, doc):
+    if win == 3:
+        return off in A_OFFS or (not doc and off in A_DAC_OFFS)
+    return off in T_OFFS
+
+
+# ---------------------------------------------------------------- 組合せ（§03）
+
+BDC_INPUTS = ('Y3N', 'Y4N', 'Z1', 'Z2', 'A4', 'A2', 'A1', 'RW', 'DOC', 'ASN')
+
+
+def bdc_intent(e):
+    off = e['A4'] << 4 | e['A2'] << 2 | e['A1'] << 1
+    z = e['Z1'] and e['Z2'] and not e['ASN']
+    a = not e['Y3N'] and z and window_valid(3, off, e['DOC'])
+    t = not e['Y4N'] and z and window_valid(4, off, e['DOC'])
+    rd = e['RW']
+    ahi = a and rd and off in (0x00, 0x02, 0x10, 0x12)
+    return {
+        'VSELN': (not (a or t), True),
+        'RTWN': (not (t and rd and off == 0x00), True),
+        'RTRN': (not (t and rd and off == 0x02), True),
+        'RTCN': (not (t and rd and off == 0x04), True),
+        'RTDN': (not (t and rd and off == 0x06), True),
+        'RAN': (not ahi, True),
+        'RDDN': (not (a and rd and off == 0x14), True),
+        'RHN': (not (ahi or (t and rd and off == 0x04)), True),
+    }
+
+
+def check_bdc(pals):
+    # 74LS138 の出力 3 と 4 は同時に L にならない
+    return exhaustive(pals['BDC'], BDC_INPUTS, bdc_intent, 'BDC', skip=lambda e: not e['Y3N'] and not e['Y4N'])
+
+
+RMX_INPUTS = ('RHN', 'RTCN', 'A4', 'A1', 'UNDA', 'HALF', 'VCKS', 'UNDDN', 'OVRN', 'UNDN')
+
+
+def rmx_intent(e):
+    en = not e['RHN']
+    if not e['RTCN']:
+        v = (not e['OVRN']) | (not e['UNDN']) << 1
+    else:
+        off = e['A4'] << 4 | e['A1'] << 1
+        v = {0x02: e['UNDA'] | e['HALF'] << 1 | e['VCKS'] << 2, 0x12: int(not e['UNDDN'])}.get(off, 0)
+    return {f'BD{8 + i}': (bool(v >> i & 1), en) for i in range(8)}
+
+
+def check_rmx(pals):
+    return exhaustive(pals['RMX'], RMX_INPUTS, rmx_intent, 'RMX')
+
+
+def check_wc(pals, rng):
+    """BWQ の WC2–WC0：窓（Y3N）と A4・A2・A1 の全部で、ストローブの符号になるか（ほかの入力とレジスタは乱数）。"""
+    pal = pals['BWQ']
+    errors = []
+    for v in range(16):
+        y3n, a4, a2, a1 = (bool(v >> i & 1) for i in range(4))
+        win = 4 if y3n else 3
+        off = a4 << 4 | a2 << 2 | a1 << 1
+        want = CODES.get((win, off))
+        if want is None:
+            continue
+        for _ in range(8):
+            env = {n: rng.random() < 0.5 for n in pal.inputs() + pal.feedback()}
+            env.update({'Y3N': y3n, 'A4': a4, 'A2': a2, 'A1': a1})
+            _, _, nxt = pal.eval(env)
+            got = nxt['WC2'] << 2 | nxt['WC1'] << 1 | nxt['WC0']
+            if got != want:
+                errors.append(f'WC：窓 {win}、0x{off:02X} → {got}（{want}）')
+                break
+    return errors
+
+
+# ---------------------------------------------------------------- 窓の答え（§03）
+
+def _seen(n, on, off, setup=25.0, hold=5.0):
+    """縁 n で、時刻 on〜off に出ている信号を見る値：True（出ている）、False、None（tSU・保持にかかる）。"""
+    t = n * P
+    if on + setup <= t <= off - hold:
+        return True
+    if t <= on - hold or t >= off + setup:
+        return False
+    return None
+
+
+class Bus:
+    """68000 のバスサイクルを 16 MHz の縁で並べたもの。縁 n の入力は、縁の直前の値（None は乱数で取る）。
+
+    時刻は B 基板の BWQ の入力で：AS は S2 の縁＋t_div＋tCHSL（5〜60）＋74LS244 と配線（21）、書込みの UDS・LDS
+    は S4 の縁から同じ。Y3N は AS から ADEC0・74LS138・74LS244（63）、VSELN はさらに BDC（88）。AS・DS の戻りは
+    S7 の立下り＋5〜91。番地と R/W は S0 の 3 つ（書込みの R/W は 4 つ）後の縁から決まる。VSELN は BDC が AS で
+    切るので、AS の戻りから BDC の遅れ（25）までに戻り、外れた番地ではひげを出さない（終わりの番地の変化は AS の
+    戻りの後。bports.md §03）。
+    """
+
+    MIX = (('rd3', 6), ('wr3', 6), ('rd4', 6), ('wr4', 6), ('bad', 3), ('byte', 3), ('other', 5), ('idle', 3))
+
+    def __init__(self, rng, n, doc, mix=None):
+        self.n = n
+        self.doc = doc
+        sig = ('AS', 'UDS', 'LDS', 'VSEL', 'Y3')
+        self.on = {s: [False] * n for s in sig}          # 出ている（確か）
+        self.unsure = {s: [False] * n for s in sig}      # 縁が tSU・保持にかかる
+        self.addr = [None] * n                           # (A4, A2, A1, RW)。None は乱数
+        self.cycles = []
+        kinds, weights = zip(*(mix or self.MIX))
+        t = 8
+        while t < n - 48:
+            kind = rng.choices(kinds, weights)[0]
+            if kind == 'idle':
+                t += 2 * rng.randint(1, 4)
+                continue
+            e0 = t
+            win, off, rw, word, ywin = None, 0, True, True, None
+            if kind in ('rd3', 'wr3'):
+                win = 3
+                off = rng.choice(A_OFFS + (() if doc else A_DAC_OFFS))
+                rw = kind == 'rd3'
+            elif kind in ('rd4', 'wr4'):
+                win = 4
+                off = rng.choice(T_OFFS)
+                rw = kind == 'rd4'
+            elif kind == 'bad':           # 窓の中の外れた番地（DOC 子基板があれば 0x10〜も）
+                win = rng.choice((3, 4))
+                pool = [o for o in range(0, 0x20, 2) if not window_valid(win, o, doc)]
+                off = rng.choice(pool)
+                rw = rng.random() < 0.5
+            elif kind == 'byte':
+                win = rng.choice((3, 4))
+                off = rng.choice(A_OFFS if win == 3 else T_OFFS)
+                rw = rng.random() < 0.5
+                word = False
+            else:                         # ほかの番地（窓の解読は動かない）
+                off = rng.randrange(0, 0x20, 2)
+                rw = rng.random() < 0.5
+            ywin = win
+            valid = win is not None and word and window_valid(win, off, doc)
+            if valid:
+                w = 1 if e0 % 4 == 2 else 2
+                e_rec = e0 + 5 + 2 * w
+            elif kind == 'other':
+                w = None
+                e_rec = e0 + 5 + 2 * rng.randint(0, 3)     # ほかの部品が答える
+            else:
+                w = None
+                e_rec = e0 + 5 + 2 * rng.randint(3, 6)     # バスエラー（短くした）
+            t_af = e0 * P + 2 * P + rng.uniform(5, 81)
+            t_df = t_af if rw else e0 * P + 4 * P + rng.uniform(5, 81)
+            t_ar = (e_rec + 2) * P + rng.uniform(5, 91)
+            byte_u = rng.random() < 0.5
+            for i in range(max(0, e0 - 2), min(n, e_rec + 8)):
+                self._mark('AS', i, t_af, t_ar)
+                if word or byte_u:
+                    self._mark('UDS', i, t_df, t_ar)
+                if word or not byte_u:
+                    self._mark('LDS', i, t_df, t_ar)
+                if ywin is not None:
+                    if window_valid(ywin, off, doc):
+                        self._mark('VSEL', i, t_af + 88, t_ar)
+                        self._unsure('VSEL', i, t_af, t_af + 88)
+                        self._unsure('VSEL', i, t_ar, t_ar + 25)
+                    if ywin == 3:
+                        self._mark('Y3', i, t_af + 63, t_ar + 63)
+            a4, a2, a1 = bool(off >> 4 & 1), bool(off >> 2 & 1), bool(off >> 1 & 1)
+            for i in range(e0 + 3, min(n, e_rec + 4)):
+                rwv = rw if (rw or i >= e0 + 4) else None
+                self.addr[i] = (a4, a2, a1, rwv)
+            code = CODES.get((win, off)) if valid and not rw and not (win == 4 and off == 0x06) else None
+            self.cycles.append({'kind': kind, 'e0': e0, 'win': win, 'off': off, 'rw': rw, 'word': word,
+                                'valid': valid, 'w': w, 'e_rec': e_rec, 'code': code})
+            t = e_rec + 3
+        self.n = min(self.n, t)
+
+    def _mark(self, s, i, on, off):
+        v = _seen(i, on, off)
+        if v is None:
+            self.unsure[s][i] = True
+        elif v:
+            self.on[s][i] = True
+
+    def _unsure(self, s, i, a, b):
+        if a - 5 < i * P < b + 25:
+            self.unsure[s][i] = True
+
+    def value(self, s, i, rng):
+        if self.on[s][i]:
+            return True
+        if self.unsure[s][i]:
+            return rng.random() < 0.5
+        return False
+
+
+def run_bus(pals, rng, n=6000, doc=False, mix=None):
+    """返す値：（サイクルの数、正しい語のアクセスの数、誤り）。"""
+    pal = pals['BWQ']
+    bus = Bus(rng, n, doc, mix)
+    regs = {'ASQ': False, 'WQ': False, 'WPN': True, 'WC2': False, 'WC1': False, 'WC0': False}
+    wq = [False] * bus.n
+    wpn = [True] * bus.n
+    wc = [0] * bus.n
+    for i in range(bus.n):
+        ph = (i % 4 - 1) % 4
+        a = bus.addr[i] or (rng.random() < 0.5, rng.random() < 0.5, rng.random() < 0.5, rng.random() < 0.5)
+        rwv = a[3] if a[3] is not None else rng.random() < 0.5
+        env = {'PH1': bool(ph & 2), 'PH0': bool(ph & 1),
+               'ASN': not bus.value('AS', i, rng), 'UDSN': not bus.value('UDS', i, rng),
+               'LDSN': not bus.value('LDS', i, rng), 'VSELN': not bus.value('VSEL', i, rng),
+               'Y3N': not bus.value('Y3', i, rng), 'RW': rwv, 'A4': a[0], 'A2': a[1], 'A1': a[2], **regs}
+        _, _, regs = pal.eval(env)
+        wq[i] = regs['WQ']
+        wpn[i] = regs['WPN']
+        wc[i] = regs['WC2'] << 2 | regs['WC1'] << 1 | regs['WC0']
+    errors = []
+    strobes = {i for i in range(bus.n) if not wpn[i]}
+    good = 0
+    for c in bus.cycles:
+        e0, e_rec = c['e0'], c['e_rec']
+        seen = [i for i in range(e0 + 5, e_rec + 1, 2) if wq[i - 1]]
+        if c['valid']:
+            good += 1
+            if not seen or seen[0] != e_rec:
+                errors.append(f'{c["kind"]} 0x{c["off"]:02X}（S0 {e0}、q{e0 % 4}）：DTACK を見た立下り {seen[:3]}、'
+                              f'期待 {e_rec}（{c["w"]} ウェイト）')
+        elif seen:
+            errors.append(f'{c["kind"]} 窓 {c["win"]} 0x{c["off"]:02X}（S0 {e0}）：DTACK を出した（{seen[:3]}）')
+        if c['code'] is not None:
+            want = e_rec - 1
+            if want not in strobes:
+                errors.append(f'書込み 窓 {c["win"]} 0x{c["off"]:02X}（S0 {e0}）：ストローブがない')
+            else:
+                strobes.discard(want)
+                # WC は WPN と同じ縁で替わると 74S138 がひげを出すので、1 つ前の縁で決まっていること
+                if wc[want] != c['code'] or wc[want - 1] != c['code']:
+                    errors.append(f'書込み 窓 {c["win"]} 0x{c["off"]:02X}：符号 {wc[want - 1]}・{wc[want]}'
+                                  f'（{c["code"]}）')
+                if want + 1 < bus.n and not wpn[want + 1]:
+                    errors.append(f'書込み 窓 {c["win"]} 0x{c["off"]:02X}：ストローブが 2 周期')
+                    strobes.discard(want + 1)
+        if len(errors) > 20:
+            break
+    for i in sorted(strobes)[:5]:
+        errors.append(f'縁 {i}：要らないストローブ（符号 {wc[i]}）')
+    return len(bus.cycles), good, errors
+
+
+def check_bus(pals, rng, runs=6, n=6000):
+    cycles = good = 0
+    errors = []
+    for k in range(runs):
+        c, g, e = run_bus(pals, rng, n, doc=k % 3 == 2)
+        cycles += c
+        good += g
+        errors += e
+    return cycles, good, errors
+
+
+# ---------------------------------------------------------------- Temporal RAM（§04）
+
+class TemporalRef:
+    """スロットの規則（エミュレータの模型、DR-169）。スロット m の中の順：
+
+    q0(m)：アクセス m−2 の判定（q1(m−1) の後の W＝R で OVERRUN・UNDERRUN を立てる）。
+    q1(m)：ポインタの消去（CPU の CLEAR の 1 スロット後、VBlank の立上り、PORT_RESET）＞ CPU の W・R の書込み ＞
+           アクセス m−1 の進め。CPU の CTRL の書込み（CLEAR は印を消す、W1C、SYNC・RSYNC・HOLD）。アクセス m−1 の
+           判定は、消去か CLEAR があれば取り消す。
+    q2(m)：アクセス m のデータ（書込みは HOLD でなければ mem[W]、読出しは mem[R]）。
+    CPU の読出し（q3(m) で取る）は、W・R・DIST・一致（bit 4）が q1(m−1) の後の値、印は q0(m) の後（スロット m の
+    頭。どちらもアクセス m−2 までを含む）、SYNC・RSYNC・HOLD はその時の値。
+    """
+
+    def __init__(self, mem):
+        self.mem = list(mem)
+        self.w = self.r = 0
+        self.ovr = self.und = False
+        self.sync = self.rsync = self.hold = False
+        self.pend = None            # アクセス m−1 の向き（'w'、'r'）
+        self.check = (False, False)  # アクセス m−2 の判定をするか（W の側、R の側）
+        self.pclr_at = None
+
+    def slot(self, m, fabric, op, vb_edge, port_clr, rst):
+        """スロット m を進める。返す値：(読出しの頭の値, アクセス m で読んだ値)。"""
+        if self.w == self.r:
+            self.ovr |= self.check[0]
+            self.und |= self.check[1]
+        head = (self.w, self.r, self.ovr, self.und)
+        clr_w = clr_r = False
+        if self.pclr_at == m:
+            clr_w = clr_r = True
+            self.pclr_at = None
+        if vb_edge:
+            clr_w |= self.sync
+            clr_r |= self.sync or self.rsync
+        clr_w |= port_clr[0]
+        clr_r |= port_clr[1]
+        kind = op[0] if op else None
+        cpu_clear = kind == 'TC' and op[1] & 1
+        inc_w, inc_r = self.pend == 'w', self.pend == 'r'
+        if clr_w:
+            self.w = 0
+        elif kind == 'TW':
+            self.w = op[1]
+        elif inc_w:
+            self.w = (self.w + 1) & 0xFFFF
+        if clr_r:
+            self.r = 0
+        elif kind == 'TR':
+            self.r = op[1]
+        elif inc_r:
+            self.r = (self.r + 1) & 0xFFFF
+        cancel = clr_w or clr_r or cpu_clear
+        cw = inc_w and not cancel
+        cr = inc_r and not cancel
+        if kind == 'TC':
+            v = op[1]
+            if v & 1:
+                self.ovr = self.und = False
+                self.pclr_at = m + 1
+            if v & 0x100:
+                self.ovr = False
+            if v & 0x200:
+                self.und = False
+            self.sync, self.rsync, self.hold = bool(v & 2), bool(v & 4), bool(v & 8)
+        if rst:
+            self.sync = self.rsync = self.hold = False
+        got = None
+        if fabric and fabric[0] == 'w':
+            if not self.hold:
+                self.mem[self.w] = fabric[1]
+        elif fabric and fabric[0] == 'r':
+            got = self.mem[self.r]
+        self.pend = fabric[0] if fabric and fabric[0] in ('w', 'r') else None
+        self.check = (cw, cr)
+        return head, got
+
+
+class Temporal:
+    """回路の縁ごとの模型。スロットの筋書きは乱数で作る。"""
+
+    RESET_SLOTS = 3
+
+    def __init__(self, rng, slots, mix=None):
+        self.rng = rng
+        self.slots = slots
+        self.fabric = [None] * slots                    # ('w', data)、('r',)、('o',)（ほかのポート）
+        self.ops = {}                                   # スロット m：('TW', v)、('TR', v)、('TC', v)
+        self.reads = {}                                 # スロット m：'W'、'R'、'C'、'D'
+        self.port_reset = {}                            # スロット c：(p6, p7, 始め, 終わり)
+        self.rst = []                                   # 68000 の RESET：(始め, 終わり)（ns）
+        self.blind = set()                              # 状態を比べないスロット（PORT_RESET の早い消去）
+        weights = mix or {'w': 3, 'r': 3, 'o': 2, None: 2}
+        kinds = list(weights)
+        quiet = set()                                   # Fabric の port 6・7 のアクセスをしない
+        quiet_cpu = set()                               # CPU の Temporal のアクセスをしない
+        k = self.RESET_SLOTS
+        while k < slots - 8:
+            x = rng.random()
+            if x < 0.004:
+                # PORT_RESET の書込み（取込みのスロット c。fabric.md「CPU のバスサイクル」）。PRST は書込みの信号
+                # （HDEC1 の WPRSTN。GLN が UDS・LDS を含む）の間 L：始めは S4 の縁（S0 が q0 なら q0(c−1)、q2 なら
+                # q2(c−1)）＋t_div＋tCHSL＋解読（5〜135）、終わりは q1(c+1) の縁の後から q0(c+2) の 1.5 ns 前まで。
+                # 最後の消去は q1(c+2)（規則）。それより前の消去（早くて q1(c)）は [P][V] の差なので、c−1〜c+1 で
+                # port 6・7 を使わず、c〜c+1 は比べない。
+                c = k + 3
+                p6, p7 = rng.choice(((True, False), (False, True), (True, True)))
+                e4 = 4 * (c - 1) if rng.random() < 0.5 else 4 * (c - 1) + 2
+                a = e4 * P + rng.uniform(5, 135)
+                b = rng.uniform((4 * (c + 1) + 1) * P + 5, (4 * (c + 2)) * P - 1.5)
+                self.port_reset[c] = (p6, p7, a, b)
+                quiet.update(range(c - 1, c + 2))
+                quiet_cpu.update(range(c - 2, c + 3))
+                self.blind.update(range(c, c + 2))
+                k = c + 3
+                continue
+            if x < 0.006:                               # RESET 命令（RSTN。SYNC・RSYNC・HOLD を消す）
+                a = (4 * k) * P + 30 + rng.uniform(0, 30)
+                b = a + rng.uniform(300, 1500)
+                self.rst.append((a, b))
+                end = int(b // (4 * P)) + 2
+                quiet_cpu.update(range(k - 1, end + 1))
+                k = end
+                continue
+            k += 1
+        for k in range(self.RESET_SLOTS, slots):
+            if k in quiet:
+                if rng.random() < 0.5:
+                    self.fabric[k] = ('o',)
+                continue
+            f = rng.choices(kinds, [weights[x] for x in kinds])[0]
+            if f == 'w':
+                self.fabric[k] = ('w', rng.randrange(256))
+            elif f:
+                self.fabric[k] = (f,)
+        # CPU のアクセス（2 スロット以上あける）
+        m = self.RESET_SLOTS + 2
+        while m < slots - 2:
+            if m in quiet_cpu:
+                m += 1
+                continue
+            x = rng.random()
+            if x < 0.25:
+                kind = rng.choice(('TW', 'TR', 'TC', 'TC'))
+                if kind == 'TC':
+                    v = rng.randrange(1 << 16) & rng.choice((0x30F, 0x30E, 0x300, 0x00E, 0x001, 0x10E, 0x20E))
+                else:
+                    v = None                            # 書くときのポインタの近くにする（下）
+                self.ops[m] = [kind, v]
+                m += rng.randint(2, 4)
+            elif x < 0.5:
+                self.reads[m] = rng.choice('WRCD')
+                m += rng.randint(2, 4)
+            else:
+                m += 1
+        # VBLANK（非同期。立上りと立下りを 20〜90 スロットごとに）
+        self.vbl = []
+        t, lvl = 0.0, False
+        while t < slots * 4 * P:
+            t += rng.uniform(20, 90) * 4 * P
+            lvl = not lvl
+            self.vbl.append((t, lvl))
+        self.mem0 = [rng.randrange(256) for _ in range(1 << 16)]
+
+    def vblank(self, t):
+        lvl = False
+        for when, v in self.vbl:
+            if when > t:
+                break
+            lvl = v
+        return lvl
+
+    def run(self, pals):
+        rng = self.rng
+        ta, tb = pals['TA'], pals['TB']
+        ref = TemporalRef(self.mem0)
+        mem = list(self.mem0)
+        # 電源投入時のカウンタと PAL のレジスタと 74LS374 はでたらめ（TIM は RESN の間も回る）
+        w, r = rng.randrange(1 << 16), rng.randrange(1 << 16)
+        rta = {k: rng.random() < 0.5 for k in ('IW', 'IR', 'CWN', 'CRN', 'OVRN', 'UNDN', 'EQSN', 'PCLRN')}
+        rtb = {k: rng.random() < 0.5 for k in ('VB2N', 'CPWN', 'CPRN', 'CLRWN', 'CLRRN', 'SYNC', 'RSYNC', 'HOLD')}
+        sel_r = False
+        vb1 = False
+        vb_samp = []
+        snap = (rng.randrange(1 << 16), rng.randrange(1 << 16))
+        changed_q1 = False
+        errors = []
+        counts = {'w': 0, 'r': 0, 'ovr': 0, 'und': 0, 'reads': 0, 'ops': 0, 'vclr': 0,
+                  'prst': len(self.port_reset), 'rst': len(self.rst)}
+        reset_edges = 4 * self.RESET_SLOTS
+        got_data = {}
+        clr_slots = (set(), set())                      # q1 の縁でポインタを消したスロット（W、R）
+        for k in range(self.slots):
+            fab = self.fabric[k]
+            op = self.ops.get(k)
+            if op and op[1] is None:                    # ポインタの近くを書く（一致を起こしやすく）
+                op[1] = ((r if op[0] == 'TW' else w) + rng.randint(-2, 2)) & 0xFFFF
+            opp0 = {'w': False, 'r': True}.get(fab[0] if fab else None, rng.random() < 0.5)
+            rst_seen = False
+            for q in range(4):
+                n = 4 * k + q
+                t = n * P
+                in_reset = n < reset_edges
+                wphn = q != 0
+                # Fabric の STB1（T6WN：q2＋50〜q0＋50、T7RN：q0＋77〜q0＋77）
+                prev = self.fabric[k - 1] if k else None
+                t6wn = True
+                if q == 0 and prev and prev[0] == 'w':
+                    t6wn = False
+                elif (q == 3 and fab and fab[0] == 'w') or (q == 1 and prev and prev[0] == 'w'):
+                    t6wn = rng.random() < 0.5
+                t7rn = True
+                if (q in (2, 3) and fab and fab[0] == 'r') or (q == 0 and prev and prev[0] == 'r'):
+                    t7rn = False
+                elif (q == 1 and ((fab and fab[0] == 'r') or (prev and prev[0] == 'r'))):
+                    t7rn = False if (fab and fab[0] == 'r' and prev and prev[0] == 'r') else rng.random() < 0.5
+                # 74LS688：q1 の変化は q2 の縁では決まっていない
+                eq = w == r
+                if q == 2 and changed_q1:
+                    eq = rng.random() < 0.5
+                strobe = op if (op and q == 1) else None
+                bd = strobe[1] if strobe else rng.randrange(1 << 16)
+                if strobe and strobe[0] in ('TW', 'TR'):
+                    bd = strobe[1]
+                resn = not in_reset
+                rstn = resn
+                for a, b in self.rst:
+                    v = _seen(n, a, b)
+                    if v or (v is None and rng.random() < 0.5):
+                        rstn = False
+                rst_seen |= not rstn and resn
+                rst6n = rst7n = resn                    # PRST は RESN の間も L（host.pal）
+
+                for c, (p6, p7, a, b) in self.port_reset.items():
+                    v = _seen(n, a, b)
+                    low = v if v is not None else rng.random() < 0.5
+                    if low and p6:
+                        rst6n = False
+                    if low and p7:
+                        rst7n = False
+                if q == 0:
+                    vb_in = vb_samp[k - 1] if k and not in_reset else vb1
+                else:
+                    vb_in = vb1
+                env_a = {'WPHN': wphn, 'T6WN': t6wn, 'T7RN': t7rn, 'EQN': not eq,
+                         'TCN': not (strobe and strobe[0] == 'TC'), 'BD0': bool(bd & 1), 'BD8': bool(bd & 0x100),
+                         'BD9': bool(bd & 0x200), 'RESN': resn, 'CLRWN': rtb['CLRWN'], 'CLRRN': rtb['CLRRN'], **rta}
+                env_b = {'WPHN': wphn, 'TCN': env_a['TCN'], 'BD1': bool(bd & 2), 'BD2': bool(bd & 4),
+                         'BD3': bool(bd & 8), 'RSTN': rstn, 'RST6N': rst6n, 'RST7N': rst7n, 'VB1': vb_in,
+                         'PCLRN': rta['PCLRN'], **rtb}
+                _, _, nta = ta.eval(env_a)
+                _, _, ntb = tb.eval(env_b)
+                # 74LS163A×4 ずつ（縁の前の値で）
+                ow, orr = w, r
+                if not rtb['CLRWN']:
+                    w = 0
+                elif strobe and strobe[0] == 'TW':
+                    w = bd
+                elif rta['IW']:
+                    w = (w + 1) & 0xFFFF
+                if not rtb['CLRRN']:
+                    r = 0
+                elif strobe and strobe[0] == 'TR':
+                    r = bd
+                elif rta['IR']:
+                    r = (r + 1) & 0xFFFF
+                if (w, r) != (ow, orr) and q != 1 and not in_reset:
+                    errors.append(f'縁 {n}（q{q}）：ポインタが q1 のほかの縁で変わった')
+                if q == 1:
+                    changed_q1 = (w, r) != (ow, orr)
+                    if not rtb['CLRWN']:
+                        clr_slots[0].add(k)
+                    if not rtb['CLRRN']:
+                        clr_slots[1].add(k)
+                rta, rtb = nta, ntb
+                # 縁の後：SCLK↑（q0＋15）で 74S74 の VB1 と 74LS374、PH0↑（q1・q3＋15）で SEL
+                if q == 0 and not in_reset:
+                    tv = t + 15
+                    lvl = self.vblank(tv)
+                    if any(abs(when - tv) < 10 for when, _ in self.vbl):
+                        lvl = rng.random() < 0.5
+                    vb1 = lvl
+                    snap = (w, r)
+                elif q == 0:
+                    snap = (w, r)
+                if q in (1, 3) and not in_reset:
+                    sel_r = opp0
+                # q2：SRAM（番地と SEL と HOLD は q1＋51 から次の q1 まで変わらない）
+                if q == 2 and fab and fab[0] in ('w', 'r'):
+                    want_r = fab[0] == 'r'
+                    if sel_r != want_r:
+                        errors.append(f'スロット {k}：SEL が {"R" if sel_r else "W"}')
+                    if fab[0] == 'w':
+                        if not rtb['HOLD']:
+                            mem[w] = fab[1]
+                    else:
+                        got_data[k] = mem[r]
+            vb_samp.append(vb1)
+            if k < self.RESET_SLOTS:
+                continue
+            # スロットの規則
+            vb_edge = k >= 2 and len(vb_samp) >= 3 and vb_samp[k - 1] and not vb_samp[k - 2] \
+                and k - 2 >= self.RESET_SLOTS
+            pr = self.port_reset.get(k - 2)
+            port_clr = (pr[0], pr[1]) if pr else (False, False)
+            vclr = vb_edge and (ref.sync or ref.rsync)
+            po, pu = ref.ovr, ref.und
+            # 68000 の RESET は、どれかの縁で RSTN を L と見たスロットで効く
+            head, ref_got = ref.slot(k, fab, op and tuple(op), vb_edge, port_clr, rst_seen)
+            counts['vclr'] += bool(vclr)
+            counts['ovr'] += ref.ovr and not po
+            counts['und'] += ref.und and not pu
+            if fab and fab[0] == 'r' and got_data.get(k) != ref_got:
+                errors.append(f'スロット {k}：port 7 で読んだ値 {got_data.get(k)}（規則 {ref_got}）')
+            cur = (w, r, not rta['OVRN'], not rta['UNDN'], rtb['SYNC'], rtb['RSYNC'], rtb['HOLD'])
+            want = (ref.w, ref.r, ref.ovr, ref.und, ref.sync, ref.rsync, ref.hold)
+            if cur != want and k not in self.blind:
+                errors.append(f'スロット {k}：回路 {cur}、規則 {want}（アクセス {fab}、CPU {op}）')
+            reg = self.reads.get(k)
+            if reg:
+                counts['reads'] += 1
+                hw, hr, hovr, hund = head
+                if reg == 'W':
+                    g, e = snap[0], hw
+                elif reg == 'R':
+                    g, e = snap[1], hr
+                elif reg == 'D':
+                    g, e = (snap[0] - snap[1]) & 0xFFFF, (hw - hr) & 0xFFFF
+                else:
+                    g = (rtb['SYNC'] << 1 | rtb['RSYNC'] << 2 | rtb['HOLD'] << 3 | (not rta['EQSN']) << 4
+                         | (not rta['OVRN']) << 8 | (not rta['UNDN']) << 9)
+                    e = (ref.sync << 1 | ref.rsync << 2 | ref.hold << 3 | (hw == hr) << 4
+                         | hovr << 8 | hund << 9)
+                if g != e:
+                    errors.append(f'スロット {k}：CPU の読出し {reg} {g:04X}（規則 {e:04X}）')
+            counts['w'] += bool(fab and fab[0] == 'w')
+            counts['r'] += bool(fab and fab[0] == 'r')
+            counts['ops'] += bool(op)
+            if len(errors) > 20:
+                break
+        if mem != ref.mem:
+            bad = [i for i in range(1 << 16) if mem[i] != ref.mem[i]]
+            errors.append(f'SRAM の中身が {len(bad)} 番地で違う（{bad[:4]}）')
+        # PORT_RESET の最後の消去は q1(c+2)（PRST が q0(c+2) の前に戻っても、CPW・CPR が覚えている）
+        for c, (p6, p7, _, _) in self.port_reset.items():
+            if c + 2 >= k:
+                continue
+            for i, on in enumerate((p6, p7)):
+                if on and c + 2 not in clr_slots[i]:
+                    errors.append(f'PORT_RESET（c＝{c}）：q1(c+2) で {"WR"[i]} を消していない')
+        return counts, errors
+
+
+def check_temporal(pals, rng, runs=4, slots=6000, mix=None):
+    total = {}
+    errors = []
+    for _ in range(runs):
+        c, e = Temporal(rng, slots, mix).run(pals)
+        for k, v in c.items():
+            total[k] = total.get(k, 0) + v
+        errors += e
+    return total, errors
+
+
+# ---------------------------------------------------------------- 時間の予算（§06）
+
+TIMES = {
+    # 68000（HD68000-8。hostbus.md §09）、CLK8 の遅れ t_div
+    'T_DIV': 9.0, 'CHSL': 60.0, 'CLDO': 70.0, 'ASI': 20.0, 'DICL': 15.0, 'SHDAH': 245.0,
+    # PAL の A 品（fabric.md §03）、Fabric の STB1（PAL16L8A-2）と TIM（tCO）
+    'PAL_TPD': 25.0, 'PAL_TCO': 15.0, 'PAL_TSU': 25.0, 'STB': 35.0, 'OPP': 42.0,
+    # A 基板の解読（hostbus.md §09）と B 基板への 74LS244・74LS245（input.md §08）、コネクタ [P]
+    'ADEC': 25.0, 'LS138_G': 38.0, 'LS244': 18.0, 'LS244_EN': 30.0, 'LS245': 12.0, 'SKEW': 3.0,
+    # TI 1985 Vol 2：74S00 p.3-9、74S03、74S11、74S74、74S138、74S157、74S260 p.3-869
+    'S00': 5.0, 'S03': 7.5, 'S11': 7.5, 'S74_CQ': 9.0, 'S138_SEL': 12.0, 'S138_EN': 11.0,
+    'S157_DATA': 7.5, 'S157_SEL': 15.0, 'S260': 6.0,
+    # 74LS163A（CLK→Q、tSU）、74LS688（P→P=Q、G→P=Q）、74LS374（CLK→Q、tSU、/OE→Q）、
+    # 74LS283（A→C4、C0→C4、C0→Σ。p.3-920）、74LS240（データ。p.3-819）
+    'LS163_CQ': 27.0, 'LS163_TSU': 20.0, 'LS688_P': 30.0, 'LS688_G': 20.0,
+    'LS374_CQ': 28.0, 'LS374_TSU': 20.0, 'LS374_PZ': 28.0,
+    'LS283_AC4': 17.0, 'LS283_C0C4': 22.0, 'LS283_C0S': 24.0, 'LS240': 18.0,
+    # HM6264P-10 [D MEM8403 PDF p.170]（staging_logic.py と同じ）
+    'RAM_TAA': 100.0, 'RAM_TACS': 100.0, 'RAM_TOE': 50.0, 'RAM_TWP': 60.0, 'RAM_TWR': 5.0, 'RAM_TAW': 80.0,
+    # Fabric の IL（74LS377）と U56（74LS245）
+    'IL_TSU': 20.0, 'U56': 12.0,
+    # 引上げの立上り（1 kΩ）[P]
+    'PULLUP_1K': 35.0,
+    # B と Temporal 子基板の間のヘッダと配線、片道 [P]（渡る回数だけ足す。受ける側のクロックが同じく遅れる分は差し引かない）
+    'HDR': 1.5,
+}
+
+
+def budget():
+    """（記号、経路、使える時間、遅れ）。時刻は書いた縁から（ns）。"""
+    t = TIMES
+    sk = t['SKEW']
+    h = t['HDR']
+    y_at_b = t['T_DIV'] + t['CHSL'] + t['ADEC'] + t['LS138_G'] + t['LS244'] + sk    # S2 の縁 → Y3N・Y4N（B）
+    cs = t['S157_SEL'] + t['S138_SEL']
+    rows = [
+        # ---- 窓の答え（§03）
+        ('w_asq', 'AS（S2＋t_div＋tCHSL）→ 74LS244 → BWQ の ASQ（S2 から 2 つ目の縁、tSU）',
+         2 * P, t['T_DIV'] + t['CHSL'] + t['LS244'] + sk + t['PAL_TSU']),
+        ('w_vsel', 'VSEL：AS → ADEC0 → 74LS138 → 74LS244 → BDC → BWQ（S2 から 4 つ目の縁、tSU）',
+         4 * P, y_at_b + t['PAL_TPD'] + t['PAL_TSU']),
+        ('w_wc', 'WC：AS → … → Y3N → BWQ（WPN の 1 つ前の縁 ＝ S2 から 3 つ目、tSU）',
+         3 * P, y_at_b + t['PAL_TSU']),
+        ('w_ds', '書込みの UDS・LDS（S4＋t_div＋tCHSL）→ 74LS244 → BWQ（S4 から 2 つ目の縁、tSU）',
+         2 * P, t['T_DIV'] + t['CHSL'] + t['LS244'] + sk + t['PAL_TSU']),
+        ('w_dtack', 'DTACK：WQ（q0＋tCO）→ 74S03 → IODTKN → 74S11 → 68000（q1 の立下り。t_div は 0 とする、tASI）',
+         P - t['ASI'], t['PAL_TCO'] + t['S03'] + sk + t['S11']),
+        ('w_release', 'DTACK の戻り：AS↑ → 74S03（AS の反転）→ 74S03 → 引上げ（tSHDAH）',
+         t['SHDAH'], 2 * t['S03'] + t['PULLUP_1K'] + sk),
+        ('w_next', 'WQ は次の q0 の縁で落ちる（＋tCO）→ 74S03。次のサイクルの AS（S2 の縁、tCHSL の最小 0）より前',
+         2 * P, t['PAL_TCO'] + t['S03']),
+        ('w_strobe', 'ストローブ：WPN（q0＋tCO）→ 74S138（/G2A → Y）→ ヘッダ → 74LS163A の /LOAD・TA・TB（q1、tSU）',
+         P, t['PAL_TCO'] + t['S138_EN'] + h + max(t['PAL_TSU'], t['LS163_TSU'])),
+        ('w_data', '書込みのデータ：D（S3 の立下り＋t_div＋tCLDO）→ 74LS245 → ヘッダ → 74LS163A・TA・TB'
+         '（ストローブの q1、tSU）', 4 * P, t['T_DIV'] + t['CLDO'] + t['LS245'] + sk + h + t['PAL_TSU']),
+        ('r_snap', 'CPU の読出し：SCLK → ヘッダ → 74LS374（q0＋tCO → Q）→ ヘッダ → 74LS245 → 68000（q3 の立下り、tDICL）',
+         3 * P - t['DICL'], t['PAL_TCO'] + 2 * h + t['LS374_CQ'] + t['LS245'] + sk),
+        ('r_oe', 'CPU の読出し：Y4N → BDC（RTWN など）→ ヘッダ → 74LS374 の /OE・74LS244 の /G → ヘッダ → 74LS245'
+         ' → 68000（S2 から 7 縁、tDICL）', 7 * P - t['DICL'],
+         y_at_b + t['PAL_TPD'] + 2 * h + max(t['LS374_PZ'], t['LS244_EN']) + t['LS245'] + sk),
+        ('r_flags', 'CTRL の印：C16 → ヘッダ → OVR・UND・EQS（q0＋tCO）→ ヘッダ → RMX、74LS244 → ヘッダ → 74LS245 → 68000'
+         '（q3 の立下り、tDICL）', 3 * P - t['DICL'],
+         2 * h + t['PAL_TCO'] + max(t['PAL_TPD'], t['LS244']) + t['LS245'] + sk),
+        # ---- Temporal RAM（§04）
+        ('t_iw', 'IW・IR（q0＋tCO）→ 74LS163A の ENP（q1、tSU）', P, t['PAL_TCO'] + t['LS163_TSU']),
+        ('t_clr', 'CLRWN・CLRRN（q0＋tCO）→ 74LS163A の /CLR（q1、tSU）、TA（q1、tSU）',
+         P, t['PAL_TCO'] + max(t['LS163_TSU'], t['PAL_TSU'])),
+        ('t_eq', 'ポインタ（q1＋tCO）→ 74LS688 → 74LS688 の /G → TA（次の q0 の縁、tSU）',
+         3 * P, t['LS163_CQ'] + t['LS688_P'] + t['LS688_G'] + t['PAL_TSU']),
+        ('t_dist', 'R（q1＋tCO）→ 74LS240 → 74LS283×4（A→C4、C0→C4×2、C0→Σ）→ 74LS374（SCLK↑、tCO の最小 0、tSU）',
+         3 * P, t['LS163_CQ'] + t['LS240'] + t['LS283_AC4'] + 2 * t['LS283_C0C4'] + t['LS283_C0S']
+         + t['LS374_TSU']),
+        ('t_rd_sel', 'port 7：SEL（PH0↑ ＝ q1＋tCO）→ ヘッダ → 74S74 → 74S157 の S → 74S138 → HM6264P-10（tACS）'
+         '→ ヘッダ → U56 → IL（q0、tSU）',
+         3 * P, t['PAL_TCO'] + 2 * h + t['S74_CQ'] + cs + t['RAM_TACS'] + t['U56'] + t['IL_TSU']),
+        ('t_rd_inc', 'port 7：C16 → ヘッダ → R の進め（q1＋tCO）→ 74S157 → 74S138 → HM6264P-10（tACS）→ ヘッダ → U56'
+         ' → IL（q0、tSU）',
+         3 * P, 2 * h + t['LS163_CQ'] + t['S157_DATA'] + t['S138_SEL'] + t['RAM_TACS'] + t['U56'] + t['IL_TSU']),
+        ('t_rd_oe', 'port 7：T7RN（q0＋OPP＋STB）→ ヘッダ → HM6264P-10（tOE）→ ヘッダ → U56 → IL（次の q0、tSU）',
+         4 * P, t['OPP'] + t['STB'] + 2 * h + t['RAM_TOE'] + t['U56'] + t['IL_TSU']),
+        ('t_wr_cs', 'port 6：SEL（q1＋tCO＋ヘッダ＋74S74）・W（q1＋ヘッダ＋tCO）→ 74S157 → 74S138 → CS が /WE↓'
+         '（q2、最小）より前',
+         P, h + max(t['PAL_TCO'] + t['S74_CQ'] + cs, t['LS163_CQ'] + t['S157_DATA'] + t['S138_SEL'])),
+        ('t_wr_aw', 'port 6：番地の決まり（上の行）から /WE↑（次の q0、最小 0）まで tAW',
+         3 * P, t['PAL_TCO'] + h + t['S74_CQ'] + cs + t['RAM_TAW']),
+        ('t_wr_wp', 'port 6：/WE の幅（q2＋TIM＋STB の最大 〜 次の q0＋0）≧ tWP',
+         2 * P, t['PAL_TCO'] + t['STB'] + t['RAM_TWP']),
+        ('t_wr_rec', 'port 6：/WE↑（次の q0＋TIM＋STB の最大＋ヘッダ）から番地の変化（q1、最小 0）まで tWR',
+         P, t['PAL_TCO'] + t['STB'] + h + t['RAM_TWR']),
+        ('t_hold', 'HOLD（q1＋tCO）→ 74S00 → 74S138 の G1 → CS が /WE↓（q2）より前',
+         P, t['PAL_TCO'] + t['S00'] + t['S138_EN']),
+    ]
+    return rows
+
+
+def check_budget():
+    return [f'{k}：使える {a:.1f}、遅れ {d:.1f}' for k, _, a, d in budget() if a - d < 0]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--budget', action='store_true', help='時間の予算の表を出す')
+    args = ap.parse_args(argv)
+    if args.budget:
+        for key, _, avail, delay in budget():
+            print(f'{key:10s} avail {avail:7.1f}  delay {delay:7.1f}  margin {avail - delay:6.1f}')
+        return 0
+    pals = load()
+    rng = random.Random(args.seed)
+    bad = 0
+
+    def show(errs):
+        for e in errs[:10]:
+            print('  ', e)
+
+    for name, f in (('bdc', check_bdc), ('rmx', check_rmx)):
+        errs = f(pals)
+        print(f'{name}: {len(errs)} errors')
+        show(errs)
+        bad += len(errs)
+    errs = check_wc(pals, rng)
+    print(f'wc: {len(errs)} errors')
+    show(errs)
+    bad += len(errs)
+    c, g, errs = check_bus(pals, rng)
+    print(f'bus: {c} cycles, {g} acknowledged, {len(errs)} errors')
+    show(errs)
+    bad += len(errs)
+    counts, errs = check_temporal(pals, rng)
+    print(f'temporal: {counts}, {len(errs)} errors')
+    show(errs)
+    bad += len(errs)
+    errs = check_budget()
+    print(f'budget: {len(budget())} paths, {len(errs)} errors')
+    show(errs)
+    bad += len(errs)
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

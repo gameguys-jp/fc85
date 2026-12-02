@@ -106,7 +106,7 @@ CPUアドレスはbyte単位。big-endian。リセット時の初期SP/PCはBoot
 | 210000–2101FF | DOC registers | native reg n → base+2n、上位byte。子基板がないときはバスエラー [P]（DR-019） |
 | 220000–22001F | DSP bridge | mailbox / FIFO / control / status。+0 CTRL（RESET、BIOSEL、IRQ_EN）、+2 STATUS、+4 MAILBOX、+6 RESPONSE [P]（DR-053）。CTRLにRESET、BIOSEL[1:0] [P]（DR-029）。BIOSELの拍は、拍の立上りで立ちDSPが状態ポートを読むと消えるラッチ [P]（DR-049）。STATUSにUNDERRUN／OVERRUN（W1C）[P]（DR-017） |
 | 230000–23001F | ADPCM bridge | FIFO / clock / reset。+0 CTRL（RESET、S1、S2、ニブルの順、置換しない、半分空きの割込み）、+2 STATUS（残量、UNDERRUN、半分空き）[P]（DR-053）。STATUSのbit 10はV̄C̄K̄のピンのレベル。RESETを外すのは、V̄C̄K̄の立下りから16 µs（取込み）より後、次の立上りの前にする（MSM5205のRESETはV̄C̄K̄に同期するので、立上りと取込みの間に外すとRESETの前のニブルが1つ復号される）[P]（DR-096）。FIFOの残量、半分空きの割込み、UNDERRUN（W1C）[P]（DR-017）。半分空きの割込みは、CTRLで許可していれば、FIFOの残りが32 byte以下の間ずっと出るレベルで、書き足して33 byte以上にするか許可を落とすと消える [P]（DR-119）。230010–23001Fは本体DAC（子基板がないとき）のCTRL／STATUS／DATA [P]（DR-019）。CTRLのDIRECTでCPUがDATAを直接DACに出す [P]（DR-053） |
-| 240000–24003F | Temporal / Capture | 独立R/Wポインタ・状態。+0 WPTR、+2 RPTR、+4 CTRL（ポインタの初期化、VBlankでの同期の初期化、読出しだけの同期、書込みの保持、ポインタの一致と追越しの印）、+6 DIST。240020–はCapture [O] [P]（DR-053、DR-067） |
+| 240000–24003F | Temporal / Capture | 独立R/Wポインタ・状態。+0 WPTR、+2 RPTR、+4 CTRL（ポインタの初期化、VBlankでの同期の初期化、読出しだけの同期、書込みの保持、ポインタの一致と追越しの印）、+6 DIST。240020–はCapture [O] [P]（DR-053、DR-067）。ADPCMの窓とこの窓の語は、S0の位相で1か2ウェイト、バイトはバスエラー。回路は [bports.md](bports.md)（DR-169） |
 | 250000–250FFF | Data Fabric | DMA・IRQ・経路・bend |
 | 260000–2600FF | Controller / MIDI / matrix | 入力・ACIA・クロック・マトリクス |
 | 270000–27003F | Palette | `$0RGB`の語×16（270000–27001F）、語アクセスのみ、書込み専用 [P]（DR-053）。裏と表の2面で、書込みは次のラインから反映。270020はPAL_CTRL（bit0 DIRECT：裏と表へ書き、ライン途中から効く。Bend）[P]（DR-027）。270022 VIDEO_IRQ（VBlank・HBlankの割込みの許可と保留、レベル6）、270024 LINE（ラスタ、9 bit）、270026 LINE_CMP（LINEの下位8 bit と比べる）。残りは予約 [P]（DR-053、DR-161）。パレット・PAL_CTRL・LINE_CMPの読出しはバスエラー。書込みは1ウェイトで、パレットは写しと重なると最大35（DIRECTは3、最大37）[P]（DR-161） |
@@ -130,7 +130,7 @@ CPUアドレスはbyte単位。big-endian。リセット時の初期SP/PCはBoot
 | DOC wave RAM | 64 KiB | 8-bit。DOC側（E Low）とホスト側（E High）の位相が固定で交互に来る [D]（[18]、§06 port 2）。DOCの子基板に載せる [P]（DR-011）。HM4864A-15（64K×1）×8。RAS／CASとリフレッシュはDOCが出す。ホストの書込み用に番地のラッチと行・列の切替を置く [P]（DR-031）。オシレータを30個以上使うとリフレッシュの周期が2 msを超えるおそれがある [V]（DR-031） |
 | DSP program RAM | 8 KiB | 4096×16。外部プログラムメモリ。HM6168H-55（4K×4、55 ns）×4 [P]（DR-008） |
 | DSP internal RAM | 288 B | 144×16。CPU直接アクセス不可 |
-| Temporal RAM | 64 KiB | 独立R/Wカウンタ。リング／同期リセット。HM6264-12×8（8-bit幅）。Fabricだけが読み書きする [P]（DR-031） |
+| Temporal RAM | 64 KiB | 独立R/Wカウンタ。リング／同期リセット。HM6264P-10×8（8-bit幅。DR-169で-12から替えた）。Fabricだけが読み書きする [P]（DR-031）。B の上の Temporal 子基板に載せる [P][V]（DR-169、[bports.md](bports.md)） |
 | Capture RAM [O] | 64 KiB | 入力専用、フレーム完了後に所有権を移す。採るならHM6264-12×8を32 KiB×2面とし、入力基板が片方に書く間にport 8がもう片方を読む [O]（DR-031） |
 
 | ホストバスのメモリ | 部品 [P]（DR-008） | 備考 |

@@ -937,6 +937,56 @@ fn temporal_ring_flags_hold_and_repeat() {
 }
 
 #[test]
+fn bports_windows_wait_by_the_phase_of_s0() {
+    // DR-169：ADPCM と Temporal の窓の DTACK（BWQ。bports.md §03）は、窓の正しい語のアクセスを q0 の縁で認めて
+    // 出す。S0 が q2（奇数のクロック）なら 1 ウェイト、q0（偶数）なら 2
+    let mut c = Cpu::new();
+    for (addr, write) in [
+        (0x24_0000, false),
+        (0x24_0006, true),
+        (0x23_0002, false),
+        (0x23_0000, true),
+    ] {
+        for odd in [false, true] {
+            if (c.clock % 2 == 1) != odd {
+                c.idle(1);
+            }
+            let r = if write {
+                c.wr(addr, Size::Word, 0)
+            } else {
+                c.rd(addr, Size::Word)
+            };
+            let want = if odd { 1 } else { 2 };
+            assert!(
+                matches!(r, BusReply::Ok { waits, .. } if waits == want),
+                "{addr:#x} 奇数 {odd}：{r:?}"
+            );
+        }
+    }
+    // バイトと外れた番地は DTACK を返さない（時間切れでバスエラー）
+    assert_eq!(c.rd(0x24_0000, Size::Byte), BERR);
+    assert_eq!(c.rd(0x24_0008, Size::Word), BERR);
+    assert_eq!(c.wr(0x23_0004, Size::Word, 0), BERR);
+}
+
+#[test]
+fn temporal_read_right_after_port_reset_sees_the_clear() {
+    // DR-169：PORT_RESET の書込みの次のバスサイクルで W を読むと、もう 0（回路では PRST が q1(K+1) までに W を
+    // 消し、q0(K+2) の SCLK で 74LS374 が取る。エミュレータは K+1 の頭で効く PORT_RESET を先に見る）
+    for odd in [false, true] {
+        let mut c = Cpu::new();
+        c.ww(0x24_0000, 0x0123);
+        c.ww(0x24_0002, 0x0045);
+        if (c.clock % 2 == 1) != odd {
+            c.idle(1);
+        }
+        c.ww(0x25_0100, 1 << 6);
+        assert_eq!(c.rw(0x24_0000), 0, "奇数 {odd}");
+        assert_eq!(c.rw(0x24_0002), 0x0045);
+    }
+}
+
+#[test]
 fn doc_bus_timeout_counts_from_as() {
     // DR-052：DOC の CLK を 1 MHz に下げると、ブリッジは S0 から 65.5 クロックまでに DTACK を返せない。
     // この窓の時間切れはバスエラーではなく DTACK で終わり、読出しは $FFFF（DR-079）
