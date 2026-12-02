@@ -25,7 +25,7 @@ void video_hblank(video_hook_t hook, int line)
         fc85_video_prev = fc85_set_vector(VIDEO_VECTOR, fc85_video_irq);
     uint16_t en = (uint16_t)((REG_VIDEO_IRQ & VIRQ_VBL_EN) | VIRQ_HBL_EN);
     if (line >= 0) {
-        REG_VIDEO_LINE_CMP = (uint16_t)(line & 0x0FFF);
+        REG_VIDEO_LINE_CMP = (uint16_t)(line & 0xFF);
         en |= VIRQ_LINE_CMP;
     }
     /* 許可を書き、前からある HBL の保留を消す（VBL の保留は BIOS の処理に残す） */

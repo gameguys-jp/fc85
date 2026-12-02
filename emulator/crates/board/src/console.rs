@@ -50,13 +50,6 @@ pub const BRIDGE_TIMEOUT_WAITS: u32 = BERR_CYCLE_CLOCKS - 4;
 /// 時間切れのブリッジの読出しの値（データの線の引上げ）。DR-079。
 pub const BRIDGE_TIMEOUT_DATA: u16 = 0xFFFF;
 
-/// DTACK の認識が時間切れに間に合わない待ちの数（S4 の終わりの 2.5 クロックから 65.5 クロックまで）。DR-052。
-const BERR_WAITS: u64 = (BERR_HALF_CLOCKS - 5) / 2;
-
-/// パレットの裏から表への写し（16 語×2CLK。基板の 2CLK で 3.0 µs、24 クロック）。DR-027。`p` は 2CLK の周期。
-fn palette_copy(p: Time) -> Time {
-    (16 * p).div_ceil(PERIOD_8M) * PERIOD_8M
-}
 /// ACRTC の DTACK：遅れ（tDTKZL の中央 35 ns）、ADC（PAL16L8A）の遅れ（0〜25 ns の中央）、68000 の DTACK の
 /// セットアップ（20 ns）。host-acrtc-interface.md §5、video.md §04。CS の遅れは `acrtc::T_CS`・`T_CSS`。
 const ACRTC_DTACK: Time = 529;
@@ -1302,61 +1295,58 @@ impl System {
         }
     }
 
-    /// パレットと映像の割込み（DR-027、DR-053）。語アクセスだけ。
+    /// パレットと映像の割込み（DR-027、DR-053、回路は video.md §07・§08、DR-161・DR-162）。VDC は語のアクセスに
+    /// だけ DTACK を出す。書込み専用のレジスタ（パレット、PAL_CTRL、LINE_CMP）の読出しにも DTACK を出さない。
     fn video_regs(&mut self, at: u64, addr: u32, size: Size, write: Option<u16>) -> Access {
         self.sync(at);
+        let off = addr & 0x3F;
+        if off < 0x20 {
+            // パレット：VPC は AS・番地・R/W だけで書込みを受ける（`Video::palette_grant`）。DTACK は、ふつうは
+            // 受けた縁 g の 3 縁後、DIRECT なら 7 縁後の奇数の縁で認める
+            let x = write?;
+            let e0 = 2 * at;
+            let next_hs = self.ports.acrtc.predicted_hsync_at();
+            let now = self.ports.now();
+            let v = &mut self.ports.acrtc.video;
+            let g = v.palette_grant(e0, next_hs);
+            let n = (off >> 1) as usize;
+            if size == Size::Byte {
+                // 68000 は同じバイトを両方のレーンに出し、VPC は語として受ける。VDC は DTACK を出さず、
+                // バスエラーで終わる（AS が戻るまで次を受けない）
+                let end = e0 + 2 * u64::from(BERR_CYCLE_CLOCKS);
+                v.palette_write(now, g, end, n, (x & 0xFF) * 0x0101);
+                return None;
+            }
+            let waits = if v.direct {
+                (g - e0) / 2 + 1
+            } else {
+                (g - e0) / 2 - 1
+            };
+            v.palette_write(now, g, e0 + 2 * (4 + waits), n, x);
+            return ok(0, waits as u32);
+        }
         if size == Size::Byte {
             return None;
         }
-        // 写しの長さは 2CLK の 16 周期を CPU のクロックに切り上げたもの（基板の 2CLK で 24 クロック）。
-        // 映像のクロックが写しの途中で止まっていれば、写しは終わらない
-        let copy_end = match self.ports.acrtc.period_2clk() {
-            Some(p) => self.ports.acrtc.video.hsync_at + palette_copy(p),
-            None if self.ports.acrtc.acrtc.beam().0 < 16 => Time::MAX,
-            None => 0,
-        };
+        // 書込みは VDC が UDS・LDS を待つので 1 待ち
         let v = &mut self.ports.acrtc.video;
-        let off = addr & 0x3F;
         match (off, write) {
-            (0x00..=0x1F, Some(x)) => {
-                // 写しの間の書込みは、写しが終わるまで待つ。DTACK が時間切れ（DR-052）に間に合わなければ
-                // 時間切れの DTACK で終わり（DR-079）、書込みは起きない [P]
-                let mut waits = 0;
-                if !v.direct && self.ports.acrtc.acrtc.display_running() {
-                    let t = (at + 2) * PERIOD_8M;
-                    if t >= v.hsync_at && t < copy_end {
-                        let w = (copy_end - t).div_ceil(PERIOD_8M);
-                        if w >= BERR_WAITS {
-                            return self.bridge_timeout(addr, true);
-                        }
-                        waits = w as u32;
-                    }
-                }
-                // 書込みのストローブは S4〜S7（DIRECT の点状のノイズ）[P]
-                let from = (at + 2) * PERIOD_8M;
-                let to = (at + 4 + u64::from(waits)) * PERIOD_8M;
-                v.write_palette_at((off >> 1) as usize, x, from, to);
-                ok(0, waits)
-            }
-            // パレットは書込み専用で、読むと 0 [P]
-            (0x00..=0x1F, None) => ok(0, 0),
             (0x20, Some(x)) => {
                 v.direct = x & 1 != 0;
-                ok(0, 0)
+                ok(0, 1)
             }
-            (0x20, None) => ok(u16::from(v.direct), 0),
             (0x22, Some(x)) => {
                 v.write_irq(x);
-                ok(0, 0)
+                ok(0, 1)
             }
             (0x22, None) => ok(v.read_irq(), 0),
             (0x24, None) => ok(v.raster, 0),
-            (0x24, Some(_)) => ok(0, 0),
+            // LINE への書込みは DTACK だけ
+            (0x24, Some(_)) => ok(0, 1),
             (0x26, Some(x)) => {
-                v.line_cmp = x & 0x0FFF;
-                ok(0, 0)
+                v.line_cmp = x & 0xFF;
+                ok(0, 1)
             }
-            (0x26, None) => ok(v.line_cmp, 0),
             _ => None,
         }
     }

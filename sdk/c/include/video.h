@@ -1,8 +1,9 @@
 /* video.h：パレットと映像の割込み（HBlank）を C から使う関数（DR-109。説明は sdk/docs/c.md §09）。
  *
- * パレット（PALETTE）は裏の 16 語で、表示は HSYNC の始まりに表へ写した値を使う（2CLK に 1 語ずつ。DR-027、
- * DR-069）。書いた色は、写しが通った次のラインから効く。ラインの途中で色を替える表現（ラスタごとの色）は、
- * HBlank の割込みで裏のパレットを書く。
+ * パレット（PALETTE）は裏の 16 語で、表示は HSYNC の始まりに表へ写した値を使う（250 ns に 1 語ずつ、約 4 µs。
+ * DR-027、DR-161）。書いた色は、写しが通った次のラインから効く。写しの間の書込みは写しの後まで待つ（最大
+ * 35 待ち、DIRECT は 37 待ち）。パレット・PAL_CTRL・LINE_CMP は読むとバスエラー。ラインの途中で色を替える
+ * 表現（ラスタごとの色）は、HBlank の割込みで裏のパレットを書く。
  *
  * HBlank の割込みはレベル 6 で、VBlank と同じ線（BIOS の処理がある）。video_hblank() は、ジャンプ表の
  * ベクタ 30 に小さな処理（sdk/c/video_irq.S）を置き、HBL の保留を自分で消して hook を呼び、BIOS の処理へ
@@ -39,9 +40,8 @@ static inline void video_set_color(unsigned n, uint16_t rgb)
 /* パレットの first から count 語を書く */
 void video_set_palette(const uint16_t *rgb, unsigned first, unsigned count);
 
-/* PAL_CTRL の DIRECT（Bend。DR-027）。1 にすると、書いた色は裏を通らずに表へ直接入り、ラインの途中から効く。
- * 書込みのストローブの間は、書いた色が点状に出る（ノイズ）。DIRECT の間は写しが止まり、書いた色は裏に入らない
- * ので、0 に戻すと次のラインから裏の色に戻る */
+/* PAL_CTRL の DIRECT（Bend。DR-027、DR-161）。1 にすると、書いた色は裏と表の両方に入り、ラインの途中から効く。
+ * 書込みの間は、表示中の画素が書いている番号の古い色、黒、新しい色になる（点状のノイズ）。写しは続く */
 static inline void video_direct(int on)
 {
     REG_PAL_CTRL = on ? 1U : 0U;
@@ -56,10 +56,11 @@ static inline unsigned video_line(void)
 /* HBlank の割込みを始める。line が 0 以上ならそのラスタの HBlank だけ（LINE_CMP）、負なら毎ライン。hook は
  * 割込みのたびに呼ぶ（0 なら保留を消すだけ）。VBlank の割込み（BIOS）はそのまま */
 void video_hblank(video_hook_t hook, int line);
-/* 比べるラスタを替える（hook の中で次の区切りを決めるのに使う） */
+/* 比べるラスタを替える（hook の中で次の区切りを決めるのに使う）。LINE_CMP は 8 bit で、ラスタの番号の下位
+ * 8 bit と比べる（256 以上のラスタは VBlank の中なので、HBlank の割込みは来ない） */
 static inline void video_hblank_at(unsigned line)
 {
-    REG_VIDEO_LINE_CMP = (uint16_t)(line & 0x0FFFU);
+    REG_VIDEO_LINE_CMP = (uint16_t)(line & 0xFFU);
 }
 /* HBlank の割込みを止め、ベクタ 30 を前の処理に戻す */
 void video_hblank_off(void);

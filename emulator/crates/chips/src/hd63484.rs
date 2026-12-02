@@ -450,6 +450,10 @@ pub struct DisplayOut {
     pub fetch: Option<u32>,
     /// 表示サイクルだが語を読まない（ブランクのウィンドウの穴、単一アクセスで描画が取ったサイクル）。
     pub hole: bool,
+    /// 横のズームで同じ番地を繰り返す表示サイクル（2 つ目から）の語番地。AS を出さないダミーのサイクルとし、
+    /// 外の表示のラッチは取らないが、VRAM の行は開く [V]（台帳 §7 の 9、video.md §05）。描画には渡さない。
+    #[serde(default)]
+    pub repeat: Option<u32>,
     /// DISP1・DISP2 が出ている（ピンは L アクティブ。U85 p.76）。
     pub disp1: bool,
     pub disp2: bool,
@@ -1025,9 +1029,13 @@ impl Hd63484 {
             self.next_step(vram);
         }
         let used = self.draw_cycle(vram, free);
-        if used && self.disp.plan.steal && self.disp.out.fetch.is_some() {
+        if used
+            && self.disp.plan.steal
+            && (self.disp.out.fetch.is_some() || self.disp.out.repeat.is_some())
+        {
             // 単一アクセスの ACP＝1：描画が表示サイクルを取り、表示はその語を読まない [P]
             self.disp.out.fetch = None;
+            self.disp.out.repeat = None;
             self.disp.out.hole = true;
         }
         if self.busy == 0 && self.ops.is_empty() && matches!(self.exec, Exec::Done) {
@@ -1236,21 +1244,22 @@ impl Hd63484 {
         (self.disp.dot, self.disp.raster)
     }
 
-    /// 次の 2CLK から数えて、背景の横の範囲が終わる（ドットが h_end になる）か、ラインが終わる（ドットが 0 に
-    /// 戻り、ラインの段取りをし直す）2CLK までの数（1 以上）。その前の 2CLK では、`display_area` の横は
-    /// 範囲の中から外へ変わらず、縦も変わらない（DR-136。映像の割込みの立上りを見積もる）。表示が止まって
-    /// いるか、ラインの段取りがまだなら `None`。
+    /// 次の 2CLK から数えて、DISP1 が落ちうる（ドットが DSK＋背景かウィンドウの横の範囲の終わりになる）か、
+    /// ラインが終わる（ドットが 0 に戻り、ラインの段取りをし直す）2CLK までの数（1 以上）。その前の 2CLK では、
+    /// DISP1 は出ている状態から出ない状態へ変わらず、ラスタも変わらない（DR-136、DR-162。出力段の HBlank と
+    /// VBlank の立上りを見積もる）。表示が止まっているか、ラインの段取りがまだなら `None`。
     pub fn ticks_to_blank_edge(&self) -> Option<u32> {
         let p = &self.disp.plan;
         if self.omr & OMR_STR == 0 || p.line == 0 {
             return None;
         }
         let d = self.disp.dot;
-        let to = if d < p.h_end {
-            p.h_end.min(p.line)
-        } else {
-            p.line
-        };
+        let mut to = p.line;
+        for e in [p.dsk.saturating_add(p.h_end), p.dsk.saturating_add(p.w_end)] {
+            if e > d && e < to {
+                to = e;
+            }
+        }
         Some(u32::from(to.saturating_sub(d)).max(1))
     }
 
@@ -1523,7 +1532,11 @@ impl Hd63484 {
                     out.hole = true;
                 }
             } else if in_bg && p.bg == 2 {
-                out.fetch = Some(*addr);
+                if *zc == 0 {
+                    out.fetch = Some(*addr);
+                } else {
+                    out.repeat = Some(*addr);
+                }
             }
             if in_bg && p.bg == 2 {
                 *zc += 1;
@@ -1532,7 +1545,7 @@ impl Hd63484 {
                     *addr = (*addr + gai_step(gai, skip)) & ADDR_MASK as u32;
                 }
             }
-            if out.fetch.is_some() && !p.steal {
+            if (out.fetch.is_some() || out.repeat.is_some()) && !p.steal {
                 free = false;
                 *hold = true;
             }

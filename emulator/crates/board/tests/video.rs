@@ -5,7 +5,7 @@
 use fc85_board::console::System;
 use fc85_board::video::RASTER_W;
 use fc85_chips::hd68000::{Bus, BusReply, Size, fc};
-use fc85_core::time::{PERIOD_2CLK, PERIOD_8M, Time};
+use fc85_core::time::{PERIOD_2CLK, PERIOD_16M, Time};
 
 struct Cpu {
     sys: System,
@@ -216,50 +216,115 @@ fn blink1_drops_bit_3_of_the_index() {
 }
 
 #[test]
-fn palette_copy_moves_one_entry_per_2clk() {
-    // HSYNC の始まりから 2CLK に 1 語ずつ、番号の順に裏から表へ（16×186 ns＝3.0 µs、DR-027）[P]
+fn palette_copy_moves_one_entry_per_slot() {
+    // video.md §08（DR-161、DR-162）：HSYNC の始まり hs の後、縁 A＝hs/P16＋2 で写しの印を立て、A の後の最初の
+    // q0 の縁 s から 16 スロット（4 µs）。スロット k の縁 s＋4k＋3 で表の k が新しくなる。2CLK ごとに、その
+    // 立上りの縁までに新しくなった語の数を確かめる
     let mut c = Cpu::case_b();
     c.until(100, 200);
     for i in 0..16u16 {
         c.ww(0x27_0000 + 2 * u32::from(i), 0x200 + i);
     }
     let (_, r) = c.beam();
-    c.until(r + 1, 3);
-    let (dot, _) = c.beam();
-    assert!((3..15).contains(&dot), "{dot}");
-    let v = &c.sys.ports.acrtc.video;
-    for i in 0..16u16 {
-        let want = if i <= dot { 0x200 + i } else { pal(i) };
-        assert_eq!(v.front[usize::from(i)], want, "ドット {dot} の表の {i}");
+    let mut counts = Vec::new();
+    for d in 0..30 {
+        c.until(r + 1, d);
+        let (dot, _) = c.beam();
+        let v = &c.sys.ports.acrtc.video;
+        let s = ((v.hsync_at / PERIOD_16M + 2) / 4 + 1) * 4;
+        let m = (v.hsync_at + Time::from(dot) * PERIOD_2CLK) / PERIOD_16M;
+        let done = if m < s + 3 {
+            0
+        } else {
+            ((m - s - 3) / 4 + 1).min(16)
+        };
+        for i in 0..16u16 {
+            let want = if u64::from(i) < done {
+                0x200 + i
+            } else {
+                pal(i)
+            };
+            assert_eq!(v.front[usize::from(i)], want, "ドット {dot} の表の {i}");
+        }
+        counts.push(done);
     }
+    assert_eq!(counts.first(), Some(&0));
+    assert_eq!(counts.last(), Some(&16));
 }
 
 #[test]
-fn direct_writes_flash_the_written_colour_during_the_strobe() {
-    // DIRECT（DR-027）：書込みのストローブ（S4〜S7＝at＋2〜at＋4 クロック）の間、表示中の画素は書いている語の
-    // 新しい色になる [P][V]。ほかの画素は番号 0 のまま
+fn direct_writes_flash_the_old_colour_then_black_then_the_new() {
+    // DIRECT（DR-027、video.md §08）：VPC が S4 の縁 g（S0 の縁＋4）で受け、g＋1〜g＋4 は表の番地が CPU の
+    // 番地に切り替わる。g＋1・g＋2 は古い色、g＋3 は表の WE で出力が浮いて黒、g＋4 は新しい色。ほかの画素は
+    // 番号 0 のまま。DTACK は g＋7 の縁（3 待ち）
     let mut c = Cpu::case_b();
     c.frame();
     c.ww(0x27_0020, 1);
     c.until(100, 150);
     let at = c.clock;
     c.ww(0x27_000A, 0x0F00);
+    assert_eq!(c.clock, at + 7);
     c.until(100, 250);
     let v = &c.sys.ports.acrtc.video;
-    assert_eq!(v.front[5], 0x0F00);
-    let (from, to) = ((at + 2) * PERIOD_8M, (at + 4) * PERIOD_8M);
+    assert_eq!((v.back[5], v.front[5]), (0x0F00, 0x0F00));
+    let g = 2 * at + 4;
     let hs: Time = v.hsync_at;
-    let noisy: Vec<usize> = (64..240)
-        .filter(|&d| {
-            let t = hs + d as Time * PERIOD_2CLK;
-            t >= from && t < to
-        })
-        .collect();
-    assert!((1..=2).contains(&noisy.len()), "{noisy:?}");
+    let mut noisy = Vec::new();
     for d in 64..240 {
-        let want = if noisy.contains(&d) { 0x0F00 } else { pal(0) };
+        let m = (hs + d as Time * PERIOD_2CLK) / PERIOD_16M;
+        let want = match m.checked_sub(g) {
+            Some(1 | 2) => pal(5),
+            Some(3) => 0,
+            Some(4) => 0x0F00,
+            _ => pal(0),
+        };
+        if want != pal(0) {
+            noisy.push(d);
+        }
         assert_eq!(c.px(100, d), want, "ドット {d}");
     }
+    assert!((1..=2).contains(&noisy.len()), "{noisy:?}");
+}
+
+#[test]
+fn vblank_follows_the_previous_raster_and_hblank_follows_disp1() {
+    // video.md §07（DR-161）：VBlank は前のラスタに DISP1 がなかったことで、HSYNC の始まりで変わる。案B の
+    // DISP1 はラスタ 43〜234 なので、VBlank はラスタ 236 から 43 まで。HBlank は DISP1 が出ていないこと
+    let mut c = Cpu::case_b();
+    c.frame();
+    let levels = |c: &Cpu| c.sys.ports.acrtc.video.blank_levels();
+    c.until(234, 100);
+    assert_eq!(levels(&c), (false, false));
+    c.until(234, 330);
+    assert_eq!(levels(&c), (false, true));
+    c.until(235, 100);
+    assert_eq!(levels(&c), (false, true));
+    c.until(236, 5);
+    assert_eq!(levels(&c), (true, true));
+    c.until(240, 100);
+    assert_eq!(levels(&c), (true, true), "VBlank のラスタは HBlank のまま");
+    c.frame();
+    c.until(43, 100);
+    assert_eq!(levels(&c), (true, false));
+    c.until(44, 5);
+    assert_eq!(levels(&c), (false, true));
+}
+
+#[test]
+fn line_cmp_picks_one_raster_by_the_low_8_bits() {
+    // video.md §07：HBlank の立上り（DISP1 の終わり）で HBL の保留を立てる。LINE_CMP は 8 bit で、LINE の
+    // 下位 8 bit と比べる。LINE はラインの 2CLK 1 からそのラスタ
+    let mut c = Cpu::case_b();
+    c.frame();
+    c.ww(0x27_0026, 0x164);
+    c.ww(0x27_0022, 0x0006);
+    c.until(99, 330);
+    assert_eq!(c.sys.ports.acrtc.video.pending, 0);
+    c.until(100, 300);
+    assert_eq!(c.sys.ports.acrtc.video.raster, 100);
+    assert_eq!(c.sys.ports.acrtc.video.pending, 0);
+    c.until(100, 330);
+    assert_eq!(c.sys.ports.acrtc.video.pending, 0x0200);
 }
 
 #[test]

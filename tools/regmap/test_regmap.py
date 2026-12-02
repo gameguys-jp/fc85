@@ -29,6 +29,7 @@ rules = ["a"]
 [access]
 r = "r"
 w = "w"
+wo = "wo"
 rw = "rw"
 [when]
 always = "a"
@@ -110,7 +111,7 @@ class RegmapTest(unittest.TestCase):
                 ref = f'REG_{r.name}{arg}'
                 if r.access in ('r', 'rw'):
                     lines.append(f'    s += {ref};')
-                if r.access in ('w', 'rw'):
+                if r.access in ('w', 'wo', 'rw'):
                     lines.append(f'    {ref} = 0;')
         lines += ['    return s;', '}', '']
         with tempfile.TemporaryDirectory() as d:

@@ -136,7 +136,7 @@ class CartridgeTest(unittest.TestCase):
                     row = screen[BAND * k - 1]
                     before, after = colours[(first + k - 1) % STEPS], colours[(first + k) % STEPS]
                     self.assertEqual(row[0], before, f"y={BAND * k - 1}")
-                    # 試験では x＝199〜212 の辺り。割り込まれた命令で数ドット動く
+                    # 試験では x＝203〜214 の辺り。割り込まれた命令で数ドット動く
                     x = row.index(after)
                     self.assertTrue(0 < x and row[-1] == after, f"y={BAND * k - 1} の途中で変わる（x={x}）")
                     self.assertEqual(screen[BAND * k][0], after)

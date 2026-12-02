@@ -29,7 +29,7 @@ LOWER_H         EQU     16
 V_TOP           EQU     43
 BASE_RASTER     EQU     V_TOP+UPPER_H   ; 基本画面の最初のラスタ（59）
 RASTER_ARM      EQU     BASE_RASTER-2   ; この HBlank で表の 0 番を書く（2 ライン後のラスタから効く）
-VBL_LINE        EQU     235             ; VBlank の始まり（LINE の値）
+VBL_LINE        EQU     236             ; VBlank の始まり（LINE の値。DISP1 のない最初のラスタの次。DR-161）
 RASTERS         EQU     262
 
 ; VRAM（語番地。どの画面も 1 行 64 語）

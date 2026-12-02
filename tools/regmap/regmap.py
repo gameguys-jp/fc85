@@ -39,7 +39,7 @@ SRC_REL = 'docs/spec/registers.toml'
 REGEN = 'py tools/regmap/regmap.py'
 DR = 'DR-100'
 
-ACCESS = ('r', 'w', 'rw')
+ACCESS = ('r', 'w', 'wo', 'rw')
 KINDS = ('mask', 'bit', 'value', 'number')
 STATUS = ('D', 'P', 'O', 'V')
 WIDTHS = ('any', 'word', 'upper')
@@ -759,6 +759,8 @@ pub enum Access {{
     R,
     /// w：{w}。
     W,
+    /// wo：{wo}。
+    Wo,
     /// rw：{rw}。
     Rw,
 }}
@@ -771,7 +773,7 @@ impl Access {{
 
     /// 書込みの向きがあるか。
     pub const fn writes(self) -> bool {{
-        matches!(self, Self::W | Self::Rw)
+        matches!(self, Self::W | Self::Wo | Self::Rw)
     }}
 }}
 
@@ -883,7 +885,8 @@ def gen_rs(m):
            '//! 表（`WINDOWS`、`REGIONS`、`REGISTERS`）は、試験 `tests/regmap.rs` が本体のバス（`console::System`）の',
            '//! 解読と突き合わせる。',
            '',
-           RS_TYPES.format(r=m.access['r'], w=m.access['w'], rw=m.access['rw'], when='\n'.join(when_lines),
+           RS_TYPES.format(r=m.access['r'], w=m.access['w'], wo=m.access['wo'], rw=m.access['rw'],
+                           when='\n'.join(when_lines),
                            berr=m.unlisted['berr'], chip=m.unlisted['chip']).rstrip('\n'),
            '',
            '/// アドレスマップの窓（番地の順）。',

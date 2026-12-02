@@ -44,7 +44,8 @@ rules = [
   "未割当の番地はバスエラー（64 クロックの時間切れ）。",
   [
     "ROM と読出し専用のレジスタへの書込みは捨て、書込み専用のレジスタは読むと 0（同じ番地にもう一方の向きの",
-    "レジスタがあれば、そのレジスタを読み書きする）。",
+    "レジスタがあれば、そのレジスタを読み書きする）。ただし映像の窓の書込み専用のレジスタ（wo）は、読むと",
+    "バスエラー（DR-161）。",
   ],
   "ACRTC の AR/SR とデータポート、DOC の窓には、CLR・TAS・BSET などの読み書き一体の命令を使わない。",
   "ACRTC の FIFO には、SR の WFR（書込み）・RFR（読出し）を確かめてからアクセスする。",
@@ -57,6 +58,7 @@ rules = [
 [access]
 r = "読出し。書込みはバスエラーにならない（ROM と I/O のレジスタは捨てる。DR-052、DR-053）"
 w = "書込み。読出しはバスエラーにならない（I/O のレジスタは 0 が読める。DR-046、DR-053）"
+wo = "書込み。読出しは答えずバスエラーになる（映像の窓。DR-161）"
 rw = "読み書き"
 
 [when]
@@ -1223,7 +1225,7 @@ items = [
 [[block]]
 id = "video"
 title = "パレットと映像"
-refs = ["§05", "DR-027", "DR-053"]
+refs = ["§05", "DR-027", "DR-053", "DR-161"]
 status = "P"
 
 [[block.window]]
@@ -1236,15 +1238,15 @@ doc = "パレット、PAL_CTRL、映像の割込みとラスタ"
 name = "PALETTE"
 addr = 0x270000
 bits = 16
-access = "w"
+access = "wo"
 count = 16
-doc = "$0RGB×16。書込み専用、語アクセス。次のラインから効く"
+doc = "$0RGB×16。語アクセス（バイトの書込みは同じバイトの語が入りバスエラー）。次のラインから効く"
 
 [[block.reg]]
 name = "PAL_CTRL"
 addr = 0x270020
 bits = 16
-access = "rw"
+access = "wo"
 doc = "bit 0 DIRECT（Bend）"
 
 [[block.reg]]
@@ -1260,14 +1262,14 @@ name = "VIDEO_LINE"
 addr = 0x270024
 bits = 16
 access = "r"
-doc = "今のラスタ"
+doc = "今のラスタ（9 bit。VSYNC の始まりから数える）"
 
 [[block.reg]]
 name = "VIDEO_LINE_CMP"
 addr = 0x270026
 bits = 16
-access = "rw"
-doc = "12 bit"
+access = "wo"
+doc = "8 bit。LINE の下位 8 bit と比べる"
 
 [[block.group]]
 title = "VIDEO_IRQ のビット"

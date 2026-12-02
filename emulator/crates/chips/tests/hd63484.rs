@@ -1994,9 +1994,19 @@ fn zoom_repeats_addresses_and_rasters() {
     let mut s = Screen::plan_b();
     s.reg(0xEA, 0x1200);
     let f = s.frame();
-    let r43: Vec<u32> = fetches(&f, 43).iter().map(|&(_, a)| a).collect();
-    assert_eq!(r43.len(), 65);
-    assert!(r43.iter().enumerate().all(|(k, &a)| a == k as u32 / 2));
+    // 同じ番地の 2 つ目の表示サイクルは、AS のないダミーのサイクル（`repeat`）とする [V]（台帳 §7 の 9）
+    let r43: Vec<(usize, u32)> = fetches(&f, 43);
+    let rep: Vec<(usize, u32)> = (0..LINE)
+        .filter_map(|d| f[43 * LINE + d].repeat.map(|a| (d, a)))
+        .collect();
+    assert_eq!((r43.len(), rep.len()), (33, 32));
+    assert!(r43.iter().enumerate().all(|(k, &(_, a))| a == k as u32));
+    assert!(
+        rep.iter()
+            .zip(&r43)
+            .all(|(&(d, a), &(e, b))| a == b && d == e + 4)
+    );
+    assert!(f.iter().all(|o| o.fetch.is_none() || o.repeat.is_none()));
     assert_eq!(fetches(&f, 45)[0].1, 0);
     assert_eq!(fetches(&f, 46)[0].1, 0x40);
     assert_eq!(fetches(&f, 234)[0].1, 63 * 0x40);

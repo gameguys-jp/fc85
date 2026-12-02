@@ -43,7 +43,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `docs/spec/fabric.md` | Data Fabric（最終試作機）の回路と部品表。PAL の式は `tools/fabric/pal/*.pal`、PROM の中身は `tools/fabric/fabric_logic.py`（DR-084。下の「エミュレータの実装方針」） |
 | `docs/spec/hostbus.md` | A 基板の CPU・メモリ部の回路（解読、DTACK・BERR、割込み、Main RAM とリフレッシュ）。PAL の式は `tools/hostbus/pal/hostbus.pal`、確かめるのは `py tools/hostbus/hostbus_logic.py`（DR-151）と部品ごとの HDL の模型 `py tests/hostbus_hdl/run.py`（DR-153）。エミュレータの待ちはこの回路に合わせる（DR-152） |
 | `docs/spec/staging.md` | A 基板の Staging RAM・文字 ROM の部の回路（番地の切替、ラッチ、緩衝器、port 9 との調停）。PAL の式は `tools/staging/pal/staging.pal`、確かめるのは `py tools/staging/staging_logic.py`（DR-155）と、CPU・メモリ部と合わせた HDL の模型 `py tests/hostbus_hdl/run.py`（DR-157）。エミュレータの文字 ROM の待ちと Staging RAM の読み書きの順序はこの回路に合わせる（DR-156、DR-157） |
-| `docs/spec/video.md` | A 基板の映像の部の回路。いまは ACRTC の 2 つのバス（VRAM の制御と、CPU・Fabric とのブリッジ）。PAL の式は `tools/video/pal/video.pal`、確かめるのは `py tools/video/video_logic.py`（DR-158）。エミュレータの ACRTC の待ちと port 1 の DACK はこの回路に合わせる（DR-159） |
+| `docs/spec/video.md` | A 基板の映像の部の回路：ACRTC の 2 つのバス（VRAM の制御と、CPU・Fabric とのブリッジ）と出力段（表示のラッチ、画素、パレット、同期、映像の割込み、映像の窓）。PAL の式は `tools/video/pal/video.pal`、確かめるのは `py tools/video/video_logic.py`（バス。DR-158）と `py tools/video/output_logic.py`（出力段。DR-161）。エミュレータの ACRTC の待ちと port 1 の DACK（DR-159）、表示のラッチ・パレットの写しと書込みの待ち・VBlank・HBlank・LINE（DR-162）はこの回路に合わせる |
 | `docs/spec/registers.toml` | 68000 から見た番地とレジスタの正（DR-100。下の「フォルダ構成」） |
 | `docs/story/` | 開発史・メーカーの出自・音源の差し替えなど。なぜそうなったか |
 | `docs/parts/` | 実在部品の台帳と供給調査。事実だけを書き、本機での使い方は仕様書に書く |

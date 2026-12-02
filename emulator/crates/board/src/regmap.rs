@@ -12,6 +12,8 @@ pub enum Access {
     R,
     /// w：書込み。読出しはバスエラーにならない（I/O のレジスタは 0 が読める。DR-046、DR-053）。
     W,
+    /// wo：書込み。読出しは答えずバスエラーになる（映像の窓。DR-161）。
+    Wo,
     /// rw：読み書き。
     Rw,
 }
@@ -24,7 +26,7 @@ impl Access {
 
     /// 書込みの向きがあるか。
     pub const fn writes(self) -> bool {
-        matches!(self, Self::W | Self::Rw)
+        matches!(self, Self::W | Self::Wo | Self::Rw)
     }
 }
 
@@ -214,11 +216,11 @@ pub const REGISTERS: &[Register] = &[
     Register { name: "MIDI_DATA", addr: 0x260016, bits: 8, access: Access::Rw, count: 1, stride: 0x2, w1c: 0x0000, read_effect: Some("受けた byte を取り、RDRF を下げる"), when: When::Always },
     Register { name: "INPUT_IRQ_STATUS", addr: 0x260018, bits: 16, access: Access::R, count: 1, stride: 0x2, w1c: 0x000B, read_effect: None, when: When::Always },
     Register { name: "INPUT_IRQ_ENABLE", addr: 0x26001A, bits: 16, access: Access::Rw, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::Always },
-    Register { name: "PALETTE", addr: 0x270000, bits: 16, access: Access::W, count: 16, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::Always },
-    Register { name: "PAL_CTRL", addr: 0x270020, bits: 16, access: Access::Rw, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::Always },
+    Register { name: "PALETTE", addr: 0x270000, bits: 16, access: Access::Wo, count: 16, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::Always },
+    Register { name: "PAL_CTRL", addr: 0x270020, bits: 16, access: Access::Wo, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::Always },
     Register { name: "VIDEO_IRQ", addr: 0x270022, bits: 16, access: Access::Rw, count: 1, stride: 0x2, w1c: 0x0300, read_effect: None, when: When::Always },
     Register { name: "VIDEO_LINE", addr: 0x270024, bits: 16, access: Access::R, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::Always },
-    Register { name: "VIDEO_LINE_CMP", addr: 0x270026, bits: 16, access: Access::Rw, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::Always },
+    Register { name: "VIDEO_LINE_CMP", addr: 0x270026, bits: 16, access: Access::Wo, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::Always },
 ];
 
 // ------------------------------------------------------------ メモリ（§05）[P]
@@ -804,17 +806,17 @@ pub const ACIA_ST_TDRE: u8 = 0x02;
 pub const ACIA_ST_OVRN: u8 = 0x20;
 pub const ACIA_ST_IRQ: u8 = 0x80;
 
-// ------------------------------------------------------------ パレットと映像（§05、DR-027、DR-053）[P]
+// ------------------------------------------------------------ パレットと映像（§05、DR-027、DR-053、DR-161）[P]
 
-/// $0RGB×16。書込み専用、語アクセス。次のラインから効く
+/// $0RGB×16。語アクセス（バイトの書込みは同じバイトの語が入りバスエラー）。次のラインから効く
 pub const PALETTE: u32 = 0x270000;
 /// bit 0 DIRECT（Bend）
 pub const PAL_CTRL: u32 = 0x270020;
 /// 割込みの許可と保留（W1C）、今のレベル。下の VIRQ_*
 pub const VIDEO_IRQ: u32 = 0x270022;
-/// 今のラスタ
+/// 今のラスタ（9 bit。VSYNC の始まりから数える）
 pub const VIDEO_LINE: u32 = 0x270024;
-/// 12 bit
+/// 8 bit。LINE の下位 8 bit と比べる
 pub const VIDEO_LINE_CMP: u32 = 0x270026;
 
 // VIDEO_IRQ のビット

@@ -507,25 +507,57 @@ fn vblank_raises_level_6_and_the_cpu_clears_it() {
 
 #[test]
 fn palette_writes_wait_for_the_copy_in_hsync() {
-    // DR-027：HSYNC の間の写し（3.0 µs）と重なった書込みは、写しが終わるまで待つ
+    // video.md §08（DR-161、DR-162）：VPC は S4 の縁 g で受け、DTACK は g＋3 の縁（1 待ち）。HSYNC の写しの印
+    // （縁 A）から写しの終わり（s＋64）までは受けず、s＋66 で受ける。続けて書くと、印の後の書込みは
+    // (s＋66−S0)/2−1＝33〜35 待ち。DIRECT は表にも書くので DTACK が 4 縁遅い（3 待ち、35〜37 待ち）
     let mut c = Cpu::new();
     c.acrtc_case_b();
     c.idle(1000);
-    let mut max = 0;
-    for _ in 0..600 {
-        if let BusReply::Ok { waits, .. } = c.wr(0x27_0002, Size::Word, 0x123) {
-            max = max.max(waits);
+    for (direct, fast, slow) in [(0, 1, 33..=35), (1, 3, 35..=37)] {
+        c.ww(0x27_0020, direct);
+        let lines = c.sys.ports.acrtc.video.lines;
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..600 {
+            if let BusReply::Ok { waits, .. } = c.wr(0x27_0002, Size::Word, 0x123) {
+                seen.insert(waits);
+            }
         }
-    }
-    assert!((20..=24).contains(&max), "{max}");
-    // DIRECT では待たない
-    c.ww(0x27_0020, 1);
-    for _ in 0..600 {
-        assert_eq!(
-            c.wr(0x27_0002, Size::Word, 0x123),
-            BusReply::Ok { data: 0, waits: 0 }
+        assert!(c.sys.ports.acrtc.video.lines - lines >= 3);
+        assert_eq!(seen.first(), Some(&fast), "{seen:?}");
+        assert!(seen.len() > 1, "{seen:?}");
+        assert!(
+            seen.iter().all(|&w| w == fast || slow.contains(&w)),
+            "{seen:?}"
         );
     }
+}
+
+#[test]
+fn palette_byte_writes_land_as_words_and_write_only_registers_do_not_answer_reads() {
+    // video.md §08：VPC は DS を見ずに受けるので、バイトの書込みは両方のレーンの同じバイトが語として裏に入る。
+    // VDC は DTACK を語のときだけ出すので、バスエラーで終わる。パレット、PAL_CTRL、LINE_CMP の読出しにも
+    // DTACK を出さない。LINE への書込みは DTACK だけ。ほかの書込みは UDS・LDS を待つので 1 待ち、読出しは 0 待ち
+    let mut c = Cpu::new();
+    c.acrtc_case_b();
+    c.idle(1000);
+    assert_eq!(c.wr(0x27_0005, Size::Byte, 0x0A), BERR);
+    c.idle(10);
+    assert_eq!(c.sys.ports.acrtc.video.back[2], 0x0A0A);
+    for a in [0x27_0004, 0x27_0020, 0x27_0026, 0x27_0028] {
+        assert_eq!(c.rd(a, Size::Word), BERR, "{a:#x}");
+    }
+    assert_eq!(c.rd(0x27_0023, Size::Byte), BERR);
+    for a in [0x27_0020, 0x27_0022, 0x27_0024, 0x27_0026] {
+        assert!(
+            matches!(c.wr(a, Size::Word, 0), BusReply::Ok { waits: 1, .. }),
+            "{a:#x}"
+        );
+    }
+    assert!(matches!(
+        c.rd(0x27_0024, Size::Word),
+        BusReply::Ok { waits: 0, .. }
+    ));
+    assert_eq!(c.sys.log.bus_errors, 6);
 }
 
 #[test]

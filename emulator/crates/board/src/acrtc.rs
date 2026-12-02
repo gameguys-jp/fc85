@@ -606,15 +606,19 @@ impl AcrtcBridge {
     }
 
     /// 映像の割込みの要求（`Video::irq`）が、終わりがこの時刻以下のスロットを進めても変わらない時刻（DR-136）。
-    /// 保留があれば CPU が消すまで変わらない。許可がなければ立たない。そうでなければ、次に HBlank か VBlank が
-    /// 立ちうる 2CLK（`Hd63484::ticks_to_blank_edge`）の時刻。
+    /// 保留があれば CPU が消すまで変わらない。許可がなければ立たない。表示が止まっていれば、HBlank が 1 になった
+    /// 後は立たない。そうでなければ、次に HBlank か VBlank が立ちうる 2CLK（`Hd63484::ticks_to_blank_edge`）の時刻。
     pub fn video_irq_stable_until(&self) -> Time {
         let v = &self.video;
-        if v.pending != 0
-            || v.irq_ctrl & (VIRQ_HBL_EN | VIRQ_VBL_EN) == 0
-            || !self.acrtc.display_running()
-        {
+        if v.pending != 0 || v.irq_ctrl & (VIRQ_HBL_EN | VIRQ_VBL_EN) == 0 {
             return Time::MAX;
+        }
+        if !self.acrtc.display_running() {
+            return if v.blank_levels().1 {
+                Time::MAX
+            } else {
+                self.now
+            };
         }
         let Some(p) = self.period_2clk() else {
             return Time::MAX;
@@ -922,7 +926,8 @@ impl AcrtcBridge {
         if let Some(r) = o.refresh {
             v.refresh(r);
         }
-        if let Some(a) = o.fetch {
+        // 横のズームの繰り返しのサイクルも、VTM は RAS・CAS を出す（video.md §05）
+        if let Some(a) = o.fetch.or(o.repeat) {
             v.activate_word(a);
         }
     }

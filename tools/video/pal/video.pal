@@ -26,3 +26,85 @@ PIN WINN Z1 Z2 RW UDSN LDSN ASN CQN ACDTN GND WQN SELN CBN IODTKN BRGN NC NC NC 
 /CBN = /CQN*/ASN + /CQN*/WQN
 IF (/CQN*/ASN*/ACDTN*/UDSN*/LDSN) /IODTKN = /CQN
 IF (/CQN*/ASN*/UDSN*/LDSN) /BRGN = /CQN
+
+; VLD (PAL20R8A)  表示の読出しの段取り。ドットの時刻 DCK（VTM の P1 を 21.47727 MHz の立上りで 74S74 に取り直したもの。φ3 と φ7 で立ち上がる 2CLK の周期）ごと。VQ（VQN）はメモリサイクルの前半の縁（P2 が L）で、そのサイクルが表示の読出し（AS があり〔AV。74S74 を AS で立て COEN↑ で消す〕、DRAW H、MRD H、HSYNC H）かを取り、後半の縁では保つ。74LS377×2（表示のラッチ）の /G で、COEN↑（次のサイクルの φ0）で DRAM の Dout を取る。横のズームの繰り返しのダミーサイクルは AS がないので取らない。W1〜W3 は VQ の後半の縁からの遅れ、S0（S0N）は 74LS194×4 に語を入れる印で、属性の HSD に応じて VQ の縁の 5−HSD 縁後に入れる（S0 の 1 縁後）。C1・B1 は CUD1・CUD2 と DISP1・DISP2 の OR を取り、74LS175 で 1 縁遅らせて（C2・B2）画素とそろえる。B3（B3N）は B2 の 1 縁遅れで、画素のレジスタ（74LS374×2）の /OE。表示の外では RGB を出さない（docs/spec/video.md §05）
+PIN DCK AV DRAW MRD HSYNC P2 HSD1 HSD0 CUD1N CUD2N DISP1N GND GND DISP2N VQN W1N W2N W3N S0N C1N B1N B3N B2 VCC
+/VQN := /P2*AV*DRAW*MRD*HSYNC + P2*/VQN
+/W1N := P2*/VQN
+/W2N := /W1N
+/W3N := /W2N
+/S0N := HSD1*HSD0*P2*/VQN + HSD1*/HSD0*/W1N + /HSD1*HSD0*/W2N + /HSD1*/HSD0*/W3N
+/C1N := /CUD1N + /CUD2N
+/B1N := /DISP1N + /DISP2N
+/B3N := B2
+
+; FAD (PAL16L8A)  表のパレットの番地。組合せ。FS（FSN。VPC）が出ていれば CPU・写しの番地 BA（74LS157 の出力）、出ていなければ画素の番号（74LS194×4 の QA。Q3–Q0）を、カーソル（C2）なら反転し、属性の BLINK1 なら bit 3 を 0 にしたもの（DR-069）。番地の bit の並びは読みも書きも同じ式を通るので、どの番地に入るかは問わない（docs/spec/video.md §05）
+PIN Q0 Q1 Q2 Q3 C2 BLINK1 BA0 BA1 BA2 GND BA3 FA0 FSN NC NC NC FA3 FA2 FA1 VCC
+/FA0 = /FSN*/BA0 + FSN*/Q0*/C2 + FSN*Q0*C2
+/FA1 = /FSN*/BA1 + FSN*/Q1*/C2 + FSN*Q1*C2
+/FA2 = /FSN*/BA2 + FSN*/Q2*/C2 + FSN*Q2*C2
+/FA3 = /FSN*/BA3 + FSN*BLINK1 + FSN*/Q3*/C2 + FSN*Q3*C2
+
+; VIQ (PAL16R8A)  ラスタの番号と縦の帰線。DCK ごと。HSQ は前の縁の HSYNC で、HSYNC が H から L になった縁（ラスタの頭）に HSP を 1 縁出す（LINE の 74LS163×2 の ENP・ENT）。VSQ はラスタの頭ごとの VSYNC で、VSYNC が L になって最初のラスタの頭に CLRN を 1 縁出す（74LS163 の同期の /CLR と L8）。L8 は LINE の bit 8（下の 8 bit の RCO で反転）。DL（DLN）はそのラスタに DISP1 があったかで、ラスタの頭で VB（縦の帰線のレベル。前のラスタに DISP1 がなかった）に移し、VB が立つラスタの頭に VBE（VBEN）を 1 縁出す（docs/spec/video.md §07）
+PIN DCK HSYNC VSYNC DISP1N LRCO NC NC NC NC GND GND HSQ HSP VSQ CLRN L8 DLN VB VBEN VCC
+/HSQ := /HSYNC
+/HSP := /HSQ + HSYNC
+/VSQ := HSQ*/HSYNC*/VSYNC + /VSQ*HSYNC + /VSQ*/HSQ
+/CLRN := HSQ*/HSYNC*/VSYNC*VSQ
+/L8 := /CLRN + L8*LRCO + /L8*/LRCO
+/DLN := /DISP1N + /DLN*HSYNC + /DLN*/HSQ
+/VB := HSQ*/HSYNC*/DLN + HSYNC*/VB + /HSQ*/VB
+/VBEN := HSQ*/HSYNC*DLN*/VB
+
+; VSY (PAL16R8A)  BA7230LS への同期。DCK ごと。K3–K0 は HSYNC の終わりからのドットの数（15 で止まり、HSYNC が L なら 0）。BFP（BFPN）は数が 2〜14 の間、PCP（PCPN）は 6〜14 の間で、VSYNC が L のラスタでは出さない。CSYNC は HSYNC と VSYNC の一致（どちらかだけ L なら L）（docs/spec/video.md §06）
+PIN DCK HSYNC VSYNC NC NC NC NC NC NC GND GND K0 K1 K2 K3 BFPN PCPN CSYNC NC VCC
+/K0 := /HSYNC + K0*/K1 + K0*/K2 + K0*/K3
+/K1 := /HSYNC + /K1*/K0 + K1*K0*/K2 + K1*K0*/K3
+/K2 := /HSYNC + /K2*/K1 + /K2*/K0 + K2*K1*K0*/K3
+/K3 := /HSYNC + /K3*/K2 + /K3*/K1 + /K3*/K0
+/BFPN := HSYNC*VSYNC*/K3*K0 + HSYNC*VSYNC*/K3*K1 + HSYNC*VSYNC*/K3*K2 + HSYNC*VSYNC*K3*/K2 + HSYNC*VSYNC*K3*K2*/K1
+/PCPN := HSYNC*VSYNC*/K3*K2*K0 + HSYNC*VSYNC*/K3*K2*K1 + HSYNC*VSYNC*K3*/K2 + HSYNC*VSYNC*K3*K2*/K1
+/CSYNC := HSYNC*/VSYNC + /HSYNC*VSYNC
+
+; VPC (PAL16R8A)  パレットの書込みと写し。16 MHz の縁（C16）ごと。HS1 は HSYNC を C16 で 74S74 に取ったもの（ブリッジの 74S74 の残り）、HS2 はその 1 縁遅れで、HSYNC の立下りで ARM（ARMN）を立てる。写し（CP）は ARM の後の最初の q0 の縁で、CPU の書込みが進んでいなければ始め、FS（FSN）を出し、スロットごとに q2〜q3 で表の WE（WFN）を出す。番地は 74LS163（C16、/CLR＝CP、ENP＝CP、ENT＝TK）で、TK は WF の 1 縁遅れ。16 語目の終わり（CRCO）で戻す。CPU の書込み（偶数の縁で AS・PSEL・R/W が L）は、ARM から写しの終わりまでを除いて受け（g。写しは q0 の縁でしか始まらないので、ARM の間も q2 で受けると、写しの始まりが割り込んだ書込みの分だけ遅れ、上限が決めにくい）、g から 2 縁の間、裏の WE（WBN）を出す。ふつうは g＋1 で DK（DKN。VDC が DTACK にする）を立てる。DIRECT では g＋1〜g＋4 に FS、g＋3 に WF を出して書いた語を裏から表に移し、g＋5（TK）で DK を立てる。DK は奇数の縁でだけ立つので、68000 は 2 縁後の立下りで必ず DTACK を見る。AS の戻りを偶数の縁で見て DK を戻す（docs/spec/video.md §08）
+PIN C16 ASN PSELN CLK8 F0 HS1 CRCO DIRECT RW GND GND HS2 ARMN CP WBN FSN WFN DKN TK VCC
+/HS2 := /HS1
+/ARMN := HS2*/HS1 + /ARMN*CLK8 + /ARMN*/F0 + /ARMN*CP + /ARMN*/WBN + /ARMN*/FSN + /ARMN*/DKN
+/CP := /CP*CLK8 + /CP*/F0 + /CP*ARMN + /CP*/WBN + /CP*/FSN + /CP*/DKN + CRCO
+/WBN := /CLK8*/ASN*/PSELN*/RW*/CP*WBN*FSN*DKN*ARMN + /WBN*CLK8
+/FSN := /CLK8*F0*/ARMN*/CP*WBN*FSN*DKN + CP*/CRCO + /WBN*DIRECT*/CP + /FSN*/CP*DKN*/TK
+/WFN := CP*/CLK8*/F0 + /FSN*/CP*WBN*WFN*DKN*/TK
+/DKN := /WBN*/DIRECT + TK*/CP + /DKN*CLK8 + /DKN*/ASN
+/TK := WFN
+
+; VDC (PAL20L8A)  映像の窓（74LS138 の出力 7。hostbus.md §04）の解読と答え。組合せ。Z2 は ADC と同じ 74S260 の NOR（A11–A7）。窓の中は A6＝0 の 64 byte。PSEL（PSELN）はパレットの番地（幅にも R/W にもよらない。VPC が R/W と合わせて S4 の縁で見る。R/W は S2 の後に替わるので VDC を通さない）。DTACK（IODTKN）は語のアクセスで、パレットの書込みは DK の後、PAL_CTRL・LINE_CMP の書込み、VIDEO_IRQ・LINE の読み書き。書込みは UDS・LDS を待つので 1 ウェイトになる。パレット・PAL_CTRL・LINE_CMP の読出しと、ほかの番地は答えず、バスエラーになる。LRDN・IRDN は LINE と VIDEO_IRQ の読出しの 74LS244 の許可、RDN は VRD の許可、CMPCKN は LINE_CMP の 74LS377 の /G、RWSN は PAL_CTRL と VIDEO_IRQ の書込み（VPR が A1 で分ける）（docs/spec/video.md §08）
+PIN VWINN Z2 A6 A5 A4 A3 A2 A1 ASN RW UDSN GND LDSN DKN IODTKN PSELN LRDN IRDN RDN CMPCKN RWSN NC NC VCC
+/PSELN = /VWINN*Z2*/A6*/A5
+IF (/VWINN*Z2*/A6*/ASN*/UDSN*/LDSN) /IODTKN = /A5*/RW*/DKN + A5*/A4*/A3*/A2*/A1*/RW + A5*/A4*/A3*/A2*A1 + A5*/A4*/A3*A2*/A1 + A5*/A4*/A3*A2*A1*/RW
+/LRDN = /VWINN*Z2*/A6*A5*/A4*/A3*A2*/A1*RW*/ASN*/UDSN*/LDSN
+/IRDN = /VWINN*Z2*/A6*A5*/A4*/A3*/A2*A1*RW*/ASN*/UDSN*/LDSN
+/RDN = /VWINN*Z2*/A6*A5*/A4*/A3*A2*/A1*RW*/ASN*/UDSN*/LDSN + /VWINN*Z2*/A6*A5*/A4*/A3*/A2*A1*RW*/ASN*/UDSN*/LDSN
+/CMPCKN = /VWINN*Z2*/A6*A5*/A4*/A3*A2*A1*/RW*/ASN*/UDSN*/LDSN
+/RWSN = /VWINN*Z2*/A6*A5*/A4*/A3*/A2*/RW*/ASN*/UDSN*/LDSN
+
+; VPR (PAL20R6A)  PAL_CTRL と VIDEO_IRQ。C16 ごと。RWSN の間、A1＝0（PAL_CTRL）なら D0 を DIRECT に、A1＝1（VIDEO_IRQ）なら D2–D0 を許可（EN2–EN0）に取る。保留の VBLP（VBLPN）は VBE と EN0 で、HBLP（HBLPN）は HBlank の立上り（74LS175 の HB と、その 1 縁遅れの HBQ）と EN1 で、EN2 なら LINE と LINE_CMP の一致（74LS688 の EQN）のときだけ立てる。VIDEO_IRQ の書込みで、D8・D9 を 1 にするか許可を 0 にすると消す。RSTN（RESET。74LS14）で全部を 0 にする。EN と DIRECT の最後の項は、書込みの終わり（RWSN が H に戻る）で取込みから保持に替わるときの出力のひげを消す重なりの項（論理は変えない）。割込みの要求（レベル 6。開放コレクタの OR）は、保留のあるときだけ L を出す 3 ステートの出力 2 本（docs/spec/video.md §07）
+PIN C16 RWSN A1 D0 D1 D2 D8 D9 VBEN HB HBQ GND GND EQN IRQ1N EN0 EN1 EN2 DIRECT VBLPN HBLPN IRQ2N RSTN VCC
+/EN0 := /RSTN + /RWSN*A1*/D0 + RWSN*/EN0 + /A1*/EN0 + A1*/D0*/EN0
+/EN1 := /RSTN + /RWSN*A1*/D1 + RWSN*/EN1 + /A1*/EN1 + A1*/D1*/EN1
+/EN2 := /RSTN + /RWSN*A1*/D2 + RWSN*/EN2 + /A1*/EN2 + A1*/D2*/EN2
+/DIRECT := /RSTN + /RWSN*/A1*/D0 + RWSN*/DIRECT + A1*/DIRECT + /A1*/D0*/DIRECT
+/VBLPN := RSTN*/VBLPN*RWSN + RSTN*/VBLPN*/A1 + RSTN*/VBLPN*D0*/D8 + RSTN*/VBEN*EN0
+/HBLPN := RSTN*/HBLPN*RWSN + RSTN*/HBLPN*/A1 + RSTN*/HBLPN*D1*/D9 + RSTN*HB*/HBQ*EN1*/EN2 + RSTN*HB*/HBQ*EN1*/EQN
+IF (/VBLPN) /IRQ1N = /VBLPN
+IF (/HBLPN) /IRQ2N = /HBLPN
+
+; VRD (PAL16L8A)  LINE と VIDEO_IRQ の読出しの上位 8 bit。組合せ。RDN の間だけ D15–D8 に出す。LINE（IRDN が H）は D8 に L8、ほかは 0。VIDEO_IRQ は D15 に VB、D14 に HB、D9 に HBLP、D8 に VBLP、ほかは 0。下位 8 bit は 74LS244×2（LINE は L7–L0、VIDEO_IRQ は 0 と EN2–EN0）（docs/spec/video.md §08）
+PIN RDN IRDN L8 VB HB HBLPN VBLPN NC NC GND NC D8 D9 D10 D11 D12 D13 D14 D15 VCC
+IF (/RDN) /D15 = IRDN + /VB
+IF (/RDN) /D14 = IRDN + /HB
+IF (/RDN) /D13 = /RDN
+IF (/RDN) /D12 = /RDN
+IF (/RDN) /D11 = /RDN
+IF (/RDN) /D10 = /RDN
+IF (/RDN) /D9 = IRDN + HBLPN
+IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN

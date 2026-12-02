@@ -11,7 +11,8 @@
  * - 8 bit の IC（DOC、ACIA、文字 ROM）は上位バイトレーン（偶数番地）。MOVE.B で偶数番地を使う。
  * - 未割当の番地はバスエラー（64 クロックの時間切れ）。
  * - ROM と読出し専用のレジスタへの書込みは捨て、書込み専用のレジスタは読むと 0（同じ番地にもう一方の向きの
- *   レジスタがあれば、そのレジスタを読み書きする）。
+ *   レジスタがあれば、そのレジスタを読み書きする）。ただし映像の窓の書込み専用のレジスタ（wo）は、読むと
+ *   バスエラー（DR-161）。
  * - ACRTC の AR/SR とデータポート、DOC の窓には、CLR・TAS・BSET などの読み書き一体の命令を使わない。
  * - ACRTC の FIFO には、SR の WFR（書込み）・RFR（読出し）を確かめてからアクセスする。
  * - DOC の 0xE0・0xE2 は読むと状態が変わる。0xE0 は DOC の割込みを受ける処理（BIOS の既定の処理か、ベクタ 28 を
@@ -499,17 +500,17 @@
 #define ACIA_ST_OVRN           0x20U
 #define ACIA_ST_IRQ            0x80U
 
-/* ------------------------------------------------------------ パレットと映像（§05、DR-027、DR-053）[P] */
+/* ------------------------------------------------------------ パレットと映像（§05、DR-027、DR-053、DR-161）[P] */
 
-#define PALETTE                0x270000UL     /* $0RGB×16。書込み専用、語アクセス。次のラインから効く */
+#define PALETTE                0x270000UL     /* $0RGB×16。語アクセス（バイトの書込みは同じバイトの語が入りバスエラー）。次のラインから効く */
 #define REG_PALETTE(n)         FC85_IO16(PALETTE + 2UL * (n))
 #define PAL_CTRL               0x270020UL     /* bit 0 DIRECT（Bend） */
 #define REG_PAL_CTRL           FC85_IO16(PAL_CTRL)
 #define VIDEO_IRQ              0x270022UL     /* 割込みの許可と保留（W1C）、今のレベル。下の VIRQ_* */
 #define REG_VIDEO_IRQ          FC85_IO16(VIDEO_IRQ)
-#define VIDEO_LINE             0x270024UL     /* 今のラスタ */
+#define VIDEO_LINE             0x270024UL     /* 今のラスタ（9 bit。VSYNC の始まりから数える） */
 #define REG_VIDEO_LINE         FC85_IO16(VIDEO_LINE)
-#define VIDEO_LINE_CMP         0x270026UL     /* 12 bit */
+#define VIDEO_LINE_CMP         0x270026UL     /* 8 bit。LINE の下位 8 bit と比べる */
 #define REG_VIDEO_LINE_CMP     FC85_IO16(VIDEO_LINE_CMP)
 
 /* VIDEO_IRQ のビット */

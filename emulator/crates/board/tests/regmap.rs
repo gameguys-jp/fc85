@@ -94,8 +94,11 @@ fn every_register_takes_its_access_without_a_bus_error() {
         let mut c = Cpu::new(r.when);
         for a in r.addrs() {
             for w in words(r, a) {
-                // 読出し（読むと状態の変わるレジスタは読まない）
-                if r.read_effect.is_none() {
+                // 読出し（読むと状態の変わるレジスタは読まない。wo は答えない。DR-161）
+                if r.access == Access::Wo {
+                    let got = c.rd(w, size_of(r));
+                    assert_eq!(got, BERR, "{} の読出し {w:#08x}", r.name);
+                } else if r.read_effect.is_none() {
                     let got = c.rd(w, size_of(r));
                     assert!(is_ok(got), "{} の読出し {w:#08x}：{got:?}", r.name);
                 }
