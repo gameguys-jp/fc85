@@ -1,4 +1,5 @@
-// A 基板の CPU・メモリ部の HDL の模型に使う TTL・DRAM・遅延線の部品（動作の模型）。1 つの型番を 1 つの module にする。
+// A 基板の CPU・メモリ部、Staging RAM・文字 ROM の部、入出力の部の HDL の模型に使う TTL・メモリ・遅延線・A/D の部品
+// （動作の模型）。1 つの型番を 1 つの module にする。
 //
 // - 口の名前はデータブックのピンの名前に合わせる（負の論理は末尾の n）。
 // - 登録の部品は、クロックのピンの縁で動く。遅れは、回路がそれに頼るところ（74S74 の CLK→Q、遅延線）だけを
@@ -420,6 +421,158 @@ module mbm27256 (
     integer i;
     initial for (i = 0; i < 32768; i = i + 1) mem[i] = 8'hFF;
     assign q = mem[a];
+`endif
+endmodule
+
+// ---------------------------------------------------------------- 入出力の部（docs/spec/input.md。DR-166）
+
+// 74LS377：8 個の D FF（/G が Low の縁だけ取る）。
+module ttl_74ls377 #(
+    parameter [7:0] INIT = 8'h00
+) (
+    input  wire       clk,
+    input  wire       gn,
+    input  wire [7:0] d,
+    output reg  [7:0] q = INIT
+);
+    always @(posedge clk)
+        if (~gn) q <= d;
+endmodule
+
+// 74LS688：8 bit の一致（P＝Q̄ は、/G が Low で P と Q が同じとき Low）。
+module ttl_74ls688 (
+    input  wire       gn,
+    input  wire [7:0] p,
+    input  wire [7:0] q,
+    output wire       peqn
+);
+    assign peqn = gn | (p != q);
+endmodule
+
+// 74S258：4 個の 2 → 1 の選択（反転の出力、3 ステート）。S が Low なら A、High なら B の否定。/G が High なら z。
+module ttl_74s258 (
+    input  wire       s,
+    input  wire       gn,
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] y
+);
+    assign y = gn ? 4'hz : ~(s ? b : a);
+endmodule
+
+// 74LS670：4 語×4 bit のレジスタ（書込みと読出しの番地が別）。/GW が Low の間、語 WB・WA に D を通す（ラッチ）。
+// /GR が Low なら語 RB・RA を Q に出す（同じ語を書いている間は D が通る）。High なら z。電源投入の中身は 0。
+module ttl_74ls670 (
+    input  wire [3:0] d,
+    input  wire       wa,
+    input  wire       wb,
+    input  wire       gwn,
+    input  wire       ra,
+    input  wire       rb,
+    input  wire       grn,
+    output wire [3:0] q
+);
+    reg [3:0] w0 = 4'h0, w1 = 4'h0, w2 = 4'h0, w3 = 4'h0;
+    always @*
+        if (~gwn)
+            case ({wb, wa})
+                2'd0: w0 = d;
+                2'd1: w1 = d;
+                2'd2: w2 = d;
+                default: w3 = d;
+            endcase
+    reg [3:0] r;
+    always @*
+        case ({rb, ra})
+            2'd0: r = w0;
+            2'd1: r = w1;
+            2'd2: r = w2;
+            default: r = w3;
+        endcase
+    assign q = grn ? 4'hz : r;
+endmodule
+
+// 74S03：4 個の 2 入力の NAND（開放コレクタ）。High は z（引上げは使う側）。
+module ttl_74s03 (
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] y
+);
+    genvar i;
+    generate
+        for (i = 0; i < 4; i = i + 1) begin : oc
+            assign y[i] = (a[i] & b[i]) ? 1'b0 : 1'bz;
+        end
+    endgenerate
+endmodule
+
+// ADC0809：8 チャネルの 8 bit の逐次比較の A/D（National 1982 年の Linear Databook p.8-60〜8-62）。アナログの
+// 入力は 8 bit の値で与え、変換は理想とする（量子化と 1 LSB の誤差は扱わない [V]）。ALE↑ で番地を取り、START↑ で
+// 変換を止め、START↓ で始める（入力はこの時点の値を取る）。EOC は START↑ の後の CLOCK の立上りで数えて 1〜8 個目で
+// L（「8 クロック＋2 µs 以内」を CLOCK の単位にした）、変換は START↓ の後の CLOCK の立上りで数えて 58〜74 個目で
+// 終わり（640 kHz で 90〜116 µs をクロックの数にした）、その 1 クロック前に結果を出力のラッチに入れ、終わりで EOC を
+// H に戻す。数は乱数（SEED）。OE は High に固定（出力はいつも出す）。errors：START と ALE の幅（tWS・tWALE 200 ns）、
+// ALE↑ の前の番地のセットアップ（50 ns）。
+module adc0809 #(
+    parameter SEED = 1
+) (
+    input  wire        clock,
+    input  wire        start,
+    input  wire        ale,
+    input  wire [2:0]  add,     // C、B、A
+    input  wire [63:0] in,      // IN7（63:56）〜IN0（7:0）
+    output reg         eoc = 1'b1,
+    output reg  [7:0]  q = 8'h00
+);
+    integer errors = 0;
+    integer conversions = 0;
+`ifndef SYNTHESIS
+    integer seed = SEED;
+    reg [2:0] addr = 3'd0;
+    reg [7:0] value = 8'h00;
+    reg busy = 1'b0, pend = 1'b0;
+    integer low_after = 0, low_cnt = 0, nclk = 0, cnt = 0;
+    realtime t_add = -1.0e9, t_ale = 0.0, t_start = 0.0;
+    always @(add) t_add = $realtime;
+    always @(posedge ale) begin
+        if ($realtime - t_add < 50.0) errors = errors + 1;
+        addr = add;
+        t_ale = $realtime;
+    end
+    always @(negedge ale)
+        if ($realtime - t_ale < 200.0) errors = errors + 1;
+    always @(posedge start) begin
+        t_start = $realtime;
+        busy = 1'b0;
+        pend = 1'b1;
+        low_cnt = 0;
+        low_after = 1 + ({$random(seed)} % 8);
+    end
+    always @(negedge start) begin
+        if ($realtime - t_start < 200.0) errors = errors + 1;
+        value = in[8 * addr +: 8];
+        nclk = 58 + ({$random(seed)} % 17);
+        cnt = 0;
+        busy = 1'b1;
+    end
+    always @(posedge clock) begin
+        if (pend) begin
+            low_cnt = low_cnt + 1;
+            if (low_cnt >= low_after) begin
+                eoc <= 1'b0;
+                pend = 1'b0;
+            end
+        end
+        if (busy && !start) begin
+            cnt = cnt + 1;
+            if (cnt == nclk - 1) q <= value;
+            if (cnt == nclk) begin
+                eoc <= 1'b1;
+                busy = 1'b0;
+                conversions = conversions + 1;
+            end
+        end
+    end
 `endif
 endmodule
 

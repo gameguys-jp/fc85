@@ -1,6 +1,6 @@
-// A 基板の CPU・メモリ部と Staging RAM・文字 ROM の部の試験台。エミュレータのバスサイクルと Data Fabric の
+// A 基板の CPU・メモリ部、Staging RAM・文字 ROM の部、入出力の部の試験台。エミュレータのバスサイクルと Data Fabric の
 // アクセスの記録（emulator/crates/board/tests/hostbus_trace.rs の頭の注の形式）を読み、68000、窓の向こうの
-// ブロック、B 基板の Fabric の代わりをして hostbus と staging を動かし、答えを記録と比べる。
+// ブロック、B 基板の Fabric の代わりをして hostbus・staging・inp を動かし、答えを記録と比べる。
 //
 //   vvp tb_hostbus.vvp +trace=<名前>.trace [+fab=<名前>.fab +crom=<名前>.crom.hex +stg=<名前>.stg.hex] [+seed=<数>]
 //
@@ -10,8 +10,8 @@
 //   立下りの縁（奇数の縁）の 1 ns 前に見る。データは S7 の立下りの縁（f＋2）の 1 ns 前に取る。AS・UDS・LDS は
 //   f＋2 の縁から 10〜79 ns で戻す（62.5 ns を越えると次の S0 の縁にまだ Low に見える）。遅れは乱数（+seed）。
 // - ブロック：窓（74LS138 の出力と PRGSN）のアクセスは、記録が D なら n ウェイトで DTACK（IODTKN）を、T なら
-//   ブリッジが受けた印（BRGN）を、V なら入力の窓の ACIA の VPA（IOVPAN）を出す。どれも、その窓の選択が
-//   Low のときだけ（解読が外れれば答えない）。B なら何も出さない。Main RAM、Staging RAM、文字 ROM は回路
+//   ブリッジが受けた印（BRGN）を出す。どれも、その窓の選択が Low のときだけ（解読が外れれば答えない）。入力の窓と、
+//   映像の窓のレジスタの書込みは、入出力の部の回路が答えるので出さない。B なら何も出さない。Main RAM、Staging RAM、文字 ROM は回路
 //   （hostbus と staging）が答える。Boot ROM とカートリッジは、DTACK だけを回路が出す（値は比べない）。
 // - Fabric（B 基板の STB0・OP・PA と U45–U47。DR-157）：記録の F の行のスロット k（頭は縁 4k）で、新しいアクセスなら
 //   前のスロットの頭から 5〜34 ns で要求を戻して PA を乱数にし、40〜70 ns で PA・向き（OPW）・幅（OPWORD）を
@@ -25,6 +25,16 @@
 //   初めに 74LS148 の 128 通り。
 // - HSYNC は記録の時刻（core の単位）で上げ、4.8 µs（次までの半分より長くしない）で下げる。縁と同じ時刻は
 //   その縁に取り込まない（1 ps 遅らせる。hostbus.md §07）。
+// - 入出力の部（inp。input.md、DR-166）：入力の窓の答え（DTACK、ACIA の VPA）、映像の窓のレジスタ（0x20–0x27）の
+//   書込みの DTACK（WQ）は回路が出し、試験台は出さない。記録の I（パッド）・X（AXIS）・R（RESET 命令）の行は、
+//   その CPU クロックの縁の 20 ns 後に入れる（パッドは押すと Low、AXIS は ADC の IN((n＋2) mod 8)、RESET は 124
+//   クロックの間 RESET の線を下げる）。STATUS の読出しの前に、記録の bit 2 からレベル 5 の線（ACIA の IRQ̅）を決める。
+//   入力の窓の読んだ値は 16 bit を比べる。AXIS は、そのチャネルを替えてから AX_WINDOW クロックの間は前の値でもよい
+//   （回路は掃引の 1 周まで遅れる）。ACIA の読出しでは、D に誰も出していないこと（ACIA は入れていない。D7–D0 は
+//   staging の引上げで FF）。STATUS の読出しでは、レベル 1 の線が保留と許可（試験台の ENABLE の写し）に合うこと。
+// - B 基板の側：B の窓（DOC、DSP bridge、ADPCM、Temporal、Fabric）と DSP のプログラムの窓の読出しは、記録の値を
+//   緩衝器の向こう（bd）に S4 の縁の 5 ns 後から出し、68000 の D で比べる。書込みは bd で比べる。解読では、BDEN・
+//   BDIR・EXPN・ACS も見る。開放コレクタの線（IODTKN・IOVPAN）が x になる（出し手が重なる）のも食い違い。
 //
 // 最初の食い違いから 10 件まで出し、終わりに RESULT PASS か RESULT FAIL を 1 行出す。
 
@@ -52,12 +62,11 @@ module tb_hostbus;
     assign d = dout_en ? dout : 16'hzzzz;
     reg hsync = 1'b0;
     reg cartpn = 1'b1;
-    reg iodtk = 1'b0, iovpa = 1'b0, brg = 1'b0;
+    reg iodtk = 1'b0, brg = 1'b0;
     reg [7:1] irq = 7'd0;
     tri1 iodtkn, iovpan, brgn, resetn, haltn;
     tri1 [7:1] irqn;
     assign iodtkn = iodtk ? 1'b0 : 1'bz;
-    assign iovpan = iovpa ? 1'b0 : 1'bz;
     assign brgn = brg ? 1'b0 : 1'bz;
     genvar gi;
     generate
@@ -66,18 +75,35 @@ module tb_hostbus;
         end
     endgenerate
 
-    wire clk8, dtackn, berrn, vpan, romn, cromn, stgn, cartn, prgsn, iackn, ramn, w1n, roen, crdn, soen, croen;
+    wire clk8, dtackn, berrn, vpan, romn, cromn, stgn, cartn, prgsn, ioan, iackn, ramn, w1n, roen, crdn, soen, croen;
     wire f1, f0, xwn, resn, prstn, dtkn, sdtkn;
     wire [2:0] ipln;
     wire [7:0] win_n;
+    reg reset_cpu = 1'b0;   // 68000 の RESET 命令（開放の線を下げる）
+    assign resetn = reset_cpu ? 1'b0 : 1'bz;
     hostbus dut (
         .c16(c16), .por_rc(por_rc), .a(a), .fc(fc), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .d(d),
         .clk8(clk8), .dtackn(dtackn), .berrn(berrn), .vpan(vpan), .ipln(ipln), .resetn(resetn), .haltn(haltn),
         .hsync(hsync), .cartpn(cartpn), .iodtkn(iodtkn), .dtkn(dtkn), .sdtkn(sdtkn), .iovpan(iovpan),
         .brgn(brgn), .irqn(irqn),
-        .win_n(win_n), .romn(romn), .cromn(cromn), .stgn(stgn), .cartn(cartn), .prgsn(prgsn), .iackn(iackn),
-        .ramn(ramn), .w1n(w1n), .roen(roen), .crdn(crdn), .soen(soen), .croen(croen), .f1(f1), .f0(f0),
-        .xwn(xwn), .resn(resn), .prstn(prstn));
+        .win_n(win_n), .romn(romn), .cromn(cromn), .stgn(stgn), .cartn(cartn), .prgsn(prgsn), .ioan(ioan),
+        .iackn(iackn), .ramn(ramn), .w1n(w1n), .roen(roen), .crdn(crdn), .soen(soen), .croen(croen), .f1(f1),
+        .f0(f0), .xwn(xwn), .resn(resn), .prstn(prstn));
+
+    // 入出力の部（DR-166）と、B 基板の側のデータ
+    wire z2 = ~|a[11:7];   // 映像の部の 74S260（A11–A7 の NOR）の代わり
+    reg [7:0] pad_a = 8'h00, pad_b = 8'h00;   // 押したビットが 1（エミュレータの PORT_A・PORT_B）
+    reg [63:0] ain = 64'h0;                   // ADC の IN7〜IN0
+    reg [15:0] bdo = 16'h0000;
+    reg bdo_en = 1'b0;
+    tri1 [15:0] bd;
+    assign bd = bdo_en ? bdo : 16'hzzzz;
+    wire acs, bden, bdir, expn;
+    inp io (
+        .c16(c16), .clk8(clk8), .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .d(d), .inpn(win_n[6]),
+        .vwinn(win_n[7]), .z2(z2), .ioan(ioan), .prgsn(prgsn), .rstn(prstn), .cartpn(cartpn), .irq5n(irqn[5]),
+        .extrig(1'b0), .padan(~pad_a), .padbn(~pad_b), .ain(ain), .iodtkn(iodtkn), .iovpan(iovpan),
+        .irq1n(irqn[1]), .bd(bd), .acs(acs), .bden(bden), .bdir(bdir), .expn(expn));
 
     // Staging RAM・文字 ROM の部と、B 基板の側（Fabric）の代わり
     reg frq0n = 1'b1, frq9n = 1'b1, fopw = 1'b0, fopword = 1'b0;
@@ -125,7 +151,8 @@ module tb_hostbus;
     // 食い違いの種類（Icarus は task に渡した日本語の文字列を崩すので、番号で渡して書式で出す）
     localparam E_ORDER = 1, E_VPA_NONE = 2, E_VPA_OTHER = 3, E_NOT_BERR = 4, E_NOT_DTACK = 5, E_BERR_EDGE = 6,
                E_WAITS = 7, E_XWN_W = 8, E_XWN_R = 9, E_HANG = 10, E_RAM_DATA = 11, E_DECODE = 12,
-               E_STG_DATA = 13, E_CROM_DATA = 14;
+               E_STG_DATA = 13, E_CROM_DATA = 14, E_INP_DATA = 15, E_AXIS = 16, E_IRQ = 17, E_BD = 18,
+               E_ACIA_D = 19, E_OC = 20, E_LINE = 21;
     task fail(input integer code, input [8 * 8:1] sig);
         begin
             errors = errors + 1;
@@ -144,6 +171,13 @@ module tb_hostbus;
                     E_RAM_DATA: $write("ERROR Main RAM の読んだ値が違う");
                     E_STG_DATA: $write("ERROR Staging RAM の読んだ値が違う");
                     E_CROM_DATA: $write("ERROR 文字 ROM の読んだ値が違う");
+                    E_INP_DATA: $write("ERROR 入力の窓の読んだ値が違う");
+                    E_AXIS: $write("ERROR AXIS の読んだ値が違う");
+                    E_IRQ: $write("ERROR 入力の割込みの線が STATUS と ENABLE に合わない");
+                    E_BD: $write("ERROR B 基板の側の緩衝器のデータが違う");
+                    E_ACIA_D: $write("ERROR ACIA の読出しで D に誰かが出している");
+                    E_OC: $write("ERROR 開放コレクタの線が x（出し手が重なる）");
+                    E_LINE: $write("ERROR 記録の行が読めない");
                     E_DECODE: $write("ERROR 解読 %0s", sig);
                     default: $write("ERROR %0d", code);
                 endcase
@@ -203,25 +237,42 @@ module tb_hostbus;
     integer ram_reads = 0, waited = 0, late = 0, stg_reads = 0, crom_reads = 0;
     reg [63:0] next_s0 = 0;
 
+    // 入出力の部：AXIS の替えた時刻と前の値（替えてから AX_WINDOW クロックの間は前の値も認める）、ENABLE の写し
+    localparam AX_WINDOW = 14000;
+    reg [7:0] ax_now [0:7];
+    reg [7:0] ax_prev [0:7];
+    reg ax_known [0:7];
+    reg [63:0] ax_t [0:7];
+    reg [3:0] en_shadow = 4'h0;
+    integer inp_reads = 0, inp_irqs = 0, ax_late = 0, bd_reads = 0, bd_writes = 0, npads = 0, naxes = 0, nresets = 0;
+
     task cycle;
         reg [63:0] e0, f;
         reg [3:0] r;
-        integer k, want, sel_w;
+        integer k, want, sel_w, n_ax;
         reg done, dt, be, vp, xw;
         real das, dds, dneg;
-        reg sel;
+        reg sel, inp, inp_own, bwin, bexp;
+        reg [4:0] off;
         begin
             e0 = 2 * v_at;
             if (e0 < next_s0) fail(E_ORDER, "");
             r = region_of(v_addr, v_fc[2:0]);
+            // 入力の窓と、映像の窓のレジスタの書込み（0x20–0x27）は入出力の部が答える。B 基板の窓と DSP の
+            // プログラムの窓は緩衝器の向こう。拡張の窓も緩衝器を開く
+            inp = (r == R_WIN + 6);
+            inp_own = inp || (r == R_WIN + 7 && !v_rw && v_addr[11:3] == 9'h004);
+            bwin = (r >= R_WIN + 1 && r <= R_WIN + 5) || r == R_PRG;
+            bexp = (v_addr[23:20] == 4'h3);
             das = 10.0 + ({$random(seed)} % 60);
             dds = 10.0 + ({$random(seed)} % 60);
             dneg = 10.0 + ({$random(seed)} % 70);
-            // S0：番地と FC
+            // S0：番地と FC。STATUS の読出しなら、記録の bit 2 からレベル 5 の線（ACIA の IRQ̅）を決める
             wait_until(T(e0) + 40.0);
             a = v_addr[23:1];
             fc = v_fc[2:0];
             rw = 1'b1;
+            if (inp && v_rw && v_addr[11:0] == 12'h018) irq[5] = v_data[2];
             // S2：書込みの R/W、AS（読出しは UDS・LDS も）
             if (!v_rw) begin
                 wait_until(T(e0 + 2) + 5.0);
@@ -232,11 +283,6 @@ module tb_hostbus;
             if (v_rw) begin
                 udsn = ~v_ds[1];
                 ldsn = ~v_ds[0];
-            end
-            // ACIA の VPA（入力の窓）
-            if (v_kind == "V" && r == R_WIN + 6) begin
-                #10.0;
-                if (win_n[6] === 1'b0) iovpa = 1'b1;
             end
             // S3：書込みのデータ
             if (!v_rw) begin
@@ -251,8 +297,14 @@ module tb_hostbus;
                 sel = (r == R_WIN + 0 || r == R_WIN + 1) && win_n[r - R_WIN] === 1'b0;
                 if (sel) brg = 1'b1;
             end
+            // B 基板の側の読んだ値：緩衝器の向こうに出す
+            if (bwin && v_rw && v_kind == "D") begin
+                wait_until(T(e0 + 4) + 5.0);
+                bdo = v_data;
+                bdo_en = 1'b1;
+            end
             // 待ちなしのブロックは、S4 の縁の後すぐに DTACK（書込みの UDS・LDS より前のこともある）
-            if (v_kind == "D" && v_n == 0 && (r >= R_WIN || r == R_PRG)) begin
+            if (v_kind == "D" && v_n == 0 && (r >= R_WIN || r == R_PRG) && !inp_own) begin
                 wait_until(T(e0 + 4) + 10.0);
                 sel_w = (r == R_PRG) ? prgsn : win_n[r - R_WIN];
                 if (sel_w === 0) iodtk = 1'b1;
@@ -268,7 +320,7 @@ module tb_hostbus;
             want = (v_kind == "T" || v_kind == "B") ? 63 : v_n;
             while (!done) begin
                 f = e0 + 5 + 2 * k;
-                if (v_kind == "D" && v_n > 0 && k == v_n && (r >= R_WIN || r == R_PRG)) begin
+                if (v_kind == "D" && v_n > 0 && k == v_n && (r >= R_WIN || r == R_PRG) && !inp_own) begin
                     wait_until(T(f - 1) + 10.0);
                     sel_w = (r == R_PRG) ? prgsn : win_n[r - R_WIN];
                     if (sel_w === 0) iodtk = 1'b1;
@@ -278,6 +330,7 @@ module tb_hostbus;
                 be = (berrn === 1'b0);
                 vp = (vpan === 1'b0);
                 xw = (xwn === 1'b0);
+                if (iodtkn === 1'bx || iovpan === 1'bx) fail(E_OC, "");
                 if (v_kind == "V") begin
                     if (k == 0 && !vp) fail(E_VPA_NONE, "");
                     if (dt || be) fail(E_VPA_OTHER, "");
@@ -301,6 +354,14 @@ module tb_hostbus;
             end
             f = e0 + 5 + 2 * (k - 1);
             if (r == R_RAM && v_kind == "D" && v_n > 0) waited = waited + 1;
+            // B 基板の側に書いた値（緩衝器の向こう）
+            if (!v_rw && (bwin || bexp)) begin
+                bd_writes = bd_writes + 1;
+                if ((v_ds[1] && bd[15:8] !== v_data[15:8]) || (v_ds[0] && bd[7:0] !== v_data[7:0])) begin
+                    fail(E_BD, "");
+                    if (errors <= 10) $display("  B 基板の側 %04X、記録 %04X", bd, v_data);
+                end
+            end
             // S7 の立下り：データを取る
             wait_until(T(f + 2) - 1.0);
             if (r == R_RAM && v_rw && v_kind == "D") begin
@@ -318,6 +379,49 @@ module tb_hostbus;
                     if (errors <= 10) $display("  回路 %04X、記録 %04X", d, v_data);
                 end
             end
+            // 入力の窓：PORT・STATUS・ENABLE は 16 bit が同じ。AXIS は替えてから AX_WINDOW の間は前の値でもよい。
+            // STATUS を読む時には、入力の割込みの線が、保留と許可（ENABLE の写し）に合う
+            if (inp && v_rw && v_kind == "D" && v_addr[11:5] == 7'h00) begin
+                off = v_addr[4:0];
+                inp_reads = inp_reads + 1;
+                if (off >= 5'h04 && off <= 5'h12) begin
+                    n_ax = (off - 4) >> 1;
+                    if (d !== v_data) begin
+                        if (v_at < ax_t[n_ax] + AX_WINDOW && ^d !== 1'bx
+                            && (!ax_known[n_ax] || d === {8'h00, ax_prev[n_ax]}))
+                            ax_late = ax_late + 1;
+                        else begin
+                            fail(E_AXIS, "");
+                            if (errors <= 10)
+                                $display("  回路 %04X、記録 %04X、前の値 %02X（%0d クロック前に替えた）", d, v_data,
+                                         ax_prev[n_ax], v_at - ax_t[n_ax]);
+                        end
+                    end
+                end else begin
+                    if (d !== v_data) begin
+                        fail(E_INP_DATA, "");
+                        if (errors <= 10) $display("  回路 %04X、記録 %04X", d, v_data);
+                    end
+                    if (off == 5'h18 && irqn[1] !== !(|(v_data[3:0] & en_shadow & 4'hB))) begin
+                        fail(E_IRQ, "");
+                        if (errors <= 10) $display("  線 %b、STATUS %04X、ENABLE %01X", irqn[1], v_data, en_shadow);
+                    end
+                    if (off == 5'h18 && irqn[1] === 1'b0) inp_irqs = inp_irqs + 1;
+                end
+            end
+            // ACIA の読出し：D15–D8 は誰も出さない（ACIA は入れていない）。D7–D0 は staging の引上げ
+            if (inp && v_rw && v_kind == "V" && d !== 16'hzzFF) begin
+                fail(E_ACIA_D, "");
+                if (errors <= 10) $display("  D %04X", d);
+            end
+            // B 基板の側から読んだ値が 68000 に届く
+            if (bwin && v_rw && v_kind == "D") begin
+                bd_reads = bd_reads + 1;
+                if ((v_ds[1] && d[15:8] !== v_data[15:8]) || (v_ds[0] && d[7:0] !== v_data[7:0])) begin
+                    fail(E_BD, "");
+                    if (errors <= 10) $display("  回路 %04X、記録 %04X", d, v_data);
+                end
+            end
             // AS・UDS・LDS を戻す。ブロックもそれを見て答えを引っ込める
             wait_until(T(f + 2) + dneg);
             if (dneg > P) late = late + 1;
@@ -326,12 +430,13 @@ module tb_hostbus;
             ldsn = 1'b1;
             #5.0;
             iodtk = 1'b0;
-            iovpa = 1'b0;
             brg = 1'b0;
             dout_en = 1'b0;
+            bdo_en = 1'b0;
             #5.0;
             rw = 1'b1;
             next_s0 = f + 3;
+            if (inp && !v_rw && v_kind == "D" && v_addr[11:0] == 12'h01A) en_shadow = v_data[3:0] & 4'hB;
         end
     endtask
 
@@ -354,6 +459,13 @@ module tb_hostbus;
             if (crdn !== !(r == R_CART && v_rw)) fail(E_DECODE, "CRDN");
             if (soen !== !(r == R_STG && v_rw)) fail(E_DECODE, "SOEN");
             if (croen !== !(r == R_CROM && v_rw)) fail(E_DECODE, "CROEN");
+            // 入出力の部：B 基板への緩衝器（窓 1〜5、DSP のプログラム、拡張）、拡張の窓、ACIA の選択
+            if (bden !== !((r >= R_WIN + 1 && r <= R_WIN + 5) || r == R_PRG || v_addr[23:20] == 4'h3))
+                fail(E_DECODE, "BDEN");
+            if (bdir !== (v_rw == 0)) fail(E_DECODE, "BDIR");
+            if (expn !== !(v_addr[23:20] == 4'h3)) fail(E_DECODE, "EXPN");
+            if (acs !== (r == R_WIN + 6 && v_addr[11:5] == 7'h00 && (v_addr[4:1] == 4'hA || v_addr[4:1] == 4'hB)))
+                fail(E_DECODE, "ACS");
         end
     endtask
 
@@ -491,6 +603,15 @@ module tb_hostbus;
         fab_done = 1'b1;
     end
 
+    // ---------------------------------------------------------------- RESET 命令（124 クロック）
+    reg [63:0] rst_at = 0;
+    event rst_go;
+    always @(rst_go) begin
+        reset_cpu = 1'b1;
+        wait_until(T(2 * (rst_at + 124)) + 20.0);
+        reset_cpu = 1'b0;
+    end
+
     // ---------------------------------------------------------------- 本体
     integer tfile, rc, tmp, w, stg_bad = 0;
     reg [8 * 4:1] tag;
@@ -498,13 +619,23 @@ module tb_hostbus;
     reg [7:0] stg_want [0:65535];
     reg stg_check = 1'b0;
     reg [15:0] got16, want16;
+    reg [63:0] e_at;
+    integer e_n;
+    reg [7:0] e_a, e_b, e_v;
     initial begin
+        for (w = 0; w < 8; w = w + 1) begin
+            ax_now[w] = 8'h00;
+            ax_prev[w] = 8'h00;
+            ax_known[w] = 1'b0;
+            ax_t[w] = 0;
+        end
         if (!$value$plusargs("trace=%s", fname)) begin
             $display("RESULT FAIL +trace がない");
             $finish;
         end
         if ($value$plusargs("seed=%d", tmp)) seed = tmp;
         fseed = seed + 7919;
+        io.u17.seed = seed + 104729;
         tfile = $fopen(fname, "r");
         if (tfile == 0) begin
             $display("RESULT FAIL 記録を開けない");
@@ -523,9 +654,9 @@ module tb_hostbus;
             stg_check = 1'b1;
         end
         check_ipl;
-        // 頭：V、P、W、H（C の前に全部）
+        // 頭：V、P、W、H（C・I・X・R の前に全部）
         rc = $fscanf(tfile, "%s", tag);
-        while (rc == 1 && tag != "C") begin
+        while (rc == 1 && tag != "C" && tag != "I" && tag != "X" && tag != "R") begin
             if (tag == "H") begin
                 rc = $fscanf(tfile, "%d", hs[nhs]);
                 if (nhs > 0 && hs[nhs] <= hs[nhs - 1]) begin
@@ -539,7 +670,7 @@ module tb_hostbus;
                 else if (tag == "W" && tmp != 1) begin
                     errors = errors + 1;
                     $display("ERROR 見張りを切った記録は回せない");
-                end else if (tag == "V" && tmp != 2) begin
+                end else if (tag == "V" && tmp != 3) begin
                     errors = errors + 1;
                     $display("ERROR 記録の形式の版 %0d", tmp);
                 end
@@ -550,21 +681,57 @@ module tb_hostbus;
         #1000.0 por_rc = 1'b1;
         @go;
         -> hs_go;
-        while (rc == 1 && tag == "C" && errors <= 10) begin
-            rc = $fscanf(tfile, "%d %h %d %d %d %s %d %h", v_at, v_addr, v_fc, v_ds, v_rw, v_kind, v_n, v_data);
-            if (rc != 8) begin
-                errors = errors + 1;
-                $display("ERROR 記録の行が読めない（サイクル %0d）", ncyc);
+        while (rc == 1 && (tag == "C" || tag == "I" || tag == "X" || tag == "R") && errors <= 10) begin
+            if (tag == "C") begin
+                rc = $fscanf(tfile, "%d %h %d %d %d %s %d %h", v_at, v_addr, v_fc, v_ds, v_rw, v_kind, v_n, v_data);
+                if (rc != 8) begin
+                    errors = errors + 1;
+                    $display("ERROR 記録の行が読めない（サイクル %0d）", ncyc);
+                end else begin
+                    cycle;
+                    ncyc = ncyc + 1;
+                end
             end else begin
-                cycle;
-                ncyc = ncyc + 1;
+                // 入出力の部の出来事：その CPU クロックの縁の 20 ns 後に入れる
+                if (tag == "I") rc = $fscanf(tfile, "%d %h %h", e_at, e_a, e_b) == 3;
+                else if (tag == "X") rc = $fscanf(tfile, "%d %d %h", e_at, e_n, e_v) == 3 && e_n >= 0 && e_n < 8;
+                else rc = $fscanf(tfile, "%d", e_at) == 1;
+                if (rc != 1) fail(E_LINE, tag);
+                else begin
+                    if (2 * e_at < next_s0) fail(E_ORDER, tag);
+                    wait_until(T(2 * e_at) + 20.0);
+                    if (tag == "I") begin
+                        pad_a = e_a;
+                        pad_b = e_b;
+                        npads = npads + 1;
+                    end else if (tag == "X") begin
+                        ax_prev[e_n] = ax_now[e_n];
+                        ax_known[e_n] = 1'b1;
+                        ax_now[e_n] = e_v;
+                        ax_t[e_n] = e_at;
+                        ain[8 * ((e_n + 2) % 8) +: 8] = e_v;   // AXISn は IN((n＋2) mod 8)
+                        naxes = naxes + 1;
+                    end else begin
+                        rst_at = e_at;
+                        -> rst_go;
+                        en_shadow = 4'h0;
+                        next_s0 = 2 * (e_at + 124);
+                        nresets = nresets + 1;
+                    end
+                end
             end
             rc = $fscanf(tfile, "%s", tag);
         end
         wait (fab_done === 1'b1);
         #(10 * P);
         dut.ram[0].chip.final_check;
-        errors = errors + dut.ram[0].chip.errors + stg.total_errors(0);
+        errors = errors + dut.ram[0].chip.errors + stg.total_errors(0) + io.u17.errors;
+        if (io.u17.errors != 0) $display("ERROR ADC0809 の START・ALE の幅か番地のセットアップ（%0d）", io.u17.errors);
+        // AXIS の掃引が進む（1 周は約 1.2 ms）
+        if ($realtime - t0 > 3.0e6 && io.u17.conversions < 8) begin
+            errors = errors + 1;
+            $display("ERROR AXIS の掃引が進まない（変換 %0d）", io.u17.conversions);
+        end
         // 終わりの Staging RAM の中身
         if (stg_check)
             for (w = 0; w < 32768; w = w + 1) begin
@@ -578,8 +745,9 @@ module tb_hostbus;
                 end
             end
         if (errors == 0)
-            $display("RESULT PASS cycles=%0d hsync=%0d ram_reads=%0d waited=%0d late=%0d stg_reads=%0d crom_reads=%0d fab=%0d fab_reads=%0d fab_writes=%0d",
-                     ncyc, nhs, ram_reads, waited, late, stg_reads, crom_reads, nfab, fab_reads, fab_writes);
+            $display("RESULT PASS cycles=%0d hsync=%0d ram_reads=%0d waited=%0d late=%0d stg_reads=%0d crom_reads=%0d fab=%0d fab_reads=%0d fab_writes=%0d inp_reads=%0d inp_irqs=%0d ax_late=%0d pads=%0d axes=%0d resets=%0d conv=%0d bd_reads=%0d bd_writes=%0d",
+                     ncyc, nhs, ram_reads, waited, late, stg_reads, crom_reads, nfab, fab_reads, fab_writes,
+                     inp_reads, inp_irqs, ax_late, npads, naxes, nresets, io.u17.conversions, bd_reads, bd_writes);
         else
             $display("RESULT FAIL errors=%0d cycles=%0d", errors, ncyc);
         $finish;

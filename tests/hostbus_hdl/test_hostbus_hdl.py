@@ -3,8 +3,9 @@
 - 記録の番地の変換（WSL のパス）と、ファイルがそろっていること。
 - iverilog・vvp と cargo があれば、run.py --quick を回して、エミュレータの記録と全部合うこと（数十秒〜数分）。
   続けて、PAL の式をわざと変えた模型（見張りの満了を bit 7 だけで見る、リフレッシュの始まりで CPU の RAS の
-  休みを見ない、Fabric の書込みの緩衝器を q3 で戻す、文字 ROM から FD への緩衝器を 1 縁で戻す）が食い違うこと。
-  なければ飛ばす。
+  休みを見ない、Fabric の書込みの緩衝器を q3 で戻す、文字 ROM から FD への緩衝器を 1 縁で戻す、入出力の部の
+  書込みの DTACK を出さない、RESET で保留を消さない、DSP のプログラムの窓で B 基板への緩衝器を開かない、
+  STATUS の bit 2 を逆にする）が食い違うこと。なければ飛ばす。
 """
 import shutil
 import sys
@@ -14,7 +15,9 @@ import run
 
 sys.path.insert(0, str(run.ROOT / 'tools' / 'hostbus'))
 sys.path.insert(0, str(run.ROOT / 'tools' / 'staging'))
+sys.path.insert(0, str(run.ROOT / 'tools' / 'input'))
 import hostbus_logic as hb  # noqa: E402
+import input_logic as inp  # noqa: E402
 import staging_logic as stg  # noqa: E402
 
 
@@ -34,7 +37,7 @@ class HostBusHdlTest(unittest.TestCase):
         self.assertEqual(run.wsl_path(r'F:\x'), '/mnt/f/x')
 
     def test_sources_exist(self):
-        for s in run.SOURCES + ['hostbus_pal.v', 'staging_pal.v']:
+        for s in run.SOURCES + ['hostbus_pal.v', 'staging_pal.v', 'input_pal.v']:
             self.assertTrue((run.HERE / s).exists(), s)
 
     def test_matches_the_emulator(self):
@@ -58,6 +61,15 @@ class HostBusHdlTest(unittest.TestCase):
             with self.subTest(old):
                 pal = mutated_pal(old, new, stg, 'staging_pal_mut.v')
                 self.assertEqual(run.main(['--no-cargo', '--stg-pal', str(pal), 'random_fabric']), 1)
+        for old, new in [
+            ('/WQ := WSN', '/WQ := WSN + /WQ'),
+            ('/FA := /RSTN + /EQAN*/FA', '/FA := /EQAN*/FA'),
+            (' + /PRGSN + /ASN*/A23', ' + /ASN*/A23'),
+            ('/D2 = /A1*IRQ5N + A1', '/D2 = /A1*/IRQ5N + A1'),
+        ]:
+            with self.subTest(old):
+                pal = mutated_pal(old, new, inp, 'input_pal_mut.v')
+                self.assertEqual(run.main(['--no-cargo', '--inp-pal', str(pal), 'random_input']), 1)
 
 
 if __name__ == '__main__':

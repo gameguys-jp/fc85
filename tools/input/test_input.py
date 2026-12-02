@@ -50,6 +50,16 @@ class TestInput(unittest.TestCase):
     def test_main(self):
         self.assertEqual(il.main(['--seed', '5']), 0)
 
+    def test_the_generated_verilog_is_current(self):
+        self.assertEqual(il.stale(), [])
+
+    def test_verilog_modules_have_the_pins(self):
+        src = il.verilog_source(self.pals)
+        for name in ('dec', 'irq', 'ird', 'seq', 'buf'):
+            self.assertIn(f'module inp_{name}', src)
+        self.assertIn('input  wire ce,', src)
+        self.assertIn('output wire IODTKN', src)
+
 
 class TestMutations(unittest.TestCase):
     """式の変異：確かめが誤りを出すこと。"""

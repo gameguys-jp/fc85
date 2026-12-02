@@ -1,4 +1,5 @@
-//! A 基板の CPU・メモリ部の HDL の模型（tests/hostbus_hdl）に渡す、68000 のバスサイクルの記録（DR-153）。
+//! A 基板の CPU・メモリ部、Staging RAM・文字 ROM の部、入出力の部の HDL の模型（tests/hostbus_hdl）に渡す、68000 の
+//! バスサイクルの記録（DR-153、DR-157、DR-166）。
 //!
 //! 環境変数 FC85_HOSTBUS_TRACE にフォルダを与えると、筋書きごとに `<名前>.trace` を書く
 //! （`py tests/hostbus_hdl/run.py` が使う。FC85_HOSTBUS_QUICK を付けると短くする）。与えなければ、短く回して
@@ -9,12 +10,17 @@
 //! 基板はバスサイクルと割込みの問い合わせのたびに追いつき、そのつど HSYNC の数を見て始まりの時刻を集める。
 //!
 //! 記録の形式（1 行に 1 つ、空白で区切る）：
-//! - `V 2`：形式の版。`P <0|1>`：カートリッジが差してあるか。`W <0|1>`：見張りのカウンタが働くか。
+//! - `V 3`：形式の版。`P <0|1>`：カートリッジが差してあるか。`W <0|1>`：見張りのカウンタが働くか。
 //! - `H <時刻>`：HSYNC の始まり（core の時刻。16 MHz の周期は 945、時刻 0 が縁 0）。昇順で、`C` より前に全部。
 //! - `C <at> <番地> <FC> <DS> <RW> <種類> <n> <データ>`：バスサイクル。at は S0 の CPU クロック（S0 は縁 2at）、
 //!   番地は 16 進、DS は 3（語）・2（UDS）・1（LDS）、RW は 1 が読出し。種類は D（DTACK。n は待ち）、
 //!   T（ブリッジの時間切れの DTACK。n＝63）、B（BERR。n はサイクルのクロック数）、V（VPA。n は待ち）。
 //!   データはバスの 16 bit（16 進）で、書込みは 68000 が出す値、読出しは読んだ値をそのレーンに置いたもの。
+//!
+//! 入出力の部（DR-166）のために、C の行と時刻の順に混ぜる行：
+//! - `I <at> <A> <B>`：CPU クロック at に、パッド（PORT_A・PORT_B。押したビットが 1、16 進）を替えた。
+//! - `X <at> <n> <値>`：at に AXISn（16 進）を替えた。
+//! - `R <at>`：RESET 命令が at から 124 クロックの間、RESET を出した。
 //!
 //! Staging RAM・文字 ROM の部（DR-157）のために、同じ名前で 3 つのファイルを足す：
 //! - `<名前>.fab`：Data Fabric が port 0（Staging RAM）か port 9（文字 ROM）にアクセスしたスロット。1 行に 1 つ、
@@ -51,6 +57,8 @@ struct Log {
     ram: u64,
     ram_waited: u64,
     kinds: [u64; 4],
+    /// I・X・R の行の数。
+    events: [u64; 3],
 }
 
 impl Log {
@@ -101,8 +109,23 @@ impl Log {
         }
     }
 
+    fn pads(&mut self, at: u64, a: u16, b: u16) {
+        writeln!(self.out, "I {at} {a:02X} {b:02X}").unwrap();
+        self.events[0] += 1;
+    }
+
+    fn axis(&mut self, at: u64, n: usize, v: u16) {
+        writeln!(self.out, "X {at} {n} {v:02X}").unwrap();
+        self.events[1] += 1;
+    }
+
+    fn reset(&mut self, at: u64) {
+        writeln!(self.out, "R {at}").unwrap();
+        self.events[2] += 1;
+    }
+
     fn text(&self, cart: bool, watchdog: bool) -> String {
-        let mut s = format!("V 2\nP {}\nW {}\n", u8::from(cart), u8::from(watchdog));
+        let mut s = format!("V 3\nP {}\nW {}\n", u8::from(cart), u8::from(watchdog));
         for t in &self.hs {
             writeln!(s, "H {t}").unwrap();
         }
@@ -116,10 +139,11 @@ struct Rec<'a> {
     log: &'a mut Log,
 }
 
-/// 入力の窓の ACIA（仕様書 §09）：上位バイトレーンの VPA のサイクル。
-fn acia(addr: u32, size: Size) -> bool {
-    let a = addr & 0xFF_FFFF;
-    (a & !1 == 0x26_0014 || a & !1 == 0x26_0016) && (size == Size::Word || a & 1 == 0)
+/// 入力の窓の ACIA（仕様書 §09、input.md §04）：VPA のサイクル。読出しは上位バイトレーンだけで、書込みは
+/// 奇数番地のバイトも受ける（DR-164）。受けないアクセスはバスエラーなので、ここには来ない。
+fn acia(addr: u32) -> bool {
+    let a = addr & 0xFF_FFFE;
+    a == 0x26_0014 || a == 0x26_0016
 }
 
 fn lanes(addr: u32, size: Size) -> u8 {
@@ -148,7 +172,7 @@ impl Rec<'_> {
             BusReply::Ok { data, waits } => {
                 let kind = if self.sys.log.bridge_timeouts != timeouts {
                     'T'
-                } else if acia(addr, size) {
+                } else if acia(addr) {
                     'V'
                 } else {
                     'D'
@@ -205,6 +229,7 @@ impl Bus for Rec<'_> {
     fn reset_out(&mut self, at: u64) {
         self.sys.reset_out(at);
         self.log.seen(self.sys);
+        self.log.reset(at);
     }
 }
 
@@ -413,6 +438,162 @@ fn fabric_mix(sys: &mut System, log: &mut Log, rng: &mut Rng, from: u64, until: 
     r.log.seen(r.sys);
 }
 
+/// 同じ AXIS を続けて替える間隔（CPU クロック）。回路の 74LS670 は掃引の 1 周と変換の 1 回（約 1.4 ms）まで
+/// 前の値を返すので、試験台は替えてから 14,000 クロック（1.75 ms）の間は前の値も認める。それより空ける。
+const AXIS_GAP: u64 = 16_000;
+
+/// 入出力の部（DR-166）の筋書き：入力の窓（PORT、AXIS、STATUS の W1C、ENABLE、無視する語、ACIA の語と偶数・
+/// 奇数番地のバイト、答えのない語とバイトと番地）、映像の窓のレジスタ、B 基板の窓（DSP bridge、ADPCM、
+/// Temporal、Fabric のチャネル 1 の設定）と DSP のプログラムの窓、拡張の窓を読み書きし、その間でパッドと AXIS を
+/// 替え、ときどき RESET 命令を出す。Main RAM と空きも混ぜる。パッドは 8 クロック以上、同じ AXIS は AXIS_GAP
+/// 以上空けて替える。
+fn input_mix(sys: &mut System, log: &mut Log, rng: &mut Rng, from: u64, until: u64) {
+    let mut r = Rec { sys, log };
+    let mut at = from;
+    let mut pad_at = 0;
+    let mut axis_at = [0u64; 8];
+    while at < until {
+        let x = rng.next(100);
+        let (addr, size, write) = match x {
+            0..=2 => {
+                if at >= pad_at + 8 {
+                    let (pa, pb) = (r.sys.input.port_a, r.sys.input.port_b);
+                    let a = if rng.next(3) == 0 {
+                        pa
+                    } else {
+                        rng.next(256) as u16
+                    };
+                    let b = if rng.next(3) == 0 {
+                        pb
+                    } else {
+                        rng.next(256) as u16
+                    };
+                    r.sys.set_ports(a, b);
+                    r.log.pads(at, a, b);
+                    pad_at = at;
+                }
+                continue;
+            }
+            3..=4 => {
+                let n = rng.next(8) as usize;
+                if at >= axis_at[n] + AXIS_GAP {
+                    let v = rng.next(256) as u16;
+                    r.sys.input.axis[n] = v;
+                    r.log.axis(at, n, v);
+                    axis_at[n] = at;
+                }
+                continue;
+            }
+            5 => {
+                if rng.next(4) == 0 {
+                    // RESET 命令：RESET を 124 クロック出し、次の命令の先取りはその後
+                    r.reset_out(at);
+                    at += 124;
+                }
+                continue;
+            }
+            6..=37 => {
+                let (off, size, write) = match rng.next(24) {
+                    0..=3 => (2 * rng.next(2) as u32, Size::Word, false),
+                    4..=8 => (0x04 + 2 * rng.next(8) as u32, Size::Word, false),
+                    9..=11 => (0x18, Size::Word, false),
+                    12 => (0x1A, Size::Word, false),
+                    13..=14 => (0x18, Size::Word, true),
+                    15 => (0x1A, Size::Word, true),
+                    16 => (2 * rng.next(10) as u32, Size::Word, true),
+                    17..=19 => {
+                        let o = 0x14 + 2 * rng.next(2) as u32;
+                        match rng.next(5) {
+                            0 => (o, Size::Word, rng.next(2) == 0),
+                            1 | 2 => (o, Size::Byte, rng.next(3) == 0),
+                            _ => (o + 1, Size::Byte, rng.next(2) == 0),
+                        }
+                    }
+                    20 => (0x1C + 2 * rng.next(2) as u32, Size::Word, rng.next(2) == 0),
+                    21 => (rng.next(0x14) as u32, Size::Byte, rng.next(2) == 0),
+                    22 => (
+                        0x20 + 2 * rng.next(0x70) as u32,
+                        Size::Word,
+                        rng.next(2) == 0,
+                    ),
+                    _ => (
+                        0x100 + 2 * rng.next(0x780) as u32,
+                        Size::Word,
+                        rng.next(2) == 0,
+                    ),
+                };
+                (0x26_0000 + off, size, write)
+            }
+            38..=42 => {
+                let off = 0x20 + 2 * rng.next(4) as u32;
+                match rng.next(6) {
+                    0..=2 => (0x27_0000 + off, Size::Word, true),
+                    3 => (0x27_0022 + 2 * rng.next(2) as u32, Size::Word, false),
+                    4 => (0x27_0000 + off + rng.next(2) as u32, Size::Byte, true),
+                    _ => (0x27_0028 + 2 * rng.next(12) as u32, Size::Word, true),
+                }
+            }
+            43..=54 => match rng.next(8) {
+                0 | 1 => (0x25_0040 + 2 * rng.next(16) as u32, Size::Word, false),
+                2 => {
+                    let off =
+                        [0x00, 0x02, 0x06, 0x0A, 0x0C, 0x0E, 0x10, 0x12][rng.next(8) as usize];
+                    (0x25_0040 + off, Size::Word, true)
+                }
+                3 => (0x22_0000 + 2 * rng.next(8) as u32, Size::Word, false),
+                4 => (0x23_0000 + 2 * rng.next(8) as u32, Size::Word, false),
+                5 => (0x24_0000 + 2 * rng.next(8) as u32, Size::Word, false),
+                6 => (
+                    0x28_0000 + 2 * rng.next(0x1000) as u32,
+                    Size::Word,
+                    rng.next(2) == 0,
+                ),
+                _ => {
+                    let a = 0x30_0000 + rng.next(0x10_0000) as u32;
+                    if rng.next(2) == 0 {
+                        (a, Size::Byte, rng.next(2) == 0)
+                    } else {
+                        (a & !1, Size::Word, rng.next(2) == 0)
+                    }
+                }
+            },
+            55..=84 => {
+                let a = 0x10_0000 + rng.next(0x2_0000) as u32;
+                if rng.next(3) == 0 {
+                    (a, Size::Byte, rng.next(5) < 2)
+                } else {
+                    (a & !1, Size::Word, rng.next(5) < 2)
+                }
+            }
+            85..=96 => {
+                at += 1 + rng.next(40);
+                continue;
+            }
+            _ => {
+                let end = at + 1 + rng.next(800);
+                while at < end {
+                    at = (at + 256).min(end);
+                    r.sys.sync(at);
+                    r.log.seen(r.sys);
+                }
+                continue;
+            }
+        };
+        let reply = if write {
+            r.write(at, addr, 5, size, rng.next(0x1_0000) as u16)
+        } else {
+            r.read(at, addr, 5, size)
+        };
+        let len = match reply {
+            BusReply::Ok { waits, .. } => 4 + waits,
+            BusReply::BusError { clocks } => clocks,
+        };
+        at += u64::from(len) + rng.next(3);
+    }
+    r.sys.sync(until);
+    r.log.seen(r.sys);
+}
+
 /// 1 つの筋書きの記録。
 struct Scenario {
     name: &'static str,
@@ -536,6 +717,15 @@ fn scenarios(quick: bool) -> Vec<Scenario> {
         fabric_mix(&mut c.sys, &mut log, &mut rng, 0, f(2));
         out.push(Scenario::new("random_fabric", log, false, &mut c.sys));
     }
+    // 入出力の部（表示は止めたまま。STATUS の bit 4 を見るためにカートリッジを差す）
+    {
+        let mut c = console();
+        c.sys.cart = Some(vec![0xFF; 0x1_0000]);
+        let mut log = Log::default();
+        let mut rng = Rng(0x0BAD_CAFE_1985_0601);
+        input_mix(&mut c.sys, &mut log, &mut rng, 0, f(4));
+        out.push(Scenario::new("random_input", log, true, &mut c.sys));
+    }
     // 起動の後、HSYNC が出ている間の乱数のサイクル。映像のクロックを遅くして HSYNC を見張りの満了のすぐ後に
     // 来させるもの（一続きが 2 つ続く）と、止めて見張りに替わるもの（ACRTC の窓はブリッジの時間切れ）
     for (name, period, seed) in [
@@ -589,6 +779,27 @@ fn hostbus_traces() {
                 "{name}: 文字 ROM の待ちが 1 を超えない"
             );
         }
+        if name == "random_input" {
+            // 入力の窓のアクセス、ACIA の VPA、パッドと AXIS の変化、RESET 命令がある
+            let inp = log
+                .out
+                .lines()
+                .filter(|l| {
+                    l.starts_with("C ")
+                        && l.split(' ').nth(2).is_some_and(|a| a.starts_with("2600"))
+                })
+                .count();
+            assert!(
+                inp > 500
+                    && log.kinds[3] > 20
+                    && log.events[0] > 50
+                    && log.events[1] > 20
+                    && log.events[2] > 2,
+                "{name}: 入力の窓 {inp}、VPA {}、I・X・R {:?}",
+                log.kinds[3],
+                log.events
+            );
+        }
         if let Some(d) = &dir {
             let d = std::path::Path::new(d);
             std::fs::write(d.join(format!("{name}.trace")), log.text(s.cart, true)).unwrap();
@@ -597,7 +808,7 @@ fn hostbus_traces() {
             std::fs::write(d.join(format!("{name}.stg.hex")), hex(&s.stg)).unwrap();
             eprintln!(
                 "{name}: サイクル {}（D {}、T {}、B {}、V {}）、Main RAM {}（待った {}）、HSYNC {}、\
-                 Fabric の port 0 の読出し {}・書込み {}、port 9 の読出し {}（切れた {}）",
+                 Fabric の port 0 の読出し {}・書込み {}、port 9 の読出し {}（切れた {}）、I・X・R {:?}",
                 log.cycles,
                 log.kinds[0],
                 log.kinds[1],
@@ -609,7 +820,8 @@ fn hostbus_traces() {
                 n[0],
                 n[1],
                 n[2],
-                n[3]
+                n[3],
+                log.events
             );
         }
     }

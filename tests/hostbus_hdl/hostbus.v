@@ -59,6 +59,7 @@ module hostbus (
     output wire        stgn,
     output wire        cartn,
     output wire        prgsn,
+    output wire        ioan,      // 周辺の窓（入出力の部の BUF へ）
     output wire        iackn,
     output wire        ramn,
     output wire        w1n,
@@ -93,7 +94,6 @@ module hostbus (
     assign haltn = u22_y[1];
 
     // ---------------------------------------------------------------- 解読
-    wire ioan;
     hb_adec0 u3 (
         .A23(a[23]), .A22(a[22]), .A21(a[21]), .A20(a[20]), .A19(a[19]), .A18(a[18]), .A17(a[17]),
         .A16(a[16]), .A15(a[15]), .A14(a[14]), .A13(a[13]), .ASN(asn), .FC1(fc[1]), .FC0(fc[0]),
