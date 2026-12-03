@@ -1,0 +1,20 @@
+{
+  "default_passives": {
+    "bulk_cap": "electrolytic, radial, through-hole",
+    "decoupling_cap": "100nF ceramic, through-hole, 2.54 mm lead pitch",
+    "filter_cap": "polyester film, radial, through-hole",
+    "resistor": "metal film 1/4 W 1 %, axial, through-hole"
+  },
+  "design_rules": [
+    "v1 is a model of the 1985 final prototype board (fc85 DR-146, DR-147): use only parts available in 1985 (docs/parts, docs/spec), all through-hole (DIP, radial, axial, SIP), no surface-mount parts. The audio daughterboard is 2 layers (docs/spec/board.md, DR-160). Routing rules follow the 1983 Burroughs patent: 0.2 mm (8 mil) trace and space, two tracks between DIP pins, 16 mil routing grid, 100 mil part grid. Via size is provisional. Do not change the circuit from docs/spec and the emulator's analog stage (emulator/crates/board/src/analog.rs); keep AGND separate from GND (they meet at one point on A and B)."
+  ],
+  "fab_constraints": {
+    "fab_house": "none (v1 is a design model; DR-147)",
+    "layer_count": 2,
+    "min_clearance_mm": 0.2,
+    "min_trace_width_mm": 0.2,
+    "min_via_drill_mm": 0.6
+  },
+  "naming_conventions": {},
+  "sourcing": {}
+}

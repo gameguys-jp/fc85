@@ -270,6 +270,18 @@ class Boards(unittest.TestCase):
         # BCT のクロックは CLK8（模型の 16 MHz と ce の代わり）
         self.assertIn(('U6', '1'), n.nets['CLK8'])
 
+    def test_audio(self):
+        n = netlist.build('audio')
+        self.assertEqual(n.errors, [])
+        self.assertEqual(len(n.parts), 63)
+        # B の J10 の 16 番（DOC の有無）は 4066 の AGND への側の制御と、反転の入口へ
+        self.assertEqual(sorted(n.nets['DOC']), [('J1', '16'), ('R29', '2'), ('R30', '1'), ('U6', '5'), ('U6', '6')])
+        # 本体 DAC の L の電流は I/V の加算点（B の J10 の 8 番）
+        self.assertEqual(sorted(n.nets['DACL']), [('J1', '8'), ('R1', '1'), ('R2', '2'), ('U1', '2')])
+        # ミキサの L の出力は A の J16 の 5 番（LINE OUT の 100 Ω の前）
+        self.assertIn(('J2', '5'), n.nets['LOUTL'])
+        self.assertIn(('U5', '1'), n.nets['LOUTL'])
+
 
 if __name__ == '__main__':
     unittest.main()

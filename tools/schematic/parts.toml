@@ -641,3 +641,17 @@ footprint = "Connector_PinHeader_2.54mm:PinHeader_2x30_P2.54mm_Vertical"
 [EDGE_2x40]                           # 拡張の端子（左の側面）の代わり（形とピンは保留。OI-124）[P]
 symbol = "Connector_Generic:Conn_02x40_Odd_Even"
 footprint = "Connector_PinHeader_2.54mm:PinHeader_2x40_P2.54mm_Vertical"
+
+# ---------------------------------------------------------------- 音声子基板（DR-186）
+[4066]                                # 本体 DAC の道を切る T 形のスイッチ。+5 V と AGND で、信号はいつも 0 V の近く
+symbol = "Analog_Switch:CD4066BE"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "AGND" }
+
+[2SC1815]                             # DOC の有無の反転（4066 の制御）。足は E・C・B
+symbol = "Transistor_BJT:2SC1815"
+footprint = "Package_TO_SOT_THT:TO-92_Inline"
+
+[SOCKET_2x10]                         # 子基板の下面のソケット（B のピンヘッダ J10 に差す）
+symbol = "Connector_Generic:Conn_02x10_Odd_Even"
+footprint = "Connector_PinSocket_2.54mm:PinSocket_2x10_P2.54mm_Vertical"

@@ -1,0 +1,112 @@
+# 音声子基板の部品とつなぎ（DR-160、DR-184、DR-186。docs/spec/board.md §03）。HDL の模型はない（アナログの段だけ）。
+# 回路と値はエミュレータの音声のアナログの段（emulator/crates/board/src/analog.rs の parts。仕様書 §10、DR-068、DR-129）
+# と同じにする。B の J10（2×10）から DOC の L・R、本体 DAC の電流、ADPCM の DA OUT、DOC の有無を受け、DOC の A/D の
+# 入力を返す。A の J16（1×8）から Audio IN のフォロワの出力を受け、ミキサの出力（LINE OUT の 100 Ω・10 µF の前）を返す。
+# マトリクス（CD22101）は v1 では載せない（仕様書 §09 の予約のまま。OI-128）。線の名前は大文字（新しい線）。
+
+title = "音声子基板"
+project = "hardware/pcb/audio/fc85_audio.kicad_pro"
+schematic = "hardware/pcb/audio/fc85_audio.kicad_sch"
+
+# ---------------------------------------------------------------- ヘッダ
+[[part]]   # B の上面のピンヘッダ J10 に差すソケット（ピン n どうし）
+ref = "J1"
+part = "SOCKET_2x10"
+mate = "b:J10"
+rename = { "doc" = "DOC" }
+
+[[part]]   # A の J16 への短いケーブル（Audio IN のフォロワの出力 L・R と、LINE OUT の L・R）
+ref = "J2"
+part = "HEADER_1x08"
+mate = "a:J16"
+
+# ---------------------------------------------------------------- 本体 DAC（L・R ごと）：I/V（2.0 kΩ と両極のオフセット）→ MFB（20.4 kHz）
+[[part]]   # L：1 ＝ I/V（HA17408 の電流を受ける）、2 ＝ MFB
+ref = "U1"
+part = "4558"
+pins = [[1, "IVL"], [2, "DACL"], [3, "AGND"], [5, "AGND"], [6, "MFLN"], [7, "MFLO"]]
+
+[[part]]   # R
+ref = "U2"
+part = "4558"
+pins = [[1, "IVR"], [2, "DACR"], [3, "AGND"], [5, "AGND"], [6, "MFRN"], [7, "MFRO"]]
+
+# ---------------------------------------------------------------- ADPCM：フォロワ → SK（3.38 kHz）→ MFB（3.39 kHz）→ 2.2 µF → L・R
+[[part]]   # 1 ＝ DA OUT のフォロワ、2 ＝ Sallen-Key（利得 1）
+ref = "U3"
+part = "4558"
+pins = [[1, "ADF"], [2, "ADF"], [3, "ADPCMDA"], [5, "SKB"], [6, "ADS"], [7, "ADS"]]
+
+[[part]]   # 1 ＝ ADPCM の MFB、2 ＝ Audio IN の (L＋R)/2（DOC の A/D へ。DR-129）
+ref = "U4"
+part = "4558"
+pins = [[1, "ADM"], [2, "ADMN"], [3, "AGND"], [5, "AGND"], [6, "SUMA"], [7, "ADIN"]]
+
+# ---------------------------------------------------------------- ミキサ（反転加算、帰還 10 kΩ）：DOC 10k、本体 DAC 20k、ADPCM 100k、Audio IN 10k
+[[part]]   # 1 ＝ L、2 ＝ R
+ref = "U5"
+part = "4558"
+pins = [[1, "LOUTL"], [2, "SUML"], [3, "AGND"], [5, "AGND"], [6, "SUMR"], [7, "LOUTR"]]
+
+# ---------------------------------------------------------------- DOC 子基板があるときに本体 DAC の道を切る（仕様書 §10）
+# 20 kΩ の先を、ない（NDOC）ときはミキサの加算点へ、あるとき（DOC）は AGND へつなぐ T 形。どちらの側もいつも 0 V の近く
+[[part]]
+ref = "U6"
+part = "4066"
+pins = [[1, "NL"], [2, "SUML"], [13, "NDOC"],
+        [3, "NL"], [4, "AGND"], [5, "DOC"],
+        [8, "NR"], [9, "AGND"], [6, "DOC"],
+        [10, "NR"], [11, "SUMR"], [12, "NDOC"]]
+
+[[part]]   # DOC の反転
+ref = "Q1"
+part = "2SC1815"
+pins = [[1, "GND"], [2, "NDOC"], [3, "QB"]]
+
+# 2 本足の部品：[番号, 値, 1 番の線, 2 番の線]。CP は 1 番が ＋
+[passive]
+r = [
+  # 本体 DAC の L：I/V の帰還、オフセット（+5 V ÷ 4.99 kΩ ≈ 1.0 mA。B の基準 +5 V ÷ 2.49 kΩ の半分で、中央 128 が 0 V）、MFB、ミキサへ
+  ["R1", "2.0k", "DACL", "IVL"], ["R2", "4.99k", "+5V", "DACL"],
+  ["R3", "3.6k", "IVL", "MFL1"], ["R4", "3.6k", "MFL1", "MFLO"], ["R5", "3.6k", "MFL1", "MFLN"],
+  ["R6", "20k", "MFLO", "NL"],
+  # R
+  ["R7", "2.0k", "DACR", "IVR"], ["R8", "4.99k", "+5V", "DACR"],
+  ["R9", "3.6k", "IVR", "MFR1"], ["R10", "3.6k", "MFR1", "MFRO"], ["R11", "3.6k", "MFR1", "MFRN"],
+  ["R12", "20k", "MFRO", "NR"],
+  # ADPCM：SK、MFB、L・R のミキサへ
+  ["R13", "11k", "ADF", "SKA"], ["R14", "11k", "SKA", "SKB"],
+  ["R15", "18k", "ADS", "ADMA"], ["R16", "18k", "ADMA", "ADM"], ["R17", "18k", "ADMA", "ADMN"],
+  ["R18", "100k", "ADMIX", "SUML"], ["R19", "100k", "ADMIX", "SUMR"],
+  # ミキサ：帰還、DOC、Audio IN
+  ["R20", "10k", "SUML", "LOUTL"], ["R21", "10k", "DOCL", "SUML"], ["R22", "10k", "AINL", "SUML"],
+  ["R23", "10k", "SUMR", "LOUTR"], ["R24", "10k", "DOCR", "SUMR"], ["R25", "10k", "AINR", "SUMR"],
+  # (L＋R)/2
+  ["R26", "20k", "AINL", "SUMA"], ["R27", "20k", "AINR", "SUMA"], ["R28", "10k", "SUMA", "ADIN"],
+  # DOC の引上げ（TTL の H を 4066 の入力に足りる高さに）と反転
+  ["R29", "4.7k", "+5V", "DOC"], ["R30", "10k", "DOC", "QB"], ["R31", "10k", "+5V", "NDOC"],
+]
+c_film = [
+  ["C1", "4.7n", "MFL1", "AGND"], ["C2", "1.0n", "MFLN", "MFLO"],     # 本体 DAC の MFB（L）
+  ["C3", "4.7n", "MFR1", "AGND"], ["C4", "1.0n", "MFRN", "MFRO"],     # R
+  ["C5", "4.7n", "SKA", "ADS"], ["C6", "3.9n", "SKB", "AGND"],        # ADPCM の SK
+  ["C7", "10n", "ADMA", "AGND"], ["C8", "680p", "ADMN", "ADM"],       # ADPCM の MFB
+]
+cp = [
+  ["C9", "2.2u", "ADMIX", "ADM"],                                     # DA OUT の直流（中央 2.5 V の反転）を切る
+  ["C10", "10u", "+12V", "AGND"], ["C11", "10u", "AGND", "-12V"],
+  ["C12", "10u", "+5V", "GND"],
+]
+
+[[decouple]]
+first = 20
+rails = ["+12V", "AGND"]
+parts = ["U1", "U2", "U3", "U4", "U5"]
+
+[[decouple]]
+rails = ["AGND", "-12V"]
+parts = ["U1", "U2", "U3", "U4", "U5"]
+
+[[decouple]]
+rails = ["+5V", "AGND"]
+parts = ["U6"]
