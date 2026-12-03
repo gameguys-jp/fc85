@@ -91,7 +91,11 @@ module inp #(
         .ZRN(zrn), .A4(a[4]), .A3(a[3]), .A1(a[1]), .FA(fa), .FB(fb), .FE(fe), .EA(ea), .EB(eb), .EE(ee),
         .IRQ5N(irq5n), .CARTPN(cartpn),
         .D7(d[7]), .D6(d[6]), .D5(d[5]), .D4(d[4]), .D3(d[3]), .D2(d[2]), .D1(d[1]), .D0(d[0]));
+`ifdef SYNTHESIS
+    wire as_p;   // 回路図の道具（Yosys）は tri1 を読まない。引上げは boards/input.toml の R6
+`else
     tri1 as_p;   // AS（1 kΩ の引上げ）
+`endif
     wire [3:0] u14_y;
     ttl_74s03 u14 (.a({1'b0, irq, wq, asn}), .b({1'b0, irq, as_p, asn}), .y(u14_y));
     assign as_p = u14_y[0];

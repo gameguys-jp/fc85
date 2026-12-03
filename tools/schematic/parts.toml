@@ -20,6 +20,16 @@ symbol = "Memory_RAM:HY6264AxP"        # 6264 の並び（28 ピン、600 mil）
 footprint = "Package_DIP:DIP-28_W15.24mm"
 power = { 28 = "+5V", 14 = "GND" }
 
+[ADC0809]
+symbol = "fc85:ADC0809"
+footprint = "Package_DIP:DIP-28_W15.24mm"
+power = { 11 = "+5V", 13 = "GND", 12 = "+5V", 16 = "GND", 9 = "+5V" }   # REF(+)・REF(−)・OE（input.md §06）
+
+[HD6850]
+symbol = "Interface_UART:MC6850"
+footprint = "Package_DIP:DIP-24_W15.24mm"
+power = { 12 = "+5V", 1 = "GND" }
+
 [TMS32010]
 symbol = "fc85:TMS32010"               # 台帳 TMS32010.md §2 の並び
 footprint = "Package_DIP:DIP-40_W15.24mm"
@@ -44,6 +54,11 @@ power = { 14 = "+5V", 7 = "GND" }
 # ---------------------------------------------------------------- PAL
 [PAL16R6A]
 symbol = "fc85:PAL16R6"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[PAL16R8A]
+symbol = "Logic_Programmable:PAL16R8"
 footprint = "Package_DIP:DIP-20_W7.62mm"
 power = { 20 = "+5V", 10 = "GND" }
 
@@ -87,6 +102,11 @@ power = { 20 = "+5V", 10 = "GND" }
 symbol = "74xx:74LS153"
 footprint = "Package_DIP:DIP-16_W7.62mm"
 power = { 16 = "+5V", 8 = "GND" }
+
+[74LS377]
+symbol = "74xx:74LS377"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
 
 [74LS244]
 symbol = "74xx:74LS244"
@@ -162,6 +182,21 @@ power = { 14 = "+5V", 7 = "GND" }
 symbol = "74xx:74LS157"
 footprint = "Package_DIP:DIP-16_W7.62mm"
 power = { 16 = "+5V", 8 = "GND" }
+
+[74S258]
+symbol = "74xx:74LS258"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS670]
+symbol = "74xx:74LS670"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS393]
+symbol = "74xx:74LS393"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
 
 [74LS163A]
 symbol = "74xx:74LS163"
@@ -261,6 +296,10 @@ footprint = "Connector_PinSocket_2.54mm:PinSocket_2x25_P2.54mm_Vertical"
 [SOCKET_2x30]                         # 子基板の下面のソケット（B のピンヘッダに差す）
 symbol = "Connector_Generic:Conn_02x30_Odd_Even"
 footprint = "Connector_PinSocket_2.54mm:PinSocket_2x30_P2.54mm_Vertical"
+
+[HEADER_2x08]                         # コントローラの端子の代わり（端子の形とピンは保留。仕様書 §09）
+symbol = "Connector_Generic:Conn_02x08_Odd_Even"
+footprint = "Connector_PinHeader_2.54mm:PinHeader_2x08_P2.54mm_Vertical"
 
 [HEADER_2x10]
 symbol = "Connector_Generic:Conn_02x10_Odd_Even"

@@ -211,6 +211,8 @@ class Netlist:
                     if port == 'ce':
                         continue
                     raise BoardError(f'{cname}（{mtype}）：ポート {port} のピンがない')
+                if isinstance(pmap[port], str):         # "analog"：模型のアナログの値の代わり。ピンは [hdl.pins]
+                    continue
                 if len(pmap[port]) != len(bits):
                     raise BoardError(f'{cname}：ポート {port} の幅 {len(bits)} とピンの数 {len(pmap[port])} が違う')
                 for i, b in enumerate(bits):
@@ -245,6 +247,14 @@ class Netlist:
     # ------------------------------------------------------------ 模型にない部品
     def extras(self):
         self.extra_keys = set()
+        # 模型の部品の、模型にないピン（ADC のアナログの入力など）：[hdl.pins] の "部品" = [[ピン, 線], ...]
+        h = self.board.get('hdl', {})
+        for cname, pins in h.get('pins', {}).items():
+            ref = h['parts'][cname]['ref']
+            for pin, net in pins:
+                k = self.key(net)
+                self.connect(ref, str(pin), k)
+                self.extra_keys.add(k)
         for p in self.board.get('part', []):
             ref = p['ref']
             self.add_part(ref, p['part'], p.get('value'))

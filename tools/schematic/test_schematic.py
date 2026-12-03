@@ -60,6 +60,16 @@ NAMES = {
                                      'c4': ['C4']}),
     'hm6264': ('Memory_RAM:HY6264AxP', {'a': seq('A{}', 13), 'dq': seq('I/O{}', 8), 'cs1n': ['~{CS1}'], 'cs2': ['CS2'],
                                         'oen': ['~{OE}'], 'wen': ['~{WE}']}),
+    'ttl_74s244': ('74xx:74LS244', {'gn': ['OEa', 'OEb'], 'a': seq('I{}a', 4) + seq('I{}b', 4),
+                                    'y': seq('O{}a', 4) + seq('O{}b', 4)}),
+    # KiCad の 74LS258 は 9–11 番の組を d、12–14 番を c と呼ぶ（74LS157 と逆）。組の中のそろいは同じ
+    'ttl_74s258': ('74xx:74LS258', {'s': ['S'], 'gn': ['OE'], 'a': ['I0a', 'I0b', 'I0d', 'I0c'],
+                                    'b': ['I1a', 'I1b', 'I1d', 'I1c'], 'y': ['Za', 'Zb', 'Zd', 'Zc']}),
+    'ttl_74ls670': ('74xx:74LS670', {'d': seq('D{}', 4, 1), 'wa': ['Wa'], 'wb': ['Wb'], 'gwn': ['~{Ew}'], 'ra': ['Ra'],
+                                     'rb': ['Rb'], 'grn': ['~{Er}'], 'q': seq('Q{}', 4, 1)}),
+    'ttl_74ls393': ('74xx:74LS393', {'a': ['CP', 'CP'], 'clr': ['MR', 'MR'], 'q1': seq('Q{}', 4), 'q2': seq('Q{}', 4)}),
+    'adc0809': ('fc85:ADC0809', {'clock': ['CLOCK'], 'start': ['START'], 'ale': ['ALE'],
+                                 'add': ['ADD_A', 'ADD_B', 'ADD_C'], 'in': 'analog', 'eoc': ['EOC'], 'q': seq('D{}', 8)}),
     'mmi_67401': ('fc85:67401', {'mrn': ['~{MR}'], 'si': ['SI'], 'so': ['SO'], 'd': seq('D{}', 4), 'q': seq('Q{}', 4),
                                  'ir': ['IR'], 'or_': ['OR']}),
 }
@@ -100,8 +110,14 @@ class Models(unittest.TestCase):
                 byno.setdefault(p.number, p)
             self.assertEqual(set(ports), set(self.models[model]), model)
             for port, names in ports.items():
+                if isinstance(names, str):          # "analog"：ピンは基板の定義の [hdl.pins]
+                    self.assertEqual(self.models[model][port], names, f'{model}.{port}')
+                    continue
                 got = [byno[str(n)].name for n in self.models[model][port]]
                 self.assertEqual(got, names, f'{model}.{port}')
+            if model == 'ttl_74ls393':
+                units = {port: [byno[str(n)].unit for n in self.models[model][port]] for port in ports}
+                self.assertEqual(units, {'a': [1, 2], 'clr': [1, 2], 'q1': [1] * 4, 'q2': [2] * 4})
             if model == 'ttl_74s74':
                 for port in ports:
                     units = [byno[str(n)].unit for n in self.models[model][port]]
@@ -159,6 +175,17 @@ class Boards(unittest.TestCase):
         self.assertEqual(len(n.parts), 83)
         # generate の中の定数の選択（ENT ＝ 前段の RCO）が線にたたまれている
         self.assertEqual(sorted(n.nets['WRCO0']), [('U11', '15'), ('U12', '10')])
+
+    def test_input(self):
+        n = netlist.build('input')
+        self.assertEqual(n.errors, [])
+        self.assertEqual(len(n.parts), 57)
+        # IRQ・SEQ のクロックのピンは CLK8（模型の 16 MHz と ce の代わり）、16 MHz の線は基板にない
+        self.assertIn(('U12', '1'), n.nets['CLK8'])
+        self.assertIn(('U16', '1'), n.nets['CLK8'])
+        self.assertNotIn('C16', n.nets)
+        # AXIS0 ＝ IN2 ＝ コントローラ A のアナログ 0
+        self.assertEqual(sorted(n.nets['ANA0']), [('J2', '9'), ('U17', '28')])
 
 
 if __name__ == '__main__':
