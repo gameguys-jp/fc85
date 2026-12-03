@@ -1,6 +1,6 @@
 // A 基板の HDL の模型（CPU・メモリ部、Staging RAM・文字 ROM の部、入出力の部、映像の部。映像の部は tests/video_hdl が
-// 使う）と B 基板の模型（tests/bports_hdl）の TTL・メモリ・遅延線・A/D の部品（動作の模型）。1 つの型番を 1 つの
-// module にする。
+// 使う）と B 基板の模型（tests/bports_hdl）、DSP 子基板の模型（tests/dspboard_hdl）の TTL・メモリ・遅延線・A/D の部品
+// （動作の模型）。1 つの型番を 1 つの module にする。
 //
 // - 口の名前はデータブックのピンの名前に合わせる（負の論理は末尾の n）。
 // - 登録の部品は、クロックのピンの縁で動く。遅れは、回路がそれに頼るところ（74S74 の CLK→Q、遅延線）だけを
@@ -852,6 +852,54 @@ module mmi_67401 (
             last <= mem[rp[5:0]];
             rp <= rp + 7'd1;
         end
+endmodule
+
+// 74S08：4 個の 2 入力の AND。
+module ttl_74s08 (
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] y
+);
+    assign y = a & b;
+endmodule
+
+// HM6168H-55：4K×4 の SRAM（/OE なし。DSP 子基板のプログラム RAM。dspboard.md §03）。/CS が Low で /WE が High なら
+// 語 A を出す。/CS と /WE が Low の間は書込みで、終わり（/WE か /CS が戻る時）の D を書く。書込みの間に番地が変わる
+// ことを errors に数える。電源投入の中身は 0（エミュレータと同じ）。中身は試験台が mem に入れてよい。
+module hm6168 (
+    input  wire [11:0] a,
+    inout  wire [3:0]  d,
+    input  wire        csn,
+    input  wire        wen
+);
+`ifdef SYNTHESIS
+    assign d = 4'hz;
+`else
+    reg [3:0] mem [0:4095];
+    integer i;
+    initial for (i = 0; i < 4096; i = i + 1) mem[i] = 4'h0;
+    wire w = ~csn & ~wen;
+    assign d = (~csn & wen) ? mem[a] : 4'hz;
+
+    integer errors = 0;
+    reg inw = 1'b0;
+    reg [11:0] wa = 12'h0;
+    reg [3:0] wd = 4'h0;
+    always @(w or a or d)
+        if (w === 1'b1) begin
+            if (!inw) begin
+                inw = 1'b1;
+                wa = a;
+            end else if (a !== wa) begin
+                errors = errors + 1;
+                $display("HM6168：書込みの間に番地が変わった（%0.1f）", $realtime);
+            end
+            wd = d;
+        end else if (inw) begin
+            inw = 1'b0;
+            mem[wa] = wd;
+        end
+`endif
 endmodule
 
 `undef HB_DLY

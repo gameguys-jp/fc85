@@ -1,6 +1,6 @@
 # DSP 子基板のつなぎの回路（最終試作機）
 
-v0.1（2026-12-03）。DR-171。PAL の式は `tools/dspboard/pal/dspboard.pal`、確かめる道具は `tools/dspboard/dspboard_logic.py`。
+v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspboard.pal`、確かめる道具は `tools/dspboard/dspboard_logic.py`。
 
 ## 01　前提と範囲
 
@@ -8,7 +8,7 @@ v0.1（2026-12-03）。DR-171。PAL の式は `tools/dspboard/pal/dspboard.pal`�
 - 元にする決まり：仕様書 §05（アドレスマップ）・§06（port 3・4）、DR-017（ポートのアダプタ、空・満杯）、DR-029（RESET と PRGBUS、TBLW、BIOSEL）、DR-035（外部クロックのジャンパ）、DR-049（拍のラッチ）、DR-053（窓のレジスタ）、DR-083（プログラム RAM の速さ）、DR-099（DSP 子基板）、台帳 [TMS32010.md](../parts/TMS32010.md) §2・§3、67401 は [review-digital.md](../parts/review-digital.md) 付録 A.1。窓の選択（A 基板の 74LS138 の出力 2、ADEC0 の PRGSN）と DTACK の集め（IODTKN、74S11）は [hostbus.md](hostbus.md) §04、B 基板へのホストバスの緩衝器は [input.md](input.md) §08、B 基板の 74S260（Z1・Z2）と窓の答えの形は [bports.md](bports.md) §03。
 - 書き方は bports.md §01 と同じ（PALASM。`/X` はピン X が Low になる条件、`:=` は登録出力。信号の名前の N は Low が有効。68000 の側の時刻は 16 MHz の縁で数え、q0〜q3、S0 の縁 e0、S0 を含むスロット K）。DSP の側の時刻は、命令サイクルの頭の CLKOUT↓ から数える。tc は CLKOUT の周期（20 MHz の CLKIN で 200 ns）で、CLKOUT↑ はサイクルの中ほど（tc/2±10 とみる [V]）。
 - DSP の時計は 16 MHz と非同期（DR-003）。確かめ方を分ける：68000 の側の答えと、DSP の側の CLKOUT ごとの論理は、エミュレータの規則と同じかを確かめる。2 つの時計をまたぐ道は、安全なこと（DSP の動く間に 68000 が RAM とデータバスを乱さない、RS の幅）と遅れの上限を確かめる（05）。
-- PCB v1 の合格の条件（pcb.md §03）の 1（ピンまで決まった回路）と 3（時間の予算）にあたる。エミュレータは同じ規則に合わせた（DR-171。07）。2（HDL の模型とエミュレータの一致）は後の段。
+- PCB v1 の合格の条件（pcb.md §03）の 1（ピンまで決まった回路）と 3（時間の予算）にあたる。エミュレータは同じ規則に合わせた（DR-171。07）。2（HDL の模型とエミュレータの一致）は DR-176（07）。
 
 ## 02　構成
 
@@ -27,7 +27,7 @@ v0.1（2026-12-03）。DR-171。PAL の式は `tools/dspboard/pal/dspboard.pal`�
 - board.md §02 の見積り（分離回路・BIO・ブリッジ TTL・PAL 約 18）より 15 個多い。見積りになかったのは、68000 の DTACK とストローブの答え（DBQ、74S138）、読出しの緩衝器（DRD、74LS244×1）、OUT 1 のデータを 67401 に渡すラッチと SI の保留（74LS374×2、PS1）、RS の最小の幅と PRGBUS の数（DRS）、IN 2 の状態の緩衝器（74LS244×2）。
 - PAL は 7 個。DBQ は 16 MHz の縁ごと、DRS は CLKOUT↓（74S04 で反転した CLKOUTN の立上り）ごと、DSY は CLKOUT↑ ごとに動き、DBC・DRD・DIA・DIB は組合せ。
 - 4 層で約 +84 cm²（1 個あたり約 5.6 cm²。DR-169 と同じ）になり、約 180×140 mm（約 252 cm²）の DSP 子基板には収まらない（DR-099 の中身 約 232 cm² に足して約 316 cm²）。子基板を左へ広げて約 240×140 mm（約 336 cm²、約 94%）にする [P][V]。B の上面の前側で DOC 子基板（120 mm）と並べて約 360 mm で、B の幅（400 mm）に入る。右端のジャンパは上面の点検蓋の下のまま。配置と大きさは pcb.md §05 の 7 で確かめる（OI-113、OI-093）。
-- B と DSP 子基板のヘッダ（50 ピン級×2。board.md §03）は、ホストバスの側が約 42 本になる [P][V]：D15–D0、A12–A1、Y2N・PRGSN、Z1・Z2（B の 74S260）、AS・R/W・UDS・LDS、C16・PH1・PH0、IODTKN、IRQ2N、RESN。PRGBUS は子基板の中で使い、B へは出さない。CPU のクロックの代わりに C16 と位相を渡す。全体で約 87 本。
+- B と DSP 子基板のヘッダ（50 ピン級×2。board.md §03）は、ホストバスの側が約 42 本になる [P][V]：D15–D0、A12–A1、Y2N・PRGSN、Z1・Z2（B の 74S260）、AS・R/W・UDS・LDS、C16・PH1・PH0、IODTKN、IRQ2N、RESN、RSTN（68000 の RESET。DR-176 で足した。03）。PRGBUS は子基板の中で使い、B へは出さない。CPU のクロックの代わりに C16 と位相を渡す。ホストバスの側が約 43 本、全体で約 88 本。
 
 ## 03　68000 の側
 
@@ -46,7 +46,7 @@ v0.1（2026-12-03）。DR-171。PAL の式は `tools/dspboard/pal/dspboard.pal`�
 
 ### 書込みと読出しの行き先
 
-- CTRL（WCN↑）：74LS175。D0 は BD0 を 74S04 で反転し、RESET は Q̄0（/CLR は RESN なので、電源投入時は RESET＝1、BIOSEL＝0、IRQ_EN＝0）。BIOSEL は Q2・Q1（BD2・BD1）、IRQ_EN は Q3（BD3）。
+- CTRL（WCN↑）：74LS175。D0 は BD0 を 74S04 で反転し、RESET は Q̄0（/CLR は 68000 の RESET の RSTN なので、電源投入時と RESET 命令で RESET＝1、BIOSEL＝0、IRQ_EN＝0。エミュレータの RESET 命令と同じ。初めは RESN にしていて、DR-176 の HDL の模型で RESET 命令の後が違うと分かった）。BIOSEL は Q2・Q1（BD2・BD1）、IRQ_EN は Q3（BD3）。
 - STATUS（WSN）：W1C。BD5 で UNDERRUN、BD6 で OVERRUN の 74LS74 を /CLR で消す（DIA の UCLN・OCLN）。
 - MAILBOX（WMN↑）：74LS374×2 が BD15–BD0 を取り、COMMAND の 74LS74（D＝1）を立てる。
 - RESPONSE の読出し（RRCN）：応答の 74LS374×2（/OE＝RRN）の値を返し、ストローブで RESPONSE を消す（74S08 で RRCN と RESN の AND を /CLR に）。IRQ2N は 74S03 で IRQ_EN と RESPONSE の NAND（開放コレクタ）で、A 基板の割込みのレベル 2。
@@ -198,6 +198,11 @@ v0.1（2026-12-03）。DR-171。PAL の式は `tools/dspboard/pal/dspboard.pal`�
   - seed 2〜6 も誤り 0。時間の予算（06）の 38 の経路のうち、[V] でない行に負の余裕がない。
 - 式をわざと変えると（プログラムの窓を PRGBUS で切らない、STATUS の bit を取り違える、TBLW で RAM を番地だけで選ぶ、68000 の書込みの間ずっと RAM を選ぶ、74LS245 を PRGBUS で切らない、RS の間もポートのストローブを出す、IN 3 の間も INT を出す、SI の保留を BIO で隠さない、拍のラッチを IN 2 の縁ですぐ消す・消さない、WQ を落とさない、応答の読出しにストローブを出さない、SC の符号を取り違える、RS を 5 サイクルより短くする、PRGBUS を早く出す、74LS157 を遅くする）食い違いが出る（`test_dspboard.py` の 28 件のうち 16 件）。
 - エミュレータの試験：tests/dsp.rs の `prgbus_follows_reset_and_gates_the_program_window`（RS1 の分の 1 CLKOUT）、`status_port_and_mailbox`（bit 15–7 は 0）、`a_short_reset_holds_rs_for_five_cycles`、`in_from_an_undriven_port_reads_the_bus`（emulator.md §04）。
+- 部品ごとの HDL の模型（DR-176）：02〜04 の回路と Fabric の port 3・4 の部品を、部品ごとの Verilog（`tests/dspboard_hdl/dspboard.v`。PAL は `dspboard_logic.py --verilog` で作る `dspboard_pal.v`、TTL・メモリ・67401 は `tests/hostbus_hdl/ttl.v`）でつなぎ、エミュレータの試験 `dsp_trace` の記録（bridge とプログラムの窓の 68000 のバスサイクルと RESET 命令、Fabric の port 3・4 のアクセス、DSP の命令サイクルごとのピンとバスの動き、音声クロックの拍、終わりの状態とプログラム RAM）で回して突き合わせる（`py tests/dspboard_hdl/run.py`。手順は `tests/dspboard_hdl/README.md`）[P]。TMS32010 は試験台が台帳 §3.2 の時刻でピンを動かす。エミュレータには、試験のときだけ命令サイクルごとの記録を取る口（`DspPort::trace`）を足した。
+  - 2 つの時計の位相：試験台の DSP の時計は、エミュレータの命令サイクルの頭から 87.5 ns 遅らせる。CTRL の書込みから RS1 まで（05）は、この位相で縁まで同じになる（命令サイクルの頭と書込みの時刻の差が 50 ns の倍数なので、62.5〜112.5 ns でそろう）。MAILBOX から INT は 162.5〜212.5 ns でないとそろわず、1 つの位相ですべての道はそろわない。そこで INT・BIO・IN 2 と STATUS の印は、エミュレータの値が前後 4 サイクルの間に変わった bit と、OUT 1・IN 0 の直後（上の [V] の差）を違ってよいものとして数だけを数えた。2 つの時計をまたぐ道で縁まで同じなのは RS1 だけで、ほかは数サイクルの中で同じ。
+  - 部品の表を Verilog に起こし、RESET 命令を筋書きに入れたところで、CTRL の 74LS175 の /CLR が RESN（電源投入だけ）だと、RESET 命令の後の CTRL がエミュレータ（既定に戻す）と違うと分かり、/CLR を RSTN にした（03。ヘッダに RSTN を足した。02）。
+  - 直した後、乱数の筋書き 2 本（約 8 ms ずつ）で、68000 のサイクル 3,002（読出し 2,135、書込み 774、バスエラー 93。ほかに RESET 命令 7）、DSP の命令サイクル 81,656（フェッチ 66,712、IN 3,748、OUT 2,458、TBLW 1,619）、Fabric の port 3 の書込み 909・port 4 の読出し 2,189、拍 11,120 の全部で、DTACK の待ち、68000 と DSP が読んだ値、RS・PRGBUS、BIO・INT、拍のラッチ、Fabric が port 4 から読んだ語、終わりの CTRL・印・プログラム RAM がエミュレータと同じ（印の窓の中の違いは STATUS 163、IN 2 13、BIO 2,747、INT 100）。port 4 の語は回路で約 1.5 サイクル遅れて入るので、Fabric の読出しは 823 回で 1〜2 スロット遅れた。Yosys でも PAL とつなぎ方を読める。
+  - PAL の式をわざと変えると（プログラムの窓を PRGBUS で切らない、STATUS の bit を取り違える、TBLW で RAM を番地だけで選ぶ、68000 の書込みの間ずっと RAM を選ぶ、IN 0 の番地を取り違える、BIOSEL 0 で出力を見る、拍のラッチをすぐ消す・消さない、WQ を落とさない、応答の読出しにストローブを出さない、SC の符号を取り違える、RS を 5 サイクルより短くする、PRGBUS を早く出す）、どれも食い違う（`tests/dspboard_hdl/test_dspboard_hdl.py`）。74LS245 を PRGBUS で切らない、IN 3 の間も INT を出す、BIO で SI の保留を隠さない、RS の間もポートのストローブを出す、は筋書きと印の窓のため見えない（`dspboard_logic.py` の縁ごとの模型が見る）。初めは TBLW で RAM を番地だけで選ぶ変更などが見えず、試験台が浮いたデータバス（z）を誤りにせず、OUT・TBLW のデータを WE↓ の後に出していたためと分かって直した。
 
 ## 08　部品表
 
@@ -231,5 +236,5 @@ v0.1（2026-12-03）。DR-171。PAL の式は `tools/dspboard/pal/dspboard.pal`�
 - [V] RS1 の FF（74LS175 の Q を CLKOUT↓ で取る）と、FIFO の印を取る DSY の 1 段の準安定。次の段までの 1 サイクル近くで落ち着くとみた。
 - [V] BIOZ が BIO を見る時点（DR-032）。拍の BIO と IN 2 の印の古さは、この時点で変わる。
 - [V] TRIGGER 3 の幅と DSP のクロック（04）。DSP のクロックを遅くするか、音声クロックの入力を速くすると、回路は拍を落とすことがある。
-- [V] DSP 子基板の大きさ（約 240×140 mm）、位置、ヘッダの本数（約 87 本）。06 ではヘッダと配線を片道 1.5 ns とみた。
+- [V] DSP 子基板の大きさ（約 240×140 mm）、位置、ヘッダの本数（約 88 本）。06 ではヘッダと配線を片道 1.5 ns とみた。
 - [P] RESET を 0 に書いてから PG が下がるまでの窓のアクセスと、MAILBOX・RESPONSE の競りは、ソフトの規約で避ける（03・05）。BIOS と SDK の文書に書く。

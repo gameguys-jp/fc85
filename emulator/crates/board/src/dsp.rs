@@ -33,12 +33,14 @@
 //!   CLKIN を上げて間に合わなくなったチップの bit は、データバスに前に乗っていた値（前に読んだ語、TBLR の
 //!   語、IN・OUT・TBLW のデータ）のまま取り込まれる [P][V]。命令のフェッチと TBLR の両方に効く。
 //!   基板の発振器（20 MHz）では起きない。
+//! - 試験の記録（`trace`。DR-176）：`Some` の間は、CLKOUT ごとにサイクルの種類、バスの動き、ピンを残す（RESET の
+//!   間もまとめずに 1 つずつ進める）。状態ではないので保存しない。
 
 use crate::access::{AccessTime, Path};
 use crate::audio::AudioClock;
 use crate::dram::DramEnv;
 use crate::fifo::Fifo;
-use fc85_chips::tms32010::{self, Tms32010};
+use fc85_chips::tms32010::{self, Cycle, Tms32010};
 use fc85_core::time::{Clock, PERIOD_DSP, Time};
 use serde::{Deserialize, Serialize};
 
@@ -116,6 +118,46 @@ pub struct DspIo {
     pub tick: bool,
 }
 
+/// 試験の記録の、1 つのバスの動き（DR-176）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BusOp {
+    /// プログラム RAM の読出し（命令のフェッチ、分岐の 2 語目、TBLR）。値は取り込んだ語。
+    Read { addr: u16, data: u16 },
+    /// TBLW（0〜7 番地はポートの書込みになる）。
+    Write { addr: u16, data: u16 },
+    /// IN。値は読んだ語。
+    In { port: u8, data: u16 },
+    /// OUT。
+    Out { port: u8, data: u16 },
+}
+
+/// 試験の記録の、CLKOUT 1 つ（DR-176）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DspCycle {
+    /// CLKOUT の頭（命令サイクルの始め）の時刻。
+    pub t: Time,
+    pub cycle: Cycle,
+    /// このサイクルのバスの動き（順に。多くて 2 つ）。
+    pub ops: [Option<BusOp>; 2],
+    /// このサイクルの RS（Low）、PRGBUS、INT（Low）、BIO（Low）。
+    pub rs_low: bool,
+    pub prgbus: bool,
+    pub int_low: bool,
+    pub bio_low: bool,
+    /// BIO の FF に取った条件（CTRL.BIOSEL）。
+    pub bio_sel: BioSel,
+    /// サイクルの頭の IN 2 の状態の bit（`STATUS_*`。拍のラッチは取り込んだ後）。
+    pub status: u16,
+}
+
+/// 試験の記録（DR-176）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DspTrace {
+    pub cycles: Vec<DspCycle>,
+    /// CLKOUT で見えた音声クロックの拍の時刻（順に）。
+    pub beats: Vec<Time>,
+}
+
 /// 68000 から見た状態（STATUS）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DspStatus {
@@ -161,6 +203,9 @@ pub struct DspPort {
     /// プログラム RAM の個体と温度（DR-072 の `dram unit`・`dram temp` と同じ値。通常モードは個体 0・25 °C）。
     #[serde(default)]
     env: DramEnv,
+    /// 試験の記録（DR-176）。既定は `None`。
+    #[serde(skip)]
+    pub trace: Option<DspTrace>,
 }
 
 impl Default for DspPort {
@@ -189,6 +234,7 @@ impl DspPort {
             late_fetches: 0,
             prog_time: AccessTime::default(),
             env: DramEnv::default(),
+            trace: None,
         }
     }
 
@@ -272,7 +318,7 @@ impl DspPort {
     /// DSP は何もせず、ピンも変わらない（`run` は `run_idle` の道）。
     #[inline]
     pub fn idling(&self) -> bool {
-        self.ctrl.reset && self.rs1 && self.prgbus
+        self.ctrl.reset && self.rs1 && self.prgbus && self.trace.is_none()
     }
 
     /// 何スロット分でも 1 回の `run` で進めてよいか（DR-136）：`idling` か、RESET でない（`idling` に変わら
@@ -379,6 +425,8 @@ impl DspPort {
             self.io.tick = false;
         }
         self.bio_ff = self.bio_input(input, output);
+        let tracing = self.trace.is_some();
+        let int_low = self.io.command;
         let mut bus = Bus {
             prog: &mut self.prog,
             time: &mut self.prog_time,
@@ -388,8 +436,36 @@ impl DspPort {
             output,
             io: &mut self.io,
             bio_low: self.bio_ff,
+            ops: tracing.then_some([None; 2]),
         };
-        self.dsp.tick(&mut bus);
+        let status = if tracing { bus.status() } else { 0 };
+        let cycle = self.dsp.tick(&mut bus);
+        if let Some(ops) = bus.ops {
+            let c = DspCycle {
+                t,
+                cycle,
+                ops,
+                rs_low: self.rs_low,
+                prgbus: self.prgbus,
+                int_low,
+                bio_low: self.bio_ff,
+                bio_sel: self.ctrl.bio,
+                status,
+            };
+            self.note(c, audio.beat_at());
+        }
+    }
+
+    /// 試験の記録に CLKOUT 1 つを足す（DR-176）。
+    #[cold]
+    fn note(&mut self, c: DspCycle, beat: Option<Time>) {
+        let tr = self.trace.as_mut().unwrap();
+        tr.cycles.push(c);
+        if let Some(b) = beat
+            && tr.beats.last() != Some(&b)
+        {
+            tr.beats.push(b);
+        }
     }
 
     /// BIO の FF に取る条件（CTRL.BIOSEL）。
@@ -434,9 +510,19 @@ struct Bus<'a> {
     output: &'a mut Fifo,
     io: &'a mut DspIo,
     bio_low: bool,
+    /// 試験の記録（DR-176）：このサイクルのバスの動き。
+    ops: Option<[Option<BusOp>; 2]>,
 }
 
 impl Bus<'_> {
+    #[inline(always)]
+    fn record(&mut self, op: BusOp) {
+        if let Some(ops) = &mut self.ops {
+            let slot = if ops[0].is_none() { 0 } else { 1 };
+            ops[slot] = Some(op);
+        }
+    }
+
     fn status(&self) -> u16 {
         let mut s = 0;
         for (on, bit) in [
@@ -466,6 +552,7 @@ impl tms32010::Bus for Bus<'_> {
         }
         // 取り込んだ後、線は RAM の値に落ち着く
         *self.data_bus = v;
+        self.record(BusOp::Read { addr, data: got });
         got
     }
 
@@ -473,6 +560,7 @@ impl tms32010::Bus for Bus<'_> {
         // DSP がデータバスに出した値が残る（DR-083）
         *self.data_bus = data;
         let a = addr & 0x0FFF;
+        self.record(BusOp::Write { addr: a, data });
         if a < 8 {
             self.io.port_tblw += 1;
             self.port_write(a as u8, data);
@@ -485,11 +573,13 @@ impl tms32010::Bus for Bus<'_> {
         let v = self.port_value(port);
         // 周辺がデータバスに出した値が残る（DR-083）
         *self.data_bus = v;
+        self.record(BusOp::In { port, data: v });
         v
     }
 
     fn port_out(&mut self, port: u8, data: u16) {
         *self.data_bus = data;
+        self.record(BusOp::Out { port, data });
         self.port_write(port, data);
     }
 

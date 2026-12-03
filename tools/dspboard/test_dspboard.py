@@ -77,6 +77,9 @@ class TestDspboard(unittest.TestCase):
     def test_budget(self):
         self.assertEqual(dl.check_budget(), [])
 
+    def test_verilog_is_current(self):
+        self.assertEqual(dl.stale(), [])
+
     # ---- 式を変えると見つかるか
 
     def test_dbc_without_prgbus(self):
