@@ -17,7 +17,7 @@ IC は回路図のシートごとに Packer で詰める（11.43 mm の列、パ
 - MSM5205・HA17408・HD14050B は隙間に、J10 の近く。
 A とのケーブル J1–J4（50 芯）は B の下面に返す前提で、中ほどの横の列に置く。A の同じ位置にも置く [V]。
 """
-from placegrid import Packer, decaps, hole_box, layout_of
+from placegrid import Packer, adjacency, chain, decaps, hole_box, layout_of
 
 W, H = 400.0, 270.0
 OX, OY = 25.4, 25.4
@@ -103,11 +103,12 @@ def layout(court):
     pk.put('RN2', 247.65, 165.1, 90)
     pk.put('RN3', 243.84, 194.31, 90)
 
-    rest = pk.pack(HOST, UNDER_DSP)
-    rest = pk.pack(rest + XFORM + SEQ, UNDER_TEMPORAL)
+    adj = adjacency('b')
+    rest = pk.pack(chain(HOST, adj), UNDER_DSP)
+    rest = pk.pack(rest + chain(XFORM + SEQ, adj), UNDER_TEMPORAL)
     rest = pk.pack(rest, UNDER_DSP)
-    rest = pk.pack(rest + PORTS + WIN, UNDER_DOC)
-    rest = pk.pack(rest + ADPCM, UNDER_AUDIO)
+    rest = pk.pack(rest + chain(PORTS + WIN, adj), UNDER_DOC)
+    rest = pk.pack(rest + chain(ADPCM, adj), UNDER_AUDIO)
     rest = pk.pack(rest, UNDER_DOC)
     rest = pk.pack(rest, GAP_BACK)
     if rest:

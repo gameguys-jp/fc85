@@ -20,7 +20,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from konnect import Konnect, KonnectError  # noqa: E402
-from placegrid import box, layout_of  # noqa: E402
+from placegrid import box, layout_of, turn  # noqa: E402
 
 MARGIN = 0.5      # 外形からコートヤードまで
 
@@ -69,6 +69,50 @@ def courtyard(path):
     return min(xs), min(ys), max(xs), max(ys)
 
 
+def pads(path):
+    """フットプリントのパッドの番号 → 位置（足の原点から）。"""
+    out = {}
+    for it in sexp(pathlib.Path(path).read_text(encoding='utf-8')):
+        if isinstance(it, list) and it and it[0] == 'pad' and it[1]:
+            d = {x[0]: x[1:] for x in it if isinstance(x, list) and x}
+            out.setdefault(it[1], (float(d['at'][0]), float(d['at'][1])))
+    return out
+
+
+PLANES = {'+5V', 'GND', 'AGND', '+12V', '-12V', '-5V', '+5VA'}
+TRACK_PITCH = 0.4     # 線幅と間隔 0.2 mm（pcb.md §05 の 7）
+
+
+def wire(P, fpid, pd, nets, layers):
+    """配線の量の目安：ネットごとのパッドの最短の木（マンハッタン距離）の長さの和。
+    4 層の盤は電源と GND を内側の層に任せて数えない。容量は信号の層 2 枚 × 盤の面積 ÷ 線の間隔。"""
+    total, count = 0.0, 0
+    per = {}
+    for name, pins in nets.items():
+        if layers >= 4 and name in PLANES:
+            continue
+        pts = []
+        for ref, num in pins:
+            off = pd(fpid[ref]).get(str(num)) if ref in P and ref in fpid else None
+            if off is not None:
+                x, y, r = P[ref]
+                dx, dy = turn(off[0], off[1], r)
+                pts.append((x + dx, y + dy))
+        if len(pts) < 2:
+            continue
+        best = {i: abs(pts[i][0] - pts[0][0]) + abs(pts[i][1] - pts[0][1]) for i in range(1, len(pts))}
+        s = 0.0
+        while best:
+            i = min(best, key=best.get)
+            s += best.pop(i)
+            for j in best:
+                best[j] = min(best[j], abs(pts[j][0] - pts[i][0]) + abs(pts[j][1] - pts[i][1]))
+        per[name] = s
+        total += s
+        count += 1
+    return total, count, per
+
+
 def load_layout(name):
     return layout_of(name)
 
@@ -105,6 +149,7 @@ def main(argv=None):
     ap.add_argument('board')
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--png', help='コートヤードの箱の図を書き出す（確かめる用）')
+    ap.add_argument('--long', type=int, default=0, help='最短の木の長いネットを n 本示す')
     a = ap.parse_args(argv)
     data = tomllib.loads((HERE / 'boards' / f'{a.board}.toml').read_text(encoding='utf-8'))
     pcb = str((ROOT / data['schematic']).with_suffix('.kicad_pcb'))
@@ -130,15 +175,25 @@ def main(argv=None):
                 return 1
         cache = {}
 
-        def cy(f):
+        def fp_path(f):
             if f not in cache:
                 lib, name = f.split(':', 1)
                 own = ROOT / 'hardware' / 'lib' / f'{lib}.pretty' / f'{name}.kicad_mod'
-                if own.exists():          # 本機のライブラリ（プロジェクトの表にだけある）は直に読む
-                    cache[f] = courtyard(own)
-                else:
-                    cache[f] = courtyard(k.call('get_footprint_info', footprint_path=f)['path'])
+                # 本機のライブラリ（プロジェクトの表にだけある）は直に読む
+                cache[f] = own if own.exists() else k.call('get_footprint_info', footprint_path=f)['path']
             return cache[f]
+
+        cyc, pdc = {}, {}
+
+        def cy(f):
+            if f not in cyc:
+                cyc[f] = courtyard(fp_path(f))
+            return cyc[f]
+
+        def pd(f):
+            if f not in pdc:
+                pdc[f] = pads(fp_path(f))
+            return pdc[f]
 
         # 定義が court を受けるなら、部品のコートヤード（足の原点から、回転 0）を渡す（placegrid.Packer が使う）
         if 'court' in inspect.signature(L.layout).parameters:
@@ -171,6 +226,15 @@ def main(argv=None):
         area = sum((b[2] - b[0]) * (b[3] - b[1]) for r, b in boxes.items() if r not in holes)
         print(f'部品 {len(P)}、取付け穴 {len(holes)}、問題 {bad}。コートヤードの面積 {area / 100:.1f} cm²'
               f'（盤 {W * H / 100:.0f} cm² の {area / (W * H) * 100:.0f}%）')
+        layers = getattr(L, 'LAYERS', 4)
+        net = json.loads((ROOT / 'emulator' / 'target' / 'schematic' / f'{a.board}.json').read_text(encoding='utf-8'))
+        length, n, per = wire(P, fpid, pd, net['nets'], layers)
+        cap = 2 * W * H / TRACK_PITCH
+        print(f'配線の量の目安 {length / 1000:.1f} m（ネット {n}。最短の木）、容量 {cap / 1000:.1f} m'
+              f'（信号の層 2、{TRACK_PITCH} mm の間隔）、比 {length / cap * 100:.0f}%')
+        if a.long:
+            top = sorted(per.items(), key=lambda x: -x[1])[:a.long]
+            print('長いネット', ', '.join(f'{k} {v:.0f}' for k, v in top))
         if a.png:
             draw(a.png, W, H, boxes, holes, getattr(L, 'REGIONS', {}))
         if bad or not a.apply:

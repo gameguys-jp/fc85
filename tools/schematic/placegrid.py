@@ -57,6 +57,38 @@ def layout_of(board):
     return m
 
 
+POWER = {'+5V', 'GND', 'AGND', '+12V', '-12V', '-5V', '+5VA'}
+
+
+def adjacency(board):
+    """結線表（netlist.py の emulator/target/schematic/<基板>.json）から、部品どうしの共有する線の数。電源は数えない。"""
+    import collections
+    import json
+    d = json.loads((HERE.parents[1] / 'emulator' / 'target' / 'schematic' / f'{board}.json').read_text(encoding='utf-8'))
+    adj = collections.defaultdict(collections.Counter)
+    for name, pins in d['nets'].items():
+        if name in POWER:
+            continue
+        refs = sorted({r for r, _ in pins})
+        for a in refs:
+            for b in refs:
+                if a != b:
+                    adj[a][b] += 1
+    return adj
+
+
+def chain(refs, adj, window=6):
+    """refs を、直前に並べた数個と共有する線が多い順につなぐ（最初はそのまま）。同じなら元の順。"""
+    rest = list(refs)
+    out = [rest.pop(0)] if rest else []
+    while rest:
+        recent = out[-window:]
+        best = max(rest, key=lambda r: (sum(adj[r][p] for p in recent), -rest.index(r)))
+        rest.remove(best)
+        out.append(best)
+    return out
+
+
 def hole_box(x, y, r=3.5):
     return (x - r, y - r, x + r, y + r)
 
