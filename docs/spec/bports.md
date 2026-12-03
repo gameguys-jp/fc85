@@ -44,13 +44,13 @@ v0.2（2026-12-03）。DR-169、DR-170。PAL の式は `tools/bports/pal/bports.
 ### 答え（BWQ）
 
 - ASQ：AS を q2 の縁でだけ取り直す（q0 の縁では前の q2 の縁の値）。
-- WQ：q0 の縁で、WQ が 0 で ASQ・VSEL・UDS・LDS がそろえば 1、WQ が 1 なら次の q0 の縁で 0。S0 が q2 なら S0 から 6 つ目の縁、q0 なら 8 つ目の縁で立つ。74S03 で AS と NAND して開放コレクタの IODTKN に出し、68000 は次の立下り（q1）で DTACK を見る。待ちは S0 が q2 なら 1、q0 なら 2。68000 が読出しのデータを取るのは、どちらも q3(K+2) の後の立下り。正しいアクセスでは、サイクルの終わりの q0 の縁で WQ が 1 なので、DS が残っていても 2 度目は立たない。
+- WQ：q0 の縁で、WQ が 0 で ASQ・VSEL・UDS・LDS がそろえば 1、WQ が 1 なら次の q0 の縁で 0。S0 が q2 なら S0 から 6 つ目の縁、q0 なら 8 つ目の縁で立つ。74S03 で AS と NAND して開放コレクタの IODTKN に出し（AS の反転も同じ 74S03 の 1 つで、開放コレクタなので出力を R1 で引き上げる [P]。DR-173）、68000 は次の立下り（q1）で DTACK を見る。待ちは S0 が q2 なら 1、q0 なら 2。68000 が読出しのデータを取るのは、どちらも q3(K+2) の後の立下り。正しいアクセスでは、サイクルの終わりの q0 の縁で WQ が 1 なので、DS が残っていても 2 度目は立たない。
 - 書込みのストローブ：WPN は、語の書込み（Temporal の 0x06 を除く）を認めた q0 の縁から 1 周期 L で、74S138 の /G2A。WC2–WC0 は 74S138 の C・B・A（0 ACTRL、1 ASTAT、2 TW、3 TR、4 DCTRL、5 DSTAT、6 DDATA、7 TCTRL）。WC は毎縁 Y3N と A4・A2・A1 から取り直し、WPN の 1 つ前の縁で決まっている（同じ縁で替わると 74S138 がひげを出す）。ストローブは q0＋26 から q1＋26 まで出て、受ける側は q1(K+2) の縁で取る。Temporal の 0x06（DIST）の書込みは DTACK だけ返す。
 - 式は `tools/bports/pal/bports.pal` の BDC・BWQ・RMX。
 
 ### 読出しの値
 
-- Temporal の窓：W・R・DIST は 74LS374 が SCLK（q0＋15）ごとに取った写し（04）。CTRL の下位 8 bit は 74LS244（bit 1 SYNC、2 RSYNC、3 HOLD、4 一致（TA の EQS）、ほかは 0）、上位 8 bit は RMX（bit 8 OVERRUN、9 UNDERRUN、ほかは 0）。
+- Temporal の窓：W・R・DIST は 74LS374 が SCLK（q0＋15）ごとに取った写し（04）。CTRL の下位 8 bit は 74LS244（bit 1 SYNC、2 RSYNC、3 HOLD、4 一致（TA の EQS。74LS244 は反転しないので、EQS は H で有効 [P]。DR-173）、ほかは 0）、上位 8 bit は RMX（bit 8 OVERRUN、9 UNDERRUN、ほかは 0）。
 - ADPCM の窓：上位 8 bit は RMX（0x02 は bit 8 UNDERRUN、9 半分空き、10 V̄C̄K̄ のレベル。0x12 は bit 8 UNDERRUN。0x00・0x10 は 0）。RMX の入力 UNDA・HALF・VCKS（74S175 の VS2）・UNDDN は 05 の回路から来る。下位 8 bit は 74LS253×4、DAC_DATA の 16 bit は 74LS244×2（05）。
 
 ## 04　Temporal RAM
@@ -187,6 +187,7 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 | w_ds | 書込みの UDS・LDS（S4＋t_div＋tCHSL）→ 74LS244 → BWQ（S4 から 2 つ目の縁、tSU） | 125.0 | 115.0 | 10.0 |
 | w_dtack | DTACK：WQ（q0＋tCO）→ 74S03 → IODTKN → 74S11 → 68000（q1 の立下り。t_div は 0 とする、tASI） | 42.5 | 33.0 | 9.5 |
 | w_release | DTACK の戻り：AS↑ → 74S03（AS の反転）→ 74S03 → 引上げ（tSHDAH） | 245.0 | 53.0 | 192.0 |
+| w_ash | AS の反転：AS↓（S2＋t_div＋tCHSL）→ 74LS244 → 74S03 → 引上げ（R1）。WQ の立上り（早くて S2 から 4 つ目の縁、tCO の最小 0）より前（DR-173） | 250.0 | 132.5 | 117.5 |
 | w_next | WQ は次の q0 の縁で落ちる（＋tCO）→ 74S03。次のサイクルの AS（S2 の縁、tCHSL の最小 0）より前 | 125.0 | 22.5 | 102.5 |
 | w_strobe | ストローブ：WPN（q0＋tCO）→ 74S138（/G2A → Y）→ ヘッダ → 74LS163A の /LOAD・TA・TB（q1、tSU） | 62.5 | 52.5 | 10.0 |
 | w_data | 書込みのデータ：D（S3 の立下り＋t_div＋tCLDO）→ 74LS245 → ヘッダ → 74LS163A・TA・TB（ストローブの q1、tSU） | 250.0 | 120.5 | 129.5 |
@@ -256,8 +257,13 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
   - 本体 DAC：DSQ・74S175・74S169×2・74LS298×4・67401×4 を縁ごとに回し、拍（8 MHz で N＝1〜33 が 4 本、外部のクロックが 2 本）、Fabric の port 2 の書込み 6,322、CPU の DAC_CTRL・DAC_STATUS・DAC_DATA の書込み 3,439 と読出し 2,647、RESET 命令 46、PORT_RESET 129、テストピンを混ぜて、`DacRef` と FIFO の中身・Q・語数・UNDERRUN・DIRECT・DAC の語、CPU の読出しの値が同じ（取込み 5,762、うち空 2,706）。8 MHz の拍では、取り込むスロットがエミュレータの偶奇の規則（`emu_beat_head`）と全部同じ（取り込むスロット 4,949）。
   - 音声クロック：ACK・74LS169×3・N のレジスタを ACLK の縁 30,000 ずつ 3 本（1 本は DOC 子基板あり）回し、AUDIO_N の書込み 319 を混ぜて、拍 4,951 の TRIGGER 3・BTG がエミュレータの `AudioClock` と同じ。
   - seed 2〜4 も誤り 0。
-  - 時間の予算（06）の 46 の経路に負の余裕がない（d_or は 0）。
-- 式をわざと変えると（解読を AS で切らない、DOC 子基板があっても DAC_DATA を読む、CTRL の読出しを R/W で切らない、半分空きの bit を反転する、WC の符号を取り違える、WQ を落とさない、ASQ を見ない、UDS を見ない、DIST の書込みにストローブを出す、WQ を待たずにストローブを出す、消去で判定を取り消さない、書かずに OVERRUN を立てる、W1C の bit を取り違える、PCLR を保たない、PORT_RESET を覚えない、VBlank の立上りを見ない、SYNC で R を消さない、HOLD の bit を取り違える、RESET で SYNC を消さない、q0 の縁を待たずに進める。05 では、半分空きを 33 以下にする、RESET の間も FD を立てる、VS3・BS3 を毎縁取り直す、SEC を返さない、UNDERRUN を消さない、Shift Out を数えない（ADPCM と DAC）、ニブルの順を逆にする、置換しないのに置き換える、RESET 命令で ARES・DIRECT を戻さない、DIRECT でも FIFO の語を取る、DAC の W1C の bit を取り違える、ORQD を q0 の縁でだけ取る、数が 0 で読み込む、TRG3 を 1 クロックにする、DOC 子基板があっても BTG を返す）食い違いが出る。エミュレータの時刻の規則を 1 スロットずらしても食い違う（`test_bports.py` の 52 件のうち 40 件）。
+  - 時間の予算（06）の 46 の経路に負の余裕がない（d_or は 0）。DR-173 で AS の反転の引上げ（w_ash）を足して 47。
+- 式をわざと変えると（解読を AS で切らない、DOC 子基板があっても DAC_DATA を読む、CTRL の読出しを R/W で切らない、半分空きの bit を反転する、WC の符号を取り違える、WQ を落とさない、ASQ を見ない、UDS を見ない、DIST の書込みにストローブを出す、WQ を待たずにストローブを出す、消去で判定を取り消さない、書かずに OVERRUN を立てる、W1C の bit を取り違える、PCLR を保たない、PORT_RESET を覚えない、VBlank の立上りを見ない、SYNC で R を消さない、HOLD の bit を取り違える、RESET で SYNC を消さない、q0 の縁を待たずに進める、一致を L で有効にする（DR-173）。05 では、半分空きを 33 以下にする、RESET の間も FD を立てる、VS3・BS3 を毎縁取り直す、SEC を返さない、UNDERRUN を消さない、Shift Out を数えない（ADPCM と DAC）、ニブルの順を逆にする、置換しないのに置き換える、RESET 命令で ARES・DIRECT を戻さない、DIRECT でも FIFO の語を取る、DAC の W1C の bit を取り違える、ORQD を q0 の縁でだけ取る、数が 0 で読み込む、TRG3 を 1 クロックにする、DOC 子基板があっても BTG を返す）食い違いが出る。エミュレータの時刻の規則を 1 スロットずらしても食い違う（`test_bports.py` の 54 件のうち 41 件。DR-173 で 2 件足した）。
+- 部品ごとの HDL の模型（DR-173）：03 の窓の解読と答えと 04 の Temporal 子基板を、部品ごとの Verilog（`tests/bports_hdl/temporal.v`。PAL は `bports_logic.py --verilog` で作る `bports_pal.v`、TTL とメモリは `tests/hostbus_hdl/ttl.v`）でつなぎ、エミュレータの試験 `bports_trace` の記録（Temporal の窓の 68000 のバスサイクル、PORT_RESET と RESET 命令、Fabric の port 6・7 のアクセス、VBLANK の変化、初めと終わりの Temporal RAM）で回して突き合わせる（`py tests/bports_hdl/run.py`。手順は `tests/bports_hdl/README.md`）。
+  - 部品の表を Verilog に起こしたところで、TA の一致の向き（EQSN を反転しない 74LS244 に入れていた。`bports_logic.py` の模型は値を反転して読んでいたので通っていた）と、AS の反転の 74S03 の引上げの抜けが分かり、直した。
+  - 直した後、乱数の筋書き 2 本（3 フレームずつ）で、68000 のサイクル 6,412（読出し 3,355、書込み 2,601、バスエラー 456。ほかに PORT_RESET 106、RESET 命令 12）、Fabric の port 6・7 のアクセス 175,514、VBlank の立上り 12 の全部で、DTACK の待ち、68000 と port 7 で読んだ値、終わりの W・R・印・SYNC・RSYNC・HOLD と SRAM の中身がエミュレータと同じ。Yosys でも PAL とつなぎ方を読める。
+  - PAL の式をわざと変えると（EQS を L で有効に戻す、WQ を落とさない、CTRL の読出しを R/W で切らない、消去で判定を取り消さない、W1C の bit を取り違える、PCLR を保たない、VBlank の立上りを見ない、HOLD の bit を取り違える、RESET で SYNC を消さない）、どれも食い違う（`tests/bports_hdl/test_bports_hdl.py`）。
+  - 筋書きは、PORT_RESET を両方のチャネルが止まってから出す（09 の早い消去を避ける）。そのため TB の CPW・CPR の役目はこの模型では見えず、`bports_logic.py` の縁ごとの模型が見る。VBLANK の変化が SCLK の直前 1.5 ns に入ったものは SCLK の後にずらす（09 の [P]。今の 2 本では 0 回、筋書きを直す前の 1 本で 1 回）。ADPCM・本体 DAC・音声クロック（05）はまだつながない。
 - エミュレータの試験：tests/temporal.rs（`TemporalRam` をエミュレータの順に動かした値と、04 の規則を Rust で書いたものを、乱数の筋書き 20 本で突き合わせる。68000 の読出し、Fabric の読出しの値、最後の状態と SRAM）と、tests/console.rs の `bports_windows_wait_by_the_phase_of_s0`、`temporal_read_right_after_port_reset_sees_the_clear`。05 は tests/audio.rs の `adpcm_takes_a_byte_at_the_head_of_the_slot_after_tau3`、`main_dac_takes_a_word_when_the_beats_of_the_slot_are_odd`、`the_word_counter_counts_pulses_not_words`、`adpcm_no_replace_with_the_empty_pin_high_repeats_the_head_byte`、`adpcm_half_irq_follows_the_counter_when_the_empty_pin_is_low`（emulator.md §04）。
 
 ## 08　部品表
@@ -296,6 +302,7 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 | 74LS253 | 4 | ADPCM の窓の下位 8 bit の読出し | B |
 
 - IODTKN の引上げ（1 kΩ）は A 基板（input.md §08）。
+- R1（1 kΩ）：74S03 の AS の反転の出力の引上げ（開放コレクタ。DR-173）。B 基板。
 - 05 の 4.7 kΩ の引上げは 7 本（MSM5205 の D3–D0、RESET、S1、S2）。MSM5205、HA17408×2 と、その先のアナログの段は board.md の「ADPCM・本体 DAC・音声クロック」の行。
 
 ## 09　未確定の点
@@ -307,6 +314,7 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 - [P] VBlank の立上りがスロットの SCLK の前か後か（消去が q1(j+1) か q1(j+2) か）。
 - [V] 読出しのデータの保持：印と EQS は q0(K+3) の縁で替わりうるので、DS↑ より前に替わりうる。68000 は S6 の後の立下りでデータを取るので害はないと見る（input.md §12 と同じ）。
 - [V] tCO の最小と PAL の保持時間（0 ns）：IW・IR が T6WN・T7RN を q0 の縁で取るのは、TIM・STB1 の最小の遅れが PAL の保持時間より長いことに頼る（fabric.md と同じ）。
+- [V] HDL の模型（07）は遅れを 0 とし、PORT_RESET の早い消去と ADPCM・本体 DAC・音声クロック（05）を含まない。
 - [V] Temporal 子基板の大きさ（約 210×130 mm）、位置、コネクタの本数、下の B の部品の高さ（02）。06 ではヘッダと配線を片道 1.5 ns とみた。port 7 の読出しの SEL の道の余裕（1.5 ns）はこれに頼るので、配置で TIM・U56 とヘッダの距離を確かめ、足りなければ 06 の [O] の解読にする。
 - [V] 67401 の時間（05）：通り抜け（空の FIFO に書いた語が出力に出て OR が上がるまで。MMI の資料で µs の桁）を、模型とエミュレータは次のスロットから読めるとした。空に近い FIFO に書いた直後の取込みは、実機では UNDERRUN になりうる。次の語が OR↑ までに Q に出ていること（d_word）、本体 DAC の d_or の余裕 0 ns（06）、MR の幅と戻りの後の SI までの時間も確かめていない。
 - [V] 同期化と準安定（05）：V̄C̄K̄（384 kHz）と外部の ACLK は 16 MHz と非同期で、74S175 の取りの窓にかかる縁がどちらのスロットになるかは決まらない（エミュレータは時刻で決める）。2 段目までの 125 ns で落ち着くとみた。ORQ・ORQD が取る OR も、通り抜けで非同期に上がりうる。HD14050B の遅れ（エミュレータは V̄C̄K̄ のピンの時刻で規則を当てる）と、MSM5205 の V̄C̄K̄ の出力で HD14050B を駆動する条件も [V]。

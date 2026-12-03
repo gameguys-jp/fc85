@@ -20,15 +20,15 @@ PIN C16 PH1 PH0 ASN VSELN UDSN LDSN RW A4 A2 A1 GND GND Y3N NC NC WC0 WC1 WC2 WP
 /WC1 := /Y3N*/A2
 /WC0 := /A1*/Y3N + /A1*/A2
 
-; TA (PAL20R8A)  Temporal RAM のポインタの進めと一致の印。C16 の縁ごと。IW・IR は Fabric の port 6 の書込み（T6WN）と port 7 の読出し（T7RN）を q0 の縁（WPHN が L）で取ったもので、q1 の縁で 74LS163A×4 の ENP に効く。CW・CR（L で有効）は q1 の縁で IW・IR を受け、次の q0 の縁まで保つ。q1 の縁でポインタを消すとき（TB の CLRWN・CLRRN）と CPU の CLEAR（TCN と BD0）では受けない。OVR・UND（L で有効）は次の q0 の縁で CW・CR と 74LS688×2 の一致（EQN）から立て（68000 が CTRL を取る q3 の立下りから離すため）、CPU の CTRL の書込み（q1 の縁の TCN）の CLEAR（BD0）と W1C（BD8・BD9）で消す。電源投入（RESN）で消す。EQS（L で有効）は q0 の縁の一致（CTRL の bit 4 の読出し）。PCLR（L で有効）は CPU の CLEAR を次の q0 の縁まで保ち、TB がそこでポインタの消去を出す（docs/spec/bports.md §04）
-PIN C16 WPHN NC T6WN T7RN EQN TCN BD0 BD8 BD9 RESN GND GND CLRWN PCLRN EQSN UNDN OVRN CRN CWN IR IW CLRRN VCC
+; TA (PAL20R8A)  Temporal RAM のポインタの進めと一致の印。C16 の縁ごと。IW・IR は Fabric の port 6 の書込み（T6WN）と port 7 の読出し（T7RN）を q0 の縁（WPHN が L）で取ったもので、q1 の縁で 74LS163A×4 の ENP に効く。CW・CR（L で有効）は q1 の縁で IW・IR を受け、次の q0 の縁まで保つ。q1 の縁でポインタを消すとき（TB の CLRWN・CLRRN）と CPU の CLEAR（TCN と BD0）では受けない。OVR・UND（L で有効）は次の q0 の縁で CW・CR と 74LS688×2 の一致（EQN）から立て（68000 が CTRL を取る q3 の立下りから離すため）、CPU の CTRL の書込み（q1 の縁の TCN）の CLEAR（BD0）と W1C（BD8・BD9）で消す。電源投入（RESN）で消す。EQS（H で有効。CTRL の下位の 74LS244 は反転しないので。DR-173）は q0 の縁の一致（CTRL の bit 4 の読出し）。PCLR（L で有効）は CPU の CLEAR を次の q0 の縁まで保ち、TB がそこでポインタの消去を出す（docs/spec/bports.md §04）
+PIN C16 WPHN NC T6WN T7RN EQN TCN BD0 BD8 BD9 RESN GND GND CLRWN PCLRN EQS UNDN OVRN CRN CWN IR IW CLRRN VCC
 /IW := WPHN + T6WN
 /IR := WPHN + T7RN
 /CWN := IW*CLRWN*CLRRN*TCN + IW*CLRWN*CLRRN*/BD0 + /CWN*WPHN
 /CRN := IR*CLRWN*CLRRN*TCN + IR*CLRWN*CLRRN*/BD0 + /CRN*WPHN
 /OVRN := RESN*/WPHN*/CWN*/EQN + RESN*/OVRN*TCN + RESN*/OVRN*/BD0*/BD8
 /UNDN := RESN*/WPHN*/CRN*/EQN + RESN*/UNDN*TCN + RESN*/UNDN*/BD0*/BD9
-/EQSN := /WPHN*/EQN + WPHN*/EQSN
+/EQS := /WPHN*EQN + WPHN*/EQS
 /PCLRN := /TCN*BD0 + WPHN*/PCLRN
 
 ; TB (PAL20R8A)  Temporal RAM の CTRL と、ポインタの消去。C16 の縁ごと。SYNC・RSYNC・HOLD は CPU の CTRL の書込み（q1 の縁の TCN）で BD1–BD3 を取り、68000 の RESET（RSTN）で消す。HOLD は 74S00 で SEL（書込みの側）と合わせて Temporal RAM の 74S138 の G1 を止める。CLRWN・CLRRN（L で有効）は q0 の縁で出して q1 の縁で 74LS163A の /CLR に効く：PORT_RESET（PRST の RST6N・RST7N。q0 の縁で L か、前の q1〜q3 の縁で L を CPW・CPR が覚えた）、CPU の CLEAR（TA の PCLRN）、VBlank の立上り（74S74 が SCLK で取った VB1 と、q0 の縁ごとの前の値 VB2。SYNC なら両方、RSYNC なら R だけ）。電源投入（RESN）の間は PRST が RST6N・RST7N を L にするので、カウンタの電源投入時の値も消える（68000 の RESET 命令では消さない）（docs/spec/bports.md §04）

@@ -43,6 +43,9 @@ sys.path.insert(0, str(HERE.parent / 'fabric'))
 import palasm  # noqa: E402
 
 PAL_FILE = HERE / 'pal' / 'bports.pal'
+ROOT = HERE.parents[1]
+VERILOG_OUT = ROOT / 'tests' / 'bports_hdl' / 'bports_pal.v'
+REGEN_V = 'py tools/bports/bports_logic.py --verilog'
 P = 62.5                       # 16 MHz の周期（ns）
 
 A_OFFS = (0x00, 0x02)                   # ADPCM の窓（DOC 子基板によらない）
@@ -515,7 +518,7 @@ class Temporal:
         mem = list(self.mem0)
         # 電源投入時のカウンタと PAL のレジスタと 74LS374 はでたらめ（TIM は RESN の間も回る）
         w, r = rng.randrange(1 << 16), rng.randrange(1 << 16)
-        rta = {k: rng.random() < 0.5 for k in ('IW', 'IR', 'CWN', 'CRN', 'OVRN', 'UNDN', 'EQSN', 'PCLRN')}
+        rta = {k: rng.random() < 0.5 for k in ('IW', 'IR', 'CWN', 'CRN', 'OVRN', 'UNDN', 'EQS', 'PCLRN')}
         rtb = {k: rng.random() < 0.5 for k in ('VB2N', 'CPWN', 'CPRN', 'CLRWN', 'CLRRN', 'SYNC', 'RSYNC', 'HOLD')}
         sel_r = False
         vb1 = False
@@ -665,7 +668,7 @@ class Temporal:
                 elif reg == 'D':
                     g, e = (snap[0] - snap[1]) & 0xFFFF, (hw - hr) & 0xFFFF
                 else:
-                    g = (rtb['SYNC'] << 1 | rtb['RSYNC'] << 2 | rtb['HOLD'] << 3 | (not rta['EQSN']) << 4
+                    g = (rtb['SYNC'] << 1 | rtb['RSYNC'] << 2 | rtb['HOLD'] << 3 | rta['EQS'] << 4
                          | (not rta['OVRN']) << 8 | (not rta['UNDN']) << 9)
                     e = (ref.sync << 1 | ref.rsync << 2 | ref.hold << 3 | (hw == hr) << 4
                          | hovr << 8 | hund << 9)
@@ -1496,6 +1499,9 @@ def budget():
          P - t['ASI'], t['PAL_TCO'] + t['S03'] + sk + t['S11']),
         ('w_release', 'DTACK の戻り：AS↑ → 74S03（AS の反転）→ 74S03 → 引上げ（tSHDAH）',
          t['SHDAH'], 2 * t['S03'] + t['PULLUP_1K'] + sk),
+        ('w_ash', 'AS の反転：AS↓（S2＋t_div＋tCHSL）→ 74LS244 → 74S03 → 引上げ（R1）。WQ の立上り（早くて S2 から 4 つ目の縁、'
+         'tCO の最小 0）より前（DR-173）',
+         4 * P, t['T_DIV'] + t['CHSL'] + t['LS244'] + sk + t['S03'] + t['PULLUP_1K']),
         ('w_next', 'WQ は次の q0 の縁で落ちる（＋tCO）→ 74S03。次のサイクルの AS（S2 の縁、tCHSL の最小 0）より前',
          2 * P, t['PAL_TCO'] + t['S03']),
         ('w_strobe', 'ストローブ：WPN（q0＋tCO）→ 74S138（/G2A → Y）→ ヘッダ → 74LS163A の /LOAD・TA・TB（q1、tSU）',
@@ -1591,11 +1597,55 @@ def check_budget():
     return [f'{k}：使える {a:.1f}、遅れ {d:.1f}' for k, _, a, d in budget() if a - d < 0]
 
 
+def verilog_source(pals):
+    """PAL ごとの module（bp_<名前>）。HDL の模型（tests/bports_hdl）が使う。"""
+    out = [
+        '// B 基板のポートのつなぎの PAL の式（生成したファイル。手で直さない）。',
+        '//',
+        '// 元は tools/bports/pal/bports.pal（PALASM の式。docs/spec/bports.md）。作り直すには、リポジトリの根で',
+        f'// `{REGEN_V}` を実行する。今の式と同じかは `py -m unittest discover -s tools/bports` で確かめる。',
+        '//',
+        '// 1 つの PAL を 1 つの module にし、口はピン（名前は式のまま、ピンの値）。出力は反転する（`/X := 積和` のピン X',
+        '// は積和の否定）。ピン 1 のクロックは、その縁（clk）と許可（ce）に直した（ACK は ACLK、ほかは 16 MHz。ce は 1）。',
+        '// 登録出力の電源投入時の値は INIT_<名前>（既定 1）。つなぎ方は tests/bports_hdl/temporal.v。',
+        '',
+        '`timescale 1ns / 1ps',
+        '`default_nettype none',
+        '',
+    ]
+    for p in pals.values():
+        out.append(palasm.verilog_module(p, prefix='bp_'))
+        out.append('')
+    out.append('`default_nettype wire')
+    return '\n'.join(out) + '\n'
+
+
+def stale():
+    """生成した Verilog が今の式と違えば、その説明を返す。"""
+    want = verilog_source(load())
+    have = VERILOG_OUT.read_bytes().decode('utf-8') if VERILOG_OUT.exists() else ''
+    if want != have:
+        return [f'{VERILOG_OUT.relative_to(ROOT).as_posix()} が古い（{REGEN_V}）']
+    return []
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--budget', action='store_true', help='時間の予算の表を出す')
+    ap.add_argument('--verilog', action='store_true', help='tests/bports_hdl/bports_pal.v を書く')
+    ap.add_argument('--check', action='store_true', help='bports_pal.v が今の式と同じか')
     args = ap.parse_args(argv)
+    if args.verilog:
+        VERILOG_OUT.parent.mkdir(parents=True, exist_ok=True)
+        VERILOG_OUT.write_bytes(verilog_source(load()).encode('utf-8'))
+        print(f'wrote {VERILOG_OUT.relative_to(ROOT).as_posix()}')
+        return 0
+    if args.check:
+        errs = stale()
+        for e in errs:
+            print(e)
+        return 1 if errs else 0
     if args.budget:
         for key, _, avail, delay in budget():
             print(f'{key:10s} avail {avail:7.1f}  delay {delay:7.1f}  margin {avail - delay:6.1f}')

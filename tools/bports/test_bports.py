@@ -207,6 +207,14 @@ class TestMutations(unittest.TestCase):
         pals = _mutated('/IW := WPHN + T6WN', '/IW := T6WN')
         self.assertNotEqual(_temporal(pals), [])
 
+    def test_eqs_low_active(self):
+        # CTRL の bit 4 の 74LS244 は反転しないので、EQS は H で有効（DR-173）
+        pals = _mutated('/EQS := /WPHN*EQN', '/EQS := /WPHN*/EQN')
+        self.assertNotEqual(_temporal(pals), [])
+
+    def test_verilog_is_current(self):
+        self.assertEqual(bl.stale(), [])
+
     # ---- ADPCM
     def test_half_at_33(self):
         pals = _mutated('/HALF = Q6 + Q5*Q4 + Q5*Q3 + Q5*Q2 + Q5*Q1 + Q5*Q0', '/HALF = Q6 + Q5*Q4 + Q5*Q3 + Q5*Q2 + Q5*Q1')

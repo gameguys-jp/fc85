@@ -1,5 +1,6 @@
 // A 基板の HDL の模型（CPU・メモリ部、Staging RAM・文字 ROM の部、入出力の部、映像の部。映像の部は tests/video_hdl が
-// 使う）の TTL・メモリ・遅延線・A/D の部品（動作の模型）。1 つの型番を 1 つの module にする。
+// 使う）と B 基板の模型（tests/bports_hdl）の TTL・メモリ・遅延線・A/D の部品（動作の模型）。1 つの型番を 1 つの
+// module にする。
 //
 // - 口の名前はデータブックのピンの名前に合わせる（負の論理は末尾の n）。
 // - 登録の部品は、クロックのピンの縁で動く。遅れは、回路がそれに頼るところ（74S74 の CLK→Q、遅延線）だけを
@@ -697,6 +698,51 @@ module am27ls03 #(
         if (~csn & ~wen) mem[a] = d;
     assign qn = (~csn & wen) ? ~mem[a] : 4'hz;
 `endif
+endmodule
+
+// 以下は B 基板と Temporal 子基板の部品（tests/bports_hdl が使う）。
+
+// 74S138：3 から 8 の解読（74LS138 と同じ振る舞い）。
+module ttl_74s138 (
+    input  wire [2:0] sel,   // C、B、A
+    input  wire       g1,
+    input  wire       g2an,
+    input  wire       g2bn,
+    output wire [7:0] yn
+);
+    wire en = g1 & ~g2an & ~g2bn;
+    assign yn = en ? ~(8'b1 << sel) : 8'hFF;
+endmodule
+
+// 74LS244：8 個の緩衝器（4 個ずつ /G、3 ステート）。
+module ttl_74ls244 (
+    input  wire [1:0] gn,
+    input  wire [7:0] a,
+    output wire [7:0] y
+);
+    assign y[3:0] = gn[0] ? 4'hz : a[3:0];
+    assign y[7:4] = gn[1] ? 4'hz : a[7:4];
+endmodule
+
+// 74LS240：8 個の反転の緩衝器（4 個ずつ /G、3 ステート）。
+module ttl_74ls240 (
+    input  wire [1:0] gn,
+    input  wire [7:0] a,
+    output wire [7:0] y
+);
+    assign y[3:0] = gn[0] ? 4'hz : ~a[3:0];
+    assign y[7:4] = gn[1] ? 4'hz : ~a[7:4];
+endmodule
+
+// 74LS283：4 bit の全加算器（C0 から C4 へ）。
+module ttl_74ls283 (
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    input  wire       c0,
+    output wire [3:0] s,
+    output wire       c4
+);
+    assign {c4, s} = {1'b0, a} + {1'b0, b} + {4'b0, c0};
 endmodule
 
 `undef HB_DLY
