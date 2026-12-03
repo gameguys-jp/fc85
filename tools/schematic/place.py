@@ -8,7 +8,8 @@ KiCad を API を有効にして起動し、その基板を PCB エディタで�
 コートヤードは、Konnect が返すフットプリントのファイルを読んで求める（読むだけ）。Konnect の場所は環境変数 KONNECT。
 """
 import argparse
-import importlib.util
+import inspect
+import json
 import math
 import pathlib
 import re
@@ -18,7 +19,8 @@ import tomllib
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-from konnect import Konnect  # noqa: E402
+from konnect import Konnect, KonnectError  # noqa: E402
+from placegrid import box, layout_of  # noqa: E402
 
 MARGIN = 0.5      # 外形からコートヤードまで
 
@@ -67,56 +69,93 @@ def courtyard(path):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def turn(x, y, r):
-    """KiCad の回転（画面で反時計回り、y は下向き）。"""
-    return {0: (x, y), 90: (y, -x), 180: (-x, -y), 270: (-y, x)}[round(r) % 360]
-
-
-def box(cy, x, y, r):
-    cs = [turn(a, b, r) for a in (cy[0], cy[2]) for b in (cy[1], cy[3])]
-    return (x + min(c[0] for c in cs), y + min(c[1] for c in cs), x + max(c[0] for c in cs), y + max(c[1] for c in cs))
-
-
 def load_layout(name):
-    path = HERE / 'boards' / f'{name}_place.py'
-    spec = importlib.util.spec_from_file_location(f'{name}_place', path)
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
+    return layout_of(name)
+
+
+def draw(path, W, H, boxes, holes, regions):
+    """コートヤードの箱の図（matplotlib）。regions は {名前: (x0, y0, x1, y1)}（子基板の場所など）。"""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
+    plt.rcParams['font.family'] = ['Yu Gothic', 'MS Gothic', 'Noto Sans CJK JP', 'DejaVu Sans']
+    s = 10 / max(W, H)
+    fig, ax = plt.subplots(figsize=(W * s * 1.6, H * s * 1.6), dpi=110)
+    ax.add_patch(Rectangle((0, 0), W, H, fill=False, lw=1.2))
+    for name, (x0, y0, x1, y1) in regions.items():
+        ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, ls='--', lw=0.8, ec='tab:blue'))
+        ax.text(x0 + 1, y0 + 3, name, fontsize=6, color='tab:blue', va='top')
+    for r, b in boxes.items():
+        kind = r.rstrip('0123456789')
+        col = {'U': '#f4c27a', 'C': '#9fd39f', 'R': '#c9b3e6', 'J': '#8ab4f8', 'H': '#bbbbbb'}.get(kind[:1], '#dddddd')
+        ax.add_patch(Rectangle((b[0], b[1]), b[2] - b[0], b[3] - b[1], fc=col, ec='k', lw=0.2))
+        if kind in ('U', 'J', 'X', 'DL') or kind == 'H':
+            ax.text((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, r, fontsize=3.2, ha='center', va='center')
+    ax.set_xlim(-2, W + 2)
+    ax.set_ylim(H + 2, -2)
+    ax.set_aspect('equal')
+    ax.axis('off')
+    fig.savefig(path, bbox_inches='tight')
+    print('図', path)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('board')
     ap.add_argument('--apply', action='store_true')
+    ap.add_argument('--png', help='コートヤードの箱の図を書き出す（確かめる用）')
     a = ap.parse_args(argv)
     data = tomllib.loads((HERE / 'boards' / f'{a.board}.toml').read_text(encoding='utf-8'))
     pcb = str((ROOT / data['schematic']).with_suffix('.kicad_pcb'))
     L = load_layout(a.board)
-    P = L.layout()
     W, H, OX, OY = L.W, L.H, L.OX, L.OY
     holes = getattr(L, 'HOLES', {})
     with Konnect() as k:
         k.load('pcb_components', 'pcb_board', 'library')
-        comps = {c['reference']: c for c in k.call('get_component_list', board=pcb)['components']}
-        fpid = {r: c.get('footprint') or c.get('footprint_id') or c.get('lib_id') for r, c in comps.items()}
+        try:
+            comps = {c['reference']: c for c in k.call('get_component_list', board=pcb)['components']}
+        except KonnectError as e:     # KiCad が別の盤を開いている
+            print('盤を読めない：', str(e)[:160])
+            comps = {}
+        fpid = {r: c.get('footprint') or c.get('footprint_id') or c.get('lib_id') for r, c in comps.items()
+                if r not in holes}
+        if not fpid:
+            # 盤にまだ部品がない（回路図から取り込む前）：netlist.py の結線表のフットプリントで確かめる
+            net = json.loads((ROOT / 'emulator' / 'target' / 'schematic' / f'{a.board}.json').read_text(encoding='utf-8'))
+            fpid = {r: p['footprint'] for r, p in net['parts'].items()}
+            print('盤に部品がないので、結線表のフットプリントで確かめる')
+            if a.apply:
+                print('置くには、先に回路図から PCB へ取り込む（update_pcb_from_schematic）')
+                return 1
         cache = {}
 
         def cy(f):
             if f not in cache:
-                cache[f] = courtyard(k.call('get_footprint_info', footprint_path=f)['path'])
+                lib, name = f.split(':', 1)
+                own = ROOT / 'hardware' / 'lib' / f'{lib}.pretty' / f'{name}.kicad_mod'
+                if own.exists():          # 本機のライブラリ（プロジェクトの表にだけある）は直に読む
+                    cache[f] = courtyard(own)
+                else:
+                    cache[f] = courtyard(k.call('get_footprint_info', footprint_path=f)['path'])
             return cache[f]
+
+        # 定義が court を受けるなら、部品のコートヤード（足の原点から、回転 0）を渡す（placegrid.Packer が使う）
+        if 'court' in inspect.signature(L.layout).parameters:
+            P = L.layout(court=lambda ref: cy(fpid[ref]))
+        else:
+            P = L.layout()
 
         missing = sorted(set(fpid) - set(P) - set(holes))
         extra = sorted(set(P) - set(fpid))
+        bad = 0
         if missing or extra:
             print('定義にない部品', missing, '基板にない部品', extra)
-            return 1
-        boxes = {r: box(cy(fpid[r]), x, y, rr) for r, (x, y, rr) in P.items()}
+            bad += len(missing) + len(extra)
+        boxes = {r: box(cy(fpid[r]), x, y, rr) for r, (x, y, rr) in P.items() if r in fpid}
         hole_fp = 'MountingHole:MountingHole_3.2mm_M3'
         for r, (x, y) in holes.items():
             boxes[r] = box(cy(hole_fp), x, y, 0)
-        bad = 0
         for r, b in boxes.items():
             if b[0] < MARGIN or b[1] < MARGIN or b[2] > W - MARGIN or b[3] > H - MARGIN:
                 print('外形', r, [round(v, 2) for v in b])
@@ -132,6 +171,8 @@ def main(argv=None):
         area = sum((b[2] - b[0]) * (b[3] - b[1]) for r, b in boxes.items() if r not in holes)
         print(f'部品 {len(P)}、取付け穴 {len(holes)}、問題 {bad}。コートヤードの面積 {area / 100:.1f} cm²'
               f'（盤 {W * H / 100:.0f} cm² の {area / (W * H) * 100:.0f}%）')
+        if a.png:
+            draw(a.png, W, H, boxes, holes, getattr(L, 'REGIONS', {}))
         if bad or not a.apply:
             return 1 if bad else 0
         pls = [{'reference': r, 'x': round(OX + x, 4), 'y': round(OY + y, 4), 'rotation': rr} for r, (x, y, rr) in P.items()]
