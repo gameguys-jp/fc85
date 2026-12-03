@@ -12,6 +12,7 @@ import sys
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import kicadlib  # noqa: E402
 import netlist  # noqa: E402
@@ -98,17 +99,27 @@ NAMES = {
     'prom_msk0': ('fc85:63S281A', {'A': seq('A{}', 8), 'E1N': ['~{E1}'], 'E2N': ['~{E2}'], 'Q': seq('Q{}', 8)}),
     'prom_msk1': ('fc85:63S281A', {'A': seq('A{}', 8), 'E1N': ['~{E1}'], 'E2N': ['~{E2}'], 'Q': seq('Q{}', 8)}),
     'prom_atr': ('fc85:63S281A', {'A': seq('A{}', 8), 'E1N': ['~{E1}'], 'E2N': ['~{E2}'], 'Q': seq('Q{}', 8)}),
+    # A 基板
+    'ttl_74ls148': ('74xx:74LS148', {'in_n': ['IO'] + seq('I{}', 7, 1), 'ein': ['EI'], 'an': ['S0', 'S1', 'S2']}),
+    'ttl_74s158': ('74xx:74LS158', {'s': ['S'], 'gn': ['E'], 'a': ['I0a', 'I0b', 'I0d', 'I0c'],
+                                    'b': ['I1a', 'I1b', 'I1d', 'I1c'], 'y': ['Za', 'Zb', 'Zd', 'Zc']}),
+    'ttl_74ls194': ('74xx:74LS194', {'clk': ['Cp'], 'clrn': ['Mr'], 's1': ['S1'], 's0': ['S0'], 'sr': ['Dsr'],
+                                     'sl': ['Dsl'], 'd': seq('P{}', 4), 'q': seq('Q{}', 4)}),
+    'am27ls03': ('fc85:74S189', {'a': seq('A{}', 4), 'csn': ['~{CS}'], 'wen': ['~{WE}'], 'd': seq('D{}', 4),
+                                 'qn': seq('~{{Q{}}}', 4)}),
+    'mbm27256': ('Memory_EPROM:27256', {'a': seq('A{}', 15), 'q': seq('D{}', 8)}),
 }
 # ゲート：bit i の入力と出力が同じユニットにあり、入力は input、出力は output（74S03 は開放コレクタ）
 GATES = {'ttl_74s00': ('74xx:74LS00', ['a', 'b'], 'y'), 'ttl_74s32': ('74xx:74LS32', ['a', 'b'], 'y'),
          'ttl_74s04': ('74xx:74HCT04', ['a'], 'y'), 'ttl_74s08': ('74xx:74LS08', ['a', 'b'], 'y'),
          'ttl_74s03': ('74xx:74LS03', ['a', 'b'], 'y'), 'ttl_74s86': ('74xx:74LS86', ['a', 'b'], 'y'),
          'ttl_74s10': ('74xx:74LS10', ['a', 'b', 'c'], 'y'), 'ttl_74ls27': ('74xx:74LS27', ['a', 'b', 'c'], 'y'),
-         'ttl_74s02': ('74xx:74LS02', ['a', 'b'], 'y')}
+         'ttl_74s02': ('74xx:74LS02', ['a', 'b'], 'y'), 'ttl_74ls14': ('74xx:74LS14', ['a'], 'y'),
+         'ttl_7407': ('74xx:74LS07', ['a'], 'y'), 'ttl_74s11': ('74xx:74LS11', ['a', 'b', 'c'], 'y')}
 # 1 個の門に入力が何本も入る部品：(シンボル, [(入力のポート, 出力のポート)])。同じユニットにある
 WIDE = {'ttl_74ls21': ('74xx:74LS21', [('a', 'y1'), ('b', 'y2')]),
         'ttl_74s260': ('fc85:74S260', [('a', 'y1'), ('b', 'y2')]),
-        'ttl_74s30': ('74xx:74LS30', [('a', 'y')])}
+        'ttl_74s30': ('74xx:74LS30', [('a', 'y')]), 'ttl_74ls30': ('74xx:74LS30', [('a', 'y')])}
 
 
 @unittest.skipUnless(HAVE_KICAD, 'KiCad のシンボルのライブラリがない')
@@ -174,7 +185,8 @@ class Parts(unittest.TestCase):
         for part, e in lib.items():
             kicadlib.pins(e['symbol'])
             fl, fn = e['footprint'].split(':')
-            self.assertTrue((fpdir / f'{fl}.pretty' / f'{fn}.kicad_mod').exists(), f'{part}: {e["footprint"]}')
+            d = ROOT / 'hardware' / 'lib' if fl == 'fc85' else fpdir     # 自作のフットプリント（DR-185）
+            self.assertTrue((d / f'{fl}.pretty' / f'{fn}.kicad_mod').exists(), f'{part}: {e["footprint"]}')
             sym = {p.number for p in kicadlib.pins(e['symbol'])}
             for pin in list(e.get('power', {})) + e.get('nc', []):
                 self.assertIn(str(pin), sym, f'{part}: ピン {pin}')
@@ -235,6 +247,28 @@ class Boards(unittest.TestCase):
         # 74LS74 の CLK は 2 個の FF に共通のピン 2 本
         clk = [pins for pins in n.nets.values() if ('U36', '3') in pins][0]
         self.assertIn(('U36', '11'), clk)
+
+    def test_a(self):
+        n = netlist.build('a')
+        self.assertEqual(n.errors, [])
+        self.assertEqual(len(n.parts), 409)
+        refs = [r for s in n.sheets for r in s['refs']]
+        self.assertEqual(len(n.sheets), 7)
+        self.assertEqual(sorted(refs), sorted(n.parts))
+        # B とのケーブルの番地は A の 74LS244 の出力（B の J1 の 31 番 ＝ A1）。拡張の端子も同じ線
+        self.assertIn(('J1', '31'), n.nets['BA1'])
+        self.assertIn(('U78', '18'), n.nets['BA1'])
+        self.assertIn(('J8', '23'), n.nets['BA1'])
+        # 映像とブリッジが分け合う 74S74（U84）：1 個目の CLK は C16N、2 個目は 16 MHz で HSYNC を取る
+        self.assertIn(('U84', '3'), n.nets['C16N'])
+        self.assertIn(('U84', '11'), n.nets['C16'])
+        self.assertIn(('U84', '12'), n.nets['HSYNC'])
+        # 分け合う 74S260（U162）の Z1 はブリッジの ADC へ。ブリッジの模型の 74S260 は載せない
+        self.assertEqual(sorted(n.nets['Z1']), [('U162', '5'), ('U83', '2')])
+        # MIDI OUT は 7407 の 3 個目
+        self.assertEqual(sorted(n.nets['MIDI_OUTN']), [('R27', '2'), ('U22', '6')])
+        # BCT のクロックは CLK8（模型の 16 MHz と ce の代わり）
+        self.assertIn(('U6', '1'), n.nets['CLK8'])
 
 
 if __name__ == '__main__':

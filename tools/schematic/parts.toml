@@ -498,3 +498,146 @@ footprint = "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
 [JUMPER_3]                            # 3 ピンのジャンパ（1–2 を短絡して出荷）
 symbol = "Jumper:Jumper_3_Bridged12"
 footprint = "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
+
+# ---------------------------------------------------------------- A 基板（DR-185）
+[HD68000]                             # 日立の 68000（HD68000-8）。MC68000 と同じ並び
+symbol = "CPU_NXP_68000:MC68000P"
+footprint = "Package_DIP:DIP-64_W22.86mm"
+power = { 14 = "+5V", 49 = "+5V", 16 = "GND", 53 = "GND" }
+
+[HD63484]                             # ACRTC（DC-64）。並びは Hitachi America のデータシート p.214（台帳 HD63484.md §2）
+symbol = "fc85:HD63484"
+footprint = "Package_DIP:DIP-64_W22.86mm"  # 列の間隔は [V]
+power = { 14 = "+5V", 49 = "+5V", 16 = "GND", 51 = "GND" }
+
+[BA7230LS]                            # RGB→NTSC エンコーダ（SZIP-24。台帳 BA7230LS.md §2.2）。VCC はアナログの +5 V（a.toml）
+symbol = "fc85:BA7230LS"
+footprint = "fc85:SZIP-24"
+power = { 19 = "GND" }
+
+[HM4864A-12]
+symbol = "Memory_RAM:MK4164N"          # HM4864A-15 と同じ
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 8 = "+5V", 16 = "GND" }
+nc = [1]
+
+[HN27256G-30]                         # Boot ROM（EPROM のソケット。DR-034 (2)）。/CE・/OE は a.toml
+symbol = "Memory_EPROM:27256"
+footprint = "Package_DIP:DIP-28_W15.24mm_Socket"
+power = { 28 = "+5V", 1 = "+5V", 14 = "GND" }
+
+[MBM27256-20]                         # 文字 ROM（EPROM のソケット）。/CE・/OE は接地（staging.md §03）
+symbol = "Memory_EPROM:27256"
+footprint = "Package_DIP:DIP-28_W15.24mm_Socket"
+power = { 28 = "+5V", 1 = "+5V", 14 = "GND", 20 = "GND", 22 = "GND" }
+
+[TIBPAL16R8-15C]
+symbol = "Logic_Programmable:PAL16R8"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[Am27LS03]                            # 16×4 の RAM（74S189 と同じ並び）
+symbol = "fc85:74S189"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74S153]
+symbol = "74xx:74LS153"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74S158]
+symbol = "74xx:74LS158"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74S373]
+symbol = "74xx:74LS373"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[74S244]
+symbol = "74xx:74LS244"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[74LS148]
+symbol = "74xx:74LS148"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+nc = [14, 15]                         # /GS・/EO は使わない（hostbus.md §06）
+
+[74LS194]
+symbol = "74xx:74LS194"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS14]
+symbol = "74xx:74LS14"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[7407]                                # 開放コレクタの緩衝器（KiCad では 74LS07 のシンボル）
+symbol = "74xx:74LS07"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74LS30]
+symbol = "74xx:74LS30"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S11]
+symbol = "74xx:74LS11"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[PC900]                               # シャープのフォトカプラ（MIDI IN）。H11L1 と同じ並び [V]
+symbol = "Isolator:H11L1"
+footprint = "Package_DIP:DIP-6_W7.62mm"
+power = { 6 = "+5V", 5 = "GND" }
+nc = [3]
+
+[1N914]
+symbol = "Diode:1N914"
+footprint = "Diode_THT:D_DO-35_SOD27_P7.62mm_Horizontal"
+
+[7805]                                # 映像のアナログの +5 V（+12 V から）
+symbol = "Regulator_Linear:L7805"
+footprint = "Package_TO_SOT_THT:TO-220-3_Vertical"
+
+[2SC2021]                             # 映像の出力のエミッタフォロワ（台帳 BA7230LS.md §2.2 の応用例）。足の並びは [V]
+symbol = "Transistor_BJT:Q_NPN_ECB"
+footprint = "Package_TO_SOT_THT:TO-92_Inline"
+
+[DL_LUMA]                             # 輝度の遅延線（応用例はスミダ YM-3）。型番と並びは [V]
+symbol = "Device:DelayLine"
+footprint = "fc85:DelayLine_Luma"
+
+[DIN5]                                # MIDI の 5 ピンの DIN（180°）の基板取付けの端子
+symbol = "Connector:DIN-5_180degree"
+footprint = "fc85:DIN-5_Jack"
+
+[RCA]                                 # ピンジャック（映像・音声）
+symbol = "Connector:Conn_Coaxial"
+footprint = "fc85:RCA_Jack"
+
+[RN4]                                 # 4 個の抵抗、1 番が共通（SIP-5）
+symbol = "Device:R_Network04"
+footprint = "Resistor_THT:R_Array_SIP5"
+
+[CP_BIG]                              # 100 µF 以上の電解
+symbol = "Device:C_Polarized"
+footprint = "Capacitor_THT:CP_Radial_D8.0mm_P3.50mm"
+
+[HEADER_1x08]
+symbol = "Connector_Generic:Conn_01x08"
+footprint = "Connector_PinHeader_2.54mm:PinHeader_1x08_P2.54mm_Vertical"
+
+[EDGE_2x30]                           # カートリッジの差込み口の代わり（形とピンは保留。DR-185）[P]
+symbol = "Connector_Generic:Conn_02x30_Odd_Even"
+footprint = "Connector_PinHeader_2.54mm:PinHeader_2x30_P2.54mm_Vertical"
+
+[EDGE_2x40]                           # 拡張の端子（左の側面）の代わり（形とピンは保留。OI-124）[P]
+symbol = "Connector_Generic:Conn_02x40_Odd_Even"
+footprint = "Connector_PinHeader_2.54mm:PinHeader_2x40_P2.54mm_Vertical"

@@ -3,7 +3,154 @@
 	(generator "konnect")
 	(generator_version "10.0")
 	(uuid "7e9a7c35-ea14-4697-b19b-970607114402")
-	(paper "A4")
+	(paper "A3")
 	(lib_symbols
 	)
+	(sheet
+    (at 30.48 50.8)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "3d530161-94e5-4083-b269-abcf59f3c41f")
+    (property "Sheetname" "CPU とクロック"
+      (at 30.48 50.165 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_a_cpu.kicad_sch"
+      (at 30.48 86.995 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_a"
+        (path "/7e9a7c35-ea14-4697-b19b-970607114402" (page "2"))
+      )
+    )
+  )
+	(sheet
+    (at 119.38 50.8)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "929c160e-d0d9-479d-9a94-81da2e82f794")
+    (property "Sheetname" "Main RAM"
+      (at 119.38 50.165 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_a_ram.kicad_sch"
+      (at 119.38 86.995 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_a"
+        (path "/7e9a7c35-ea14-4697-b19b-970607114402" (page "3"))
+      )
+    )
+  )
+	(sheet
+    (at 210.82 50.8)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "57813981-67b3-484a-9473-ebb9d84056ba")
+    (property "Sheetname" "Staging RAM と文字 ROM"
+      (at 210.82 50.165 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_a_stg.kicad_sch"
+      (at 210.82 86.995 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_a"
+        (path "/7e9a7c35-ea14-4697-b19b-970607114402" (page "4"))
+      )
+    )
+  )
+	(sheet
+    (at 299.72 50.8)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "4a20a595-0016-4e2f-b154-6b81b4c93bd2")
+    (property "Sheetname" "ACRTC とブリッジ"
+      (at 299.72 50.165 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_a_acrtc.kicad_sch"
+      (at 299.72 86.995 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_a"
+        (path "/7e9a7c35-ea14-4697-b19b-970607114402" (page "5"))
+      )
+    )
+  )
+	(sheet
+    (at 30.48 109.22)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "422bacde-23f1-41c9-b442-6f3beccecfff")
+    (property "Sheetname" "VRAM"
+      (at 30.48 108.585 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_a_vram.kicad_sch"
+      (at 30.48 145.415 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_a"
+        (path "/7e9a7c35-ea14-4697-b19b-970607114402" (page "6"))
+      )
+    )
+  )
+	(sheet
+    (at 119.38 109.22)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "06748ee1-939e-42d9-ac36-3ac4172ddda3")
+    (property "Sheetname" "表示とエンコーダ"
+      (at 119.38 108.585 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_a_out.kicad_sch"
+      (at 119.38 145.415 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_a"
+        (path "/7e9a7c35-ea14-4697-b19b-970607114402" (page "7"))
+      )
+    )
+  )
+	(sheet
+    (at 210.82 109.22)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "498249d0-e7e7-4497-8482-ee0526d79341")
+    (property "Sheetname" "端子とケーブル"
+      (at 210.82 108.585 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_a_io.kicad_sch"
+      (at 210.82 145.415 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_a"
+        (path "/7e9a7c35-ea14-4697-b19b-970607114402" (page "8"))
+      )
+    )
+  )
 )

@@ -50,7 +50,12 @@ module video (
     inout  wire [11:0] rgb,      // 画素のレジスタ（74LS374×2）の出力。浮けば抵抗で 0 V
     output wire        csync,
     output wire        bfpn,
-    output wire        pcpn
+    output wire        pcpn,
+    // A 基板の最上位でつなぐ線（DR-185）：B 基板の TRIGGER 1・2、ACRTC のブリッジと入力基板の Z1・Z2
+    output wire        vblank,
+    output wire        hblank,
+    output wire        z1,
+    output wire        z2
 );
     genvar k;
 
@@ -210,8 +215,9 @@ module video (
         .HS2(hs2), .ARMN(armn), .CP(cp), .WBN(wbn), .FSN(fsn), .WFN(wfn), .DKN(dkn), .TK(tk));
 
     // 74S260：Z1（A6–A2）と Z2（A11–A7）
-    wire z1, z2;
     ttl_74s260 u_z (.a(a[6:2]), .b(a[11:7]), .y1(z1), .y2(z2));
+    assign vblank = vb;
+    assign hblank = hb;
 
     vid_vdc u_vdc (
         .VWINN(vwinn), .Z2(z2), .A6(a[6]), .A5(a[5]), .A4(a[4]), .A3(a[3]), .A2(a[2]), .A1(a[1]), .ASN(asn),

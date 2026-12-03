@@ -120,6 +120,23 @@ module inp #(
     ttl_74ls670 u21 (.d(adc[7:4]), .wa(ch[0]), .wb(ch[1]), .gwn(we1n), .ra(a[1]), .rb(a[2]), .grn(ax1n), .q(d[7:4]));
 
     // ---------------------------------------------------------------- B 基板へのホストバスと拡張の窓（A 基板）
+    inp_a u_a (.a(a), .asn(asn), .rw(rw), .ioan(ioan), .prgsn(prgsn), .d(d), .bd(bd), .bden(bden), .bdir(bdir),
+               .expn(expn));
+endmodule
+
+// A 基板に残る入出力の部（BUF と B 基板へのデータの 74LS245×2）。A 基板の最上位（../amain_hdl）も使う（DR-185）。
+module inp_a (
+    input  wire [23:1] a,
+    input  wire        asn,
+    input  wire        rw,
+    input  wire        ioan,
+    input  wire        prgsn,
+    inout  wire [15:0] d,
+    inout  wire [15:0] bd,
+    output wire        bden,
+    output wire        bdir,
+    output wire        expn
+);
     inp_buf u22 (
         .IOAN(ioan), .A18(a[18]), .A17(a[17]), .A16(a[16]), .A12(a[12]), .PRGSN(prgsn), .A23(a[23]), .A22(a[22]),
         .A21(a[21]), .A20(a[20]), .ASN(asn), .RW(rw), .BDEN(bden), .EXPN(expn), .BDIR(bdir));

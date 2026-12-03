@@ -1,0 +1,546 @@
+# A 基板の部品とつなぎ（docs/spec/hostbus.md、staging.md、video.md、input.md §08。DR-185）。デジタルのつなぎは
+# HDL の模型（tests/amain_hdl/amain.v の module amain。CPU・メモリ部、Staging、映像、ACRTC のブリッジ、入出力の A の分）
+# から取り、模型にない部品（68000、Boot ROM、ACRTC、発振器、リセット、引上げ、DAC と BA7230LS、MIDI、音声の端子、
+# B とのケーブル、入力基板のヘッダ、カートリッジと拡張の端子、電源、パスコン）をここに書く。
+# 線の名前：小文字は HDL の線の名前、大文字は新しい線。部品の番号：CPU・メモリ部は模型の u1–u23 のまま（u14–u17 は
+# 74S153、遅延線は DL1）、Main RAM は U25–U40、Staging は U41–U74、入出力と緩衝器は U75–U81、ブリッジは U82–U94、
+# 映像の VRAM の側は U101–U125、出力の側は U131–U162、副搬送波の ÷6 は U163、模型にない IC は U201 から。
+
+title = "A 基板"
+project = "hardware/pcb/a/fc85_a.kicad_pro"
+schematic = "hardware/pcb/a/fc85_a.kicad_sch"
+
+[hdl]
+top = "amain"
+files = ["tests/hostbus_hdl/ttl.v", "tests/hostbus_hdl/hostbus_pal.v", "tests/hostbus_hdl/staging_pal.v",
+         "tests/hostbus_hdl/input_pal.v", "tests/video_hdl/video_pal.v", "tests/hostbus_hdl/hostbus.v",
+         "tests/hostbus_hdl/staging.v", "tests/hostbus_hdl/input.v", "tests/video_hdl/video.v",
+         "tests/video_hdl/bridge.v", "tests/amain_hdl/amain.v"]
+flatten = ["hostbus", "staging", "inp_a", "video", "vbridge"]
+
+[hdl.parts]
+"u_hb.u1" = { ref = "U1", part = "74S74" }
+"u_hb.u2" = { ref = "U2", part = "74S74" }
+"u_hb.u3" = { ref = "U3", part = "PAL20L8A", pal = "tools/hostbus/pal/hostbus.pal:ADEC0" }
+"u_hb.u4" = { ref = "U4", part = "PAL16L8A", pal = "tools/hostbus/pal/hostbus.pal:ADEC1" }
+"u_hb.u5" = { ref = "U5", part = "74LS138" }
+"u_hb.u6" = { ref = "U6", part = "PAL16R8A", pal = "tools/hostbus/pal/hostbus.pal:BCT" }
+"u_hb.u7" = { ref = "U7", part = "PAL16R6A", pal = "tools/hostbus/pal/hostbus.pal:DRC" }
+"u_hb.u8" = { ref = "U8", part = "74LS393" }
+"u_hb.u9" = { ref = "U9", part = "74LS30" }
+"u_hb.u10" = { ref = "U10", part = "74LS163A" }
+"u_hb.u11" = { ref = "U11", part = "74LS163A" }
+"u_hb.u12" = { ref = "U12", part = "74LS163A" }
+"u_hb.u13" = { ref = "U13", part = "74LS393" }
+"u_hb.u18" = { ref = "U18", part = "74S11" }
+"u_hb.u19" = { ref = "U19", part = "74S32" }
+"u_hb.u20" = { ref = "U20", part = "74LS148" }
+"u_hb.u21" = { ref = "U21", part = "74LS14" }
+"u_hb.u22" = { ref = "U22", part = "7407" }
+"u_hb.u23" = { ref = "U23", part = "PAL16R8A", pal = "tools/hostbus/pal/hostbus.pal:RFS" }
+"u_hb.mux[0].m" = { ref = "U14", part = "74S153" }
+"u_hb.mux[1].m" = { ref = "U15", part = "74S153" }
+"u_hb.mux[2].m" = { ref = "U16", part = "74S153" }
+"u_hb.mux[3].m" = { ref = "U17", part = "74S153" }
+"u_hb.u24" = { ref = "DL1", part = "DELAY_5TAP", value = "DL 30–70ns" }
+"u_hb.ram[0].chip" = { ref = "U25", part = "HM4864A-12" }
+"u_hb.ram[1].chip" = { ref = "U26", part = "HM4864A-12" }
+"u_hb.ram[2].chip" = { ref = "U27", part = "HM4864A-12" }
+"u_hb.ram[3].chip" = { ref = "U28", part = "HM4864A-12" }
+"u_hb.ram[4].chip" = { ref = "U29", part = "HM4864A-12" }
+"u_hb.ram[5].chip" = { ref = "U30", part = "HM4864A-12" }
+"u_hb.ram[6].chip" = { ref = "U31", part = "HM4864A-12" }
+"u_hb.ram[7].chip" = { ref = "U32", part = "HM4864A-12" }
+"u_hb.ram[8].chip" = { ref = "U33", part = "HM4864A-12" }
+"u_hb.ram[9].chip" = { ref = "U34", part = "HM4864A-12" }
+"u_hb.ram[10].chip" = { ref = "U35", part = "HM4864A-12" }
+"u_hb.ram[11].chip" = { ref = "U36", part = "HM4864A-12" }
+"u_hb.ram[12].chip" = { ref = "U37", part = "HM4864A-12" }
+"u_hb.ram[13].chip" = { ref = "U38", part = "HM4864A-12" }
+"u_hb.ram[14].chip" = { ref = "U39", part = "HM4864A-12" }
+"u_hb.ram[15].chip" = { ref = "U40", part = "HM4864A-12" }
+"u_stg.stc" = { ref = "U41", part = "PAL16R8A", pal = "tools/staging/pal/staging.pal:STC" }
+"u_stg.cra" = { ref = "U42", part = "PAL16R8A", pal = "tools/staging/pal/staging.pal:CRA" }
+"u_stg.m158[0].m" = { ref = "U43", part = "74S158" }
+"u_stg.m158[1].m" = { ref = "U44", part = "74S158" }
+"u_stg.m158[2].m" = { ref = "U45", part = "74S158" }
+"u_stg.m158[3].m" = { ref = "U46", part = "74S158" }
+"u_stg.m157[0].m" = { ref = "U47", part = "74S157" }
+"u_stg.m157[1].m" = { ref = "U48", part = "74S157" }
+"u_stg.m157[2].m" = { ref = "U49", part = "74S157" }
+"u_stg.m157[3].m" = { ref = "U50", part = "74S157" }
+"u_stg.lat_cl" = { ref = "U51", part = "74S373" }
+"u_stg.lat_cu" = { ref = "U52", part = "74S373" }
+"u_stg.lat_fl" = { ref = "U53", part = "74S373" }
+"u_stg.lat_fu" = { ref = "U54", part = "74S373" }
+"u_stg.lat_r" = { ref = "U55", part = "74LS373" }
+"u_stg.cwb_l" = { ref = "U56", part = "74LS245" }
+"u_stg.cwb_u" = { ref = "U57", part = "74LS245" }
+"u_stg.rfd" = { ref = "U58", part = "74LS245" }
+"u_stg.fwb_l" = { ref = "U59", part = "74S244" }
+"u_stg.fwb_u" = { ref = "U60", part = "74S244" }
+"u_stg.ff_we" = { ref = "U61", part = "74S74" }
+"u_stg.ff_le" = { ref = "U62", part = "74S74" }
+"u_stg.s04" = { ref = "U63", part = "74S04" }
+"u_stg.s32" = { ref = "U64", part = "74S32" }
+"u_stg.s11" = { ref = "U65", part = "74S11" }
+"u_stg.r0l" = { ref = "U66", part = "HM6264P-10" }
+"u_stg.r0h" = { ref = "U67", part = "HM6264P-10" }
+"u_stg.r1l" = { ref = "U68", part = "HM6264P-10" }
+"u_stg.r1h" = { ref = "U69", part = "HM6264P-10" }
+"u_stg.r2l" = { ref = "U70", part = "HM6264P-10" }
+"u_stg.r2h" = { ref = "U71", part = "HM6264P-10" }
+"u_stg.r3l" = { ref = "U72", part = "HM6264P-10" }
+"u_stg.r3h" = { ref = "U73", part = "HM6264P-10" }
+"u_stg.rom" = { ref = "U74", part = "MBM27256-20" }
+"u_ia.u22" = { ref = "U75", part = "PAL16L8A", pal = "tools/input/pal/input.pal:BUF" }
+"u_ia.u23" = { ref = "U76", part = "74LS245" }
+"u_ia.u24" = { ref = "U77", part = "74LS245" }
+"u_ab0" = { ref = "U78", part = "74LS244" }
+"u_ab1" = { ref = "U79", part = "74LS244" }
+"u_ab2" = { ref = "U80", part = "74LS244" }
+"u_xb" = { ref = "U81", part = "74LS244" }
+"u_vb.u_abr" = { ref = "U82", part = "PAL16R8A", pal = "tools/video/pal/video.pal:ABR" }
+"u_vb.u_adc" = { ref = "U83", part = "PAL16L8A", pal = "tools/video/pal/video.pal:ADC" }
+"u_vb.u_cs" = { ref = "U84", part = "74S74" }
+"u_vb.u_or" = { ref = "U85", part = "74S32" }
+"u_vb.u_sel" = { ref = "U86", part = "74S157" }
+"u_vb.u_cb0" = { ref = "U87", part = "74LS245" }
+"u_vb.u_cb1" = { ref = "U88", part = "74LS245" }
+"u_vb.u_rl0" = { ref = "U89", part = "74LS373" }
+"u_vb.u_rl1" = { ref = "U90", part = "74LS373" }
+"u_vb.u_fw0" = { ref = "U91", part = "74LS244" }
+"u_vb.u_fw1" = { ref = "U92", part = "74LS244" }
+"u_vb.u_sa" = { ref = "U93", part = "74LS175" }
+"u_vb.u_sb" = { ref = "U94", part = "74LS175" }
+"u_vid.u_vtm" = { ref = "U101", part = "TIBPAL16R8-15C", pal = "tools/video/pal/video.pal:VTM" }
+"u_vid.u_vdc" = { ref = "U102", part = "PAL20L8A", pal = "tools/video/pal/video.pal:VDC" }
+"u_vid.u_vld" = { ref = "U103", part = "PAL20R8A", pal = "tools/video/pal/video.pal:VLD" }
+"u_vid.u_vrd" = { ref = "U104", part = "PAL16L8A", pal = "tools/video/pal/video.pal:VRD" }
+"u_vid.u_dck" = { ref = "U105", part = "74S74" }
+"u_vid.u_row" = { ref = "U106", part = "74S373" }
+"u_vid.u_col" = { ref = "U107", part = "74S373" }
+"u_vid.u_rb0" = { ref = "U108", part = "74S244" }
+"u_vid.u_rb1" = { ref = "U109", part = "74S244" }
+"u_vid.vram[0].chip" = { ref = "U110", part = "HM4864A-12" }
+"u_vid.vram[1].chip" = { ref = "U111", part = "HM4864A-12" }
+"u_vid.vram[2].chip" = { ref = "U112", part = "HM4864A-12" }
+"u_vid.vram[3].chip" = { ref = "U113", part = "HM4864A-12" }
+"u_vid.vram[4].chip" = { ref = "U114", part = "HM4864A-12" }
+"u_vid.vram[5].chip" = { ref = "U115", part = "HM4864A-12" }
+"u_vid.vram[6].chip" = { ref = "U116", part = "HM4864A-12" }
+"u_vid.vram[7].chip" = { ref = "U117", part = "HM4864A-12" }
+"u_vid.vram[8].chip" = { ref = "U118", part = "HM4864A-12" }
+"u_vid.vram[9].chip" = { ref = "U119", part = "HM4864A-12" }
+"u_vid.vram[10].chip" = { ref = "U120", part = "HM4864A-12" }
+"u_vid.vram[11].chip" = { ref = "U121", part = "HM4864A-12" }
+"u_vid.vram[12].chip" = { ref = "U122", part = "HM4864A-12" }
+"u_vid.vram[13].chip" = { ref = "U123", part = "HM4864A-12" }
+"u_vid.vram[14].chip" = { ref = "U124", part = "HM4864A-12" }
+"u_vid.vram[15].chip" = { ref = "U125", part = "HM4864A-12" }
+"u_vid.u_lat0" = { ref = "U131", part = "74LS377" }
+"u_vid.u_lat1" = { ref = "U132", part = "74LS377" }
+"u_vid.u_attr" = { ref = "U133", part = "74LS377" }
+"u_vid.u_zoom" = { ref = "U134", part = "74LS169" }
+"u_vid.u_nand" = { ref = "U135", part = "74S00" }
+"u_vid.plane[0].sr" = { ref = "U136", part = "74LS194" }
+"u_vid.plane[1].sr" = { ref = "U137", part = "74LS194" }
+"u_vid.plane[2].sr" = { ref = "U138", part = "74LS194" }
+"u_vid.plane[3].sr" = { ref = "U139", part = "74LS194" }
+"u_vid.u_175" = { ref = "U140", part = "74LS175" }
+"u_vid.u_vpc" = { ref = "U141", part = "PAL16R8A", pal = "tools/video/pal/video.pal:VPC" }
+"u_vid.u_fad" = { ref = "U142", part = "PAL16L8A", pal = "tools/video/pal/video.pal:FAD" }
+"u_vid.u_bam" = { ref = "U143", part = "74LS157" }
+"u_vid.u_cpy" = { ref = "U144", part = "74LS163A" }
+"u_vid.pal[0].back" = { ref = "U145", part = "Am27LS03" }
+"u_vid.pal[1].back" = { ref = "U146", part = "Am27LS03" }
+"u_vid.pal[2].back" = { ref = "U147", part = "Am27LS03" }
+"u_vid.pal[0].front" = { ref = "U148", part = "Am27LS03" }
+"u_vid.pal[1].front" = { ref = "U149", part = "Am27LS03" }
+"u_vid.pal[2].front" = { ref = "U150", part = "Am27LS03" }
+"u_vid.u_px0" = { ref = "U151", part = "74LS374" }
+"u_vid.u_px1" = { ref = "U152", part = "74LS374" }
+"u_vid.u_vsy" = { ref = "U153", part = "PAL16R8A", pal = "tools/video/pal/video.pal:VSY" }
+"u_vid.u_viq" = { ref = "U154", part = "PAL16R8A", pal = "tools/video/pal/video.pal:VIQ" }
+"u_vid.u_vpr" = { ref = "U155", part = "PAL20R6A", pal = "tools/video/pal/video.pal:VPR" }
+"u_vid.u_line0" = { ref = "U156", part = "74LS163A" }
+"u_vid.u_line1" = { ref = "U157", part = "74LS163A" }
+"u_vid.u_cmp" = { ref = "U158", part = "74LS377" }
+"u_vid.u_eq" = { ref = "U159", part = "74LS688" }
+"u_vid.u_lrd" = { ref = "U160", part = "74LS244" }
+"u_vid.u_ird" = { ref = "U161", part = "74LS244" }
+"u_vid.u_z" = { ref = "U162", part = "74S260" }
+"u_sc" = { ref = "U163", part = "74S175" }
+
+# 2 つのブロックの模型がそれぞれ持つが、基板では 1 個を分け合うもの（video.md §11）。載せずに、使う側をつなぎ替える
+[hdl.shared]
+"u_vid.u_hs1" = "HS1 は ACRTC のブリッジの CS の 74S74（U84）の 2 個目"
+"u_vb.u_z" = "ブリッジの Z1・Z2 は映像の 74S260（U162）"
+
+# 模型が ce（クロックの許可）で書いたクロック、分け合う部品、余りのゲートのつなぎ替え
+[hdl.override]
+"u_hb.u6.clk" = "clk8"                 # BCT は CPU の立上り（模型は 16 MHz と ce＝/CLK8）
+"u_vb.u_cs.clk[0]" = "u_stg.c16n"      # CS の 74S74 は C16N（Staging の 74S04。模型は ~c16）
+"u_vb.u_cs.clk[1]" = "c16"             # 2 個目は映像の HS1（HSYNC を 16 MHz で取る。video.md §08）
+"u_vb.u_cs.d[1]" = "hsync"
+"u_vb.u_cs.q[1]" = "u_vid.hs1"
+"u_vb.u_adc.Z1" = "z1"
+"u_vb.u_adc.Z2" = "z2"
+"u_hb.u22.a[2]" = "MIDI_TXD"           # MIDI OUT：7407 の 3 個目（input.md §07）
+"u_hb.u22.y[2]" = "MIDI_OUTN"
+
+# ---------------------------------------------------------------- 68000 と Boot ROM（hostbus.md §01・§04）
+[[part]]   # BR・BGACK は引上げ（バスを渡す相手はない）。BG と FC2 はつながない（解読は FC1・FC0）
+ref = "U201"
+part = "HD68000"
+pins = [[6, "asn"], [7, "udsn"], [8, "ldsn"], [9, "rw"], [10, "dtackn"], [12, "BGACKN"], [13, "BRN"], [15, "clk8"], [17, "haltn"], [18, "resetn"], [19, "VMAN"], [20, "E"], [21, "vpan"], [22, "berrn"], [23, "ipln[2]"], [24, "ipln[1]"], [25, "ipln[0]"], [27, "fc[1]"], [28, "fc[0]"]]
+bus = [["a", [29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 50, 51, 52], 1], ["d", [5, 4, 3, 2, 1, 64, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54]]]
+nc = [11, 26]
+
+[[part]]   # Boot ROM の下位（D7–D0）。A0 は 68000 の A1
+ref = "U202"
+part = "HN27256G-30"
+pins = [[20, "romn"], [22, "roen"]]
+bus = [["a", [10, 9, 8, 7, 6, 5, 4, 3, 25, 24, 21, 23, 2, 26, 27], 1], ["d", [11, 12, 13, 15, 16, 17, 18, 19]]]
+
+[[part]]   # Boot ROM の上位（D15–D8）
+ref = "U203"
+part = "HN27256G-30"
+pins = [[20, "romn"], [22, "roen"]]
+bus = [["a", [10, 9, 8, 7, 6, 5, 4, 3, 25, 24, 21, 23, 2, 26, 27], 1], ["d", [11, 12, 13, 15, 16, 17, 18, 19], 8]]
+
+# ---------------------------------------------------------------- 発振器とリセット（hostbus.md §03、DR-035）
+[[part]]   # 16 MHz（CPU・Fabric・ACIA。ジャンパは置かない。DR-035 (2)）。1 番は使わない
+ref = "X1"
+part = "OSC_DIP14"
+value = "16MHz"
+pins = [[8, "c16"]]
+nc = [1]
+
+[[part]]   # 21.47727 MHz（映像）
+ref = "X2"
+part = "OSC_DIP14"
+value = "21.47727MHz"
+pins = [[8, "C21OSC"]]
+nc = [1]
+
+[[part]]   # 映像のクロック：1 ＝ 発振器、3 ＝ 外部（J17。DR-035 (1)）。1–2 で出荷
+ref = "JP1"
+part = "JUMPER_3"
+pins = [[1, "C21OSC"], [2, "c21"], [3, "C21X"]]
+
+[[part]]   # 外部の映像のクロックの入口
+ref = "J17"
+part = "HEADER_1x02"
+pins = [[1, "C21X"], [2, "GND"]]
+
+[[part]]   # 前面のリセットのスイッチへ（押すと電源投入の RC を 100 Ω で放電する）
+ref = "J18"
+part = "HEADER_1x02"
+pins = [[1, "RSTSW"], [2, "GND"]]
+
+[[part]]   # 前面の表示灯（LED）へ。1 が陽極
+ref = "J19"
+part = "HEADER_1x02"
+pins = [[1, "LED_A"], [2, "GND"]]
+
+# ---------------------------------------------------------------- ACRTC（台帳 HD63484.md §2、video.md）
+[[part]]   # RES は PRSTN。IRQ はレベル 6（映像。hostbus.md §05）。EXSYNC・CHR・RA4 と、128 KiB で使わない MA19・MA17・MA16 はつながない（MA18 は BLINK1）。LPSTB は GND
+ref = "U204"
+part = "HD63484"
+pins = [[1, "cud1n"], [2, "cud2n"], [3, "acrw"], [4, "acsn"], [5, "acrs"], [6, "prstn"], [7, "donen"], [8, "dreqn"], [9, "adackn"], [10, "acdtn"], [11, "irq6n"], [12, "hsync"], [13, "vsync"], [35, "ma[18]"], [50, "clk2"], [52, "mcyc"], [53, "asn_v"], [54, "draw"], [55, "mrd"], [62, "disp2n"], [63, "disp1n"], [64, "GND"]]
+bus = [["acd", [17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]], ["mad", [61, 60, 59, 58, 57, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38]]]
+nc = [15, 33, 34, 36, 37, 56]
+
+# ---------------------------------------------------------------- 映像の出力：DAC（video.md §05）と BA7230LS（台帳 BA7230LS.md §2）
+# RGB は $0RGB の並び（R が bit 11–8）。1 色に 4 本（bit 3〜0 に 2.0k、3.9k、8.2k、16k）を BA7230LS の入力にまとめ、270 Ω で GND
+[[part]]   # VIDEO IN は 1 µF で GND（重ね合わせは使わない。台帳 §2.4 の 1）。VA・APC・PD はつながない [V]
+ref = "U205"
+part = "BA7230LS"
+pins = [[1, "CVOUT"], [2, "csync"], [3, "Y_IN"], [4, "BY_IN"], [5, "RY_IN"], [6, "BA_BL"], [7, "SC_VC"], [8, "SC_VB"], [10, "bfpn"], [13, "DAC_R"], [14, "DAC_G"], [15, "DAC_B"], [16, "Y_OUT"], [17, "BY_OUT"], [18, "RY_OUT"], [20, "VIN_C"], [21, "pcpn"], [22, "BA_HDP"], [23, "BA_YSP"], [24, "+5VA"]]
+nc = [9, 11, 12]
+
+[[part]]   # 輝度の遅延線（応用例のスミダ YM-3 の代わり。遅れと終端は [V]）
+ref = "DL2"
+part = "DL_LUMA"
+pins = [[1, "Y_OUT"], [2, "Y_DL"], [3, "GND"]]
+
+[[part]]   # 映像の出力のエミッタフォロワ（応用例と同じ形）
+ref = "Q1"
+part = "2SC2021"
+pins = [[3, "CVOUT"], [2, "+5VA"], [1, "CV_E"]]
+
+[[part]]   # 映像のアナログの +5 V（BA7230LS と Q1。+12 V から）
+ref = "U208"
+part = "7805"
+pins = [[1, "+12V"], [2, "GND"], [3, "+5VA"]]
+
+[[part]]   # 映像 OUT（背面）
+ref = "J11"
+part = "RCA"
+pins = [[1, "CV_J"], [2, "GND"]]
+
+# ---------------------------------------------------------------- MIDI（input.md §07）
+[[part]]   # MIDI IN：4・5 番からフォトカプラへ。2 番（シールド）はつながない
+ref = "J9"
+part = "DIN5"
+pins = [[4, "MI4"], [5, "MI5"]]
+nc = [1, 2, 3]
+
+[[part]]   # MIDI IN のフォトカプラ。出力を 1 kΩ で引き上げ、入力基板の ACIA の Rx Data へ
+ref = "U206"
+part = "PC900"
+pins = [[1, "MI_A"], [2, "MI5"], [4, "MIDI_RXD"]]
+
+[[part]]   # MIDI OUT：4 番は 220 Ω で +5 V、5 番は 220 Ω で 7407、2 番は GND
+ref = "J10"
+part = "DIN5"
+pins = [[2, "GND"], [4, "MO4"], [5, "MO5"]]
+nc = [1, 3]
+
+# ---------------------------------------------------------------- 音声の端子（board.md §03。Audio IN のフォロワと LINE OUT は端子の近く）
+[[part]]   # Audio IN の L・R のフォロワ
+ref = "U207"
+part = "4558"
+pins = [[3, "AINL_B"], [2, "AINL"], [1, "AINL"], [5, "AINR_B"], [6, "AINR"], [7, "AINR"]]
+
+[[part]]   # Audio IN の L
+ref = "J12"
+part = "RCA"
+pins = [[1, "AINL_J"], [2, "AGND"]]
+
+[[part]]   # Audio IN の R
+ref = "J13"
+part = "RCA"
+pins = [[1, "AINR_J"], [2, "AGND"]]
+
+[[part]]   # LINE OUT の L
+ref = "J14"
+part = "RCA"
+pins = [[1, "LOUTL_J"], [2, "AGND"]]
+
+[[part]]   # LINE OUT の R
+ref = "J15"
+part = "RCA"
+pins = [[1, "LOUTR_J"], [2, "AGND"]]
+
+[[part]]   # 音声子基板への短いケーブル（Audio IN のフォロワの出力 2 本と LINE OUT 2 本。OI-125）
+ref = "J16"
+part = "HEADER_1x08"
+pins = [[1, "AINL"], [2, "AGND"], [3, "AINR"], [4, "AGND"], [5, "LOUTL"], [6, "AGND"], [7, "LOUTR"], [8, "AGND"]]
+
+# ---------------------------------------------------------------- B 基板とのケーブル（B の J1–J4 と同じ並び。DR-184）
+# B の線の名前を A の名前に読み替える：B の側の番地と制御は A の緩衝器（74LS244）の出力
+[[part]]   # ホストバスの制御と番地
+ref = "J1"
+part = "IDC_2x25"
+mate = "b:J1"
+rename = { "resn" = "bresn", "rstn" = "brstn", "asn" = "basn", "udsn" = "budsn", "ldsn" = "bldsn", "rw" = "brw", "prgsn" = "bprgsn", "a[1]" = "ba[1]", "a[2]" = "ba[2]", "a[3]" = "ba[3]", "a[4]" = "ba[4]", "a[5]" = "ba[5]", "a[6]" = "ba[6]", "a[7]" = "ba[7]", "a[8]" = "ba[8]", "a[9]" = "ba[9]", "a[10]" = "ba[10]", "a[11]" = "ba[11]", "a[12]" = "ba[12]" }
+
+[[part]]   # データ、TRIGGER、port 0・1・9 の制御
+ref = "J2"
+part = "IDC_2x25"
+mate = "b:J2"
+rename = { "extrig" = "EXTRIG", "dackn" = "dkfn", "dnf" = "dns" }
+
+[[part]]   # port 0・1・9 のデータと番地
+ref = "J3"
+part = "IDC_2x25"
+mate = "b:J3"
+rename = { "afd[0]" = "fd[0]", "afd[1]" = "fd[1]", "afd[2]" = "fd[2]", "afd[3]" = "fd[3]", "afd[4]" = "fd[4]", "afd[5]" = "fd[5]", "afd[6]" = "fd[6]", "afd[7]" = "fd[7]", "afd[8]" = "fd[8]", "afd[9]" = "fd[9]", "afd[10]" = "fd[10]", "afd[11]" = "fd[11]", "afd[12]" = "fd[12]", "afd[13]" = "fd[13]", "afd[14]" = "fd[14]", "afd[15]" = "fd[15]" }
+
+[[part]]   # 拡張の口（port 8、10〜15）。A では拡張の端子へ渡すだけ（OI-124）
+ref = "J4"
+part = "IDC_2x25"
+mate = "b:J4"
+rename = { "sclk" = "SCLK", "wphn" = "WPHN", "xd[0]" = "XD0", "xd[1]" = "XD1", "xd[2]" = "XD2", "xd[3]" = "XD3", "xd[4]" = "XD4", "xd[5]" = "XD5", "xd[6]" = "XD6", "xd[7]" = "XD7", "xsn" = "XSN", "opp[0]" = "OPP0", "opp[1]" = "OPP1", "opp[2]" = "OPP2", "opp[3]" = "OPP3", "xrdy" = "XRDY", "or10" = "OR10", "rst10n" = "RST10N", "pres8n" = "PRES8N", "presn[10]" = "PRESN10", "presn[11]" = "PRESN11", "presn[12]" = "PRESN12", "presn[13]" = "PRESN13", "presn[14]" = "PRESN14", "presn[15]" = "PRESN15" }
+
+[[part]]   # 電源（電源ユニットから。B の J5 と同じ並び）
+ref = "J5"
+part = "KK396_8"
+pins = [[1, "+5V"], [2, "+5V"], [3, "+5V"], [4, "GND"], [5, "GND"], [6, "GND"], [7, "+12V"], [8, "-12V"]]
+
+[[part]]   # 音声の AGND と GND を電源の入口の近くの 1 点でつなぐ
+ref = "NT1"
+part = "NETTIE"
+pins = [[1, "GND"], [2, "AGND"]]
+
+# ---------------------------------------------------------------- 入力基板のヘッダ（入力基板の J1 と同じ並び。DR-165）
+[[part]]   # A の上面のピンヘッダ（入力基板の下面のソケットが差さる）
+ref = "J6"
+part = "HEADER_2x30"
+mate = "input:J1"
+rename = { "rstn" = "prstn", "extrig" = "EXTRIG" }
+
+# ---------------------------------------------------------------- カートリッジ（差込み口の代わり。形とピンは保留 [P]。DR-185）
+[[part]]   # カートリッジは CPU のバスに直につなぐ。CARTPN はカートリッジが接地する
+ref = "J7"
+part = "EDGE_2x30"
+pins = [[1, "GND"], [2, "GND"], [3, "+5V"], [4, "+5V"], [5, "a[1]"], [6, "a[2]"], [7, "a[3]"], [8, "a[4]"], [9, "a[5]"], [10, "a[6]"], [11, "a[7]"], [12, "a[8]"], [13, "a[9]"], [14, "a[10]"], [15, "a[11]"], [16, "a[12]"], [17, "a[13]"], [18, "a[14]"], [19, "a[15]"], [20, "a[16]"], [21, "a[17]"], [22, "a[18]"], [23, "a[19]"], [24, "cartn"], [25, "crdn"], [26, "GND"], [27, "d[0]"], [28, "d[1]"], [29, "d[2]"], [30, "d[3]"], [31, "d[4]"], [32, "d[5]"], [33, "d[6]"], [34, "d[7]"], [35, "d[8]"], [36, "d[9]"], [37, "d[10]"], [38, "d[11]"], [39, "d[12]"], [40, "d[13]"], [41, "d[14]"], [42, "d[15]"], [43, "cartpn"], [44, "+5V"], [45, "+5V"], [59, "GND"], [60, "GND"]]
+nc = [46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58]
+
+# ---------------------------------------------------------------- 拡張の端子（左の側面。代わり。形とピンは保留 [P]。OI-124）
+[[part]]   # ホストバスは B と同じ緩衝した線（input.md §08）、拡張の口は B から J4 で来る線
+ref = "J8"
+part = "EDGE_2x40"
+pins = [[1, "GND"], [2, "GND"], [3, "+5V"], [4, "+5V"], [5, "+12V"], [6, "-12V"], [7, "bd[0]"], [8, "bd[1]"], [9, "bd[2]"], [10, "bd[3]"], [11, "bd[4]"], [12, "bd[5]"], [13, "bd[6]"], [14, "bd[7]"], [15, "bd[8]"], [16, "bd[9]"], [17, "bd[10]"], [18, "bd[11]"], [19, "bd[12]"], [20, "bd[13]"], [21, "bd[14]"], [22, "bd[15]"], [23, "ba[1]"], [24, "ba[2]"], [25, "ba[3]"], [26, "ba[4]"], [27, "ba[5]"], [28, "ba[6]"], [29, "ba[7]"], [30, "ba[8]"], [31, "ba[9]"], [32, "ba[10]"], [33, "ba[11]"], [34, "ba[12]"], [35, "xa[13]"], [36, "xa[14]"], [37, "xa[15]"], [38, "xa[16]"], [39, "GND"], [40, "GND"], [41, "xa[17]"], [42, "xa[18]"], [43, "xa[19]"], [44, "basn"], [45, "budsn"], [46, "bldsn"], [47, "brw"], [48, "xexpn"], [49, "iodtkn"], [50, "irq1n"], [51, "EXTRIG"], [52, "brstn"], [53, "SCLK"], [54, "WPHN"], [55, "XD0"], [56, "XD1"], [57, "XD2"], [58, "XD3"], [59, "XD4"], [60, "XD5"], [61, "XD6"], [62, "XD7"], [63, "XSN"], [64, "OPP0"], [65, "OPP1"], [66, "OPP2"], [67, "OPP3"], [68, "XRDY"], [69, "OR10"], [70, "RST10N"], [71, "PRES8N"], [72, "PRESN10"], [73, "PRESN11"], [74, "PRESN12"], [75, "PRESN13"], [76, "PRESN14"], [77, "+5V"], [78, "PRESN15"], [79, "GND"], [80, "GND"]]
+
+# ---------------------------------------------------------------- 引上げ・引下げ（集合抵抗。1 番が共通）
+[[part]]   # 開放コレクタの線（input.md §08。OI-092）
+ref = "RN1"
+part = "RN8"
+value = "1k"
+pins = [[1, "+5V"], [2, "iodtkn"], [3, "iovpan"], [4, "brgn"], [5, "irq1n"], [6, "irq2n"], [7, "irq3n"], [8, "irq4n"], [9, "irq5n"]]
+
+[[part]]   # レベル 6・7 の線、ACRTC の DTACK（3 ステート）と DONE（開放ドレイン）
+ref = "RN2"
+part = "RN4"
+value = "1k"
+pins = [[1, "+5V"], [2, "irq6n"], [3, "irq7n"], [4, "acdtn"], [5, "donen"]]
+
+[[part]]   # RESET・HALT、BR・BGACK、カートリッジの有無、BA7230LS の HDP・Ys（Ys の向きは [V]）
+ref = "RN3"
+part = "RN8"
+value = "4.7k"
+pins = [[1, "+5V"], [2, "resetn"], [3, "haltn"], [4, "BRN"], [5, "BGACKN"], [6, "cartpn"], [7, "BA_HDP"], [8, "BA_YSP"]]
+nc = [9]
+
+[[part]]   # 文字 ROM を読むときの D7–D0（staging.md §08）
+ref = "RN4"
+part = "RN8"
+value = "4.7k"
+pins = [[1, "+5V"]]
+bus = [["d", [2, 3, 4, 5, 6, 7, 8, 9]]]
+
+[[part]]   # 表のパレットの出力の引下げ（書込みの間は浮く。video.md §05）
+ref = "RN5"
+part = "RN8"
+value = "1k"
+pins = [[1, "GND"]]
+bus = [["u_vid.fq", [2, 3, 4, 5, 6, 7, 8, 9]]]
+
+[[part]]   # 表のパレットの出力の引下げ（bit 11–8）
+ref = "RN6"
+part = "RN4"
+value = "1k"
+pins = [[1, "GND"]]
+bus = [["u_vid.fq", [2, 3, 4, 5], 8]]
+
+# 2 本足の部品：[番号, 値, 1 番の線, 2 番の線]。CP は 1 番が ＋
+[passive]
+r = [["R1", "2.0k", "rgb[11]", "DAC_R"],
+     ["R2", "3.9k", "rgb[10]", "DAC_R"],
+     ["R3", "8.2k", "rgb[9]", "DAC_R"],
+     ["R4", "16k", "rgb[8]", "DAC_R"],
+     ["R5", "270", "DAC_R", "GND"],
+     ["R6", "2.0k", "rgb[7]", "DAC_G"],
+     ["R7", "3.9k", "rgb[6]", "DAC_G"],
+     ["R8", "8.2k", "rgb[5]", "DAC_G"],
+     ["R9", "16k", "rgb[4]", "DAC_G"],
+     ["R10", "270", "DAC_G", "GND"],
+     ["R11", "2.0k", "rgb[3]", "DAC_B"],
+     ["R12", "3.9k", "rgb[2]", "DAC_B"],
+     ["R13", "8.2k", "rgb[1]", "DAC_B"],
+     ["R14", "16k", "rgb[0]", "DAC_B"],
+     ["R15", "270", "DAC_B", "GND"],
+     ["R16", "1.8k", "BA_BL", "GND"],
+     ["R17", "1k", "fsc", "SC_R"],
+     ["R18", "1.2k", "SC_VB", "SC_VC"],
+     ["R19", "220", "CV_E", "GND"],
+     ["R20", "75", "CV_E", "CV_75"],
+     ["R21", "10k", "+5V", "por_rc"],
+     ["R22", "100", "por_rc", "RSTSW"],
+     ["R23", "470", "+5V", "LED_A"],
+     ["R24", "220", "MI4", "MI_A"],
+     ["R25", "1k", "+5V", "MIDI_RXD"],
+     ["R26", "220", "+5V", "MO4"],
+     ["R27", "220", "MO5", "MIDI_OUTN"],
+     ["R28", "47k", "AINL_B", "AGND"],
+     ["R29", "47k", "AINR_B", "AGND"],
+     ["R30", "100", "LOUTL", "LOUTL_C"],
+     ["R31", "100", "LOUTR", "LOUTR_C"]]
+c = [["C1", "100p", "SC_R", "SC_VC"],
+     ["C2", "82p", "SC_VC", "GND"],
+     ["C3", "0.33u", "+12V", "GND"],
+     ["C4", "0.1u", "+5VA", "GND"],
+     ["C5", "0.1u", "+5VA", "GND"]]
+c_film = [["C6", "1u", "Y_DL", "Y_IN"],
+     ["C7", "1u", "BY_OUT", "BY_IN"],
+     ["C8", "1u", "RY_OUT", "RY_IN"],
+     ["C9", "1u", "VIN_C", "GND"]]
+cp = [["C10", "10u", "+5VA", "GND"],
+     ["C11", "10u", "AINL_J", "AINL_B"],
+     ["C12", "10u", "AINR_J", "AINR_B"],
+     ["C13", "10u", "LOUTL_C", "LOUTL_J"],
+     ["C14", "10u", "LOUTR_C", "LOUTR_J"],
+     ["C15", "22u", "+5V", "GND"],
+     ["C16", "22u", "+5V", "GND"],
+     ["C17", "22u", "+5V", "GND"],
+     ["C18", "22u", "+5V", "GND"],
+     ["C19", "10u", "+12V", "GND"],
+     ["C20", "10u", "GND", "-12V"]]
+d = [["D1", "1N4148", "por_rc", "+5V"],
+     ["D2", "1N914", "MI5", "MI_A"]]
+
+# 大きな電解（CP_BIG。1 番が ＋）
+[[part]]
+ref = "C21"
+part = "CP_BIG"
+value = "470u"
+pins = [[1, "CV_75"], [2, "CV_J"]]
+
+[[part]]
+ref = "C22"
+part = "CP_BIG"
+value = "100u"
+pins = [[1, "por_rc"], [2, "GND"]]
+
+# パスコン（0.1 µF のセラミック）。番号は C101 から順に振る。ACRTC と 68000 は 2 個
+[[decouple]]
+first = 101
+rails = ["+5V", "GND"]
+parts = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U18", "U19", "U20", "U21", "U22", "U23", "U14", "U15", "U16", "U17", "U25", "U26", "U27", "U28", "U29", "U30", "U31", "U32", "U33", "U34", "U35", "U36", "U37", "U38", "U39", "U40", "U41", "U42", "U43", "U44", "U45", "U46", "U47", "U48", "U49", "U50", "U51", "U52", "U53", "U54", "U55", "U56", "U57", "U58", "U59", "U60", "U61", "U62", "U63", "U64", "U65", "U66", "U67", "U68", "U69", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91", "U92", "U93", "U94", "U101", "U102", "U103", "U104", "U105", "U106", "U107", "U108", "U109", "U110", "U111", "U112", "U113", "U114", "U115", "U116", "U117", "U118", "U119", "U120", "U121", "U122", "U123", "U124", "U125", "U131", "U132", "U133", "U134", "U135", "U136", "U137", "U138", "U139", "U140", "U141", "U142", "U143", "U144", "U145", "U146", "U147", "U148", "U149", "U150", "U151", "U152", "U153", "U154", "U155", "U156", "U157", "U158", "U159", "U160", "U161", "U162", "U163", "U201", "U202", "U203", "U204", "U205", "U206", "X1", "X2", "U201", "U204"]
+
+[[decouple]]   # 4558
+rails = ["+12V", "AGND"]
+parts = ["U207"]
+
+[[decouple]]
+rails = ["AGND", "-12V"]
+parts = ["U207"]
+
+# ---------------------------------------------------------------- 回路図のシート（A0 に入らないので分ける）
+[[sheet]]
+name = "CPU とクロック"
+file = "fc85_a_cpu.kicad_sch"
+refs = ["U1-U13", "U18-U22", "U201-U203", "X1", "J5", "J18", "J19", "NT1", "RN1-RN4", "R21-R23", "C15-C20", "C22", "D1"]
+
+[[sheet]]
+name = "Main RAM"
+file = "fc85_a_ram.kicad_sch"
+refs = ["U14-U17", "U23", "DL1", "U25-U40"]
+
+[[sheet]]
+name = "Staging RAM と文字 ROM"
+file = "fc85_a_stg.kicad_sch"
+refs = ["U41-U74"]
+
+[[sheet]]
+name = "ACRTC とブリッジ"
+file = "fc85_a_acrtc.kicad_sch"
+refs = ["U82-U94", "U204", "X2", "JP1", "J17"]
+
+[[sheet]]
+name = "VRAM"
+file = "fc85_a_vram.kicad_sch"
+refs = ["U101-U125"]
+
+[[sheet]]
+name = "表示とエンコーダ"
+file = "fc85_a_out.kicad_sch"
+refs = ["U131-U163", "U205", "U208", "Q1", "DL2", "J11", "RN5", "RN6", "R1-R20", "C1-C10", "C21"]
+
+[[sheet]]
+name = "端子とケーブル"
+file = "fc85_a_io.kicad_sch"
+refs = ["U75-U81", "U206", "U207", "J1-J4", "J6-J10", "J12-J16", "R24-R31", "C11-C14", "D2"]

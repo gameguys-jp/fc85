@@ -8,6 +8,7 @@
    ブロックをつないだ最上位（B 基板）は、[hdl] flatten に書いたブロックの module だけを平らにする。
 2. 基板の定義の [hdl.parts] にある部品だけをこの基板に載せる。ほかの部品や最上位のポート（試験台）につながる線は、
    定義に書いた部品（ヘッダ、ES5503 など）が受けていなければならない（基板の境の抜けを見つける）。
+   [hdl.shared] の部品（2 つのブロックの模型が別々に持つが、基板では 1 個を分け合うもの）は載せず、境にも数えない。
 3. 模型にない部品（[[part]]、[passive]、[[decouple]]）と、parts.toml の電源のピンを足す。子基板のヘッダは
    mate = "doc:J1" で子基板の定義のピンの並びを写す（rename で線の名前を読み替え、ここに書いた pins で置き換える）。
 4. KiCad のシンボルのピン（kicadlib.py）と比べ、全部のピンが 1 つの線か「つながない」の印にあることを確かめる。
@@ -172,17 +173,23 @@ class Netlist:
                 self.keyname[b] = s if len(short[s]) == 1 else pretty(n)
         else:
             self.keyname = {b: pretty(n) for b, n in self.keyname.items()}
-        # どの部品がどの bit に触るか（基板の境を見るため）
+        # どの部品がどの bit に触るか（基板の境を見るため）。[hdl.shared] の部品（2 つのブロックの模型がそれぞれ
+        # 持つが、基板では 1 個を分け合うものの片方）は載せず、境にも数えない。使う側は override でつなぎ替える
+        board_cells = h['parts']
+        shared = h.get('shared', {})
+        missing = (set(board_cells) | set(shared)) - set(cells)
+        if missing:
+            raise BoardError(f'HDL にない部品：{sorted(missing)}')
+        if set(board_cells) & set(shared):
+            raise BoardError(f'載せる部品と分け合う部品の両方にある：{sorted(set(board_cells) & set(shared))}')
         touch = collections.defaultdict(set)
         for cname, c in cells.items():
+            if cname in shared:
+                continue
             for port, bits in c['connections'].items():
                 for b in bits:
                     if isinstance(b, int):
                         touch[b].add(cname)
-        board_cells = h['parts']
-        missing = set(board_cells) - set(cells)
-        if missing:
-            raise BoardError(f'HDL にない部品：{sorted(missing)}')
         override = h.get('override', {})
         used_override = set()
         self.board_bits = set()
@@ -236,6 +243,16 @@ class Netlist:
                         continue
                     raise BoardError(f'{cname}（{mtype}）：ポート {port} のピンがない')
                 if isinstance(pmap[port], str):         # "analog"：模型のアナログの値の代わり。ピンは [hdl.pins]
+                    continue
+                if not bits:                            # .qn() のように空でつないだ口は、override がなければ「つながない」
+                    for i, ps in enumerate(pmap[port]):
+                        k = f'{cname}.{port}' if len(pmap[port]) == 1 else f'{cname}.{port}[{i}]'
+                        for pin in map(str, ps if isinstance(ps, list) else [ps]):
+                            if k in override:
+                                used_override.add(k)
+                                self.connect(ref, pin, self.key(override[k]))
+                            else:
+                                self.nc.add((ref, pin))
                     continue
                 if len(pmap[port]) != len(bits):
                     raise BoardError(f'{cname}：ポート {port} の幅 {len(bits)} とピンの数 {len(pmap[port])} が違う')
