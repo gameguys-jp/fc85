@@ -600,8 +600,12 @@ def check_stb(pals):
                 for k, w in want0.items():
                     assert (not c0[k]) == w, (k, port, v, wph)
                 assert c0['WEN'] == (opv and opw), (port, v)
-                want1 = {'SIDN': on(2) and not doc and ph1, 'SI3N': on(3) and ph1, 'SI5N': on(5) and ph1,
-                         'SO4N': on(4) and wph, 'OE4N': on(4), 'T6WN': on(6) and ph1, 'T7RN': on(7)}
+                # 67401 の SI・SO は q3 の間 H（DR-175）。ほかは L が有効
+                high1 = {'SID': on(2) and not doc and wph, 'SI3': on(3) and wph, 'SI5': on(5) and wph,
+                         'SO4': on(4) and wph}
+                for k, w in high1.items():
+                    assert c1[k] == w, (k, port, v, wph)
+                want1 = {'OE4N': on(4), 'T6WN': on(6) and ph1, 'T7RN': on(7)}
                 for k, w in want1.items():
                     assert (not c1[k]) == w, (k, port, v, wph)
 

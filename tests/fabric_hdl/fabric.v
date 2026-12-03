@@ -413,9 +413,9 @@ module fabric (
     pal_stb0 u_stb0 (.OPV(op_v), .OPW(op_w), .OPP0(op_port[0]), .OPP1(op_port[1]), .OPP2(op_port[2]),
                      .OPP3(op_port[3]), .OPWORD(op_w16), .PA0(pa[0]), .RQ0N(RQ0N), .RQ9N(RQ9N), .ABHN(ABHN),
                      .ABLN(ABLN), .ABSN(ABSN), .T67N(T67N), .XSN(XSN), .WEN(WEN));
-    wire SIDN, SI3N, SI5N, SO4N, OE4N, T6WN, T7RN;
+    wire SID, SI3, SI5, SO4, OE4N, T6WN, T7RN;   // 67401 の SI・SO は q3 の間 H（DR-175）
     pal_stb1 u_stb1 (.OPV(op_v), .OPP0(op_port[0]), .OPP1(op_port[1]), .OPP2(op_port[2]), .OPP3(op_port[3]),
-                     .DOC(doc), .PH1(PH1), .WPHN(WPHN), .SIDN(SIDN), .SI3N(SI3N), .SI5N(SI5N), .SO4N(SO4N),
+                     .DOC(doc), .PH1(PH1), .WPHN(WPHN), .SID(SID), .SI3(SI3), .SI5(SI5), .SO4(SO4),
                      .OE4N(OE4N), .T6WN(T6WN), .T7RN(T7RN));
 
     pal_anx0 u_anx0 (.R0(rr[0]), .R1(rr[1]), .R2(rr[2]), .R3(rr[3]), .M0(msk[0]), .M1(msk[1]), .M2(msk[2]),

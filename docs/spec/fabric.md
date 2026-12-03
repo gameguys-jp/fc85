@@ -63,11 +63,11 @@ Fabric は 16 MHz から作る 4 つの位相（q0〜q3、各 62.5 ns）で動�
 | スロットの頭（SCLK↑） | SEQ が判断を取り込む：このスロットの A ファイルの操作（AOP）と、次のスロットのアクセス。AFC0・AFC1 が、同じ入力から A ファイルの番地と信号を取り込む（DR-091）。NX が、次のアクセス（ポート、向き、チャネル、FORMAT、W16、LG、FLAG、TWO）と STALL の評価を、判断バスから取り込む（DR-089）。OP は、空いていれば NX から、このスロットのアクセスを取り込む（判断は 1 つ前のスロットの頭）。P1A・P2A は、前のスロットの q1〜q3 で預かった答えを、このスロットの答え（P1R・P2R）にする。IL は、前のスロットで終わった読出しの FD を取り込む（/EN ＝ DNRQ）[P]（DR-085、DR-091） |
 | q0〜q1 | A ファイルを読み、加算器が落ち着く。A バスの 0 の検出（U65–U67）が桁上げ（CY）を出す。W のアクセスでは ANX が FD に出す（OP から約 110 ns で落ち着く。IL 20 ns、ROT 2 段 50 ns、ANX 25 ns、緩衝器 12 ns）。STB がポートのアクセスの信号を出す。q1 の縁（SCLK が High の間の縁）で、HACK が CPU のアクセスを取り込み（CAP）、DTACK を出し、A ファイルを求める（HREQ）[P]（DR-098） |
 | 中ほど（MCLK↑・LCLK↑） | RDY が、このスロットの判断バスのチャネル（次のスロットの頭の候補）の準備を取り込む。PS か PD が A バスの番地を、SL が和を取り込む。CPU の読出しでは U7–U8 が A バスを取り込む。CHS・STS・ELS が、桁上げ（CY）とこのスロットの出来事（アクセスの完了、ERROR、CPU の要求）から、チャネルと要素の状態を取り込む。OPB が、アクセスの終わり（ODN）、時間切れ（TOR）、読出しの完了（DNRQ）を取り込む。U36 がトリガの 1 段目を取り込む。REQ0–1 が、HACK の取込みの印（CAP）と CTRL・STATUS の書込みから、CPU の要求を取り込む（次の LCLK まで 1 スロット。DR-098 の前は、CPU のストローブで要求の FF に入れ、LCLK の後に消していた）[P]（DR-085、DR-091、DR-098） |
-| q3（WPH） | A ファイルの書込み（/AWE ＝ AWQN ∨ 16 MHz で q3 の後半）。FIFO への書込みの信号（SI）は q2〜q3 [V]。DR-098 の前は、HACK が A ファイルの窓の許可のスロットの q3 の縁で DTACK を返していた（AK） |
-| スロットの終わり | R のアクセスで、ポートが FD に出した値を、次の SCLK で IL が取り込む。FIFO から読むときは、読出しの信号（SO）を q3 に出し、その前に取り込む [V] |
+| q3（WPH） | A ファイルの書込み（/AWE ＝ AWQN ∨ 16 MHz で q3 の後半）。FIFO への書込みの信号（SI）と読出しの信号（SO）は、q3 の間 H のパルス（STB1。DR-175）。67401 は SI↑ で FD を取り、SI↓ の後に語を送る。DR-175 の前は q2〜q3 の L のパルスで、67401 の SI・SO にそのままつなぐと、書いた語が入口に留まって IR が L のままになり、SO の側は OR が L のままになった。DR-098 の前は、HACK が A ファイルの窓の許可のスロットの q3 の縁で DTACK を返していた（AK） |
+| スロットの終わり | R のアクセスで、ポートが FD に出した値を、次の SCLK で IL が取り込む。FIFO から読むときは、SO の H の間 67401 が語を保ち、SO↓（次の q0＋tCO＋STB）の後 tODH まで残るので、IL はその前に取り込む（保持は TIM・STB1 の最小の遅れに頼る [V]） |
 
-- FIFO の満杯・空の信号は、書込み・読出しの信号の終わりから変わる。スロット m のアクセスの結果は、スロット m+1 の中ほどの取込みで見える。このため、満杯・空の信号を持つポートにアクセスするスロットと、その次のスロットの頭では、新しい要素を始めない（DR-046 (2)）。
-- ポートごとのアクセスの信号の位置（67401 の SI・SO の幅、Staging RAM の書込みの信号、ACRTC の DACK）は、部品の AC 特性で確かめる [V]（OI-050）。
+- FIFO の満杯・空の信号は、書込み・読出しの信号の終わりから変わる。スロット m のアクセスの結果は、スロット m+1 の中ほどの取込みで見える（SI↓・SO↓ から MCLK まで：port 2・5 は [bports.md](bports.md) §06 の p_ir2・p_ir5、port 3・4 は [dspboard.md](dspboard.md) §06 の p_ir3・p_or4。いちばん小さい余裕は p_ir2 の 3 ns。DR-175）。SI・SO は q3 に始まるので、スロット m の中ほどの取込みには、m のアクセスの途中の IR・OR（パルスの間の L）はかからない。このため、満杯・空の信号を持つポートにアクセスするスロットと、その次のスロットの頭では、新しい要素を始めない（DR-046 (2)）。
+- ポートごとのアクセスの信号の位置（67401 の SI・SO の幅、Staging RAM の書込みの信号、ACRTC の DACK）は、部品の AC 特性で確かめる [V]（OI-050）。2026-12-03：67401 の SI・SO は資料の値で確かめた（幅は 62.5 ns で tSIH・tSOH 35 を満たす。準備の信号の戻りは上の行。DR-175）。書込みのデータの保持（SI↑ の後 tIDH 45）は、次の SCLK の後の部品の最小の遅れに頼る [V]（[bports.md](bports.md) §09）。
 - 頭の判断の入力は、LCLK の後に CHS・STS・ELS → CST → ELG と落ち着き、次の SCLK までに入る必要がある。DR-089 までは LCLK が q3 で、62.5 ns に PAL 1 段も入らなかった。DR-091 で LCLK を q2 へ早めて 125 ns にし、下の時間の予算のとおり、1985年の A 品で入る [P]（OI-083、OI-087）。
 - TIM（PAL16R8A、16 MHz）が位相 PH1・PH0 を数え、SCLK を q0 の縁の後に、MCLK・LCLK を q2 の縁の後に High にする（次の 16 MHz の縁が、その時点の縁）。MCLK と LCLK は同じ式で、負荷を 2 本のピンに分ける。WPHN は q3 の間 Low で、次の 16 MHz の縁が q0 であることを P1A・P2A・STB1 に示す。AWQN は、書込みのある A ファイルの操作（AFC0 の AWN）のとき q3 の間 Low で、74S32（U68）が 16 MHz と OR して /AWE（q3 の後半、31.25 ns）にする。S・X は q0 の縁で入れ替わる。電源投入の RESN で q3・X に戻す [P]（DR-089、DR-091）。
 - ポートの答え（DR-091）：P1A・P2A は、答え（port 1 の同期化した DTACK、port 2 の書込みのラッチと読出しの窓の終わり）が q0 の縁ならそのスロットの答え（P1R・P2R）にし、q1〜q3 の縁なら預かり（PND）にして次のスロットの q0 の縁で P1R・P2R にする。P1R・P2R は q0 の縁の登録なので、OPB・EVT・CHS は LCLK までの 125 ns を使える。延びたアクセスは、答えが q1〜q3 なら終わりが 1 スロット遅れる。打切り（OPA の ABT）は 74S32（U68）で WPH と合わせ（ABQ ＝ ABT∧WPH）、q0 の縁だけで効く。そのとき預かった答えは捨てる。時間切れの 16 スロット目の q1〜q3 で来た答えは数えないが、アクセスは装置の側で済んでいる（P2A がラッチした書込みは窓で書き、ACRTC は語を済ませている）[P]。
@@ -524,7 +524,7 @@ NX と OP の制御、アクセスの終わりと時間切れ、ポートごと�
 | OPA | PAL20R4A | SCLK | OP が空くか（OPLD：OP の 74LS377 の /EN）、NX が STOP で消えないか（OPVD：OP の有効の入力）、判断してよいか（CD）、延びたアクセスの打切り（ABT：時間切れか STOP）。このスロットで終わる 1 スロットのアクセス（SD）と延びたアクセス（LA）を登録する |
 | OPB | PAL20R4A | LCLK | このスロットの読出し・書込みの完了（DNR、DNW）、ERROR（ERRK：port 1 の DONE の食い違いか時間切れ）。OP のアクセスが終わった（ODN）、時間切れ（TOR）、読出しの完了（DNRQ：IL の /EN。DR-091）を登録する |
 | STB0 | PAL16L8A-2 | — | A 基板のポート（0、9）の要求、U45–U47 の緩衝器、Temporal RAM（U56）と拡張（U57）の緩衝器、ANX の出力の許可 |
-| STB1 | PAL16L8A-2 | — | 本体 DAC・port 3・5 の FIFO の SI、port 4 の SO と U51–U52、Temporal RAM の書込みと読出し |
+| STB1 | TIBPAL16L8-15C（B 品、tPD 15） | — | 本体 DAC・port 3・5 の FIFO の SI、port 4 の SO（q3 の H のパルス）と U51–U52、Temporal RAM の書込みと読出し（DR-175 で 16L8A-2 から） |
 | P1A | PAL16R6A | 16 MHz | port 1（ACRTC）：OP に入る q0 の縁で DACK を出し、同期化した DTACK で答え、そのときの DONE を印にする。答えは q0 の縁ならそのスロット（P1R、P1M）、q1〜q3 の縁なら預かり（PND）、次の q0 の縁で P1R。打切り（ABQ、q0 の縁）で DACK を戻し、預かりを捨てる。P2A のために、port 2 の延びたアクセスが OP にあるか（L2）を OP の写しとして持つ（DR-091 で 16R4A-2 から） |
 | P2A | PAL16R8A | 16 MHz | port 2（DOC 子基板）：E の同期化の 2 段目（SYN2）、預かりの段（空き、窓を待つ、窓を取った、取った読出しを捨てる）、預かったものが読出しか、答えの預かり（PND）とこのスロットの答え（P2R、q0 の縁で登録）。U48–U49 の許可（LDQ）。OP の向きの写し（WQ）（DR-091 で 16R6A-2 から） |
 
@@ -593,12 +593,12 @@ PIN OPV OPW OPP0 OPP1 OPP2 OPP3 OPWORD PA0 NC GND NC RQ0N RQ9N ABHN ABLN ABSN T6
 /XSN = OPV*OPP3*/OPP2*/OPP1*/OPP0 + OPV*OPP3*/OPP2*OPP1 + OPV*OPP3*OPP2
 /WEN = /OPV + /OPW
 
-; STB1 (PAL16L8A-2)  B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI（q2〜q3）、port 4 の SO（q3）と出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）
-PIN OPV OPP0 OPP1 OPP2 OPP3 DOC PH1 WPHN NC GND NC SIDN SI3N SI5N SO4N OE4N T6WN T7RN NC VCC
-/SIDN = OPV*/OPP3*/OPP2*OPP1*/OPP0*/DOC*PH1
-/SI3N = OPV*/OPP3*/OPP2*OPP1*OPP0*PH1
-/SI5N = OPV*/OPP3*OPP2*/OPP1*OPP0*PH1
-/SO4N = OPV*/OPP3*OPP2*/OPP1*/OPP0*/WPHN
+; STB1 (TIBPAL16L8-15C)  B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI と port 4 の SO（q3 の間 H。67401 は SI↑ で D を取って SI↓ の後に送り、SO↑ で先頭の語を渡して SO↓ で次を出す。DR-175）、port 4 の出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）
+PIN OPV OPP0 OPP1 OPP2 OPP3 DOC PH1 WPHN NC GND NC SID SI3 SI5 SO4 OE4N T6WN T7RN NC VCC
+/SID = /OPV + OPP3 + OPP2 + /OPP1 + OPP0 + DOC + WPHN
+/SI3 = /OPV + OPP3 + OPP2 + /OPP1 + /OPP0 + WPHN
+/SI5 = /OPV + OPP3 + /OPP2 + OPP1 + /OPP0 + WPHN
+/SO4 = /OPV + OPP3 + /OPP2 + OPP1 + OPP0 + WPHN
 /OE4N = OPV*/OPP3*OPP2*/OPP1*/OPP0
 /T6WN = OPV*/OPP3*OPP2*OPP1*/OPP0*PH1
 /T7RN = OPV*/OPP3*OPP2*OPP1*OPP0
@@ -635,7 +635,7 @@ PIN C16 SYN1 L2N OPLDN NXW ABQN WPHN BWN NC GND GND SYN2N S1N S0N RDHN PNDN P2RN
 | DPA | 13 | 4 | 3／7 | 1 |
 | OPA | 12 | 6 | 6／7・4／8 | 2 |
 | OPB | 13 | 6 | 7／7・4／8 | 1 |
-| STB0・STB1 | 8・8 | 8・7 | 3／7・1／7 | 2・3 |
+| STB0・STB1 | 8・8 | 8・7 | 3／7・7／7 | 2・3 |
 | P1A | 8 | 6 | 4／8 | 2 |
 | P2A | 7 | 8 | 8／8 | 1 |
 
@@ -794,7 +794,7 @@ PIN WPRSTN D2 D3 D4 D5 D6 D7 D10 RESN GND NC RST2N RST3N RST4N RST5N RST6N RST7N
 | 順序と状態 | CHS0–CHS1 | PAL20R6A | 2 | チャネルの段階、START の検査、DONE、ERROR（DR-085） |
 | 順序と状態 | STS0–STS1 | PAL20R6A | 2 | トリガの同期化の 2 段目と立上り、ARM、保留、MISS、STALL（DR-085） |
 | 順序と状態 | RDY | PAL20R4A | 1 | 候補の読出し元と書込み先の準備（スロットの中ほどで取り込む）、両方の準備（READY） |
-| 順序と状態 | STB0–STB1 | PAL16L8A-2 | 2 | ポートごとのアクセスの信号、A 側の緩衝器の向き |
+| 順序と状態 | STB0–STB1 | PAL16L8A-2、TIBPAL16L8-15C | 2 | ポートごとのアクセスの信号、A 側の緩衝器の向き（STB1 は DR-175 で B 品） |
 | 順序と状態 | PRST | PAL16L8A-2 | 1 | PORT_RESET：ポートごとの初期化の信号 |
 | 順序と状態 | DPA | PAL16L8A | 1 | 判断バスの SRC・DST の属性（S の規則、番地、FB）（DR-089） |
 | 順序と状態 | OPA | PAL20R4A | 1 | OP の取込み、NX の有効、判断してよいか、打切り。SD・LA の登録（DR-089） |
@@ -869,6 +869,8 @@ DR-098 で 2 個減った（127 個。20 ピンの PAL 2 個を足し、74LS74×
 
 DR-099 で、DSP のブロック（board.md §02 の DSP の行、両面で約 170 cm²）と、port 3・4 の FIFO（67401×8）、U51–U54 を DSP 子基板（約 180×140 mm、4 層）に載せた。B から両面で約 249 cm²（4 層の係数 0.85 で約 212 cm²）が移り、子基板のコネクタと取付けの穴で約 20 cm² 増える。B 基板は board.md の数え方で約 1,006 cm²（枠の約 93%）、係数 0.8〜0.9 で約 948〜1,064 cm²（約 88〜98%）、2 枚の合計は約 1,987 cm²（枠の約 92%）になる。Data Fabric の電流は変わらない。67401×8 の典型 約 0.8 A、最大 約 1.6 A は、B からコネクタで DSP 子基板へ送る。決定は DR-099、残る確かめは OI-093 [P]。
 
+DR-175 で、数は変えず、STB1 を半電力の PAL16L8A-2（最大 90 mA）から B 品の TIBPAL16L8-15C（最大 180 mA [D TITTL85V4]）にした。67401 の SI・SO を q3 の H のパルスにし、APS・DSQ が q0 の縁で SI を見る経路（[bports.md](bports.md) §06 の s_si）を収めるため。+5 V は最大で約 0.09 A 増える（典型は約 +0.06 A と見る [V]）。上の表は DR-098 のときの値のまま。
+
 board.md v0.4 の見積り（約 840 cm²）より約 16 cm² 小さい。B 基板（4 層、外形 400×270 mm＝1,080 cm²）は次のとおり。B のほかのブロック（Temporal RAM、DSP、ADPCM・本体 DAC・音声クロック）は board.md §02 の値で、両面基板で約 425 cm²。
 
 | B 基板 | 4 層の係数 0.8 | 0.85（中央） | 0.9 |
@@ -890,7 +892,7 @@ board.md v0.4 の見積り（約 840 cm²）より約 16 cm² 小さい。B 基�
 | 67401×14（典型は 1 個 100 mA と仮定。最大は review-digital.md 付録 A.1） | 約 1.4 A | 約 2.8 A |
 | 合計 | **約 7.5 A** | **約 11.5 A** |
 
-- 24 ピンの PAL は標準品だけで、1 個 最大 210 mA [D MMI85 p.5-31]。半電力品は 1985年の資料で見つけていない [V]。20 ピンの PAL は、16 MHz で動く TIM を除いて半電力の A-2 品にした。
+- 24 ピンの PAL は標準品だけで、1 個 最大 210 mA [D MMI85 p.5-31]。半電力品は 1985年の資料で見つけていない [V]。20 ピンの PAL は、16 MHz で動く TIM を除いて半電力の A-2 品にした（DR-091 で P1A・P2A・HACK を A 品に、DR-175 で STB1 を B 品にした）。
 - TTL の値は、各品種のデータブックの典型・最大を使った推定 [V]。
 - Data Fabric だけで約 37 W（典型）の熱が B 基板で出る。board.md §06 の「本体の中で 35〜70 W、ファンが要る可能性が高い」は変わらず、上の側に寄る [V]。
 
@@ -903,7 +905,7 @@ OI-050 にまとめる。
    - DR-089 で残りの式を書き、門の模型で突き合わせた。残るのは、時間の予算が閉じないこと（OI-087）、CPU の側の要求の同期化（OI-088）、P2A の打切りとブリッジの置き場所（OI-089）。
    - DR-091 で時間の予算を閉じた（OI-087）。残るのは、余裕が 10 ns 以下の経路と配線・クロックの分配の遅れ、A ファイルの書込みの保持、B バスの引上げの立上り（03 の [V]。OI-090）、OI-088、OI-089。
    - DR-098 で CPU の側の要求を同期化した（OI-088）。残るのは、68000 のクロックの分周の遅れ（t_div ≤ 15 ns）、DTACK の集めと q1 の縁の立下りとの競り合い、設定のレジスタが変わる時刻の幅と書込みデータの保持（OI-092）。
-2. スロットの中の時刻（03）：67401 の SI・SO の幅と満杯・空の信号の遅れ、Staging RAM の書込み、ACRTC の DACK、74S189 の書込みの時間を、AC 特性で確かめる。DR-091 の答えの預かりで、port 1 の読出しの値をブリッジが次のスロットの終わりまで保てるかも確かめる。
+2. スロットの中の時刻（03）：67401 の SI・SO の幅と満杯・空の信号の遅れ、Staging RAM の書込み、ACRTC の DACK、74S189 の書込みの時間を、AC 特性で確かめる（67401 は 2026-12-03 に資料の値で確かめ、SI・SO の向きを直した。DR-175）。DR-091 の答えの預かりで、port 1 の読出しの値をブリッジが次のスロットの終わりまで保てるかも確かめる。
 3. 74S189、74LS670、74LS534、74S283、63S281A、PAL の日立の同等品と、1985年の国内での入手性。DR-091 の 74ALS534（SL）も。
 4. 24 ピンの細い DIP の面積の仮定（1.2 倍）。
 5. 拡張のポート（11〜15）の幅、番地の有無、準備の信号の扱い。

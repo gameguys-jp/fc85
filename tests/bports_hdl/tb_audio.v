@@ -11,8 +11,8 @@
 // - 音声クロックの入力 ACLK：エミュレータと同じく core の時刻 k×周期（k≧0）に立ち上げる。電源投入の間も k＜0 で回す。
 //   MSM5205 の V̄C̄K̄：記録の時刻。どちらも、PH0↑ の前後 0.5 ns に入った縁は、エミュレータの規則（PH0↑ の時刻ちょうどは
 //   その前に数える）の側へ 0.5 ns ずらす（bports.md §09 の同期化の [V]。数を出す）。
-// - Fabric（.afab）：port 5・2 の書込みは、STB1 の SI5N・SIDN を q2(a)＋50 から q0(a+1)＋50 まで Low、FD を q2(a)＋20
-//   から q0(a+1)＋60 まで出す（fabric.md）。
+// - Fabric（.afab）：port 5・2 の書込みは、STB1 の SI5・SID を q3(a)＋30 から q0(a+1)＋30 まで High、FD を q2(a)＋20
+//   から q0(a+1)＋60 まで出す（fabric.md。STB1 は B 品。DR-175）。
 // - PRST（.acpu の P）：書込みの信号の間 Low（S4 の縁の 5〜135 ns 後から、q1(due−1) の 40 ns 後まで）。
 // - AUDIO_N（N）：WAUDN を S4 の縁の 5〜135 ns 後から、q0(due) の 1.5 ns 前まで Low にし、その間 ID に値を出す。
 //   書込みの信号の終わりは q1(c+1) の後から q0(c+2) の 1.5 ns 前までのどこかで（bports.md §04）、エミュレータは c＋2 の
@@ -115,7 +115,7 @@ module tb_audio;
     reg resn = 1'b0, rstn = 1'b0, pr5 = 1'b0, pr2 = 1'b0;
     wire rst5n = resn & ~pr5;
     wire rst2n = resn & ~pr2;
-    reg si5n = 1'b1, sidn = 1'b1, fd_en = 1'b0, waudn = 1'b1, aclk = 1'b0, vck = 1'b1;
+    reg si5 = 1'b0, sid = 1'b0, fd_en = 1'b0, waudn = 1'b1, aclk = 1'b0, vck = 1'b1;
     reg [15:0] fdo = 16'h0000;
     wire [15:0] fd = fd_en ? fdo : 16'h0000;
     reg [11:0] id = 12'h000;
@@ -126,7 +126,7 @@ module tb_audio;
              .y4n(1'b1), .doc(1'b0), .unda(unda), .half(half), .vcks(vcks), .unddn(unddn), .ovrn(1'b1),
              .undn(1'b1), .iodtkn(iodtkn), .wsn(wsn), .rtwn(rtwn), .rtrn(rtrn), .rtcn(rtcn), .rtdn(rtdn), .ran(ran),
              .rddn(rddn), .bd(bd));
-    aboard ua (.c16(c16), .aclk(aclk), .ph1(ph1), .ph0(ph0), .wphn(wphn), .vck(vck), .si5n(si5n), .sidn(sidn),
+    aboard ua (.c16(c16), .aclk(aclk), .ph1(ph1), .ph0(ph0), .wphn(wphn), .vck(vck), .si5(si5), .sid(sid),
                .fd(fd), .resn(resn), .rstn(rstn), .rst5n(rst5n), .rst2n(rst2n), .waudn(waudn), .id(id), .doc(1'b0),
                .actn(wsn[0]), .astn(wsn[1]), .dcn(wsn[4]), .dsn(wsn[5]), .ddn(wsn[6]), .ran(ran), .rddn(rddn),
                .a4(a[4]), .a1(a[1]), .unda(unda), .half(half), .vcks(vcks), .unddn(unddn), .irq3n(irq3n),
@@ -443,17 +443,17 @@ module tb_audio;
                 wait_until(T(4 * s + 2) + 20.0);
                 fdo = v;
                 fd_en = 1'b1;
-                wait_until(T(4 * s + 2) + 50.0);
+                wait_until(T(4 * s + 3) + 30.0);
                 if (port == 5) begin
-                    si5n = 1'b0;
+                    si5 = 1'b1;
                     n_f5 = n_f5 + 1;
                 end else begin
-                    sidn = 1'b0;
+                    sid = 1'b1;
                     n_f2 = n_f2 + 1;
                 end
-                wait_until(T(4 * s + 4) + 50.0);
-                si5n = 1'b1;
-                sidn = 1'b1;
+                wait_until(T(4 * s + 4) + 30.0);
+                si5 = 1'b0;
+                sid = 1'b0;
                 wait_until(T(4 * s + 4) + 60.0);
                 fd_en = 1'b0;
                 rc = $fscanf(ffile, "%s", tag);

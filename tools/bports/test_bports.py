@@ -237,7 +237,7 @@ class TestMutations(unittest.TestCase):
         self.assertNotEqual(_adpcm(pals), [])
 
     def test_count_ignores_shift_out(self):
-        pals = _mutated(' + PH1*PH0*/SI5N*/ORQ + SI5N*FD*/SEC*ORQ', ' + PH1*PH0*/SI5N*/ORQ')
+        pals = _mutated(' + PH1*PH0*SI5*/ORQ + /SI5*FD*/SEC*ORQ', ' + PH1*PH0*SI5*/ORQ')
         self.assertNotEqual(_adpcm(pals), [])
 
     def test_nibble_order(self):
@@ -279,7 +279,7 @@ class TestMutations(unittest.TestCase):
         self.assertNotEqual(_dac(pals), [])
 
     def test_dac_count_ignores_shift_out(self):
-        pals = _mutated('\n+ /WPHN*SIDN*BS2*/BS3*/DIRECT*ORQD + /WPHN*SIDN*/BS2*BS3*/DIRECT*ORQD', '')
+        pals = _mutated('\n+ /WPHN*/SID*BS2*/BS3*/DIRECT*ORQD + /WPHN*/SID*/BS2*BS3*/DIRECT*ORQD', '')
         self.assertNotEqual(_dac(pals), [])
 
     def test_beat_rule_one_slot_late(self):

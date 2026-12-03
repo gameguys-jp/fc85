@@ -391,7 +391,7 @@ module bp_rmx (
     assign BD15 = (~RHN) ? BD15_v : 1'bz;
 endmodule
 
-// APS（PAL20R8A）  ADPCM の取込みの順序。C16 の縁ごと。PH1・PH0 は TIM の位相（縁で見る値は q0 の縁で 3、q1 で 0、q2 で 1、q3 で 2）。V̄C̄K̄ は HD14050B で緩衝し、74S175（PH0↑ ＝ q1・q3＋15 で取る）の 2 段で同期化した VS2 を、q3 の縁で VS3 に取り直す。FD（V̄C̄K̄ の立上り）は q3 の縁で VS2・/VS3 かつ RESET（ACT の ARES）でないときに立ち、次の q0 の縁で落ちる。q0 の縁（取込み）で SEC（byte の 2 つ目のニブル）を返し、1 つ目なら、ORQ（port 5 の FIFO の OR を q2 の縁で取ったもの。ORQ から ACT の REPL を通って ANB に着く道 65 ns を 2 周期に収めるため。FD は 2 スロットに 1 回までなので、SO の後の OR の戻りは次の取込みに間に合う）が 1 なら SO5（67401 の Shift Out。q0 から q1 まで H）を出し、0 なら UNDA（UNDERRUN）を立てる。UNDA は CPU の STATUS の書込み（ASTN：ストローブの符号 1。q1 の縁）の BD8 と電源投入（RESN）で消す。CEN5N・UD5 は FIFO の byte 数のカウンタ（74S169×2）の許可と向きで、q0 の縁で決めて q1 の縁で数える：上げは Fabric の Shift In（SI5N を q0 の縁で L と見る）、下げは SO5。両方なら数えない。SEC は PORT_RESET の bit 5（RST5N）と RESET で 0（docs/spec/bports.md §05）
+// APS（PAL20R8A）  ADPCM の取込みの順序。C16 の縁ごと。PH1・PH0 は TIM の位相（縁で見る値は q0 の縁で 3、q1 で 0、q2 で 1、q3 で 2）。V̄C̄K̄ は HD14050B で緩衝し、74S175（PH0↑ ＝ q1・q3＋15 で取る）の 2 段で同期化した VS2 を、q3 の縁で VS3 に取り直す。FD（V̄C̄K̄ の立上り）は q3 の縁で VS2・/VS3 かつ RESET（ACT の ARES）でないときに立ち、次の q0 の縁で落ちる。q0 の縁（取込み）で SEC（byte の 2 つ目のニブル）を返し、1 つ目なら、ORQ（port 5 の FIFO の OR を q2 の縁で取ったもの。ORQ から ACT の REPL を通って ANB に着く道 65 ns を 2 周期に収めるため。FD は 2 スロットに 1 回までなので、SO の後の OR の戻りは次の取込みに間に合う）が 1 なら SO5（67401 の Shift Out。q0 から q1 まで H）を出し、0 なら UNDA（UNDERRUN）を立てる。UNDA は CPU の STATUS の書込み（ASTN：ストローブの符号 1。q1 の縁）の BD8 と電源投入（RESN）で消す。CEN5N・UD5 は FIFO の byte 数のカウンタ（74S169×2）の許可と向きで、q0 の縁で決めて q1 の縁で数える：上げは Fabric の Shift In（SI5 を q0 の縁で H と見る。SI5 は q3 の間 H。DR-175）、下げは SO5。両方なら数えない。SEC は PORT_RESET の bit 5（RST5N）と RESET で 0（docs/spec/bports.md §05）
 module bp_aps #(
     parameter INIT_VS3 = 1'b1,
     parameter INIT_FD = 1'b1,
@@ -410,7 +410,7 @@ module bp_aps #(
     input  wire ARES,   // ピン 5、入力
     input  wire RST5N,  // ピン 6、入力
     input  wire OR5,    // ピン 7、入力
-    input  wire SI5N,   // ピン 8、入力
+    input  wire SI5,    // ピン 8、入力
     input  wire ASTN,   // ピン 9、入力
     input  wire BD8,    // ピン 10、入力
     input  wire RESN,   // ピン 11、入力
@@ -464,15 +464,15 @@ module bp_aps #(
                 | (~ASTN & BD8)
             );
             CEN5N_q <= ~(1'b0
-                | (PH1 & PH0 & ~SI5N & ~FD)
-                | (PH1 & PH0 & ~SI5N & SEC)
-                | (PH1 & PH0 & ~SI5N & ~ORQ)
-                | (SI5N & FD & ~SEC & ORQ)
+                | (PH1 & PH0 & SI5 & ~FD)
+                | (PH1 & PH0 & SI5 & SEC)
+                | (PH1 & PH0 & SI5 & ~ORQ)
+                | (~SI5 & FD & ~SEC & ORQ)
             );
             UD5_q <= ~(1'b0
                 | (~PH1)
                 | (~PH0)
-                | (SI5N)
+                | (~SI5)
             );
             ORQ_q <= ~(1'b0
                 | (~PH1 & PH0 & ~OR5)
@@ -720,7 +720,7 @@ module bp_hlf (
     assign IRQ3N = (HIRQ & HALF) ? IRQ3N_v : 1'bz;
 endmodule
 
-// DSQ（PAL20R8A）  本体 DAC の取込みの順序（DOC 子基板がないとき）。C16 の縁ごと。WPHN は q0 の縁で L。ACK の BTG（拍ごとに返る）を 74S175（PH0↑）の 2 段で同期化した BS2 を q0 の縁で BS3 に取り直し、BS2≠BS3 の q0 の縁を取込みにする。ORQD は port 2 の FIFO の OR（U55）を q0 のほかの縁で取ったもの（q0 の縁で使うのは q3 の縁の値）。取込みで DIRECT でなければ、ORQD が 1 なら LDDN（74LS298×4 の CLK。q0 から q1 まで L で、立下りで FIFO の出力を取る）と SO2（q0 から q1 まで H）を出し、0 なら UNDDN（L で UNDERRUN）を立てる。CPU の DAC_DATA の書込み（DDN：ストローブの符号 6。q1 の縁）は DIRECT のときだけ LDDN を q1 から q2 まで出す（74LS298 の WS は DIRECT で、CPU のデータ BD15–BD0 を選ぶ）。DIRECT は DAC_CTRL の書込み（DCN：符号 4）の BD0 で、68000 の RESET（RSTN）で 0。UNDDN は DAC_STATUS の書込み（DSN：符号 5）の BD8 と電源投入（RESN）で消す。CEN2N・UD2 は FIFO の語数のカウンタ（74S169×2）の許可と向き（q1 の縁で数える。上げは Fabric の Shift In（SIDN を q0 の縁で L と見る）、下げは SO2）（docs/spec/bports.md §05）
+// DSQ（PAL20R8A）  本体 DAC の取込みの順序（DOC 子基板がないとき）。C16 の縁ごと。WPHN は q0 の縁で L。ACK の BTG（拍ごとに返る）を 74S175（PH0↑）の 2 段で同期化した BS2 を q0 の縁で BS3 に取り直し、BS2≠BS3 の q0 の縁を取込みにする。ORQD は port 2 の FIFO の OR（U55）を q0 のほかの縁で取ったもの（q0 の縁で使うのは q3 の縁の値）。取込みで DIRECT でなければ、ORQD が 1 なら LDDN（74LS298×4 の CLK。q0 から q1 まで L で、立下りで FIFO の出力を取る）と SO2（q0 から q1 まで H）を出し、0 なら UNDDN（L で UNDERRUN）を立てる。CPU の DAC_DATA の書込み（DDN：ストローブの符号 6。q1 の縁）は DIRECT のときだけ LDDN を q1 から q2 まで出す（74LS298 の WS は DIRECT で、CPU のデータ BD15–BD0 を選ぶ）。DIRECT は DAC_CTRL の書込み（DCN：符号 4）の BD0 で、68000 の RESET（RSTN）で 0。UNDDN は DAC_STATUS の書込み（DSN：符号 5）の BD8 と電源投入（RESN）で消す。CEN2N・UD2 は FIFO の語数のカウンタ（74S169×2）の許可と向き（q1 の縁で数える。上げは Fabric の Shift In（SID を q0 の縁で H と見る。SID は q3 の間 H。DR-175）、下げは SO2）（docs/spec/bports.md §05）
 module bp_dsq #(
     parameter INIT_BS3 = 1'b1,
     parameter INIT_ORQD = 1'b1,
@@ -736,7 +736,7 @@ module bp_dsq #(
     input  wire WPHN,    // ピン 2、入力
     input  wire BS2,     // ピン 3、入力
     input  wire OR2,     // ピン 4、入力
-    input  wire SIDN,    // ピン 5、入力
+    input  wire SID,     // ピン 5、入力
     input  wire DCN,     // ピン 6、入力
     input  wire DSN,     // ピン 7、入力
     input  wire DDN,     // ピン 8、入力
@@ -795,16 +795,16 @@ module bp_dsq #(
                 | (DCN & ~DIRECT)
             );
             CEN2N_q <= ~(1'b0
-                | (~WPHN & ~SIDN & BS2 & BS3)
-                | (~WPHN & ~SIDN & ~BS2 & ~BS3)
-                | (~WPHN & ~SIDN & DIRECT)
-                | (~WPHN & ~SIDN & ~ORQD)
-                | (~WPHN & SIDN & BS2 & ~BS3 & ~DIRECT & ORQD)
-                | (~WPHN & SIDN & ~BS2 & BS3 & ~DIRECT & ORQD)
+                | (~WPHN & SID & BS2 & BS3)
+                | (~WPHN & SID & ~BS2 & ~BS3)
+                | (~WPHN & SID & DIRECT)
+                | (~WPHN & SID & ~ORQD)
+                | (~WPHN & ~SID & BS2 & ~BS3 & ~DIRECT & ORQD)
+                | (~WPHN & ~SID & ~BS2 & BS3 & ~DIRECT & ORQD)
             );
             UD2_q <= ~(1'b0
                 | (WPHN)
-                | (SIDN)
+                | (~SID)
             );
         end
     assign BS3 = BS3_q;

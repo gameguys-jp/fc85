@@ -799,12 +799,16 @@ module ttl_74ls21 (
     assign y2 = &b;
 endmodule
 
-// MMI 67401：64 語 × 4 bit の FIFO（docs/parts/review-digital.md 付録 A.1）。Shift Out は資料の順で、SO の立上りで先頭の
-// 語を渡して OR を下げ、立下りで次の語を出す（tests/fabric_hdl/ttl.v の ttl_67401 は立上りで替える簡略）。
-// - SI の立上りで、満杯でなければ取り込む（満杯の SI は捨てる）。IR は満杯でないとき H。
-// - Q は先頭の語。空なら最後に出した語。空のときに上げた SO は、途中で語が来ても捨てる。
+// MMI 67401：64 語 × 4 bit の FIFO（docs/parts/review-digital.md 付録 A.1。MMI85 p.7-20〜7-24 の図 1〜10）。SI・SO は
+// H のパルス（tests/fabric_hdl/ttl.v の ttl_67401 は、SI の H の間を見ず、SO の立上りで替える簡略）。
+// - SI の立上りで、満杯でなければ D を入口に取る。語は SI が H の間は入口に留まり（IR は L。図 3）、SI↓ の後に出口へ
+//   送られる。満杯のときの SI は捨てる。
+// - SO の立上りで先頭の語を渡して OR を下げ、立下りで次の語を出す（図 7）。Q は先頭の語。空なら最後に出した語。
+//   空のときに上げた SO は何もしない。
+// - 扱わないもの [V]：通り抜け（tPT。語は SI↓ ですぐ出口に見える。エミュレータと同じ）と遅れ（tIRL・tIRH・tORL・
+//   tORH）。H のままの SI・SO が、空きや語が着いたときに効くこと（図 4・図 9）。着くのは tPT の後で、本機のパルス
+//   （62.5〜200 ns）の間には着かないとみる。
 // - MR（L）で空にする。リセットの後の Q は資料にないので 0 [V]。
-// - 通り抜けと OR の戻り（tORH）の時間は扱わない（書いた語はすぐ先頭に見える。エミュレータと同じ [V]）。
 module mmi_67401 (
     input  wire       mrn,
     input  wire       si,
@@ -815,23 +819,31 @@ module mmi_67401 (
     output wire       or_
 );
     reg [3:0] mem [0:63];
-    reg [6:0] wp = 7'd0;     // 書いた語の数（128 で回る。差が中の語の数）
+    reg [6:0] wp = 7'd0;     // 書いた語の数（128 で回る。差が中の語の数。入口の語を含む）
     reg [6:0] rp = 7'd0;
     reg [3:0] last = 4'h0;
     reg take = 1'b0;         // SO の立上りで語があった
+    reg lp = 1'b0;           // 最後の SI↑ で語を取った
+    wire held = si & lp;     // SI が H の間、入口に留まる語
     wire [6:0] count = wp - rp;
-    assign ir = count != 7'd64;
-    assign or_ = (count != 7'd0) & ~so;
-    assign q = (count != 7'd0) ? mem[rp[5:0]] : last;
+    wire [6:0] avail = count - {6'd0, held};    // 出口の側に着いた語の数
+    assign ir = (count != 7'd64) & ~held;
+    assign or_ = (avail != 7'd0) & ~so;
+    assign q = (avail != 7'd0) ? mem[rp[5:0]] : last;
     always @(posedge si or negedge mrn)
-        if (~mrn) wp <= 7'd0;
-        else if (ir) begin
-            mem[wp[5:0]] <= d;
-            wp <= wp + 7'd1;
+        if (~mrn) begin
+            wp <= 7'd0;
+            lp <= 1'b0;
+        end else begin
+            lp <= count != 7'd64;
+            if (count != 7'd64) begin
+                mem[wp[5:0]] <= d;
+                wp <= wp + 7'd1;
+            end
         end
     always @(posedge so or negedge mrn)
         if (~mrn) take <= 1'b0;
-        else take <= count != 7'd0;
+        else take <= avail != 7'd0;
     always @(negedge so or negedge mrn)
         if (~mrn) begin
             rp <= 7'd0;

@@ -781,8 +781,11 @@ TIMES = {
     'WE_DN_MIN': 95.0, 'WE_DN_MAX': 115.0, 'TD8': 115.0, 'TV': 40.0, 'DSP_TSU': 50.0, 'MID': 10.0,
     # td10：OUT・TBLW の後にデータバスを離すまで tc/4+30（特性値）
     'TD10': 80.0,
-    # 67401（付録 A.1）：SO↓ → OR↑（tORH）70。SO↑ → OR↓、SI↑ → IR↓、SI↓ → IR↑ は資料から拾っていない [V]
-    'ORH': 70.0, 'ORL': 40.0, 'IRL': 40.0, 'IRH': 70.0,
+    # 67401（商用の C67401。MMI85 p.7-19、付録 A.1）：SO↓ → OR↑（tORH）、SO↑ → OR↓（tORL）、SI↑ → IR↓（tIRL）、
+    # SI↓ → IR↑（tIRH）
+    'ORH': 60.0, 'ORL': 55.0, 'IRL': 45.0, 'IRH': 45.0,
+    # Fabric の STB1（TIBPAL16L8-15C。DR-175）。SI3・SO4 は q3 の間 H。RDY（PAL20R4A）は MCLK（q2＋tCO）で取る
+    'STB': 15.0,
 }
 
 
@@ -873,16 +876,23 @@ def budget():
          t['S04'] + t['PAL_TCO'] + t['DSP_TSU'], False),
         ('s_or', 'IN 0 の後の古い「語あり」：SO3↑（DEN↓ の最大＋DIB）→ 67401 の OR↓ → 74LS21 が、次の CLKOUT↑'
          '（最小、tSU）より前', TC + TC / 2 - t['MID'],
-         t['STB_DN_MAX'] + t['PAL_TPD'] + t['ORL'] + t['LS21'] + t['PAL_TSU'], True),
+         t['STB_DN_MAX'] + t['PAL_TPD'] + t['ORL'] + t['LS21'] + t['PAL_TSU'], False),
         ('s_und', '続けての IN 0：SO3↓（DEN↑ の最大＋DIB）→ 67401 の OR↑（tORH）→ 74LS21 → 74S03 → 引上げ →'
          ' UNDERRUN の FF（次の SO3↑ ＝ 2 サイクル後の DEN↓ の最小、tSU）', 2 * TC + t['STB_DN_MIN'],
          TC + t['STB_UP_MAX'] + t['PAL_TPD'] + t['ORH'] + t['LS21'] + t['S03'] + t['PULLUP_1K'] + t['LS74_TSU'],
          False),
         ('s_ovr', '続けての OUT 1：SI4↓ → 67401 の IR↑ → 74LS21 → 74S03 → 引上げ → OVERRUN の FF（次の SI4↑、tSU）',
          2 * TC - 2 * t['MID'], t['PAL_TCO'] + t['IRH'] + t['LS21'] + t['S03'] + t['PULLUP_1K'] + t['LS74_TSU'],
-         True),
+         False),
         ('s_ir', 'OUT 1 の後の古い「空きあり」：SI4↑ → 67401 の IR↓ → 74LS21 が、その次の CLKOUT↑（最小、tSU）より前'
-         '（それまでは PS1 で隠す）', TC - 2 * t['MID'], t['PAL_TCO'] + t['IRL'] + t['LS21'] + t['PAL_TSU'], True),
+         '（それまでは PS1 で隠す）', TC - 2 * t['MID'], t['PAL_TCO'] + t['IRL'] + t['LS21'] + t['PAL_TSU'], False),
+        # ---- Fabric の側（DR-175）：Fabric 自身のアクセスの結果が、次のスロットの中ほどの RDY に見える
+        ('p_ir3', 'Fabric の Shift In の終わり：SI3↓（q0＋tCO＋STB）→ ヘッダ → 67401 の IR↑（tIRH）→ U53（74LS21）→'
+         ' ヘッダ → Fabric の RDY（次の MCLK ＝ q2＋tCO、tSU）', 2 * P,
+         t['STB'] + 2 * t['HDR'] + t['IRH'] + t['LS21'] + t['PAL_TSU'], False),
+        ('p_or4', 'Fabric の Shift Out の終わり：SO4↓（q0＋tCO＋STB）→ ヘッダ → 67401 の OR↑（tORH）→ U54（74LS21）→'
+         ' ヘッダ → Fabric の RDY（次の MCLK、tSU）', 2 * P,
+         t['STB'] + 2 * t['HDR'] + t['ORH'] + t['LS21'] + t['PAL_TSU'], False),
     ]
     return rows
 

@@ -35,14 +35,14 @@ py tests/bports_hdl/run.py --seed 7        # 68000 のストローブの遅れ�
 ## 模型の決めごと
 
 - 遅れは 0。Fabric の TIM（PH1・PH0・WPHN・SCLK）は試験台が出す（Temporal は 16 MHz の縁の 1 ns 後、音声はエミュレータの規則と同じ 15.01 ns 後）。時間の予算は bports.md §06 で別に確かめる。
-- Fabric の port 6・7 のアクセスは、fabric.md の STB1・IL の時刻で出す（書込みの T6WN は q2＋50 から q0＋50、読出しの T7RN は q0＋77 から次の q0＋77。IL は次の q0 で取る）。OP の bit 0（OPP0）は、アクセスのないスロットでは乱数にする。port 5・2 の書込みも同じ STB1 の時刻（SI5N・SIDN は q2＋50 から q0＋50、FD は q2＋20 から q0＋60）。
+- Fabric の port 6・7 のアクセスは、fabric.md の STB1・IL の時刻で出す（STB1 は B 品の TIBPAL16L8-15C。書込みの T6WN は q2＋30 から q0＋30、読出しの T7RN は q0＋57 から次の q0＋57。IL は次の q0 で取る）。OP の bit 0（OPP0）は、アクセスのないスロットでは乱数にする。port 5・2 の書込みも同じ STB1 の時刻（SI5・SID は q3＋30 から q0＋30 まで H、FD は q2＋20 から q0＋60。DR-175）。
 - PORT_RESET の PRST は、書込みの信号の間（S4 の縁の 5〜135 ns 後から、q1(c+1) の 40 ns 後まで）Low にする。回路は q1(c)・q1(c+1) でも消すので（bports.md §09 の [V]）、筋書きは両方のチャネルが止まってから PORT_RESET を出す。そのため、TB が PORT_RESET を覚える CPW・CPR の役目（最後の消去を q1(c+2) にする）は、ここでは見えない（`tools/bports` の縁ごとの模型が見る）。音声の部では、port 5 は ADPCM の RESET の間、port 2 は DIRECT の間に出し、書込みの信号の間のスロットは比べない。
 - VBLANK は記録の時刻（その HSYNC の始まり）に変える。エミュレータはスロットの終わりの縁の時刻までの変化をそのスロットのものとし、回路は SCLK で取るので、SCLK の縁（q0＋1 ns）の直前 1.5 ns の中の変化は SCLK の後にずらす（bports.md §09 の [P]）。
 - Temporal の部では、ADPCM の窓（Y3N）は High のまま、RMX の ADPCM の側の入力は定数にした。音声の部では、Temporal の窓（Y4N）は High のまま、RMX の Temporal の側の入力は 1。
 - HM6264 の電源投入の中身は、記録の初めの Temporal RAM を置く。
 - 音声の部：
   - MSM5205 と HA17408 はつながない。V̄C̄K̄ は記録の時刻のピンのレベル（HD14050B は遅れのない線）、音声クロックの入力 ACLK はエミュレータと同じ時刻（core の k×周期）の縁。どちらも PH0↑（q1・q3＋15 ns）の 0.5 ns 以内に入った縁は、エミュレータの規則の側（PH0↑ ちょうどはその前に数える）へずらす（74S175 の準安定。bports.md §09 の [V]）。
-  - 67401 は `../hostbus_hdl/ttl.v` の `mmi_67401`（資料の順：SO の立上りで先頭の語を渡し、立下りで次を出す）。`../fabric_hdl/ttl.v` の `ttl_67401`（立上りで替える簡略）とは別。通り抜けの時間は扱わない。
+  - 67401 は `../hostbus_hdl/ttl.v` の `mmi_67401`（資料の順：SI↑ で入口に取り、SI が H の間は留めて IR を L にし、SI↓ の後に送る。SO の立上りで先頭の語を渡し、立下りで次を出す）。`../fabric_hdl/ttl.v` の `ttl_67401`（簡略）とは別。通り抜けの時間と、H のままの SI・SO が後から効くこと（資料の図 4・図 9）は扱わない。
   - AUDIO_N の書込みの信号（WAUDN）は、S4 の縁の 5〜135 ns 後から、q0(c+2) の 1.5 ns 前まで Low にする（信号の終わりは q1(c+1) の後から q0(c+2) の前までのどこか。エミュレータは c＋2 の頭から効かせるので、いちばん後に置いた。その間に ACLK の縁があれば、その後にする）。
   - RESN と 68000 の RESET は 16 MHz の縁 −1 の後まで Low（ACLK の縁 k＝0 より前に解く）。ANB の N・O と 74LS298 は 0 から始める（bports.md §05 の [P]）。
   - スロット s の状態は q1(s+1) の 15 ns 後に比べる（エミュレータはスロット s の終わり）。SEC は RESET の間は比べない値（SEC かつ ARES でない）にする。拍は、ACLK の立上りで TERMN が L だったものを数え、スロットの終わりの累計と TRIGGER 3 を比べる。

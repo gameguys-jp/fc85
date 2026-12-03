@@ -11,8 +11,8 @@
 // - 電源投入：RESN と 68000 の RESET を縁 8 まで Low（PRST は RESN の間 RST6N・RST7N も Low）。
 // - Fabric（.bfab）：スロット a の port 6・7 のアクセスで、OP の bit 0（OPP0）を q0(a)＋5 に出す（port 7 なら 1。
 //   アクセスのないスロットは乱数）。書込みは FD の下位を SRAM のデータに q2(a)＋20 から q0(a+1)＋60 まで出し、T6WN を
-//   q2(a)＋50 から q0(a+1)＋50 まで Low。読出しは T7RN を q0(a)＋77 から q0(a+1)＋77 まで Low にし、IL が取る
-//   q0(a+1) の 0.5 ns 前の SRAM のデータを記録の値と比べる（fabric.md の STB1・IL の時刻）。
+//   q2(a)＋30 から q0(a+1)＋30 まで Low。読出しは T7RN を q0(a)＋57 から q0(a+1)＋57 まで Low にし、IL が取る
+//   q0(a+1) の 0.5 ns 前の SRAM のデータを記録の値と比べる（fabric.md の STB1・IL の時刻。STB1 は B 品。DR-175）。
 // - PRST（.bcpu の P）：書込みの信号の間 Low（S4 の縁の 5〜135 ns 後から、q1(due−1) の 40 ns 後まで。due＝c＋2。
 //   fabric.md「CPU のバスサイクル」）。
 // - 68000（.bcpu の C）：tb_video.v と同じ時刻で出す（S0 は縁 2at。AS・UDS・LDS は B 基板に届く時刻で、S2・S4 の縁の
@@ -398,18 +398,20 @@ module tb_temporal;
                 wait_until(T(4 * s) + 5.0);
                 opp0 = rd ? 1'b1 : wr ? 1'b0 : $random(seed);
                 if (prev_wr) begin
-                    wait_until(T(4 * s) + 50.0);
+                    wait_until(T(4 * s) + 30.0);
                     t6wn = 1'b1;
+                end
+                wait_until(T(4 * s) + 57.0);
+                t7rn = ~rd;
+                if (prev_wr) begin
                     wait_until(T(4 * s) + 60.0);
                     sd_en = 1'b0;
                 end
-                wait_until(T(4 * s) + 77.0);
-                t7rn = ~rd;
                 if (wr) begin
                     wait_until(T(4 * s + 2) + 20.0);
                     sdo = f_data;
                     sd_en = 1'b1;
-                    wait_until(T(4 * s + 2) + 50.0);
+                    wait_until(T(4 * s + 2) + 30.0);
                     t6wn = 1'b0;
                     n_fw = n_fw + 1;
                 end

@@ -543,7 +543,8 @@ class Temporal:
                 t = n * P
                 in_reset = n < reset_edges
                 wphn = q != 0
-                # Fabric の STB1（T6WN：q2＋50〜q0＋50、T7RN：q0＋77〜q0＋77）
+                # Fabric の STB1（T6WN：q2＋30〜q0＋30、T7RN：q0＋57〜q0＋57。B 品。DR-175）。T6WN の q3・q1 の
+                # 縁は A-2 品（q2＋50〜q0＋50）のときの乱数のまま（B 品の決まった値 L・H を含む）
                 prev = self.fabric[k - 1] if k else None
                 t6wn = True
                 if q == 0 and prev and prev[0] == 'w':
@@ -708,7 +709,7 @@ def check_temporal(pals, rng, runs=4, slots=6000, mix=None):
 SLOT = 4 * P
 TAU3 = 3 * P + 15.0     # 74S175 が V̄C̄K̄ を取る時刻のうち、APS が見るもの（q3＋15。PH0↑）
 SIGMA = P + 15.0        # 74S175 が BTG を取る時刻のうち、DSQ が見るもの（q1＋15。PH0↑）
-ORH = 70.0              # 67401 の SO↓ → OR↑（tORH の最大。付録 A.1）
+ORH = 60.0              # 67401 の SO↓ → OR↑（tORH の最大。商用の C67401。MMI85 p.7-19、付録 A.1）
 WIN = 10.0              # 74S175 の取りの窓（tSU 5・保持 3 に余裕を足したもの）。この中の変化は乱数で取る
 
 
@@ -745,8 +746,10 @@ class Wave:
 
 class Fifo401:
     """67401 を幅に並べた FIFO（付録 A.1）。出力 Q は先頭の語（空なら最後に出した語）。SO の立上りで先頭の語を
-    渡し（OR が下がる）、立下りで次の語を出す（tORH の後に OR が上がる）。空のときに上げた SO は、途中で語が来ても
-    捨てる [P]。書いた語は SI の立上りで出力に見える（通り抜けの時間は扱わない。エミュレータと同じ [V]）。
+    渡し（OR が下がる）、立下りで次の語を出す（tORH の後に OR が上がる）。空のときに上げた SO は何もしない（資料の
+    図 7 の注）。SO を上げている間に語が着けばその語を出す（図 9）が、語が出力に着くのは SI↓ から通り抜け（tPT。
+    µs の桁）の後で、SO5・SO2 のパルス（62.5 ns）の間には着かない [P]。書いた語は SI↓（q0＋30）の後に出力に
+    見える（通り抜けの時間は扱わない。エミュレータと同じ [V]。DR-175）。
     MR の後の Q は 0 [V]。"""
 
     def __init__(self, mask):
@@ -957,12 +960,11 @@ class _Scenario:
         self.prst_m = {c + 2 for c in self.prst}
 
     def si_seen(self, wr, k, q):
-        """Fabric の STB1 の SI（q2＋50 〜 次の q0＋50 で L）を縁で見る値。"""
-        if q == 0 and wr[k - 1] is not None:
-            return False
+        """Fabric の STB1 の SI（q3＋30 〜 次の q0＋30 で H。DR-175）を縁で見る値。q3 の縁ではまだ L、q0 の縁で H、
+        q1 の縁ではもう L（tSU 25 に対して 32.5 ns 前に変わる）。"""
         if (q == 3 and wr[k] is not None) or (q == 1 and wr[k - 1] is not None):
-            return self.rng.random() < 0.5
-        return True
+            self.rng.random()    # 乱数の列を DR-174 まで（q3・q1 の縁を乱数で取った）と同じにする
+        return q == 0 and wr[k - 1] is not None
 
 
 class AdpcmSim:
@@ -1059,7 +1061,7 @@ class AdpcmSim:
                 env_act.update({f'BD{i}': bool(bd >> i & 1) for i in range(6)})
                 c_act, _, n_act = act.eval(env_act)
                 env_aps = {'PH1': bool(ph & 2), 'PH0': bool(ph & 1), 'VS2': vs2, 'ARES': r_act['ARES'],
-                           'RST5N': sc.prstn[n], 'OR5': or5, 'SI5N': sc.si_seen(wr, k, q), 'ASTN': kind != 'S',
+                           'RST5N': sc.prstn[n], 'OR5': or5, 'SI5': sc.si_seen(wr, k, q), 'ASTN': kind != 'S',
                            'BD8': bool(bd & 0x100), 'RESN': sc.resn[n], **r_aps}
                 _, _, n_aps = aps.eval(env_aps)
                 d = fifo.q()
@@ -1263,7 +1265,7 @@ class DacSim:
                     or2 = rng.random() < 0.5                # q0 の縁では取らない
                 else:
                     or2 = {None: fifo.or_line(t), 'low': True, 'high': False}[self.pin]
-                env = {'WPHN': q != 0, 'BS2': bs2, 'OR2': or2, 'SIDN': sc.si_seen(wr, k, q),
+                env = {'WPHN': q != 0, 'BS2': bs2, 'OR2': or2, 'SID': sc.si_seen(wr, k, q),
                        'DCN': kind != 'DC', 'DSN': kind != 'DS', 'DDN': kind != 'DD',
                        'BD0': bool(bd & 1), 'BD8': bool(bd & 0x100), 'RSTN': sc.rstn[n], 'RESN': sc.resn[n], **regs}
                 _, _, nxt = dsq.eval(env)
@@ -1445,8 +1447,8 @@ def check_hlf(pals):
 TIMES = {
     # 68000（HD68000-8。hostbus.md §09）、CLK8 の遅れ t_div
     'T_DIV': 9.0, 'CHSL': 60.0, 'CLDO': 70.0, 'ASI': 20.0, 'DICL': 15.0, 'SHDAH': 245.0,
-    # PAL の A 品（fabric.md §03）、Fabric の STB1（PAL16L8A-2）と TIM（tCO）
-    'PAL_TPD': 25.0, 'PAL_TCO': 15.0, 'PAL_TSU': 25.0, 'STB': 35.0, 'OPP': 42.0,
+    # PAL の A 品（fabric.md §03）、Fabric の STB1（TIBPAL16L8-15C。DR-175）と TIM（tCO）
+    'PAL_TPD': 25.0, 'PAL_TCO': 15.0, 'PAL_TSU': 25.0, 'STB': 15.0, 'OPP': 42.0,
     # A 基板の解読（hostbus.md §09）と B 基板への 74LS244・74LS245（input.md §08）、コネクタ [P]
     'ADEC': 25.0, 'LS138_G': 38.0, 'LS244': 18.0, 'LS244_EN': 30.0, 'LS245': 12.0, 'SKEW': 3.0,
     # TI 1985 Vol 2：74S00 p.3-9、74S03、74S11、74S74、74S138、74S157、74S260 p.3-869
@@ -1473,8 +1475,10 @@ TIMES = {
     'LS169_CQ': 25.0, 'LS169_RCO': 40.0, 'LS169_ENT_RCO': 25.0, 'LS169_TSU_EN': 30.0, 'LS169_TSU_LD': 35.0,
     'LS253': 25.0, 'LS253_EN': 28.0, 'LS253_SEL': 45.0,
     'LS298_CQ': 32.0, 'LS298_TSU': 15.0, 'LS298_WS': 25.0, 'LS21': 15.0,
-    # 67401：SO↓ → OR↑（tORH。MMI85 p.7-18、付録 A.1）。次の語は OR↑ までに出るとする [V]
-    'ORH': ORH,
+    # 67401（商用の C67401。MMI85 p.7-19、付録 A.1）：SO↓ → OR↑（tORH）、SO↓ → 次の語（tODS）
+    # SI↓ → IR↑（tIRH）、SI↑ の前のデータ（tIDS）。74LS32（TI 1985 Vol 2、tPLH）。W のアクセスの FD は OP から 110
+    # （fabric.md §03）
+    'ORH': ORH, 'ODS': 55.0, 'IRH': 45.0, 'IDS': 0.0, 'LS32': 22.0, 'FD_W': 110.0,
 }
 
 
@@ -1551,8 +1555,14 @@ def budget():
          P, t['PAL_TCO'] + t['S175_CQ'] + t['PAL_TSU']),
         ('s_btg', 'BTG：CLK8（q0・q2＋t_div）→ ACK（tCO）→ 74S175 の BS1（PH0↑ ≧ q1、tSU）',
          P, t['T_DIV'] + t['PAL_TCO'] + t['S175_TSU']),
-        ('s_si', 'Fabric の Shift In（STB1：q2＋tCO＋STB）→ APS の SI5N・DSQ の SIDN（次の q0、tSU）',
-         2 * P, t['PAL_TCO'] + t['STB'] + t['PAL_TSU']),
+        ('s_si', 'Fabric の Shift In（STB1：q3＋tCO＋STB）→ APS の SI5・DSQ の SID（次の q0、tSU）',
+         P, t['PAL_TCO'] + t['STB'] + t['PAL_TSU']),
+        ('p_ids', 'Fabric の書込み：FD（OP ＝ q0＋42 から ANX まで 110）が SI5・SID↑（q3＋tCO＋STB の最小 0）より前'
+         '（tIDS 0）', 3 * P, t['OPP'] + t['FD_W'] + t['IDS']),
+        ('p_ir5', 'Fabric の Shift In の終わり：SI5↓（q0＋tCO＋STB）→ 67401 の IR↑（tIRH）→ HLF の IR5 → Fabric の RDY'
+         '（次の MCLK ＝ q2＋tCO、tSU）', 2 * P, t['STB'] + t['IRH'] + t['PAL_TPD'] + t['PAL_TSU']),
+        ('p_ir2', 'SID↓（q0＋tCO＋STB）→ 67401 の IR↑（tIRH）→ U55（74LS21）→ U62–U63（74LS32、DOC ∨）→ Fabric の RDY'
+         '（次の MCLK、tSU）', 2 * P, t['STB'] + t['IRH'] + t['LS21'] + t['LS32'] + t['PAL_TSU']),
         ('a_repl', 'ORQ（q2＋tCO）→ ACT の REPL → ANB（次の q0、tSU）',
          2 * P, t['PAL_TCO'] + t['PAL_TPD'] + t['PAL_TSU']),
         ('a_or', 'SO5↓（q1＋tCO）→ 67401 の OR（tORH）→ HLF → APS の ORQ（次の取込みの前の q2 ＝ 早くて次のスロットの q2、'
@@ -1575,8 +1585,8 @@ def budget():
          7 * P - t['DICL'], t['T_DIV'] + t['CHSL'] + t['LS244'] + sk + t['LS253_SEL'] + t['LS245'] + sk),
         ('r_dac', 'CPU の DAC_DATA の読出し：取込み（LDDN↓ ＝ q0＋tCO）→ 74LS298 → 74LS244 → 74LS245 → 68000'
          '（q3 の立下り、tDICL）', 3 * P - t['DICL'], t['PAL_TCO'] + t['LS298_CQ'] + t['LS244'] + t['LS245'] + sk),
-        ('d_word', 'SO2↓（q1＋tCO）→ 67401 の次の語（tORH の内）→ 74LS298（次の LDDN↓ ＝ q0＋0、tSU）',
-         3 * P, t['PAL_TCO'] + t['ORH'] + t['LS298_TSU']),
+        ('d_word', 'SO2↓（q1＋tCO）→ 67401 の次の語（tODS）→ 74LS298（次の LDDN↓ ＝ q0＋0、tSU）',
+         3 * P, t['PAL_TCO'] + t['ODS'] + t['LS298_TSU']),
         ('d_ws', 'DIRECT（q1＋tCO）→ 74LS298 の WS（次の LDDN↓ ＝ q0＋0、tSU）',
          3 * P, t['PAL_TCO'] + t['LS298_WS']),
         ('d_cpu', 'CPU の DAC_DATA の書込み：D（S3 の立下り＋t_div＋tCLDO）→ 74LS245 → 74LS298（LDDN↓ ＝ q1＋0、tSU）',

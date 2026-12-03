@@ -854,17 +854,15 @@ pub fn stb0(opv: bool, opw: bool, opp: u32, opword: bool, pa: u32) -> Stb0Out {
     }
 }
 
-/// STB1（PAL16L8A-2）の出力。登録出力はクロックの後のピンの値、組合せの出力は今のピンの値。
+/// STB1（TIBPAL16L8-15C）の出力。登録出力はクロックの後のピンの値、組合せの出力は今のピンの値。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stb1Out {
-    /// 組合せの出力：SIDN
-    pub sidn: bool,
-    /// 組合せの出力：SI3N
-    pub si3n: bool,
-    /// 組合せの出力：SI5N
-    pub si5n: bool,
-    /// 組合せの出力：SO4N
-    pub so4n: bool,
+    /// 組合せの出力：SID
+    pub sid: bool,
+    /// 組合せの出力：SI3、SI5
+    pub si: u32,
+    /// 組合せの出力：SO4
+    pub so: u32,
     /// 組合せの出力：OE4N
     pub oe4n: bool,
     /// 組合せの出力：T6WN
@@ -873,22 +871,21 @@ pub struct Stb1Out {
     pub t7rn: bool,
 }
 
-/// STB1（PAL16L8A-2）。B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI（q2〜q3）、port 4 の SO（q3）と出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）
+/// STB1（TIBPAL16L8-15C）。B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI と port 4 の SO（q3 の間 H。67401 は SI↑ で D を取って SI↓ の後に送り、SO↑ で先頭の語を渡して SO↓ で次を出す。DR-175）、port 4 の出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）
 #[inline]
 #[allow(clippy::too_many_arguments, clippy::identity_op, clippy::nonminimal_bool)]
 pub fn stb1(opv: bool, opp: u32, doc: bool, ph: u32, wphn: bool) -> Stb1Out {
-    let sidn = !(opv & !doc & ((opp & 0xf) == 0x2) & ((ph & 0x2) == 0x2));
-    let si3n = !(opv & ((opp & 0xf) == 0x3) & ((ph & 0x2) == 0x2));
-    let si5n = !(opv & ((opp & 0xf) == 0x5) & ((ph & 0x2) == 0x2));
-    let so4n = !(opv & !wphn & ((opp & 0xf) == 0x4));
+    let sid = !((!opv) | ((opp & 0x8) == 0x8) | ((opp & 0x4) == 0x4) | ((opp & 0x2) == 0x0) | ((opp & 0x1) == 0x1) | (doc) | (wphn));
+    let si_3 = !((!opv) | ((opp & 0x8) == 0x8) | ((opp & 0x4) == 0x4) | ((opp & 0x2) == 0x0) | ((opp & 0x1) == 0x0) | (wphn));
+    let si_5 = !((!opv) | ((opp & 0x8) == 0x8) | ((opp & 0x4) == 0x0) | ((opp & 0x2) == 0x2) | ((opp & 0x1) == 0x0) | (wphn));
+    let so_4 = !((!opv) | ((opp & 0x8) == 0x8) | ((opp & 0x4) == 0x0) | ((opp & 0x2) == 0x2) | ((opp & 0x1) == 0x1) | (wphn));
     let oe4n = !(opv & ((opp & 0xf) == 0x4));
     let t6wn = !(opv & ((opp & 0xf) == 0x6) & ((ph & 0x2) == 0x2));
     let t7rn = !(opv & ((opp & 0xf) == 0x7));
     Stb1Out {
-        sidn,
-        si3n,
-        si5n,
-        so4n,
+        sid,
+        si: (si_3 as u32) << 3 | (si_5 as u32) << 5,
+        so: (so_4 as u32) << 4,
         oe4n,
         t6wn,
         t7rn,

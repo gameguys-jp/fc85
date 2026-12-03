@@ -19,8 +19,8 @@ module aboard (
     input  wire        ph0,
     input  wire        wphn,
     input  wire        vck,       // MSM5205 の V̄C̄K̄ のピン（HD14050B の入力）
-    input  wire        si5n,      // Fabric の port 5 の書込みの信号（STB1）
-    input  wire        sidn,      // port 2 の書込みの信号
+    input  wire        si5,       // Fabric の port 5 の書込みの信号（STB1。q3 の間 H。DR-175）
+    input  wire        sid,       // port 2 の書込みの信号
     input  wire [15:0] fd,        // Fabric の FD（port 5 は下位 8 bit）
     input  wire        resn,
     input  wire        rstn,
@@ -59,7 +59,7 @@ module aboard (
     wire [7:0] q5;
     wire [7:0] cnt5;
     bp_aps aps (.clk(c16), .ce(1'b1), .PH1(ph1), .PH0(ph0), .VS2(vs2), .ARES(ares), .RST5N(rst5n), .OR5(or5),
-                .SI5N(si5n), .ASTN(astn), .BD8(bd[8]), .RESN(resn), .VS3(vs3), .FD(fdc), .SEC(sec), .SO5(so5),
+                .SI5(si5), .ASTN(astn), .BD8(bd[8]), .RESN(resn), .VS3(vs3), .FD(fdc), .SEC(sec), .SO5(so5),
                 .UNDA(unda), .CEN5N(cen5n), .UD5(ud5), .ORQ(orq));
     bp_act act (.clk(c16), .ce(1'b1), .ACTN(actn), .RSTN(rstn), .BD0(bd[0]), .BD1(bd[1]), .BD2(bd[2]), .BD3(bd[3]),
                 .BD4(bd[4]), .BD5(bd[5]), .ORQ(orq), .ARES(ares), .AS1(as1), .AS2(as2), .LOWF(lowf), .NOREP(norep),
@@ -70,8 +70,8 @@ module aboard (
         anb (.clk(c16), .ce(1'b1), .D7(q5[7]), .D6(q5[6]), .D5(q5[5]), .D4(q5[4]), .D3(q5[3]), .D2(q5[2]),
              .D1(q5[1]), .D0(q5[0]), .FD(fdc), .SEC(sec), .LOWF(lowf), .REPL(repl), .N3(n[3]), .N2(n[2]),
              .N1(n[1]), .N0(n[0]), .O3(o[3]), .O2(o[2]), .O1(o[1]), .O0(o[0]));
-    mmi_67401 f5h (.mrn(rst5n), .si(si5n), .so(so5), .d(fd[7:4]), .q(q5[7:4]), .ir(ir5a), .or_(or5a));
-    mmi_67401 f5l (.mrn(rst5n), .si(si5n), .so(so5), .d(fd[3:0]), .q(q5[3:0]), .ir(ir5b), .or_(or5b));
+    mmi_67401 f5h (.mrn(rst5n), .si(si5), .so(so5), .d(fd[7:4]), .q(q5[7:4]), .ir(ir5a), .or_(or5a));
+    mmi_67401 f5l (.mrn(rst5n), .si(si5), .so(so5), .d(fd[3:0]), .q(q5[3:0]), .ir(ir5b), .or_(or5b));
     bp_hlf hlf (.Q0(cnt5[0]), .Q1(cnt5[1]), .Q2(cnt5[2]), .Q3(cnt5[3]), .Q4(cnt5[4]), .Q5(cnt5[5]), .Q6(cnt5[6]),
                 .IR5A(ir5a), .IR5B(ir5b), .OR5A(or5a), .OR5B(or5b), .HIRQ(hirq), .IRQ3N(irq3n), .HALF(half),
                 .IR5(ir5), .OR5(or5));
@@ -89,13 +89,13 @@ module aboard (
     wire [15:0] q2;
     wire [15:0] latch;
     wire [7:0] cnt2;
-    bp_dsq dsq (.clk(c16), .ce(1'b1), .WPHN(wphn), .BS2(bs2), .OR2(or2), .SIDN(sidn), .DCN(dcn), .DSN(dsn),
+    bp_dsq dsq (.clk(c16), .ce(1'b1), .WPHN(wphn), .BS2(bs2), .OR2(or2), .SID(sid), .DCN(dcn), .DSN(dsn),
                 .DDN(ddn), .BD0(bd[0]), .BD8(bd[8]), .RSTN(rstn), .RESN(resn), .BS3(bs3), .ORQD(orqd),
                 .LDDN(lddn), .SO2(so2), .UNDDN(unddn), .DIRECT(direct), .CEN2N(cen2n), .UD2(ud2));
     genvar i;
     generate
         for (i = 0; i < 4; i = i + 1) begin : fifo2
-            mmi_67401 chip (.mrn(rst2n), .si(sidn), .so(so2), .d(fd[4 * i + 3:4 * i]), .q(q2[4 * i + 3:4 * i]),
+            mmi_67401 chip (.mrn(rst2n), .si(sid), .so(so2), .d(fd[4 * i + 3:4 * i]), .q(q2[4 * i + 3:4 * i]),
                             .ir(ir2x[i]), .or_(or2x[i]));
             // 74LS298：1 語目は 67401 の Q、2 語目は BD。WS は DIRECT、CLK は LDDN
             ttl_74ls298 dl (.clk(lddn), .ws(direct), .a(q2[4 * i + 3:4 * i]), .b(bd[4 * i + 3:4 * i]),

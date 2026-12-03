@@ -85,12 +85,12 @@ v0.1（2026-12-03）。DR-171。PAL の式は `tools/dspboard/pal/dspboard.pal`�
 
 - W1N↑ で 74LS374×2 が語を取って 67401×4 の D に出し続け、PS1（74LS74、D＝1）が立つ。DSY が次の CLKOUT↑ で PS1 を取って SI4 を 1 サイクル H にし（67401×4 の SI）、SI4 を 74S04 で反転して 74S08 で RESN と AND した線で PS1 を消す。
 - OVERRUN の FF は SI4↑ で取り、D は 74S03 で IR4 と OVERRUN の Q̄ の NAND（満杯なら立ち、立ったら保つ）。
-- 語は次の OUT 1 の W1N↑（2 サイクル以上後）まで変わらず、それは SI4↓ の後（o_si_h）。67401 が D を取る縁（資料にない [V]）によらない。
+- 語は次の OUT 1 の W1N↑（2 サイクル以上後）まで変わらず、それは SI4↓ の後（o_si_h）。67401 は SI↑ で D を取る（tIDS 0、tIDH 45。MMI85 p.7-19、図 1。2026-12-03 に確かめた）ので、SI4↑ の前後とも語は保たれている。
 - 語が FIFO に入るのは OUT 1 から約 1.5 サイクル後。満杯かどうかは SI4↑ のときの IR で決まる（エミュレータは OUT 1 のとき。07）。
 
 ### IN 0 と port 3（SO3）
 
-- SO3 は IN 0 の DEN が L の間 H。67401 は SO↑ で語を渡して OR を下げ、SO↓ で次の語を出して OR を上げる（tORH 70）。74LS244×2 が DEN の L の間 Q を通し、DSP はサイクルの終わりに取る（DEN↑ で取り去ってよい。台帳 §3.2 の注5）。
+- SO3 は IN 0 の DEN が L の間 H。67401 は SO↑ で語を渡して OR を下げ、SO↓ で次の語を出して OR を上げる（tORH 60）。74LS244×2 が DEN の L の間 Q を通し、DSP はサイクルの終わりに取る（DEN↑ で取り去ってよい。台帳 §3.2 の注5）。
 - UNDERRUN の FF は SO3↑ で取り、D は 74S03 で OR3 と UNDERRUN の Q̄ の NAND。空の IN 0 は 67401 の Q に残る値を読む（ふつうは前の語。読む間に Fabric が書いた語が出てくることもある [V]）。
 
 ### 拍のラッチ・BIO・INT（DSY）
@@ -120,7 +120,7 @@ v0.1（2026-12-03）。DR-171。PAL の式は `tools/dspboard/pal/dspboard.pal`�
 
 ## 06　時間の予算
 
-時刻は、68000 の側は S2 か S4 の縁から、DSP の側は命令サイクルの頭の CLKOUT↓ から（ns）。68000 と A・B 基板の部品は bports.md §06 と同じ（t_div 9、tCHSL 60、tCLDO 70、tASI 20、tDICL 15、tSHDAH 245、ADEC0 25、74LS138 の /G2A→Y 38、74LS244 18、74LS245 12、ずれ 3）。PAL の A 品は tPD 25、tCO 15、tSU 25。B と DSP 子基板の間のヘッダと配線は片道 1.5 [P]。TTL は TI の 1985 年の本の最大値（74S03 7.5、74S04 5、74S08 7.5、74S11 7.5、74S138 12・許可 11、74S260 6、74LS157 14、74LS374 CLK→Q 28・tSU 20・/OE 28・切り 25、74LS74 CLK→Q 25・tSU 20・保持 5・/CLR 40、74LS244 許可 30・切り 25、74LS245 許可 40、74LS21 15 [D TITTL85V2]）。HM6168H-55 は tAA・tACS 55 [D MEM8505 p.112]。tWP・tCW 40、tDW 25、tDH 0、tLZ 5 は資料から拾っていない [V]。TMS32010 は台帳 §3.2・§3.3・§3.6（td1 50、MEN↓・DEN↓ tc/4−5〜tc/4+15、MEN↑・DEN↑・WE↑ −10〜15、WE↓ tc/2−5〜tc/2+15、td8 tc/4+65、tv tc/4−10、td10 tc/4+30（特性値）、tsu(D) 50、INT・BIO・RS の tsu 50）。67401 の SO↓ → OR↑（tORH）は 70 [D MMI85 p.7-18]、SO↑ → OR↓・SI↑ → IR↓ は 40、SI↓ → IR↑ は 70 とみた [V]。引上げの立上りは 1 kΩ で 35 [P]。`py tools/dspboard/dspboard_logic.py --budget` で同じ値を出す。[V] の行は表に出すが、誤りにはしない。
+時刻は、68000 の側は S2 か S4 の縁から、DSP の側は命令サイクルの頭の CLKOUT↓ から（ns）。68000 と A・B 基板の部品は bports.md §06 と同じ（t_div 9、tCHSL 60、tCLDO 70、tASI 20、tDICL 15、tSHDAH 245、ADEC0 25、74LS138 の /G2A→Y 38、74LS244 18、74LS245 12、ずれ 3）。PAL の A 品は tPD 25、tCO 15、tSU 25。B と DSP 子基板の間のヘッダと配線は片道 1.5 [P]。TTL は TI の 1985 年の本の最大値（74S03 7.5、74S04 5、74S08 7.5、74S11 7.5、74S138 12・許可 11、74S260 6、74LS157 14、74LS374 CLK→Q 28・tSU 20・/OE 28・切り 25、74LS74 CLK→Q 25・tSU 20・保持 5・/CLR 40、74LS244 許可 30・切り 25、74LS245 許可 40、74LS21 15 [D TITTL85V2]）。HM6168H-55 は tAA・tACS 55 [D MEM8505 p.112]。tWP・tCW 40、tDW 25、tDH 0、tLZ 5 は資料から拾っていない [V]。TMS32010 は台帳 §3.2・§3.3・§3.6（td1 50、MEN↓・DEN↓ tc/4−5〜tc/4+15、MEN↑・DEN↑・WE↑ −10〜15、WE↓ tc/2−5〜tc/2+15、td8 tc/4+65、tv tc/4−10、td10 tc/4+30（特性値）、tsu(D) 50、INT・BIO・RS の tsu 50）。67401 は商用の C67401 の値で、SO↓ → OR↑（tORH）60、SO↑ → OR↓（tORL）55、SI↑ → IR↓（tIRL）45、SI↓ → IR↑（tIRH）45 [D MMI85 p.7-19]（DR-175 の前は、tORH を軍用の欄の 70 とし、ほかは仮の値だった）。Fabric の STB1 は TIBPAL16L8-15C（tPD 15。DR-175）、Fabric の RDY は MCLK（q2＋tCO）で取る（fabric.md §03）。引上げの立上りは 1 kΩ で 35 [P]。`py tools/dspboard/dspboard_logic.py --budget` で同じ値を出す。[V] の行は表に出すが、誤りにはしない。
 
 | 記号 | 経路 | 使える時間 | 遅れ | 余裕 |
 |---|---|---|---|---|
@@ -158,10 +158,12 @@ v0.1（2026-12-03）。DR-171。PAL の式は `tools/dspboard/pal/dspboard.pal`�
 | t_wr | TBLW：番地の変わり（WE↑ の後。注4）は 74LS157 を通り、/WE↑ は 74S08 を通る。74LS157 の遅れ（資料に最小がないので典型 9）が 74S08 の最大より大きいこと（tWR 0） [V] | 9.0 | 7.5 | 1.5 |
 | s_bio | BIO・INT：CLKOUT↑（最大）＋tCO → DSP（次の CLKOUT↓、tsu） | 200.0 | 175.0 | 25.0 |
 | s_rs | RS：CLKOUT↓ → 74S04 → DRS（tCO）→ DSP（次の CLKOUT↑、tsu(R)） | 90.0 | 70.0 | 20.0 |
-| s_or | IN 0 の後の古い「語あり」：SO3↑（DEN↓ の最大＋DIB）→ 67401 の OR↓ → 74LS21 が、次の CLKOUT↑（最小、tSU）より前 [V] | 290.0 | 170.0 | 120.0 |
-| s_und | 続けての IN 0：SO3↓（DEN↑ の最大＋DIB）→ 67401 の OR↑（tORH）→ 74LS21 → 74S03 → 引上げ → UNDERRUN の FF（次の SO3↑ ＝ 2 サイクル後の DEN↓ の最小、tSU） | 445.0 | 387.5 | 57.5 |
-| s_ovr | 続けての OUT 1：SI4↓ → 67401 の IR↑ → 74LS21 → 74S03 → 引上げ → OVERRUN の FF（次の SI4↑、tSU） [V] | 380.0 | 162.5 | 217.5 |
-| s_ir | OUT 1 の後の古い「空きあり」：SI4↑ → 67401 の IR↓ → 74LS21 が、その次の CLKOUT↑（最小、tSU）より前（それまでは PS1 で隠す） [V] | 180.0 | 95.0 | 85.0 |
+| s_or | IN 0 の後の古い「語あり」：SO3↑（DEN↓ の最大＋DIB）→ 67401 の OR↓ → 74LS21 が、次の CLKOUT↑（最小、tSU）より前 | 290.0 | 185.0 | 105.0 |
+| s_und | 続けての IN 0：SO3↓（DEN↑ の最大＋DIB）→ 67401 の OR↑（tORH）→ 74LS21 → 74S03 → 引上げ → UNDERRUN の FF（次の SO3↑ ＝ 2 サイクル後の DEN↓ の最小、tSU） | 445.0 | 377.5 | 67.5 |
+| s_ovr | 続けての OUT 1：SI4↓ → 67401 の IR↑ → 74LS21 → 74S03 → 引上げ → OVERRUN の FF（次の SI4↑、tSU） | 380.0 | 137.5 | 242.5 |
+| s_ir | OUT 1 の後の古い「空きあり」：SI4↑ → 67401 の IR↓ → 74LS21 が、その次の CLKOUT↑（最小、tSU）より前（それまでは PS1 で隠す） | 180.0 | 100.0 | 80.0 |
+| p_ir3 | Fabric の Shift In の終わり：SI3↓（q0＋tCO＋STB）→ ヘッダ → 67401 の IR↑（tIRH）→ U53（74LS21）→ ヘッダ → Fabric の RDY（次の MCLK ＝ q2＋tCO、tSU） | 125.0 | 103.0 | 22.0 |
+| p_or4 | Fabric の Shift Out の終わり：SO4↓（q0＋tCO＋STB）→ ヘッダ → 67401 の OR↑（tORH）→ U54（74LS21）→ ヘッダ → Fabric の RDY（次の MCLK、tSU） | 125.0 | 118.0 | 7.0 |
 
 - 余裕の薄いところは、TBLW の書込みの幅 t_cw（2.5 ns。tCW を 40 とみた [V]）、TBLW の番地の保持 t_wr（1.5 ns [V]）、拍のラッチの読出し i_tick（7.0）、DTACK（8.0）、ASQ・DS（8.5）。CLKIN を 20.5 MHz（DR-035 の上限）にすると、DSP の側の行は tc の差（約 5 ns）だけ減る。
 - t_cw が足りなければ、TBLW の選択を PAL を通さずに作る（74S04 で WE を反転し、74S00 で ZA・ZB の NAND と合わせ、74S08 で MEN と AND する）。74S00 が 1 個増え、/CS↓ は約 7.5 ns 早くなる [O]。
@@ -225,7 +227,7 @@ v0.1（2026-12-03）。DR-171。PAL の式は `tools/dspboard/pal/dspboard.pal`�
 
 - [V] HM6168H-55 の書込みの時間（tWP・tCW・tDW・tLZ）。TBLW の書込みの幅 t_cw の余裕 2.5 ns は tCW を 40 とみた値で、足りなければ 06 の [O]。
 - [V] TMS32010 のバスの明け渡し（特性値）の最悪で、IN・OUT・TBLW の次のフェッチと 15〜30 ns 重なる（06）。TBLW の番地の保持（t_wr）も、74LS157 の最小の遅れに頼る。
-- [V] 67401 の時間：SO↑ → OR↓、SI↑ → IR↓、SI↓ → IR↑ と、D を取る縁。OUT 1 のデータは SI4 の前後で変えないので D の縁にはよらないが、BIO と IN 2 の印が戻る時間（s_ir、s_ovr）は値に頼る。
+- [V] 67401 の時間：2026-12-03 に資料の値（MMI85 p.7-19）で s_or・s_ir・s_ovr と port 3・4 の Fabric の側（p_ir3・p_or4）を閉じた（DR-175）。残るのは、H のままの SI・SO が空きや語が着いたときに効くこと（資料の図 4・図 9）：満杯の FIFO に OUT 1 したとき、SI4 の H の間に Fabric の Shift Out の空きが入口に着くと、その語は入る（OVERRUN の印は SI4↑ の IR で立つ）。空の FIFO の IN 0 で、SO3 の H の間に Fabric の書いた語が着くと、その語を読んで取り出す（UNDERRUN の印は SO3↑ の OR で立つ）。着くまでの時間は通り抜け（tPT、最大 3 µs、最小は資料にない）で決まり、エミュレータ（OUT 1・IN 0 のときの中身で決める）と違いうる。
 - [V] RS1 の FF（74LS175 の Q を CLKOUT↓ で取る）と、FIFO の印を取る DSY の 1 段の準安定。次の段までの 1 サイクル近くで落ち着くとみた。
 - [V] BIOZ が BIO を見る時点（DR-032）。拍の BIO と IN 2 の印の古さは、この時点で変わる。
 - [V] TRIGGER 3 の幅と DSP のクロック（04）。DSP のクロックを遅くするか、音声クロックの入力を速くすると、回路は拍を落とすことがある。
