@@ -782,7 +782,8 @@ def check_hack(pals):
         elif st == 'D':
             nst = 'D' if x['DCS'] else 'I'
         else:
-            nst = ('C' if fell else 'W') if x['DCS'] else 'I'
+            # /DCS を取り込む縁では窓を取らない（P2A は BW しか見ない。DR-172）
+            nst = 'W' if x['DCS'] else 'I'
         q1, y = x['SCLK'], x['Y']
         want = dict(
             Y=x['VLD'] or x['AREQ'],
@@ -793,6 +794,36 @@ def check_hack(pals):
             BW=nst == 'W', BC=nst == 'C', BDT=nst == 'D')
         got = {k: not nxt[k + 'N'] for k in want}
         assert got == want, (x, got, want)
+
+
+def check_doc_windows(pals):
+    """68000 のブリッジ（HACK）と P2A が、同期化した E の同じ立下りで同じ窓を取らない（DR-172）。HACK の段と /DCS
+    のすべてと、P2A の届く組のすべての組合せで、2 つの PAL の次の値を見る。P2A は HACK の BW だけを見る。"""
+    h, p = pals['HACK'], pals['P2A']
+    states = {'I': (False, False, False), 'W': (True, False, False), 'C': (False, True, False),
+              'D': (False, False, True)}
+    n = 0
+    for v in range(1 << len(P2A_IN)):
+        x = bits_env(P2A_IN, v)
+        if not (x['SYN2'] and not x['SYN1']) or not p2a_reachable(x):
+            continue
+        env = {k: x[k] for k in ('SYN1', 'NXW')}
+        env.update(L2N=not x['L2'], OPLDN=not x['FREE'], ABQN=not (x['ABT'] and x['WPH']), WPHN=not x['WPH'],
+                   BWN=not x['BW'], SYN2N=not x['SYN2'], S1N=not x['S1'], S0N=not x['S0'], RDHN=not x['RDH'],
+                   PNDN=not x['PND'], P2RN=not x['PR'], WQN=not x['WQ'])
+        _, _, pn = p.eval(env)
+        p2a_takes = not x['S1'] and not pn['S1N']
+        for st, (bw, bc, bdt) in states.items():
+            if bw != x['BW']:
+                continue
+            for dcs in (False, True):
+                he = dict(AREQN=True, VLDN=True, SCLK=False, SYN1=x['SYN1'], SYN2N=not x['SYN2'], DCSN=not dcs,
+                          YN=True, CAPN=True, HREQN=True, DTKN=not bdt, BWN=not bw, BCN=not bc, BDTN=not bdt)
+                _, _, hn = h.eval(he)
+                bridge_takes = not bc and not hn['BCN']
+                assert not (bridge_takes and p2a_takes), (st, dcs, x)
+                n += 1
+    return n
 
 
 def check_req(pals):
@@ -951,6 +982,7 @@ def check_all(pals=None):
     check_p2a(pals)
     check_hdec(pals)
     check_hack(pals)
+    check_doc_windows(pals)
     check_req(pals)
     check_cpu_cycles(pals)
     check_prst(pals)

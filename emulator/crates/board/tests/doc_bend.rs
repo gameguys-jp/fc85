@@ -384,7 +384,9 @@ fn a_bent_row_line_leaves_rows_unrefreshed_only_in_bend_mode() {
     // A8/D0（RA0）を +5 V にすると、リフレッシュの行も DOC の読む行も奇数になり、偶数のまとまりは
     // 活性化されない。100 °C（保持時間は 2^7.5＝181 分の 1、最短 0.28 ms）で 20 ms 置くと、25 °C の
     // 3.6 秒に当たり、Φ(ln 3.6/0.5)＝0.995 が放電する。線を戻すとリフレッシュで崩れが見える。
-    // 奇数のまとまりは 64 走査（N＝1 で 192 µs）ごとにリフレッシュされ、崩れない
+    // 奇数のまとまりは 64 走査（N＝1 で 192 µs）ごとにリフレッシュされ、崩れない。P2A の窓のない E High
+    // は U49 の行（電源投入の 0。128 周期のリフレッシュなので 128 も）を RAS̄ だけで活性化し、その行は AD の
+    // バスを通らないので崩れない（DR-172）
     for bend in [false, true] {
         let mut c = Cpu::new();
         fill_against_discharge(&mut c.sys.ports.doc_board.wave);
@@ -399,15 +401,16 @@ fn a_bent_row_line_leaves_rows_unrefreshed_only_in_bend_mode() {
         c.sys.bend("docbus normal").unwrap();
         c.idle_s(0.001);
         let wave = &c.sys.ports.doc_board.wave;
-        let even = flipped_in(wave, (0..256).step_by(2));
+        let even = flipped_in(wave, (2..256).step_by(2).filter(|&r| r != 128));
         let odd = flipped_in(wave, (1..256).step_by(2));
+        let u49 = flipped_in(wave, [0, 128]);
         if bend {
-            // 偶数の行は 128 行×2048 ビット＝262,144 ビットのうち 99% 以上が放電した
-            assert!(even > 259_522, "{even}");
-            assert_eq!(odd, 0);
+            // 0・128 を除く偶数の行は 126 行×2048 ビット＝258,048 ビットのうち 99% 以上が放電した
+            assert!(even > 255_467, "{even}");
+            assert_eq!((odd, u49), (0, 0));
         } else {
             // 通常モードでは追跡しないので崩れない
-            assert_eq!((even, odd), (0, 0));
+            assert_eq!((even, odd, u49), (0, 0, 0));
         }
     }
 }

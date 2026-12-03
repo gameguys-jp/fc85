@@ -102,13 +102,14 @@ impl Rig {
 }
 
 /// E の立下りの位相 `phase` で、S0 が `s0` のアクセスの待ちの数（手計算）。
-/// 同期化した E の立下りは E の立下りの 2 クロック（16 MHz）後。S4 の立上り L 以降の最初のもの S で窓を
-/// 取り、その窓の後の同期化した立下り（S＋E の周期）で DTACK を出す。S−L を 16 MHz の j クロックとすると、
-/// DTACK が 68000 のクロックの立上りに来れば次の立下り、立下りに来ればその次の立下りで認識する。
+/// 同期化した E の立下りは E の立下りの 2 クロック（16 MHz）後。S4 の立上り L より後の最初のもの S で窓を
+/// 取り（L と同じ縁は含まない。DR-172）、その窓の後の同期化した立下り（S＋E の周期）で DTACK を出す。S−L を
+/// 16 MHz の j クロックとすると、DTACK が 68000 のクロックの立上りに来れば次の立下り、立下りに来ればその次の
+/// 立下りで認識する。
 fn expected_waits(phase: Time, period: Time, s0: Time) -> u32 {
     let l = s0 + TO_S4;
     let mut s = phase + 2 * PERIOD_16M;
-    while s < l {
+    while s <= l {
         s += period;
     }
     let dtack = s + period;
@@ -165,8 +166,9 @@ fn the_cpu_writes_and_reads_doc_registers() {
 
 #[test]
 fn waits_follow_the_e_phase() {
-    // E の位相 16 通り。待ちは 8＋⌈j/2⌉（j＝0〜15）で 8〜16、バスサイクルは 12〜20 クロック
-    // （1.5〜2.5 µs）。番地（S4 で登録）から E の立上りまでは 375 ns 以上、窓は 500 ns
+    // E の位相 16 通り。待ちは 8＋⌈j/2⌉（j＝1〜16。S4 と同じ縁では窓を取らない。DR-172）で 9〜16、
+    // バスサイクルは 13〜20 クロック（1.625〜2.5 µs）。番地（S4 で登録）から E の立上りまでは 375 ns 以上、
+    // 窓は 500 ns
     let mut seen = [0; 17];
     for k in 0..16 {
         let mut r = Rig::new(k * PERIOD_16M);
@@ -183,7 +185,7 @@ fn waits_follow_the_e_phase() {
         assert_eq!(d.fall - d.rise, PERIOD_DOC_E / 2);
         seen[d.waits as usize] += 1;
     }
-    assert_eq!(seen[8..], [1, 2, 2, 2, 2, 2, 2, 2, 1]);
+    assert_eq!(seen[8..], [0, 2, 2, 2, 2, 2, 2, 2, 2]);
 }
 
 #[test]
@@ -265,11 +267,11 @@ fn the_cpu_starts_an_oscillator_through_the_bridge() {
 #[test]
 fn a_slow_doc_clock_can_run_past_the_bus_timeout() {
     // DR-035 の外部クロック。DOC の CLK が 2 MHz（E は 64 クロック＝16 スロット）なら待ちは 32＋⌈j/2⌉
-    // （j＝0〜63）。DR-052 の時間切れ（S0 から 65.5 クロックの立下り）は待ち 63 以上で、j＝61〜63 の
-    // 3 通り。窓はそれより前に済むので、書込みは DOC に届く。1 MHz（E は 32 スロット）ではすべての位相で
+    // （j＝1〜64。DR-172）。DR-052 の時間切れ（S0 から 65.5 クロックの立下り）は待ち 63 以上で、j＝61〜64 の
+    // 4 通り。窓はそれより前に済むので、書込みは DOC に届く。1 MHz（E は 32 スロット）ではすべての位相で
     // 時間切れになる。打ち切りは BERR の後のスロットの頭（S0 から 66 クロック）で、それより前に窓が始まる
-    // 位相（128 通りのうち 66 通り）だけ書込みが届く
-    for (clk, errors, landed) in [(7560, 3, 64), (15120, 128, 66)] {
+    // 位相（128 通りのうち 65 通り）だけ書込みが届く
+    for (clk, errors, landed) in [(7560, 4, 64), (15120, 128, 65)] {
         let period = 8 * clk;
         let (mut n_err, mut n_landed) = (0, 0);
         for k in 0..period / PERIOD_16M {

@@ -1953,7 +1953,7 @@ module pal_hdec1 (
     );
 endmodule
 
-// HACK（PAL16R8A）  68000 の DTACK と A ファイルの要求（16 MHz の縁ごと。DR-098）。Y は窓のアクセス（VLD ∨ AREQ）の同期化で、毎縁取り込む。q1 の縁（SCLK が High の間の縁）だけで、Y から次を決める：取込みの印（CAP：DTACK の前の Y。1 スロットの間 1 で、要求の PAL が LCLK で見る）、A ファイルの要求（HREQN：ELG へ。SEQ はそれを見た SCLK で必ず許可する（AOP＝001））、DTACK（DTKN）。DTACK は、A ファイルを使わないアクセスでは取込みの q1 の縁、A ファイルのアクセスでは許可のスロットの q1 の縁で出し、ストローブが戻るまで保つ。DOC の窓のブリッジ（DR-035、DR-050）：/DCS を取り込んで窓を待ち（BW）、同期化した E の立下りで次の窓を取り（BC。P2A より先）、その窓の終わりの立下りで DTACK を出す（BDT。DTKN にも同じ縁で出す）
+// HACK（PAL16R8A）  68000 の DTACK と A ファイルの要求（16 MHz の縁ごと。DR-098）。Y は窓のアクセス（VLD ∨ AREQ）の同期化で、毎縁取り込む。q1 の縁（SCLK が High の間の縁）だけで、Y から次を決める：取込みの印（CAP：DTACK の前の Y。1 スロットの間 1 で、要求の PAL が LCLK で見る）、A ファイルの要求（HREQN：ELG へ。SEQ はそれを見た SCLK で必ず許可する（AOP＝001））、DTACK（DTKN）。DTACK は、A ファイルを使わないアクセスでは取込みの q1 の縁、A ファイルのアクセスでは許可のスロットの q1 の縁で出し、ストローブが戻るまで保つ。DOC の窓のブリッジ（DR-035、DR-050）：/DCS を取り込んで窓を待ち（BW）、その後の同期化した E の立下りで次の窓を取り（BC。P2A より先）、その窓の終わりの立下りで DTACK を出す（BDT。DTKN にも同じ縁で出す）。/DCS を取り込む縁では窓を取らない（P2A は BW しか見ないので、同じ縁で取ると 2 つが同じ窓を取る。DR-172）
 module pal_hack #(
     parameter INIT_YN = 1'b1,
     parameter INIT_CAPN = 1'b1,
@@ -2009,13 +2009,11 @@ module pal_hack #(
                 | (~BDTN & ~DCSN)
             );
             BWN_q <= ~(1'b0
-                | (~DCSN & BWN & BCN & BDTN & SYN2N)
-                | (~DCSN & BWN & BCN & BDTN & SYN1)
+                | (~DCSN & BWN & BCN & BDTN)
                 | (~BWN & ~DCSN & SYN2N)
                 | (~BWN & ~DCSN & SYN1)
             );
             BCN_q <= ~(1'b0
-                | (~SYN2N & ~SYN1 & ~DCSN & BWN & BCN & BDTN)
                 | (~SYN2N & ~SYN1 & ~DCSN & ~BWN)
                 | (~BCN & SYN2N)
                 | (~BCN & SYN1)

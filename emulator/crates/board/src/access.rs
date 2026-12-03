@@ -65,8 +65,9 @@ const fn w(name: &'static str, k: f64, offset_ns: f64, max_ns: f64) -> Window {
 }
 
 /// DOC：CAS̄↓ は取り込みの CLK 2 つ前、RAS̄↓ は 3 つ前。データのセットアップ 100 ns（台帳 ES5503.md §3.5）。
+/// CAS̄ は子基板の 74S32（E High の窓の外で CAS を止める門）を通るので 7 ns 遅れる（DR-172、docboard.md §06）。
 /// HM4864A-15 の tCAC 75、tRAC 150 ns（MEM8505 p.192）。
-const WAVE: [Window; 2] = [w("tCAC", 2.0, 100.0, 75.0), w("tRAC", 3.0, 100.0, 150.0)];
+const WAVE: [Window; 2] = [w("tCAC", 2.0, 107.0, 75.0), w("tRAC", 3.0, 100.0, 150.0)];
 /// VRAM の読出し：読みの CAS̄↓ は中央＋40 ns、RAS̄↓ は始まり＋100 ns。データは終わりの tMRDS 40 ns と
 /// 読出しの道 10 ns の前（review-digital.md §5.1）。HM4864A-12 の tCAC 60、tRAC 120 ns。
 const VRAM_READ: [Window; 2] = [w("tCAC", 1.0, 90.0, 60.0), w("tRAC", 2.0, 150.0, 120.0)];

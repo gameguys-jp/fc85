@@ -128,7 +128,8 @@ fn failing_bits_never_pass_again_as_the_clock_rises() {
 #[test]
 fn onsets_follow_the_datasheet_windows() {
     // 資料の最大の部品（倍率 1）と典型（0.72）で、余りが 0 になる周波数：
-    // DOC 2T−100＝75f → 11.43／12.99 MHz、VRAM T2−90＝60f → 2CLK×4 で 26.67／30.03 MHz、
+    // DOC 2T−107＝75f → 10.99／12.42 MHz（CAS̄ の 74S32 の 7 ns。DR-172）、VRAM T2−90＝60f → 2CLK×4 で
+    // 26.67／30.03 MHz、
     // DSP tc−120＝55f → 22.86／25.06 MHz。個体 0・25 °C は、いちばん遅いチップで決まる
     let e = DramEnv::default();
     let doc = onset(Path::Wave, e, 8e6, 20e6);
@@ -147,7 +148,7 @@ fn onsets_follow_the_datasheet_windows() {
     assert!(others.iter().any(|&f| (f - doc).abs() > 50e3), "{others:?}");
     let hot = onset(Path::Wave, env(0, 70), 8e6, 20e6);
     assert!(hot < doc, "{hot} {doc}");
-    // 余りの式：DOC のチップは tCAC で決まり、8 MHz で 150−75f、10 MHz で 100−75f
+    // 余りの式：DOC のチップは tCAC で決まり、8 MHz で 143−75f、10 MHz で 93−75f
     let f = |p: f64| slack_ns(Path::Wave, period(p), 0, e);
     assert!((f(8e6) - f(10e6) - 50.0).abs() < 0.01);
 }
@@ -384,12 +385,15 @@ fn an_overclocked_video_clock_shows_the_failing_vram_bits() {
 
 #[test]
 fn the_marginal_band_fizzes_and_survives_a_snapshot() {
-    // DOC の個体 0 で、際の bit がある周波数を探す（余りが ±1.5 ns の中。ずっと間に合う bit もある）
+    // DOC の個体 0 で、際の bit がある周波数を探す（余りが ±1.5 ns の中。ずっと間に合う bit もある）。
+    // 際に入ったところは間に合わない確率が 0 に近いので、50 kHz（余りで約 0.7 ns）奥に入る
     let e = DramEnv::default();
     let hz = (0..4000)
         .map(|k| 10e6 + 1e3 * f64::from(k))
         .find(|&h| masks(Path::Wave, h, e).1 != 0)
-        .unwrap();
+        .unwrap()
+        + 50e3;
+    assert_ne!(masks(Path::Wave, hz, e).1, 0);
     let (fail, marg) = masks(Path::Wave, hz, e);
     println!("際：{hz} Hz で fail {fail:#04x}、marg {marg:#04x}");
     let mut a = AccessTime::default();

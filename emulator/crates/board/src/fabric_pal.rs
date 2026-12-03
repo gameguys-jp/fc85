@@ -1083,12 +1083,6 @@ pub fn hdec1(chn: bool, gln: bool, rw: bool, a: u32) -> Hdec1Out {
     }
 }
 
-/// HACK の BWN の真理値表（番地の bit は SYN1、SYN2N、DCSN、BWN、BCN、BDTN の順）。
-const HACK_BWN_T: u64 = 0xf1f1fff1fff1fff1;
-
-/// HACK の BCN の真理値表（番地の bit は SYN1、SYN2N、DCSN、BWN、BCN、BDTN の順）。
-const HACK_BCN_T: u64 = 0xfefe1110fffe1110;
-
 /// HACK（PAL16R8A）の出力。登録出力はクロックの後のピンの値、組合せの出力は今のピンの値。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HackOut {
@@ -1108,7 +1102,7 @@ pub struct HackOut {
     pub bdtn: bool,
 }
 
-/// HACK（PAL16R8A）。68000 の DTACK と A ファイルの要求（16 MHz の縁ごと。DR-098）。Y は窓のアクセス（VLD ∨ AREQ）の同期化で、毎縁取り込む。q1 の縁（SCLK が High の間の縁）だけで、Y から次を決める：取込みの印（CAP：DTACK の前の Y。1 スロットの間 1 で、要求の PAL が LCLK で見る）、A ファイルの要求（HREQN：ELG へ。SEQ はそれを見た SCLK で必ず許可する（AOP＝001））、DTACK（DTKN）。DTACK は、A ファイルを使わないアクセスでは取込みの q1 の縁、A ファイルのアクセスでは許可のスロットの q1 の縁で出し、ストローブが戻るまで保つ。DOC の窓のブリッジ（DR-035、DR-050）：/DCS を取り込んで窓を待ち（BW）、同期化した E の立下りで次の窓を取り（BC。P2A より先）、その窓の終わりの立下りで DTACK を出す（BDT。DTKN にも同じ縁で出す）
+/// HACK（PAL16R8A）。68000 の DTACK と A ファイルの要求（16 MHz の縁ごと。DR-098）。Y は窓のアクセス（VLD ∨ AREQ）の同期化で、毎縁取り込む。q1 の縁（SCLK が High の間の縁）だけで、Y から次を決める：取込みの印（CAP：DTACK の前の Y。1 スロットの間 1 で、要求の PAL が LCLK で見る）、A ファイルの要求（HREQN：ELG へ。SEQ はそれを見た SCLK で必ず許可する（AOP＝001））、DTACK（DTKN）。DTACK は、A ファイルを使わないアクセスでは取込みの q1 の縁、A ファイルのアクセスでは許可のスロットの q1 の縁で出し、ストローブが戻るまで保つ。DOC の窓のブリッジ（DR-035、DR-050）：/DCS を取り込んで窓を待ち（BW）、その後の同期化した E の立下りで次の窓を取り（BC。P2A より先）、その窓の終わりの立下りで DTACK を出す（BDT。DTKN にも同じ縁で出す）。/DCS を取り込む縁では窓を取らない（P2A は BW しか見ないので、同じ縁で取ると 2 つが同じ窓を取る。DR-172）
 /// クロックは C16。
 #[inline]
 #[allow(clippy::too_many_arguments, clippy::identity_op, clippy::nonminimal_bool)]
@@ -1117,8 +1111,8 @@ pub fn hack(areqn: bool, vldn: bool, sclk: bool, syn: u32, syn2n: bool, dcsn: bo
     let capn_d = !((sclk & !yn & dtkn) | (!sclk & !capn));
     let hreqn_d = !((sclk & !yn & !areqn & hreqn & dtkn) | (!sclk & !hreqn));
     let dtkn_d = !((sclk & !yn & !vldn) | (sclk & !hreqn & !areqn) | (!dtkn & bdtn & !vldn) | (!dtkn & bdtn & !areqn) | (!bcn & !syn2n & !dcsn & ((syn & 0x2) == 0x0)) | (!bdtn & !dcsn));
-    let bwn_d = { let i = (syn >> 1 & 0x1) << 0 | (syn2n as u32) << 1 | (dcsn as u32) << 2 | (bwn as u32) << 3 | (bcn as u32) << 4 | (bdtn as u32) << 5; HACK_BWN_T >> i & 1 != 0 };
-    let bcn_d = { let i = (syn >> 1 & 0x1) << 0 | (syn2n as u32) << 1 | (dcsn as u32) << 2 | (bwn as u32) << 3 | (bcn as u32) << 4 | (bdtn as u32) << 5; HACK_BCN_T >> i & 1 != 0 };
+    let bwn_d = !((!dcsn & bwn & bcn & bdtn) | (!bwn & !dcsn & syn2n) | (!bwn & !dcsn & ((syn & 0x2) == 0x2)));
+    let bcn_d = !((!syn2n & !dcsn & !bwn & ((syn & 0x2) == 0x0)) | (!bcn & syn2n) | (!bcn & ((syn & 0x2) == 0x2)));
     let bdtn_d = !((!bcn & !syn2n & !dcsn & ((syn & 0x2) == 0x0)) | (!bdtn & !dcsn));
     HackOut {
         yn: yn_d,

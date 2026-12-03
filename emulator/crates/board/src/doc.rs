@@ -32,8 +32,9 @@
 //! - 68000 のブリッジ（段階 3。OI-055）：DOC の窓（0x210000〜0x2101FF）の reg n は 0x210000＋2n で、
 //!   上位バイトレーン（UDS だけ）。ほかの幅と、子基板がないときは DTACK を返さず、バスの時間切れで
 //!   バスエラー（仕様書 §05、DR-019）。ブリッジは CS を S4 の立上りで登録し（DR-016 の ACRTC と同じ形）、
-//!   レジスタの番号・データ・向きを取り込む。P2A と同じ同期化した E を見て、同期化した E の立下り（取り
-//!   込みと同じ縁を含む）で次の窓を取る。P2A と同じ縁で取り合うときは 68000 が先 [P]。窓の終わり
+//!   レジスタの番号・データ・向きを取り込む。P2A と同じ同期化した E を見て、取り込んだ後の同期化した E の
+//!   立下り（取り込みと同じ縁は含まない。HACK の BW を経る。DR-172）で次の窓を取る。P2A と同じ縁で取り合う
+//!   ときは 68000 が先 [P]。窓の終わり
 //!   （E の立下り）で DOC のレジスタに書くか、読んだ値をラッチし、同期化した E の次の立下りで DTACK を
 //!   出す。68000 はその後の最初のクロックの立下りで DTACK を認識する（S4 の終わりより前にはならない）。
 //!   68000 の書込みは預からない（68000 は DTACK まで番地とデータを保つ）[P]。
@@ -441,6 +442,10 @@ pub struct DocBoard {
     owned: bool,
     /// 窓のアクセスが済んだ（読んだ値）。
     op_done: Option<u8>,
+    /// U49（P2A の行の番地のラッチ）の値。P2A の窓のない E High にも、DOC の RAS̄ でこの行を活性化する
+    /// （子基板は E High の窓の外で CAS̄ だけを止める。DR-172）。
+    #[serde(default)]
+    u49: u8,
     /// 打ち切った後で、答えを捨てる。
     discard: bool,
     reply: Option<u16>,
@@ -570,6 +575,7 @@ impl DocBoard {
             req: None,
             owned: false,
             op_done: None,
+            u49: 0,
             discard: false,
             reply: None,
             reply_edge: 0,
@@ -966,6 +972,9 @@ impl DocBoard {
                     activate_row(&mut self.wave, &mut self.dram, (r.addr >> 8) as u8, t);
                     self.wave[i] = v;
                 }
+            } else {
+                // P2A の窓でない E High：CAS̄ は止まり、RAS̄ だけで U49 の行を活性化する（DR-172）
+                activate_row(&mut self.wave, &mut self.dram, self.u49, t);
             }
             return;
         }
@@ -1209,14 +1218,6 @@ impl DocBoard {
             b.stage = Stage::Idle;
             b.req = None;
         }
-        // S4 の立上りで CS を登録する
-        if b.stage == Stage::Idle
-            && let Some(r) = b.queued.filter(|r| r.at <= t)
-        {
-            b.queued = None;
-            b.req = Some(r);
-            b.stage = Stage::Wait;
-        }
         // 窓が終わった：預かりを空ける。読出しはここで答える
         if fell[1]
             && self.stage == Stage::Claimed
@@ -1235,12 +1236,13 @@ impl DocBoard {
         {
             self.queued = None;
             self.req = Some(Request { at: t, ..r });
+            self.u49 = (r.addr >> 8) as u8;
             self.stage = Stage::Wait;
             if r.write {
                 self.reply = Some(0);
             }
         }
-        // 同期化した E の立下りで次の窓を取る（同じ縁でラッチしたものも。番地から E の立上りまで
+        // 同期化した E の立下りで次の窓を取る（P2A は同じ縁でラッチしたものも。番地から E の立上りまで
         // 365 ns 以上ある）。68000 と P2A が同じ縁で待っていれば 68000 が先 [P]（OI-055）
         if fell[2] {
             if self.bridge.stage == Stage::Wait {
@@ -1248,6 +1250,16 @@ impl DocBoard {
             } else if self.stage == Stage::Wait {
                 self.stage = Stage::Claimed;
             }
+        }
+        // S4 の立上りで CS を登録する。登録した縁では窓を取らない（HACK の BW を経る。P2A は BW しか見ないので、
+        // 同じ縁で取ると 2 つが同じ窓を取る。DR-172）
+        let b = &mut self.bridge;
+        if b.stage == Stage::Idle
+            && let Some(r) = b.queued.filter(|r| r.at <= t)
+        {
+            b.queued = None;
+            b.req = Some(r);
+            b.stage = Stage::Wait;
         }
     }
 }

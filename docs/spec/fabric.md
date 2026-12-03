@@ -533,9 +533,11 @@ NX と OP の制御、アクセスの終わりと時間切れ、ポートごと�
 - 1 スロットのアクセスは SD、延びたアクセスは LA の間に P1A・P2A の答え（P1R・P2R）で終わる。port 9 は 2 スロット目が SD になる。読出しの完了で IL（74LS377×2、SCLK）が FD を取り込む。DR-091 で、IL の /EN は OPB が LCLK で登録した DNRQ にした（P1R・P2R が q0 の縁で変わるので、組合せの DNR では SCLK の縁で保持が足りない）。時間切れ（U38 の TOUT）は LA の 16 スロット目で、TOR を P1A・P2A の打切りに回す。
 - 書込みの値のラッチ U50 は 74LS377（LCLK、/EN ＝ P2R）、番地のラッチ U48–U49 は 74LS377（16 MHz、/EN ＝ LAT）にした（08）。DR-091 で、U48–U49 の /EN は P2A が登録する LDQ（ラッチの次の縁で取り込む）になった。U50 は、答えを数えたスロットの LCLK で取り込む。P2A は q1 以降の縁でラッチするので、それは 2 スロット目以降で、FD は OP が保つ間ずっと出ている。本体のクロック（DOC の CLK 8 MHz）では、U50 の値は窓の E の立上りの前に入る：いちばん近いのはラッチが q1 の縁のときで、E の立上りはラッチの 375 ns 以上後（emulator.md §03）、U50 の LCLK はラッチの 312.5 ns 後（TIM の 15 を足して 327.5）なので、47.5 ns 以上前。データの出力は 74LS377 の CLK→Q（27）の後で、窓の中の波形 RAM の書込みに間に合うかは [V]。外部クロックで E が短いと、U50 が取るのは窓の E の立上りの後になりうる（DOC の CLK が 16 MHz 以下なら窓の終わりの前）[V]。
 - 確かめたこと：DPA・OPA・OPB・STB・TIM は入力の全部、P1A・P2A は届きうる入力と状態の全部で、fabric_logic.py の仕様の定義と一致する。全体は門の模型で突き合わせた（上の「確かめたこと」）[P]。DR-091 の P1A・P2A（q1〜q3 の答えの預かり、q0 の縁だけで効く打切り、P2A の LDQ、OP の写しの L2・WQ）も同じように突き合わせた。L2 が前の式の LA ∧ ¬OPP0 と同じこと（OPA の LA が OP の有効 ∧ LG と同じこと）は、門の模型が毎スロット確かめる。門の模型は、延びたアクセスの答えの縁（q0〜q3）をポートの模型から受け取り、fabric.rs と同じスロットに数えることを、q0〜q3 のそれぞれで確かめた（試験 `fabric_lockstep` の網羅の目安「答え q0」〜「答え q3」）。
-- DR-091 の P2A の式は、E の 1 周期が 16 MHz の 8 周期以上（DOC の CLK が 16 MHz 以下）として、届かない組を省いた（fabric_logic.py の `p2a_reachable`：同期化した E の立下りと、預かった答え・このスロットの答えが重ならない）。U50 が窓の終わりの前に値を取るのも同じ前提による。外部クロック（DR-035）で DOC の CLK を 16 MHz より上げたときの P2A の働きは決めていない [V]（DOC は個体 0・25 °C で 12.6 MHz から崩れ始める。impl/emulator.md §04）。
+- DR-091 の P2A の式は、E の 1 周期が 16 MHz の 8 周期以上（DOC の CLK が 16 MHz 以下）として、届かない組を省いた（fabric_logic.py の `p2a_reachable`：同期化した E の立下りと、預かった答え・このスロットの答えが重ならない）。U50 が窓の終わりの前に値を取るのも同じ前提による。外部クロック（DR-035）で DOC の CLK を 16 MHz より上げたときの P2A の働きは決めていない [V]（DOC は個体 0・25 °C で 12.6 MHz から崩れ始める。DR-172 の 74S32 で 12.1 MHz。impl/emulator.md §04）。
 - P2A は、預かった読出しを STOP や時間切れで打ち切ると、窓を取った後なら（E が上がる前でも）「捨てる」段に入り、窓を 1 つ使ってから空く。窓を待っている間なら取り消す。DR-110 で、エミュレータの模型（doc.rs）をこの式に合わせた（前は、E が上がる前なら預かりをすぐ消していた。違いは、打ち切った後の次の DOC のアクセスが最大で E の 1 周期遅れること）[V]（OI-089）。
 - 68000 のブリッジ（/DCS の窓の待ち、E の立下りでの窓の取得、DTACK）の 3 つのレジスタは、P2A のピンが足りないので HACK に置いた。DR-088 の「P2A が E の立下りを使う 3 つのレジスタを持つ」とは置き場所が違う（同じ SYN1・SYN2 を見る）[P]（OI-089）。
+- DR-172 で HACK の式を直した。DR-089 の式は、/DCS を取り込んだ同期化した E の立下りで、同時に窓（BC）も取りえた。P2A は HACK の BW（窓を待っている）しか見ないので、同じ縁で P2A も窓を取ると、2 つが同じ E High を使う（DOC 子基板では CS̄ と P2A の列の緩衝器が同時に出る）。今は /DCS を取り込む縁では窓を取らず、次の同期化した E の立下りで取る。`fabric_logic.py` の `check_doc_windows` が、P2A と HACK の状態の全部の組で、2 つが同じ縁で窓を取らないことを確かめる（4,160 通り）。68000 のブリッジの待ちは 9〜16（前は 8〜16）[P]。
+- DOC 子基板（docboard.md）は、B から S1N（P2A の S1 の反転。窓を取った）、BCN（HACK の窓）、RDHN、R/W と、U48–U50 の Q を受け、U58 のクロック（P2CK）と、B のブリッジの 74LS244（CSN）・74LS245（BWEN）の /G、74LS374 のクロック（BRCK）を返す [P]（DR-172）。
 
 ```
 ; TIM (PAL16R8A)  16 MHz の位相（PH1・PH0：q0〜q3 が 0〜3）、S・X（SX＝1 で今のスロットが S）、SCLK（q0 の縁で立つ）、MCLK・LCLK（q2 の縁で立つ。同じ信号を負荷で分ける）、WPHN（q3 の間 Low：次の 16 MHz の縁が q0）、A ファイルの書込みの相（AWQN：AW のとき q3 の間 Low。74S32 で C16 と OR して /AWE）。RESN で q3・X に戻す
@@ -695,15 +697,15 @@ PIN CHN GLN RW A6 A4 A3 A2 A1 NC GND NC W1XN WSRCN WDSTN WBFN WPRSTN WAUDN RST0N
 /RST0N = /CHN*RW*/A6*A4*A3*A2*A1
 /RST1N = /CHN*RW*A6*A4*A3*A2*A1
 
-; HACK (PAL16R8A)  68000 の DTACK と A ファイルの要求（16 MHz の縁ごと。DR-098）。Y は窓のアクセス（VLD ∨ AREQ）の同期化で、毎縁取り込む。q1 の縁（SCLK が High の間の縁）だけで、Y から次を決める：取込みの印（CAP：DTACK の前の Y。1 スロットの間 1 で、要求の PAL が LCLK で見る）、A ファイルの要求（HREQN：ELG へ。SEQ はそれを見た SCLK で必ず許可する（AOP＝001））、DTACK（DTKN）。DTACK は、A ファイルを使わないアクセスでは取込みの q1 の縁、A ファイルのアクセスでは許可のスロットの q1 の縁で出し、ストローブが戻るまで保つ。DOC の窓のブリッジ（DR-035、DR-050）：/DCS を取り込んで窓を待ち（BW）、同期化した E の立下りで次の窓を取り（BC。P2A より先）、その窓の終わりの立下りで DTACK を出す（BDT。DTKN にも同じ縁で出す）
+; HACK (PAL16R8A)  68000 の DTACK と A ファイルの要求（16 MHz の縁ごと。DR-098）。Y は窓のアクセス（VLD ∨ AREQ）の同期化で、毎縁取り込む。q1 の縁（SCLK が High の間の縁）だけで、Y から次を決める：取込みの印（CAP：DTACK の前の Y。1 スロットの間 1 で、要求の PAL が LCLK で見る）、A ファイルの要求（HREQN：ELG へ。SEQ はそれを見た SCLK で必ず許可する（AOP＝001））、DTACK（DTKN）。DTACK は、A ファイルを使わないアクセスでは取込みの q1 の縁、A ファイルのアクセスでは許可のスロットの q1 の縁で出し、ストローブが戻るまで保つ。DOC の窓のブリッジ（DR-035、DR-050）：/DCS を取り込んで窓を待ち（BW）、その後の同期化した E の立下りで次の窓を取り（BC。P2A より先）、その窓の終わりの立下りで DTACK を出す（BDT。DTKN にも同じ縁で出す）。/DCS を取り込む縁では窓を取らない（P2A は BW しか見ないので、同じ縁で取ると 2 つが同じ窓を取る。DR-172）
 PIN C16 AREQN VLDN SCLK SYN1 SYN2N DCSN NC NC GND GND YN CAPN HREQN DTKN BWN BCN BDTN NC VCC
 /YN := /VLDN + /AREQN
 /CAPN := SCLK*/YN*DTKN + /SCLK*/CAPN
 /HREQN := SCLK*/YN*/AREQN*HREQN*DTKN + /SCLK*/HREQN
 /DTKN := SCLK*/YN*/VLDN + SCLK*/HREQN*/AREQN + /DTKN*BDTN*/VLDN + /DTKN*BDTN*/AREQN
 + /BCN*/SYN2N*/SYN1*/DCSN + /BDTN*/DCSN
-/BWN := /DCSN*BWN*BCN*BDTN*SYN2N + /DCSN*BWN*BCN*BDTN*SYN1 + /BWN*/DCSN*SYN2N + /BWN*/DCSN*SYN1
-/BCN := /SYN2N*/SYN1*/DCSN*BWN*BCN*BDTN + /SYN2N*/SYN1*/DCSN*/BWN + /BCN*SYN2N + /BCN*SYN1
+/BWN := /DCSN*BWN*BCN*BDTN + /BWN*/DCSN*SYN2N + /BWN*/DCSN*SYN1
+/BCN := /SYN2N*/SYN1*/DCSN*/BWN + /BCN*SYN2N + /BCN*SYN1
 /BDTN := /BCN*/SYN2N*/SYN1*/DCSN + /BDTN*/DCSN
 
 ; REQ (PAL16R6A-2)  CPU の要求の登録（DR-098）。チャネルごとに 1 個で、REQ0・REQ1 は同じ式。LCLK で、HACK の取込みの印（CAP）と、U5–U6 の CTRL（0x1C）・STATUS（0x1E）の書込みの解読（CTRLN、STATN）と ID のビットから、START・STOP の要求（STRQ、STPQ）と STATUS の W1C の要求（WDQ：DONE、WEQ：ERROR、WMQ：MISS）を 1 スロット出す。STOP が先。START はチャネルが止まっているとき（つなぎの BUSY ＝ P2 ∨ P1 が 0）だけ
@@ -815,7 +817,7 @@ PIN WPRSTN D2 D3 D4 D5 D6 D7 D10 RESN GND NC RST2N RST3N RST4N RST5N RST6N RST7N
 | ポートの側 | SYN1 | 74ALS74 | 1 | port 2：DOC の E の同期化の 1 段目（HD74ALS74。この型番が 1985年の品揃えにあったかは [V]。DR-088） |
 | ポートの側 | U48–U49 | 74LS377 | 2 | port 2：DOC への番地のラッチ（16 MHz、/EN ＝ LDQ。DR-050、DR-089、DR-091） |
 | ポートの側 | U50 | 74LS377 | 1 | port 2：書込みのデータのラッチ（LCLK、/EN ＝ P2R。DR-050、DR-089） |
-| ポートの側 | U58 | 74LS374 | 1 | port 2：読出しの値のラッチ（DR-050） |
+| ポートの側 | U58 | 74LS374 | 1 | port 2：読出しの値のラッチ（DR-050）。CLK は DOC 子基板の P2CK（P2A の読出しの窓の E High の、DOC の RAS̄↓ の 300 ns 後。docboard.md §03。DR-172） |
 | ポートの側 | U51–U52 | 74LS244 | 2 | port 4：FIFO の出力をバスへ（67401 は出力を切れない）。DSP 子基板に載せる（DR-099） |
 | ポートの側 | U53–U55 | 74LS21 | 3 | 67401 を 4 個並べた FIFO の IR・OR の AND（U53 は port 3、U54 は port 4、U55 は本体 DAC の FIFO）。U53–U54 は DSP 子基板に載せる（DR-099） |
 | ポートの側 | U56 | 74LS245 | 1 | port 6・7：Temporal RAM とのデータ |
