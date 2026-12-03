@@ -25,7 +25,7 @@ DSP_IS_RESPONSE EQU     $0008           ; 68000 が応答をまだ読んでい�
 DSP_IS_UNDERRUN EQU     $0010           ; 空の入力 FIFO を読んだ（消すのは 68000）
 DSP_IS_OVERRUN  EQU     $0020           ; 満杯の出力 FIFO に書いた（消すのは 68000）
 DSP_IS_TICK     EQU     $0040           ; 音声クロックの拍のラッチ（読むと消える。DR-049）
-DSP_IS_COUNT_SH EQU     8               ; bit 15–8：入力 FIFO の語数
+                                        ; bit 15–7 は 0（DR-171）
 
 ; BIO（BIOZ が分岐する条件）は、68000 が bridge の CTRL の BIOSEL で選ぶ（DR-029 (3)）：
 ; 0 入力 FIFO が空でない（既定）、1 出力 FIFO に空き、2 メールボックスに着信、3 拍のラッチ。

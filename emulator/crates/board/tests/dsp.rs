@@ -130,19 +130,20 @@ fn prgbus_follows_reset_and_gates_the_program_window() {
         r.p.dsp.prog_read(1).is_some(),
         "PRGBUS は次の CLKOUT まで 1"
     );
-    r.step();
+    // CTRL.RESET を CLKOUT で取る FF（DRS の RS1）の分、1 CLKOUT 遅れる（DR-171）。2 スロットに CLKOUT は 2 つ以上
+    r.run(2);
     assert_eq!(r.p.dsp.prog_read(1), None, "解除の後は PRGBUS を先に下げる");
     r.run(20);
     assert!(r.p.dsp.irq());
     assert_eq!(r.p.dsp.read_response(), 0x5A);
     assert!(!r.p.dsp.irq());
-    // もう一度 RESET：止まって、8 CLKOUT の後に窓が開く。解くと 0 番地から始め直す
+    // もう一度 RESET：止まって、RS1 の 1 CLKOUT と 8 CLKOUT の後に窓が開く。解くと 0 番地から始め直す
     let c = r.p.dsp.ctrl();
     r.p.dsp
         .set_ctrl(fc85_board::dsp::DspCtrl { reset: true, ..c });
     r.step();
     assert!(!r.p.dsp.prog_write(0, lack(0x33)));
-    r.run(6);
+    r.run(7);
     assert!(r.p.dsp.prog_write(0, lack(0x33)));
     r.p.dsp.set_ctrl(c);
     r.run(20);
@@ -276,7 +277,8 @@ fn status_port_and_mailbox() {
         BioSel::InputReady,
     );
     r.run(20);
-    let base = STATUS_INPUT_READY | STATUS_OUTPUT_SPACE | (3 << 8);
+    // bit 15–7 は 0（語数は置かない。DR-171）
+    let base = STATUS_INPUT_READY | STATUS_OUTPUT_SPACE;
     assert_eq!(r.p.dsp.dsp.data(0), base | STATUS_COMMAND);
     assert_eq!(r.p.dsp.dsp.data(2), base, "IN 3 で着信が下がる");
     assert_eq!(r.p.dsp.read_response(), 0xBEEF);
@@ -321,6 +323,37 @@ fn tblw_to_addresses_0_to_7_acts_as_out() {
     assert_eq!(r.p.dsp.read_response(), 0x77);
     assert_eq!(r.p.dsp.io.port_tblw, 1);
     assert_eq!(r.p.dsp.prog[0x80], 0x77);
+}
+
+#[test]
+fn a_short_reset_holds_rs_for_five_cycles() {
+    // 回路の DRS（dspboard.md §04、DR-171）：CTRL.RESET を 1 CLKOUT だけ 1 にしても、RS の Low は 5 サイクル
+    // （tw(R)）。RS1 で 1 つ、RS の Low で 5 つ、解いてから PC が進むまで 2 つ（コアの restart）。スロットの区切りで
+    // 1 つ多く見えることがある。前の規則（RS の Low は 1 サイクル）なら 4〜5
+    let mut r = Rig::new();
+    r.boot(&[NOP, NOP, NOP, NOP, NOP, NOP, B, 0], BioSel::InputReady);
+    r.run(20);
+    let c = r.p.dsp.ctrl();
+    r.p.dsp
+        .set_ctrl(fc85_board::dsp::DspCtrl { reset: true, ..c });
+    let before = r.p.dsp.cycles;
+    r.step();
+    r.p.dsp.set_ctrl(c);
+    while r.p.dsp.dsp.pc() == 0 || r.p.dsp.cycles - before < 3 {
+        r.step();
+    }
+    let d = r.p.dsp.cycles - before;
+    assert!((8..=9).contains(&d), "{d} CLKOUT");
+}
+
+#[test]
+fn in_from_an_undriven_port_reads_the_bus() {
+    // ポート 1・4〜7 の IN は何も駆動しないので、データバスに残る前の値（その IN の命令語）を読む [P][V]（DR-171）
+    let mut r = Rig::new();
+    r.boot(&[d(IN + 5, 0), d(IN + 1, 1), B, 2], BioSel::InputReady);
+    r.run(20);
+    assert_eq!(r.p.dsp.dsp.data(0), d(IN + 5, 0));
+    assert_eq!(r.p.dsp.dsp.data(1), d(IN + 1, 1));
 }
 
 #[test]

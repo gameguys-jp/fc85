@@ -1,0 +1,65 @@
+; DBC (PAL16L8A)  DSP 子基板の 68000 の窓の解読。組合せ。Y2N は A 基板の 74LS138 の出力 2（DSP bridge 0x220000）、PRGSN は A 基板の DSP のプログラムの窓（0x280000〜0x281FFF）、Z1・Z2 は B 基板の 74S260（A11–A7 が 0、A6・A5・A3 が 0）。PG は DBQ が 16 MHz で同期化した PRGBUS。正しい番地（VSELN が L）は、bridge の 0x00 CTRL、0x02 STATUS、0x04 MAILBOX、0x06 RESPONSE と、PG が 1 のときのプログラムの窓（語かは DBQ が UDS・LDS で見る）。RLN は 0x00〜0x04 の読出し（DRD と上位 8 bit の 0 の 74LS244）、RRN は 0x06 の読出し（応答の 74LS374×2 の /OE）、PSEN はプログラムの窓（74LS245×2 の /G、プログラム RAM の /CS、DBQ のストローブの符号）。どの出力も B 基板の AS（ASN）で切る（docs/spec/dspboard.md §03）
+PIN Y2N PRGSN Z1 Z2 A4 A2 A1 RW PG GND ASN VSELN RLN RRN PSEN NC NC NC NC VCC
+/VSELN = /ASN*/Y2N*Z1*Z2*/A4 + /ASN*/PRGSN*PG
+/RLN = /ASN*/Y2N*Z1*Z2*/A4*RW*/A2 + /ASN*/Y2N*Z1*Z2*/A4*RW*/A1
+/RRN = /ASN*/Y2N*Z1*Z2*/A4*RW*A2*A1
+/PSEN = /ASN*/PRGSN*PG
+
+; DBQ (PAL20R8A)  DSP 子基板の DTACK と書込みのストローブ、PRGBUS の同期化。16 MHz の縁（C16）ごと。PH1・PH0 は TIM の位相（縁で見る値は q0 の縁で 3、q2 の縁で 1）。ASQ・WQ は B 基板の BWQ と同じ式：ASQ は AS を q2 の縁でだけ取り直したもの、WQ は正しい語のアクセスを q0 の縁で認めたもので、次の q0 の縁で落とす。74S03 で AS と NAND して IODTKN（開放コレクタ）に出す（待ちは S0 が q2 なら 1、q0 なら 2）。SPN は認めた q0 の縁から 1 周期 L で 74S138 の /G2A：bridge の 0x00・0x02・0x04 の書込み、0x06 の読出し（RESPONSE を下げる）、プログラムの窓の書込み。0x06 の書込みとほかの読出しは DTACK だけ。SC2–SC0 は 74S138 の C・B・A（0 CTRL、1 STATUS、2 MAILBOX、3 RESPONSE の読出し、4 プログラム RAM の /WE）で、毎縁 PSEN・A2・A1 から取り直す。PG1・PG は DSP の側の PRG（DRS の PRGN の反転）を 2 段で同期化したもの（docs/spec/dspboard.md §03）
+PIN C16 PH1 PH0 ASN VSELN UDSN LDSN RW A2 A1 PSEN GND GND PRGN SC0 SC1 SC2 SPN WQ ASQ PG1 PG NC VCC
+/ASQ := /PH1*PH0*ASN + PH1*/ASQ + /PH0*/ASQ
+/WQ := WQ*PH1*PH0 + /WQ*/PH1 + /WQ*/PH0 + /WQ*/ASQ + /WQ*VSELN + /WQ*UDSN + /WQ*LDSN
+/SPN := PH1*PH0*ASQ*/VSELN*/UDSN*/LDSN*/WQ*/RW*/A2 + PH1*PH0*ASQ*/VSELN*/UDSN*/LDSN*/WQ*/RW*/A1
++ PH1*PH0*ASQ*/VSELN*/UDSN*/LDSN*/WQ*/RW*/PSEN + PH1*PH0*ASQ*/VSELN*/UDSN*/LDSN*/WQ*RW*PSEN*A2*A1
+/SC2 := PSEN
+/SC1 := /PSEN + /A2
+/SC0 := /PSEN + /A1
+/PG1 := PRGN
+/PG := /PG1
+
+; DRD (PAL20L8A)  68000 が読む bridge の下位 8 bit（0x00 CTRL、0x02 STATUS、0x04 は 0）。組合せ。RLN（DBC）の間だけ BD7–BD0 に出す。CTRL は 74LS175 の RESET（Q̄0）、BIOSEL（BS1・BS0）、IRQ_EN（IE）。STATUS は bit 0 PG（同期化した PRGBUS）、1 OR3（入力の語あり。Fabric の port 3 の U53）、2 IR4（出力に空き。port 4 の U54）、3 CMD（COMMAND）、4 RSP（RESPONSE）、5 UND（UNDERRUN）、6 OVR（OVERRUN）。DSP の時計の印は 68000 から見て非同期で、読む時点の値。上位 8 bit は 74LS244 が 0 を出す（docs/spec/dspboard.md §03）
+PIN RLN A2 A1 RESET BS0 BS1 IE PG OR3 IR4 CMD GND RSP UND BD0 BD1 BD2 BD3 BD4 BD5 BD6 BD7 OVR VCC
+IF (/RLN) /BD0 = A2 + /A1*/RESET + A1*/PG
+IF (/RLN) /BD1 = A2 + /A1*/BS0 + A1*/OR3
+IF (/RLN) /BD2 = A2 + /A1*/BS1 + A1*/IR4
+IF (/RLN) /BD3 = A2 + /A1*/IE + A1*/CMD
+IF (/RLN) /BD4 = A2 + /A1 + /RSP
+IF (/RLN) /BD5 = A2 + /A1 + /UND
+IF (/RLN) /BD6 = A2 + /A1 + /OVR
+IF (/RLN) /BD7 = A2 + /A2
+
+; DIA (PAL16L8A)  プログラム RAM の /CS の残りと、印の消去。組合せ。RCS2N は 74S08 で MEN と AND して HM6168H×4 の /CS にする（MEN の L はフェッチ）。HM6168H には /OE がなく、/CS が L で /WE が H なら出力するので、書くときは /CS を /WE と同じときにだけ下げる：DSP の側（PRGN が H）では、TBLW の WE が L の間の、A11–A3 が 0 でない番地（74S260 の ZA・ZB。DSP は WE↓ より前の tc/4 からデータバスを出すので、番地だけで選ぶとそのときに RAM とぶつかる。RS の間は WE が H）。68000 の側（PRGN が L）では、プログラムの窓の読出し（PSEN と R/W）と、書込みのストローブ WPRN の間。BGN は 68000 とプログラム RAM の間の 74LS245×2 の /G、XWN は WPRN を RAM の /WE に通すもので、どちらも PRGBUS の間（PRGN が L）だけ通す（68000 が PG を見ずに触れても、DSP の動く間の RAM とデータバスを乱さない）。RAM の /WE は 74S08 で DSP の WE と XWN の AND。UCLN・OCLN は UNDERRUN・OVERRUN の /CLR（STATUS の書込みのストローブ WSN の BD5・BD6 か電源投入）。RESPONSE の /CLR は 74S08 で RRCN と RESN の AND（docs/spec/dspboard.md §04）
+PIN ZA ZB PRGN WE PSEN RESN RW WSN BD5 GND BD6 RCS2N WPRN NC UCLN OCLN BGN XWN NC VCC
+/RCS2N = PRGN*/ZA*/WE + PRGN*/ZB*/WE + /PRGN*/PSEN*RW + /PRGN*/WPRN
+/UCLN = /WSN*BD5 + /RESN
+/OCLN = /WSN*BD6 + /RESN
+/BGN = /PSEN*/PRGN
+/XWN = /WPRN*/PRGN
+
+; DIB (PAL16L8A)  DSP のポートの信号。組合せ。IN の間（DEN が L）は A11–A3 がいつも 0 なので PA だけで選ぶ。RS の間（RSN が L）はどれも出さない。R0N は IN 0 の 74LS244×2 の /G、SO3 は Fabric の port 3 の 67401×4 の SO（正のパルス。立上りで UNDERRUN の FF も取る）、R2N は状態の 74LS244×2 の /G、R3N はメールボックスの 74LS374×2 の /OE、CMCN は COMMAND の /CLR（IN 3 か電源投入）。OUT と TBLW は WE で区別できないので、A11–A3 が 0（74S260 の ZA・ZB）の番地をポートとする。WSELN はその許可で、OUT の 74S138 の /G2B（/G2A は WE そのもの。Y1 の W1N が OUT 1 のデータの 74LS374×2 と SI の保留の 74LS74（PS1）のクロック、Y2 の W2N が応答の 74LS374×2 と RESPONSE の FF のクロック。WE↑ から PAL を通さずに戻るので、OUT のデータの保持に間に合う）（docs/spec/dspboard.md §04）
+PIN DEN ZA ZB A2 A1 A0 RSN RESN NC GND NC R0N SO3 R2N R3N WSELN CMCN NC NC VCC
+/R0N = /DEN*/A2*/A1*/A0*RSN
+/SO3 = DEN + A2 + A1 + A0 + /RSN
+/R2N = /DEN*/A2*A1*/A0*RSN
+/R3N = /DEN*/A2*A1*A0*RSN
+/WSELN = ZA*ZB*RSN
+/CMCN = /DEN*/A2*A1*A0*RSN + /RESN
+
+; DSY (PAL20R8A)  DSP の側の同期化。CLKOUT の立上り（命令サイクルの中ほど）ごと。SI4 は Fabric の port 4 の 67401×4 の SI：OUT 1 の WE↑ で 74LS374×2 にデータを取り、74LS74 の PS1 を立てておき、次の CLKOUT の立上りから 1 周期出す（DSP のデータは WE↓ より後に決まるので、67401 がどちらの縁で取っても前後に余裕を持たせる）。PS1 は SI4 の反転と RESN の AND（74S08）で消す。INTN は COMMAND（L で TMS32010 の INT。IN 3 を読んでいるサイクルでは出さない：74LS74 の /CLR からの戻りを待たずに INT を上げる）、TKS・TKP は TRIGGER 3（音声クロックの拍。B 基板の ACK の TRG3）の 2 段。TICK は拍のラッチ（DR-049）：TKS が立った次の縁で 1、IN 2 を読んだ次の縁で 0（R2D が IN 2 を覚える。読んだ値には消す前の値が出る）、RS の間は 0。BIO（L で TMS32010 の BIO）は CTRL の BIOSEL（BS1・BS0）で選んだ条件を 1 段で取ったもの：Fabric の port 3 の OR（U53）はそのまま（もう 1 段通すと、IN 0 の直後の古い「語あり」が残る）、port 4 の IR（U54）は SI の保留がない間だけ、COMMAND は INTN、拍は TICK の次の値（IN 2 の直後に古い拍が残らない）。出力はいつも出す（/OE は GND）。状態の読出し（IN 2）は 74LS244 を通す（docs/spec/dspboard.md §04）
+PIN CLKOUT OR3 IR4 CMD TRG3 RSN BS1 BS0 DEN A2 A1 GND GND A0 BIO R2D TICK TKP TKS INTN SI4 NC PS1 VCC
+/SI4 := /PS1
+/INTN := CMD*DEN + CMD*A2 + CMD*/A1 + CMD*/A0 + CMD*/RSN
+/TKS := /TRG3
+/TKP := /TKS
+/TICK := /RSN + /TICK*/TKS + /TICK*TKP + R2D*/TKS + R2D*TKP
+/R2D := DEN + A2 + /A1 + A0 + /RSN
+/BIO := /BS1*/BS0*OR3 + /BS1*BS0*IR4*/PS1 + BS1*/BS0*/INTN + BS1*BS0*RSN*TKS*/TKP + BS1*BS0*RSN*TICK*/R2D
+
+; DRS (PAL16R6A)  DSP の RS と PRGBUS。CLKOUT の立下り（74LS04 で反転した CLKOUTN の立上り、命令サイクルの境）ごと。RS1 は CTRL の RESET（74LS175 の Q̄0）を取る同期化の 1 段目。RSN（L で TMS32010 の RS）・PRGN（L で PRGBUS）・C2–C0 はエミュレータの DspPort の pins と同じ規則：RS1 が 1 で RS が H なら RS を L にして数を 0 から始める。RS が L の間は数を 7 まで上げ、RS1 が 1 なら 6 から上げる縁で PRGBUS を出す（RS を L にした縁から 8 つ目）。RS1 が 0 なら、PRGBUS を出していれば下げ、数が 4 以上で PRGBUS がなければ RS を戻す（RS の Low は 5 サイクル以上。tw(R)）（docs/spec/dspboard.md §04）
+PIN CLKOUTN RESET NC NC NC NC NC NC NC GND GND NC RS1 RSN PRGN C2 C1 C0 NC VCC
+/RS1 := /RESET
+/RSN := RS1 + /RSN*/PRGN + /RSN*/C2
+/PRGN := RS1*/RSN*C2*C1
+/C2 := RS1*RSN + /RSN*/C2*/C1 + /RSN*/C2*/C0 + /RS1*RSN*/C2
+/C1 := RS1*RSN + /RSN*/C2*C1*C0 + /RSN*/C1*/C0 + /RS1*RSN*/C1
+/C0 := RS1*RSN + /RSN*C0*/C2 + /RSN*C0*/C1 + /RS1*RSN*/C0

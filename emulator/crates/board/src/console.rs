@@ -908,15 +908,19 @@ impl System {
             0x26_0000..=0x26_00FF => self.input_regs(at, addr, size, write),
             0x27_0000..=0x27_003F => self.video_regs(at, addr, size, write),
             0x28_0000..=0x28_1FFF => {
-                self.sync(at);
-                self.ports.catch_up_dsp();
+                // DSP 子基板の DBC・DBQ（dspboard.md §03、DR-171）：待ちは BWQ と同じ。PRGBUS は S0 のスロット K の
+                // 次の終わり（2K＋4）で見る
                 if size == Size::Byte {
+                    self.sync(at);
                     return None;
                 }
+                self.sync(at / 2 * 2 + 4);
+                self.ports.catch_up_dsp();
                 let word = ((addr - 0x28_0000) >> 1) as u16;
+                let w = Self::bports_waits(at);
                 match write {
-                    Some(v) => self.ports.dsp.prog_write(word, v).then_some((0, 0)),
-                    None => self.ports.dsp.prog_read(word).map(|v| (v, 0)),
+                    Some(v) => self.ports.dsp.prog_write(word, v).then_some((0, w)),
+                    None => self.ports.dsp.prog_read(word).map(|v| (v, w)),
                 }
             }
             0x40_0000..=0x4F_FFFF => {
@@ -1044,15 +1048,20 @@ impl System {
         }
     }
 
-    /// DSP bridge（DR-029、DR-049、DR-053）。
+    /// DSP bridge（DR-029、DR-049、DR-053）。回路は DSP 子基板の DBC・DBQ・DRD（dspboard.md §03、DR-171）：待ちは
+    /// BWQ と同じ（`bports_waits`）。書込みのストローブは q1(K+2) の縁で効き、読出しも DSP をスロット K+1 の
+    /// 終わりまで進めた値（DSP の時計とは非同期なので、その近くの値）。
     fn dsp_bridge(&mut self, at: u64, addr: u32, size: Size, write: Option<u16>) -> Access {
-        self.sync(at);
-        self.ports.catch_up_dsp();
-        if size == Size::Byte {
+        let off = addr & 0x1F;
+        if size == Size::Byte || off > 0x06 {
+            self.sync(at);
             return None;
         }
+        self.sync(at / 2 * 2 + 4);
+        self.ports.catch_up_dsp();
+        let waits = Self::bports_waits(at);
         let p = &mut self.ports;
-        match (addr & 0x1F, write) {
+        let r = match (off, write) {
             (0x00, Some(v)) => {
                 let bio = match (v >> 1) & 3 {
                     0 => BioSel::InputReady,
@@ -1103,7 +1112,8 @@ impl System {
             (0x06, None) => ok(p.dsp.read_response(), 0),
             (0x06, Some(_)) => ok(0, 0),
             _ => None,
-        }
+        };
+        r.map(|(v, _)| (v, waits))
     }
 
     /// ADPCM の窓と Temporal の窓の待ち（BWQ。bports.md §03、DR-169）：DTACK は窓の正しい語のアクセスを q0 の縁で

@@ -97,7 +97,7 @@ ROM 作りを始める線は、ソフトから見える約束（アドレスマ�
 
 ### DSP（TMS32010）
 
-28. プログラム RAM（$280000〜、`DSP_PROGRAM`）は、CTRL の RESET を 1 にし、STATUS の PRGBUS が 1 になってから読み書きする。それ以外はバスエラー。ロードは約 6 ms [P]（仕様書 §05、DR-029）。
+28. プログラム RAM（$280000〜、`DSP_PROGRAM`）は、CTRL の RESET を 1 にし、STATUS の PRGBUS が 1 になってから読み書きする。それ以外はバスエラー。ロードは約 6 ms [P]（仕様書 §05、DR-029）。RESET を 0 に書いたら、次に 1 にして PRGBUS を待つまで触らない（PRGBUS が下がるまでの読み書きは決まらない）。MAILBOX は STATUS の COMMAND が 0 のときに書き、DSP は IN 2 の RESPONSE が 0 のときに OUT 2 を書く [P]（DR-171）。
 29. DSP のプログラムは TBLW で 0〜7 番地に書かない（OUT と同じになる。SDK で禁じ、エミュレータが警告する）[P]（仕様書 §07、DR-029）。
 
 ### 割込みと入力

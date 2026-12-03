@@ -72,7 +72,7 @@
 | 回路 | 段階 2 の範囲（仕様書 §12） | 状況 |
 |---|---|---|
 | Data Fabric | 2 DMA チャネル、待機、IRQ、変換、FIFO、競合、周期トリガ。trace で順序と所要時間を確認 | スロットの模型を実装した：2 チャネル、再設定と START の検査、変換、トリガ（EACH、LOOP、保留、MISS）、STALL・WAIT・ERROR・IRQ、CPU の A ファイルのアクセス、延びるアクセスの時間切れ。試験 26 件。port 1 は、ACRTC のつなぎ（ブリッジの同期化の FF と P1A）と、DONE と COUNT の照合を足した（試験 8 件）。DOC 子基板の port 2 は、P2A（E の同期化と窓の待ち、アクセスの預かり。DR-050）と波形 RAM、ES5503 の走査を足した（試験 11 件）。子基板のバスのテストピン（ベンド点「DOC波形RAMの線」）と波形 RAM の保持（DR-072）も足した（試験 10 件）。判断と状態の PAL の式をつないだ門の模型（試験の側の `tests/fabric_gate/`。DR-085）を足し、スロットの模型と突き合わせた（試験 3 件） |
-| ポートの側 | 同上 | Staging RAM（port 0）、本体 DAC・DSP・ADPCM・音声入力の FIFO（port 2・3・4・5・10）、Temporal RAM（port 6・7）、文字 ROM（port 9）。本体 DAC（port 2）と ADPCM（port 5）のアダプタ、音声クロック（TRIGGER 3）と V̄C̄K̄（TRIGGER 5）は実装した（試験 17 件。取込みの時点と語数のカウンタは回路に合わせた。DR-170）。DSP のアダプタ（port 3・4、プログラム RAM、メールボックス、BIO の選択）も実装した（試験 9 件）。ブリッジと Temporal RAM の CPU 側のレジスタの番地はまだ |
+| ポートの側 | 同上 | Staging RAM（port 0）、本体 DAC・DSP・ADPCM・音声入力の FIFO（port 2・3・4・5・10）、Temporal RAM（port 6・7）、文字 ROM（port 9）。本体 DAC（port 2）と ADPCM（port 5）のアダプタ、音声クロック（TRIGGER 3）と V̄C̄K̄（TRIGGER 5）は実装した（試験 17 件。取込みの時点と語数のカウンタは回路に合わせた。DR-170）。DSP のアダプタ（port 3・4、プログラム RAM、メールボックス、BIO の選択）も実装した（試験 14 件。RS・PRGBUS、拍の取込みの時点、窓の待ちは DSP 子基板の回路に合わせた。DR-171）。ブリッジと Temporal RAM の CPU 側のレジスタの番地はまだ |
 | DOC のブリッジ（段階 3） | 68000 から DOC のレジスタ（仕様書 §05 の 0x210000〜0x2101FF） | 番地のデコード、CS の登録、E の同期化、P2A との窓の取り合い、DTACK を実装した。試験 7 件はバスサイクルを直接始め、68000 から通す試験は「本体のバス」（規則は OI-055） |
 | 音声のアナログの段（段階 4） | 仕様書 §10 の DAC から LINE OUT まで（DOC の I/V・S/H・LPF、本体 DAC と ADPCM の LPF、ミキサ、結合容量） | 部品の値を [P] で決めて組んだ（§03 の「音声のアナログの段」）。DOC 子基板の S/H と SIG± のジャンパ（DR-011）、MSM5205 の DA OUT の遅れも足した（試験 11 件）。DR-054 のデジタルの出力は、別の流れとしてビット列を変えずに残した |
 | 本体のバス（段階 3） | アドレスマップ（仕様書 §05）、待ち、バスの時間切れ、割込み、I/O レジスタ | 解読、メモリ（Boot ROM、文字 ROM、Main RAM、Staging RAM、カートリッジ）、各窓の待ち、バスの時間切れ、割込みのレベル（74LS148）、オートベクタ、ACIA、入力、DSP・ADPCM・本体 DAC・Temporal のレジスタ、RESET 命令、音声の出力（48 kHz）を実装した。68000 のコアとつないだ `Console` で Boot ROM とカートリッジが動く（§04 の「本体のバス」。DR-052〜DR-054） |
@@ -321,14 +321,15 @@
 | 仕様の項目 | 実装での扱い | 理由 | 影響 |
 |---|---|---|---|
 | 時間 | 命令サイクル（CLKOUT、200 ns＝3024 単位）ごとに進める。外部クロックのジャンパは周期の変更（DR-035） | — | スロットの中の DSP のサイクルは、そのスロットの Fabric のアクセスより前に済ませる [P] |
-| RESET と PRGBUS（DR-029 (1)） | CTRL.RESET＝1 で次の CLKOUT から RS を Low にし、8 サイクル目に PRGBUS＝1。0 に戻すと次の CLKOUT で PRGBUS を下げ、その次で RS を解く。電源投入時は RESET＝1 | 台帳 §2.1。電源投入時の値は [P] | PRGBUS＝0 の間のプログラム RAM の読み書きはバスエラー（`None`・`false`）。電源投入時の中身は 0 [V] |
-| I/O（台帳 §2.2） | IN 0 は入力 FIFO（port 3）から取り出し、空なら前の値で UNDERRUN。OUT 1 は出力 FIFO（port 4）へ入れ、満杯なら捨てて OVERRUN（DR-017 (2)）。IN 2 は状態、IN 3 はメールボックス（読むと着信を下げる）、OUT 2 は応答（68000 への要求を上げる） | — | ほかのポートの IN は 0、OUT は捨てる [V]。DSP の側から UNDERRUN・OVERRUN を消す手段はまだない（68000 の W1C だけ）|
-| IN 2 の状態（OI-053） | bit 0 入力 FIFO が空でない、bit 1 出力 FIFO に空き、bit 2 コマンド着信、bit 3 応答が未読、bit 4 UNDERRUN、bit 5 OVERRUN、bit 6 拍のラッチ（読むと消える。DR-049）、bit 15〜8 入力 FIFO の語数（アダプタのカウンタ） | 仕様にない。仮の配置 [P] | 仕様で決めたら直す |
+| RESET と PRGBUS（DR-029 (1)、DR-171） | CTRL.RESET を CLKOUT ごとに `rs1` に取り、RS・PRGBUS・数は前の CLKOUT の `rs1` から決める（DSP 子基板の DRS と同じ式）。`rs1`＝1 の次の CLKOUT で RS を Low にし、それを 1 つ目と数えて 8 つ目で PRGBUS＝1。`rs1`＝0 になると次の CLKOUT で PRGBUS を下げ、その次で RS を解く。RS の Low は 5 サイクル以上。電源投入時は RESET＝1、`rs1`＝1 | 台帳 §2.1・§3.5、[dspboard.md](../spec/dspboard.md) §04。電源投入時の値は [P] | PRGBUS＝0 の間のプログラム RAM の読み書きはバスエラー（`None`・`false`）。電源投入時の中身は 0 [V]。CTRL を書いてから RS が下がるまで、回路と 1 CLKOUT 違うことがある（dspboard.md §05） |
+| I/O（台帳 §2.2） | IN 0 は入力 FIFO（port 3）から取り出し、空なら前の値で UNDERRUN。OUT 1 は出力 FIFO（port 4）へ入れ、満杯なら捨てて OVERRUN（DR-017 (2)）。IN 2 は状態、IN 3 はメールボックス（読むと着信を下げる）、OUT 2 は応答（68000 への要求を上げる） | — | ほかのポートの IN は何も駆動しないので、データバスに残る前の値を読む [P][V]（DR-171）。OUT は捨てる。DSP の側から UNDERRUN・OVERRUN を消す手段はない（68000 の W1C だけ）。OUT 1 の語が FIFO に入る時点と満杯の判定は、回路より約 1.5 サイクル早い（dspboard.md §07） |
+| IN 2 の状態（OI-053、DR-171） | bit 0 入力 FIFO が空でない、bit 1 出力 FIFO に空き、bit 2 コマンド着信、bit 3 応答が未読、bit 4 UNDERRUN、bit 5 OVERRUN、bit 6 拍のラッチ（読むと消える。DR-049）、bit 15〜7 は 0 | DR-053 の配置。語数は DR-171 で除いた（外のカウンタを DSP の時計で正しく読めない） | — |
 | TBLW と OUT（DR-029 (2)） | プログラム RAM の /WE は 8〜4095 番地だけ。TBLW で 0〜7 番地に書くと OUT と同じになり、回数を `io.port_tblw` に数える（警告） | DR-029 (2) | — |
-| BIO（DR-029 (3)、DR-049） | CTRL.BIOSEL の条件を CLKOUT で 1 段の FF に取って BIO に入れる。音声クロックの拍は、拍のラッチ。拍の立上りを次の CLKOUT の頭で取り込んで 1 にし、IN 2 の読出しで 0 にする。CTRL.RESET＝1 の間は 0 | FF の段数と、拍を CLKOUT の頭で取り込むことは [P] | IN 2 の読出しと同時に来た拍の競合は扱わない [V]。DR-049 の前（250 ns のパルスのまま）は、待ちのループで拍を取りこぼした（OI-053） |
-| INT | メールボックスの着信の間 Low | [P] | 立下りで INTF。IN 3 を読むまで Low のまま |
+| BIO（DR-029 (3)、DR-049、DR-171） | CTRL.BIOSEL の条件を CLKOUT で 1 段の FF に取って BIO に入れる。音声クロックの拍は、拍のラッチ。時刻 t の CLKOUT の頭で t − tc/2 までの拍を取り込んで 1 にし、IN 2 の読出しで 0 にする。RS が Low の間は 0 | 回路の DSY（CLKOUT↑ で TRIGGER 3 を 2 段に取る。dspboard.md §04）。FF の段数は [P] | TRIGGER 3 の H か L が tc より短いと回路は拍を落とすが、エミュレータは全部取る [V]。DR-049 の前（250 ns のパルスのまま）は、待ちのループで拍を取りこぼした（OI-053） |
+| INT | メールボックスの着信の間 Low | [P]。回路の DSY は IN 3 のサイクルでは出さない | 立下りで INTF。IN 3 を読むまで Low のまま |
 | プログラム RAM のアクセス時間（DR-083） | 命令のフェッチと TBLR で、`AccessTime`（`Path::Prog`）の間に合わない bit を、データバスに前に乗っていた値にする。データバスの値は、読んだ語、TBLW・OUT のデータ、IN で読んだ値で替わる。崩れた読出しを `late_fetches` に数える。CLKIN（`set_input_period`）か個体と温度（`set_access_env`）を変えたときに決め直す | tAA 55 ns×倍率に tc−120 ns（台帳 §3.2 の td1 50・tsu(D) 50 と切替 20 ns）[P]。DR-066 (1)・(2) を置き換えた | 個体 0・25 °C で CLKIN 25.10 MHz から 4 bit ずつ崩れ、25.83 MHz で 16 bit とも |
 | bridge のレジスタ | CTRL（RESET、BIOSEL）、STATUS、メールボックス、応答を構造体の値と関数で持つ。CPU から見た番地（0x220000〜）とビットは段階 3 で決める | CPU をつないでいない | — |
+| bridge とプログラムの窓の待ち（DR-171） | 正しい語のアクセスは、S0 が q2（at が奇数）なら 1 ウェイト、q0 なら 2（`bports_waits`）。DSP をスロット K+1 の終わりまで進めてから、書込みを効かせ、読出しの値を取る | 回路の DBQ（dspboard.md §03） | 前は 0 ウェイト。読出しの時点は、回路（68000 がデータを取る直前）より早い |
 
 ### DOC 子基板（port 2 と 68000 のブリッジ）
 
@@ -700,10 +701,11 @@ SST と合わない 5735 件の内訳（§03 の [V] の行）：
 
 | 分野 | テスト | 判定基準 | 状況 |
 |---|---|---|---|
-| RESET と窓 | `prgbus_follows_reset_and_gates_the_program_window` | PRGBUS は RESET から 8 CLKOUT（6 スロット目）。その前と解除の後の窓はバスエラー。解除すると 0 番地から動き、もう一度 RESET すると止まって始め直す | 合格 |
+| RESET と窓 | `prgbus_follows_reset_and_gates_the_program_window` | PRGBUS は電源投入から 8 CLKOUT（6 スロット目）。その前と解除の後の窓はバスエラー（解除の後は RS1 の分の 1 CLKOUT を入れて 2 スロット）。解除すると 0 番地から動き、もう一度 RESET すると止まって、RS1 と 8 CLKOUT の後に窓が開き、始め直す | 合格 |
+| RS の幅と空のポート（DR-171） | `a_short_reset_holds_rs_for_five_cycles`、`in_from_an_undriven_port_reads_the_bus` | RESET を 1 スロットだけ 1 にしても RS の Low は 5 サイクルで、PC が進むのは書込みから 8〜9 CLKOUT（前の規則なら 4〜5）。IN 5・IN 1 はその命令語を読む | 合格 |
 | データの流れ | `dsp_processes_a_block_through_the_fabric`、`dsp_processes_a_block_from_and_to_staging_ram`、`soft_synthesis_paced_by_output_space` | Fabric が Temporal RAM → port 3 → DSP（2 倍）→ port 4 → Temporal RAM で 16 語を渡し、UNDERRUN・OVERRUN が出ない。Staging RAM から Staging RAM でも止まらずに渡す（DR-048）。出力の空きを BIO にしたソフト合成が、本体 DAC に 0〜149 を欠けずに渡す | 合格 |
 | 空と満杯 | `empty_input_returns_the_last_word_and_full_output_drops` | 空の IN 0 は前の値で UNDERRUN 1 回。OUT 1 を 100 回で、64 語が入り 36 回が OVERRUN。W1C は書いたビットだけ消す | 合格 |
-| 状態とメールボックス | `status_port_and_mailbox`、`a_command_interrupts_the_dsp` | IN 2 の値（仮の配置、OI-053）、IN 3 で着信が下がる、OUT 2 で応答。着信で INT が入り、割込みの中で応答を返す | 合格 |
+| 状態とメールボックス | `status_port_and_mailbox`、`a_command_interrupts_the_dsp` | IN 2 の値（DR-053 の配置、bit 15–7 は 0。DR-171）、IN 3 で着信が下がる、OUT 2 で応答。着信で INT が入り、割込みの中で応答を返す | 合格 |
 | TBLW | `tblw_to_addresses_0_to_7_acts_as_out` | 2 番地への TBLW は RAM を書かずに OUT 2 になり、警告を数える。0x80 番地へは書く | 合格 |
 | 拍のラッチ | `the_tick_latch_counts_every_audio_tick`、`reset_clears_the_tick_latch` | BIO の待ちループと、IN 2 を読み続けるループの両方で、N＝40・41・48・100 の拍を全部数える（区切りの前後で ±1。DR-049）。RESET の間に来た拍は残らない | 合格 |
 | プログラム RAM の速さ | `an_overclocked_dsp_latches_late_program_bits_from_the_previous_bus_value` | DR-083：20 MHz と 20.5 MHz では 64 個体・70 °C でも崩れない。40 MHz では 16 bit とも前のバスの値で、プログラムは 1 語ずれて動き、同じ応答 0x5A を返す。22〜27 MHz で崩れる bit と際の bit はチップの 4 bit ずつまとまり、間に合わない bit は 0→$00F0→$F0F0→$F0FF→$FFFF と増える | 合格 |

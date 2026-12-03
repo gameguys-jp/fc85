@@ -5,21 +5,24 @@
 //! 模型：
 //! - DSP は命令サイクル（CLKOUT、200 ns。core 層の `PERIOD_DSP`）で進める。ベンド点のジャンパで外部
 //!   クロックに替えられる（DR-035。`set_input_period`）。
-//! - CTRL.RESET＝1 で、次の CLKOUT から RS を Low にし、8 サイクル後に PRGBUS を 1 にする。0 に戻すと、
-//!   次の CLKOUT で PRGBUS を下げ、その次で RS を解く（DR-029 (1)）。電源投入時は RESET＝1 [P]。
+//! - CTRL.RESET は CLKOUT ごとに 1 段の FF（DRS の RS1）に取り、RS と PRGBUS はその前の CLKOUT で取った値で
+//!   進める（DR-171。dspboard.md §04 の DRS と同じ）。RS1＝1 で RS を Low にし、それを 1 つ目と数えて 8 つ目の
+//!   CLKOUT で PRGBUS を 1 にする。RS1＝0 になると、PRGBUS を下げてから次の CLKOUT で RS を解く。RS の Low は
+//!   5 サイクル以上（tw(R)）にする（DR-029 (1)）。電源投入時は RESET＝1、RS1＝1 [P]。
 //! - 68000 からプログラム RAM（0x280000〜）を読み書きできるのは PRGBUS＝1 の間だけ。ほかはバスエラー
 //!   （`prog_read`・`prog_write` が `None`・`false` を返す）。
 //! - I/O（台帳 §2.2）：IN 0 は入力 FIFO（port 3）から 1 語取り出す。空なら前の値を返して UNDERRUN。
 //!   OUT 1 は出力 FIFO（port 4）へ 1 語入れる。満杯なら捨てて OVERRUN（DR-017 (2)）。IN 2 は状態、
 //!   IN 3 はメールボックス（読むとコマンド到着を下げる）、OUT 2 は応答（68000 への要求を上げる）。
-//!   ほかのポートの IN は 0 [V]、OUT は捨てる。
+//!   ほかのポートの IN は何も駆動しないので、データバスに残っている前の値を読む [P][V]（DR-171）。OUT は捨てる。
 //! - プログラム RAM の /WE は 8〜4095 番地だけ（DR-029 (2)）。TBLW で 0〜7 番地に書くと OUT と同じに
 //!   なる。回数を `io.port_tblw` に数える（エミュレータの警告）。
 //! - BIO は CTRL.BIOSEL で選んだ条件を、CLKOUT で 1 段の FF に取ってから入れる [P]（DR-029 (3)）。
 //! - 音声クロックの拍はラッチに取る（DR-049）。拍の立上りで 1 にし、DSP が IN 2 を読むと 0 にする。
-//!   読んだ値の `STATUS_TICK` に、消す前の値が出る。CTRL.RESET＝1 の間は 0。拍の立上りは、次の
-//!   CLKOUT の頭でまとめて取り込む [P]。IN 2 の読出しと同じ CLKOUT の中に来た拍の競合は扱わない [V]。
-//! - INT はコマンド到着の間 Low [P]。
+//!   読んだ値の `STATUS_TICK` に、消す前の値が出る。RS が Low の間は 0。回路（DSY）は TRIGGER 3 を CLKOUT の
+//!   立上り（命令サイクルの中ほど）で 2 段に取るので、時刻 t の CLKOUT の頭で取り込むのは t − tc/2 までの拍
+//!   （DR-171）。TRIGGER 3 の High が CLKOUT の周期より短いと、回路は拍を落とすことがある [V]。
+//! - INT はコマンド到着の間 Low [P]。IN 3 の次のサイクルから上がる（回路の DSY が IN 3 の間は出さない）。
 //! - 状態ポートのビットと、CPU から見た bridge のレジスタの番地とビットは仕様にない。ここでは
 //!   `STATUS_*` の配置を仮に置く [P]（OI-053）。
 //! - スロットの中の DSP のサイクルは、そのスロットの Fabric のアクセスより前に済ませる（`audio` と
@@ -41,8 +44,14 @@ use serde::{Deserialize, Serialize};
 
 /// プログラム RAM の語数（4K×16）。
 pub const PROG_WORDS: usize = 4096;
-/// RESET から PRGBUS までの CLKOUT の数（台帳 §2.1 の 2.）。
+/// RS を Low にした CLKOUT を 1 つ目と数えて、PRGBUS を出す CLKOUT（台帳 §2.1 の 2.）。
 pub const PRGBUS_DELAY: u8 = 8;
+/// RS を解いてよい数（RS の Low を 5 サイクル以上にする。tw(R)、DR-171）。
+const RS_MIN: u8 = 4;
+
+fn yes() -> bool {
+    true
+}
 
 /// IN 2 の状態のビット [P]（OI-053）。
 pub const STATUS_INPUT_READY: u16 = 0x0001;
@@ -51,10 +60,9 @@ pub const STATUS_COMMAND: u16 = 0x0004;
 pub const STATUS_RESPONSE: u16 = 0x0008;
 pub const STATUS_UNDERRUN: u16 = 0x0010;
 pub const STATUS_OVERRUN: u16 = 0x0020;
-/// 拍のラッチ（DR-049）。IN 2 を読むと 0 になる。
+/// 拍のラッチ（DR-049）。IN 2 を読むと 0 になる。bit 15〜7 は 0（DR-171。語数は DSP の時計で正しく読めないので
+/// 置かない）。
 pub const STATUS_TICK: u16 = 0x0040;
-/// bit 15〜8：入力 FIFO の語数（0〜64。アダプタのカウンタ）。
-pub const STATUS_COUNT_SHIFT: u32 = 8;
 
 /// BIO の発生源（CTRL.BIOSEL[1:0]。DR-029 (3)）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,8 +137,11 @@ pub struct DspPort {
     ctrl: DspCtrl,
     /// RS を Low にしているか。
     rs_low: bool,
-    /// RESET からの CLKOUT の数（`PRGBUS_DELAY` で止める）。
+    /// RS を Low にしてからの CLKOUT の数（0〜7。回路の DRS の C2–C0）。
     reset_cycles: u8,
+    /// 前の CLKOUT で取った CTRL.RESET（回路の DRS の RS1。DR-171）。
+    #[serde(default = "yes")]
+    rs1: bool,
     prgbus: bool,
     /// BIO の同期化の FF（true で BIO が Low）。
     bio_ff: bool,
@@ -169,6 +180,7 @@ impl DspPort {
             ctrl: DspCtrl::default(),
             rs_low: false,
             reset_cycles: 0,
+            rs1: true,
             prgbus: false,
             bio_ff: false,
             tick_seen: None,
@@ -256,11 +268,11 @@ impl DspPort {
         self.prgbus
     }
 
-    /// RESET の間で、RS が Low になり PRGBUS が 1 になった後か。この間 DSP は何もせず、ピンも変わらない
-    /// （`run` は `run_idle` の道）。
+    /// RESET の間で、RS が Low になり PRGBUS が 1 になった後か（PRGBUS が 1 なら RS は Low で数は 7）。この間
+    /// DSP は何もせず、ピンも変わらない（`run` は `run_idle` の道）。
     #[inline]
     pub fn idling(&self) -> bool {
-        self.ctrl.reset && self.rs_low && self.reset_cycles >= PRGBUS_DELAY
+        self.ctrl.reset && self.rs1 && self.prgbus
     }
 
     /// 何スロット分でも 1 回の `run` で進めてよいか（DR-136）：`idling` か、RESET でない（`idling` に変わら
@@ -292,7 +304,7 @@ impl DspPort {
         self.cycles += k;
         self.dsp.set_int(!self.io.command);
         if let Some(b) = beat
-            && b <= last
+            && b + p / 2 <= last
         {
             self.tick_seen = Some(b);
         }
@@ -355,14 +367,15 @@ impl DspPort {
     fn clkout(&mut self, t: Time, input: &mut Fifo, output: &mut Fifo, audio: &AudioClock) {
         self.cycles += 1;
         self.pins();
+        // 拍は 1 つ前の CLKOUT の立上り（t − tc/2）までのものを取る（DSY の TKS・TKP・TICK。DR-171）
         if let Some(b) = audio.beat_at()
-            && b <= t
+            && b + self.clk.period() / 2 <= t
             && self.tick_seen != Some(b)
         {
             self.tick_seen = Some(b);
             self.io.tick = true;
         }
-        if self.ctrl.reset {
+        if self.rs_low {
             self.io.tick = false;
         }
         self.bio_ff = self.bio_input(input, output);
@@ -390,23 +403,22 @@ impl DspPort {
         }
     }
 
-    /// CLKOUT ごとの RS・PRGBUS・INT。
+    /// CLKOUT ごとの RS・PRGBUS・INT。RS・PRGBUS・数は回路の DRS（dspboard.md §04）と同じ式で、どれも前の値
+    /// から決める。
     fn pins(&mut self) {
-        if self.ctrl.reset {
-            if !self.rs_low {
-                self.rs_low = true;
-                self.reset_cycles = 0;
-                self.dsp.set_rs(true);
-            }
-            if self.reset_cycles < PRGBUS_DELAY {
-                self.reset_cycles += 1;
-                self.prgbus = self.reset_cycles == PRGBUS_DELAY;
-            }
-        } else if self.prgbus {
-            self.prgbus = false;
-        } else if self.rs_low {
-            self.rs_low = false;
-            self.dsp.set_rs(false);
+        let rs1 = self.rs1;
+        self.rs1 = self.ctrl.reset;
+        let (low, prg, c) = (self.rs_low, self.prgbus, self.reset_cycles);
+        self.prgbus = rs1 && low && c >= PRGBUS_DELAY - 2;
+        if low {
+            self.reset_cycles = (c + 1).min(PRGBUS_DELAY - 1);
+        } else if rs1 {
+            self.reset_cycles = 0;
+        }
+        let new_low = rs1 || (low && (prg || c < RS_MIN));
+        if new_low != low {
+            self.rs_low = new_low;
+            self.dsp.set_rs(new_low);
         }
         self.dsp.set_int(!self.io.command);
     }
@@ -426,7 +438,7 @@ struct Bus<'a> {
 
 impl Bus<'_> {
     fn status(&self) -> u16 {
-        let mut s = (self.input.len() as u16) << STATUS_COUNT_SHIFT;
+        let mut s = 0;
         for (on, bit) in [
             (!self.input.is_empty(), STATUS_INPUT_READY),
             (self.output.ir(), STATUS_OUTPUT_SPACE),
@@ -506,7 +518,8 @@ impl Bus<'_> {
                 self.io.command = false;
                 self.io.mailbox
             }
-            _ => 0,
+            // 何も駆動しない：データバスに残っている前の値（DR-171）
+            _ => *self.data_bus,
         }
     }
 
