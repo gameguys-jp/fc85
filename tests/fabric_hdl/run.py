@@ -5,7 +5,7 @@
 
 1. エミュレータの試験 fabric_lockstep を、環境変数 FC85_FABRIC_TRACE を付けて回し、動作の模型が見た入力と
    したことの記録を emulator/target/fabric-hdl/*.trace に書く（リポジトリには入れない）。
-2. Icarus Verilog で fabric_pal.v・ttl.v・fabric.v・tb_fabric.v を組み、記録ごとに vvp で回す。試験台は最初の
+2. Icarus Verilog で fabric_pal.v・../hostbus_hdl/ttl.v・ttl.v・fabric.v・tb_fabric.v を組み、記録ごとに vvp で回す。試験台は最初の
    食い違いでスロットの番号と信号の名前を出して止まる。67401 の試験台（tb_67401.v）も回す。
 3. 全部が RESULT PASS なら 0、食い違いがあれば 1、シミュレータがなければ 2 を返す。
 
@@ -24,7 +24,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 EMU = ROOT / 'emulator'
 OUT = EMU / 'target' / 'fabric-hdl'
-SOURCES = ['fabric_pal.v', 'ttl.v', 'fabric.v']
+SOURCES = ['fabric_pal.v', '../hostbus_hdl/ttl.v', 'ttl.v', 'fabric.v']     # 部品は hostbus の ttl.v が土台
 QUICK = ['scenarios', 'doc_board'] + [f'long_{i}' for i in range(8)] + [f'random_{i}' for i in range(4)]
 
 

@@ -1,5 +1,8 @@
 // Data Fabric の HDL の模型に使う TTL・RAM・FIFO の部品（動作の模型）。1 つの型番を 1 つの module にする。
 //
+// - ../hostbus_hdl/ttl.v を土台にし、その後に読む。ここには Fabric だけが使う部品と、許可（ce）の口のある版を置く。
+//   土台と同じ型番で許可の口のある版は、名前の末尾を _ce にする（ttl_74ls374_ce など。ほかの口の名前は土台と同じ。
+//   回路図の道具は _ce を外して土台の対応表を使う）。B 基板の最上位で、Fabric と B のほかの部の模型を 1 つの設計に読むため。
 // - 口の名前はデータブックのピンの名前に合わせる（負の論理は末尾の n）。
 // - 登録の部品のクロックのピンは、clk の立上りのうち ce が 1 のものとした。16 MHz から作るクロック（SCLK・MCLK・
 //   LCLK、それを AFC1 の信号でゲートしたもの）で動く部品は、clk に 16 MHz、ce に「この縁でクロックが立ち上がる」
@@ -18,61 +21,6 @@ module ttl_edge (
 );
     initial was_low = 1'b0;
     always @(clk) was_low <= (clk === 1'b0);
-endmodule
-
-// 74LS244：8 個の緩衝器（反転しない、3 ステート）。/1G が下位 4 本、/2G が上位 4 本。
-module ttl_74ls244 (
-    input  wire       g1n,
-    input  wire       g2n,
-    input  wire [7:0] a,
-    output wire [7:0] y
-);
-    assign y[3:0] = g1n ? 4'bz : a[3:0];
-    assign y[7:4] = g2n ? 4'bz : a[7:4];
-endmodule
-
-// 74LS240：8 個の緩衝器（反転する、3 ステート）。
-module ttl_74ls240 (
-    input  wire       g1n,
-    input  wire       g2n,
-    input  wire [7:0] a,
-    output wire [7:0] y
-);
-    assign y[3:0] = g1n ? 4'bz : ~a[3:0];
-    assign y[7:4] = g2n ? 4'bz : ~a[7:4];
-endmodule
-
-// 74LS138：3 → 8 の解読（出力は負の論理）。G1 ∧ ¬/G2A ∧ ¬/G2B のときだけ出す。
-module ttl_74ls138 (
-    input  wire [2:0] sel,   // C、B、A
-    input  wire       g1,
-    input  wire       g2an,
-    input  wire       g2bn,
-    output wire [7:0] yn
-);
-    wire en = g1 & ~g2an & ~g2bn;
-    assign yn = en ? ~(8'b1 << sel) : 8'hFF;
-endmodule
-
-// 74LS157・74S157：4 個の 2 → 1 の選択。S が 0 で A、1 で B。/G が High なら出力は Low。
-module ttl_74ls157 (
-    input  wire       s,
-    input  wire       gn,
-    input  wire [3:0] a,
-    input  wire [3:0] b,
-    output wire [3:0] y
-);
-    assign y = gn ? 4'b0 : (s ? b : a);
-endmodule
-
-module ttl_74s157 (
-    input  wire       s,
-    input  wire       gn,
-    input  wire [3:0] a,
-    input  wire [3:0] b,
-    output wire [3:0] y
-);
-    assign y = gn ? 4'b0 : (s ? b : a);
 endmodule
 
 // 74LS151：8 → 1 の選択。/G が High なら Y は Low（W は Y の反転）。
@@ -129,13 +77,13 @@ module ttl_74ls174 #(
     assign q = r;
 endmodule
 
-// 74LS374：8 個の D FF（3 ステート、/OC で切る）。
-module ttl_74ls374 #(
+// 74LS374：8 個の D FF（3 ステート、/OC で切る）。許可の口のある版（口の名前は ../hostbus_hdl/ttl.v の ttl_74ls374 と同じ）。
+module ttl_74ls374_ce #(
     parameter [7:0] INIT = 8'h00
 ) (
     input  wire       clk,
     input  wire       ce,
-    input  wire       ocn,
+    input  wire       oen,
     input  wire [7:0] d,
     output wire [7:0] q
 );
@@ -144,11 +92,11 @@ module ttl_74ls374 #(
     ttl_edge ed (.clk(clk), .was_low(lo));
     always @(posedge clk)
         if (lo & ce) r <= d;
-    assign q = ocn ? 8'bz : r;
+    assign q = oen ? 8'bz : r;
 endmodule
 
-// 74LS377：8 個の D FF（/G が Low の縁だけ取り込む）。
-module ttl_74ls377 #(
+// 74LS377：8 個の D FF（/G が Low の縁だけ取り込む）。許可の口のある版。
+module ttl_74ls377_ce #(
     parameter [7:0] INIT = 8'h00
 ) (
     input  wire       clk,
@@ -228,8 +176,8 @@ module ttl_74ls74 #(
     assign qn = ~r;
 endmodule
 
-// 74LS163：4 bit の同期のカウンタ（/CLR・/LOAD も同期）。RCO ＝ 15 ∧ ENT。
-module ttl_74ls163 #(
+// 74LS163：4 bit の同期のカウンタ（/CLR・/LOAD も同期）。RCO ＝ 15 ∧ ENT。許可の口のある版。
+module ttl_74ls163_ce #(
     parameter [3:0] INIT = 4'h0
 ) (
     input  wire       clk,
@@ -276,26 +224,6 @@ module ttl_74s189 #(
     assign qn = (csn | ~wen) ? 4'bz : ~mem[a];
 endmodule
 
-// 74LS670：4 語 × 4 bit のレジスタファイル。書込みの口（WB・WA、/GW）と、読出しの口（RB・RA、/GR。3 ステート）が
-// 別。語はラッチで、/GW が Low の間は入力に従い、読出しの口にもその値が出る。INIT は 4 語とも同じ値。
-module ttl_74ls670 #(
-    parameter [3:0] INIT = 4'h0
-) (
-    input  wire [1:0] wad,   // WB、WA
-    input  wire       gwn,
-    input  wire [3:0] d,
-    input  wire [1:0] rad,   // RB、RA
-    input  wire       grn,
-    output wire [3:0] q
-);
-    reg [3:0] mem [0:3];
-    integer i;
-    initial for (i = 0; i < 4; i = i + 1) mem[i] = INIT;
-    always @*
-        if (~gwn) mem[wad] = d;
-    assign q = grn ? 4'bz : mem[rad];
-endmodule
-
 // 74S283：4 bit の加算器。
 module ttl_74s283 (
     input  wire [3:0] a,
@@ -324,56 +252,7 @@ module ttl_74s30 (
     assign y = ~&a;
 endmodule
 
-// 74S32：4 個の 2 入力の OR。
-module ttl_74s32 (
-    input  wire [3:0] a,
-    input  wire [3:0] b,
-    output wire [3:0] y
-);
-    assign y = a | b;
-endmodule
-
-// つなぎの門（DR-182）。名前は回路図の道具の models.toml と ../hostbus_hdl/ttl.v にそろえる（74LS の品も同じ模型）。
-
-// 74S00・74LS00：4 個の 2 入力の NAND。
-module ttl_74s00 (
-    input  wire [3:0] a,
-    input  wire [3:0] b,
-    output wire [3:0] y
-);
-    assign y = ~(a & b);
-endmodule
-
-// 74S03・74LS03：4 個の 2 入力の NAND（開放コレクタ）。High は z（引上げは使う側）。
-module ttl_74s03 (
-    input  wire [3:0] a,
-    input  wire [3:0] b,
-    output wire [3:0] y
-);
-    genvar i;
-    generate
-        for (i = 0; i < 4; i = i + 1) begin : oc
-            assign y[i] = (a[i] & b[i]) ? 1'b0 : 1'bz;
-        end
-    endgenerate
-endmodule
-
-// 74S04・74LS04：6 個の反転。
-module ttl_74s04 (
-    input  wire [5:0] a,
-    output wire [5:0] y
-);
-    assign y = ~a;
-endmodule
-
-// 74S08・74LS08：4 個の 2 入力の AND。
-module ttl_74s08 (
-    input  wire [3:0] a,
-    input  wire [3:0] b,
-    output wire [3:0] y
-);
-    assign y = a & b;
-endmodule
+// つなぎの門（DR-182）。74S00・74S03・74S04・74S08・74S32 は ../hostbus_hdl/ttl.v のもの（74LS の品も同じ模型）。
 
 // 74S10・74LS10：3 個の 3 入力の NAND（bit i が i 個目の門）。
 module ttl_74s10 (

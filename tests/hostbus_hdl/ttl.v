@@ -1,6 +1,7 @@
 // A 基板の HDL の模型（CPU・メモリ部、Staging RAM・文字 ROM の部、入出力の部、映像の部。映像の部は tests/video_hdl が
-// 使う）と B 基板の模型（tests/bports_hdl）、DSP 子基板の模型（tests/dspboard_hdl）の TTL・メモリ・遅延線・A/D の部品
-// （動作の模型）。1 つの型番を 1 つの module にする。
+// 使う）と B 基板の模型（tests/bports_hdl）、DSP・DOC 子基板の模型（tests/dspboard_hdl、tests/docboard_hdl）の TTL・
+// メモリ・遅延線・A/D の部品（動作の模型）。1 つの型番を 1 つの module にする。Data Fabric の模型（tests/fabric_hdl）
+// もこれを土台にし、Fabric だけの部品と許可（ce）の口のある版を ../fabric_hdl/ttl.v に足す（同じ名前の module は置かない）。
 //
 // - 口の名前はデータブックのピンの名前に合わせる（負の論理は末尾の n）。
 // - 登録の部品は、クロックのピンの縁で動く。遅れは、回路がそれに頼るところ（74S74 の CLK→Q、遅延線）だけを

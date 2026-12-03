@@ -203,6 +203,8 @@ class Netlist:
                     else:
                         raise BoardError(f'{cname}：入力のピン {i}（{pn}）が模型でつながっていない')
             else:
+                if mtype not in self.models and mtype.endswith('_ce'):
+                    mtype = mtype[:-3]      # 許可の口のある版（tests/fabric_hdl/ttl.v）は土台の対応表
                 if mtype not in self.models:
                     raise BoardError(f'{cname}：models.toml に {mtype} がない')
                 pmap = self.models[mtype]

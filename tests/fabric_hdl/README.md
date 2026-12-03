@@ -5,7 +5,7 @@
 | ファイル | 中身 |
 |---|---|
 | `fabric_pal.v` | PAL と PROM の module。`tools/fabric/pal/*.pal` と `fabric_logic.py` から生成する（`py tools/fabric/fabric_logic.py --verilog`。手で直さない） |
-| `ttl.v` | TTL・RAM・FIFO の動作の模型（型番ごとに 1 つ。67401 を含む） |
+| `ttl.v` | TTL・RAM・FIFO の動作の模型（型番ごとに 1 つ。67401 を含む）。`../hostbus_hdl/ttl.v` を土台にして後から読み、Fabric だけの部品と、土台と同じ型番で許可（ce）の口のある版（名前の末尾 `_ce`）を置く。B 基板の最上位で両方を 1 つの設計に読むため、同じ名前の module は持たない |
 | `fabric.v` | つなぎ方（module `fabric`）。範囲は門の模型（`fabric_gate`）と同じ |
 | `tb_fabric.v` | 記録を読んで入力を与え、出力を比べる試験台。記録の形式は頭の注 |
 | `tb_67401.v` | 67401 だけの試験台 |
