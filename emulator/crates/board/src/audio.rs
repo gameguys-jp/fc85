@@ -9,14 +9,17 @@
 //! - 拍（TRIGGER 3 の立上り）は、分周器が一回りした入力クロックの立上り。出力は入力の 2 クロック
 //!   （8 MHz で 250 ns）High にする（DR-018 の最小パルス幅）[P]。N が 2 以下では High のままで、
 //!   トリガの立上りは出ない [V]。
-//! - 本体 DAC は、拍ごとに port 2 の FIFO から 1 語を取り込む（上位 byte が L、下位 byte が R）。空なら
-//!   直前の値を保ち、UNDERRUN を記録する（DR-019 (2)）。DOC 子基板があるときは FIFO を読まない（DR-019 (3)）。
-//! - FIFO の受け渡しは、スロットの中の時刻の順ではなく、スロットの頭（Fabric のアクセスの前）にまとめる。
-//!   ずれは 1 スロット（250 ns）以内 [P]。
-//! - DAC の CTRL・STATUS・DATA（0x230010〜）の番地とビットは段階 3 で決める。
+//! - 本体 DAC は、拍ごとに port 2 の FIFO から 1 語を取り込む（上位 byte が L、下位 byte が R）。空（OR の線が
+//!   0）なら直前の値を保ち、UNDERRUN を記録する（DR-019 (2)）。DOC 子基板があるときは FIFO を読まない
+//!   （DR-019 (3)）。
+//! - 取り込む時点は回路（bports.md §05、DR-170）に合わせる：分周器の BTG は拍ごとに返り、74S175 が q1・q3＋15 ns
+//!   で 2 段に取り、DSQ が q0 の縁で前の q0 の縁の値と比べる。スロット h の頭（Fabric のアクセス h−1 の後、h の
+//!   前）で取り込むのは、(σ(h−1), σ(h)]（σ(h) はスロット h の q1＋15 ns）の拍の数が奇数のとき。8 MHz の入力では
+//!   q2(h−1) と q0(h) の拍がスロット h に入り、N＝1 では取り込まない（2 つずつ打ち消す）。`FabricPorts` が
+//!   `run_split` で数える。
 
 use crate::fifo::Fifo;
-use fc85_core::time::{Clock, PERIOD_8M, Time};
+use fc85_core::time::{Clock, PERIOD_8M, PERIOD_16M, Time};
 use serde::{Deserialize, Serialize};
 
 /// 音声クロックの分周器（TRIGGER 3、BIO の拍）。
@@ -123,7 +126,17 @@ impl AudioClock {
         }
         beats
     }
+
+    /// `run(mid)` と `run(end)` の拍の数。
+    #[inline(always)]
+    pub fn run_split(&mut self, mid: Time, end: Time) -> (u32, u32) {
+        let early = self.run(mid.min(end));
+        (early, self.run(end))
+    }
 }
+
+/// スロットの頭から、74S175 が BTG を取る時刻のうち DSQ が見るもの（q1＋15 ns。PH0↑）。
+pub const DAC_SIGMA: Time = PERIOD_16M + 227;
 
 /// 本体 DAC（HA17408×2、8 bit ステレオ。DR-019）の入口のラッチ。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,9 +145,9 @@ pub struct MainDac {
     pub latch: u16,
     /// UNDERRUN（STATUS、W1C）。
     pub underrun: bool,
-    /// 空の FIFO で拍が来た回数。
+    /// 空の FIFO で取り込もうとした回数。
     pub underruns: u64,
-    /// 拍の数（取り込んだか保ったか）。
+    /// 取込みの数（取り込んだか保ったか。DIRECT の間も数える）。
     pub beats: u64,
     /// CTRL の DIRECT（DR-053）：拍で FIFO を読まず、CPU が DATA に書いた値を出す。
     #[serde(default)]
@@ -146,17 +159,17 @@ impl MainDac {
         Self::default()
     }
 
-    /// 拍：FIFO から 1 語を取り込む。空なら保つ。
-    pub fn beat(&mut self, fifo: &mut Fifo) {
+    /// 取込み（DSQ の q0 の縁）：FIFO から 1 語を取り込む。空なら保つ。
+    pub fn act(&mut self, fifo: &mut Fifo) {
         self.beats += 1;
         if self.direct {
             return;
         }
-        if fifo.is_empty() {
+        if fifo.or() {
+            self.latch = fifo.shift_out();
+        } else {
             self.underrun = true;
             self.underruns += 1;
-        } else {
-            self.latch = fifo.shift_out();
         }
     }
 

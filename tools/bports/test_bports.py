@@ -1,8 +1,10 @@
 """B 基板のポートのつなぎ（bports_logic.py）の試験。式を少し変えると、確かめが誤りを見つけるかも見る。"""
+import math
 import random
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bports_logic as bl  # noqa: E402
@@ -21,6 +23,18 @@ def _bus(pals, seed=7):
 
 def _temporal(pals, seed=8):
     return bl.check_temporal(pals, random.Random(seed), runs=1, slots=4000)[1]
+
+
+def _adpcm(pals, seed=9):
+    return bl.check_adpcm(pals, random.Random(seed), runs=4, slots=2500)[1]
+
+
+def _dac(pals, seed=10):
+    return bl.check_dac(pals, random.Random(seed), runs=3, slots=2500)[1]
+
+
+def _audio(pals, seed=11):
+    return bl.check_audio(pals, random.Random(seed), runs=3, edges=12000)[1]
 
 
 class TestBports(unittest.TestCase):
@@ -53,6 +67,47 @@ class TestBports(unittest.TestCase):
         self.assertGreater(counts['vclr'], 10)
         self.assertGreater(counts['prst'], 10)
         self.assertGreater(counts['rst'], 3)
+
+    def test_hlf(self):
+        self.assertEqual(bl.check_hlf(self.pals), [])
+
+    def test_adpcm(self):
+        counts, errors = bl.check_adpcm(self.pals, random.Random(4), runs=4, slots=4000)
+        self.assertEqual(errors, [])
+        self.assertGreater(counts['acts'], 500)
+        self.assertGreater(counts['under'], 30)
+        self.assertGreater(counts['writes'], 1500)
+        self.assertGreater(counts['reads'], 1000)
+        self.assertGreater(counts['prst'], 10)
+        self.assertGreater(counts['rst'], 3)
+        self.assertGreater(counts['emu'], 500)
+
+    def test_dac(self):
+        counts, errors = bl.check_dac(self.pals, random.Random(5), runs=6, slots=3000)
+        self.assertEqual(errors, [])
+        self.assertGreater(counts['acts'], 2000)
+        self.assertGreater(counts['under'], 200)
+        self.assertGreater(counts['reads'], 1000)
+        self.assertGreater(counts['prst'], 10)
+        self.assertGreater(counts['rst'], 3)
+        self.assertGreater(counts['emu'], 1000)
+
+    def test_audio(self):
+        counts, errors = bl.check_audio(self.pals, random.Random(6))
+        self.assertEqual(errors, [])
+        self.assertGreater(counts['beats'], 1000)
+        self.assertGreater(counts['writes'], 100)
+
+    def test_emulator_time_rules(self):
+        # V̄C̄K̄ の立上りは (τ3(j−1), τ3(j)] で頭 j＋1、拍は (σ(h−1), σ(h)] で頭 h
+        s, t3, sg = bl.SLOT, bl.TAU3, bl.SIGMA
+        self.assertEqual(bl.emu_vck_head(5 * s + t3), 6)
+        self.assertEqual(bl.emu_vck_head(5 * s + t3 + 0.1), 7)
+        self.assertEqual(bl.emu_beat_head(5 * s + sg), 5)
+        self.assertEqual(bl.emu_beat_head(5 * s + sg + 0.1), 6)
+        # 8 MHz の拍：q2(s−1) と q0(s) は頭 s
+        self.assertEqual(bl.emu_beat_head(4 * s + 2 * bl.P), 5)
+        self.assertEqual(bl.emu_beat_head(5 * s), 5)
 
     def test_budget(self):
         self.assertEqual(bl.check_budget(), [])
@@ -151,6 +206,91 @@ class TestMutations(unittest.TestCase):
     def test_increment_at_q0(self):
         pals = _mutated('/IW := WPHN + T6WN', '/IW := T6WN')
         self.assertNotEqual(_temporal(pals), [])
+
+    # ---- ADPCM
+    def test_half_at_33(self):
+        pals = _mutated('/HALF = Q6 + Q5*Q4 + Q5*Q3 + Q5*Q2 + Q5*Q1 + Q5*Q0', '/HALF = Q6 + Q5*Q4 + Q5*Q3 + Q5*Q2 + Q5*Q1')
+        self.assertNotEqual(bl.check_hlf(pals), [])
+
+    def test_fd_during_reset(self):
+        pals = _mutated('/FD := /PH1 + PH0 + /VS2 + VS3 + ARES', '/FD := /PH1 + PH0 + /VS2 + VS3')
+        self.assertNotEqual(_adpcm(pals), [])
+
+    def test_vs3_every_edge(self):
+        pals = _mutated('/VS3 := PH1*/PH0*/VS2 + /PH1*/VS3 + PH0*/VS3', '/VS3 := /VS2')
+        self.assertNotEqual(_adpcm(pals), [])
+
+    def test_sec_not_toggled(self):
+        pals = _mutated('/SEC := /RST5N + ARES + FD*SEC + /FD*/SEC', '/SEC := /RST5N + ARES + /FD*/SEC')
+        self.assertNotEqual(_adpcm(pals), [])
+
+    def test_underrun_never_cleared(self):
+        pals = _mutated('/UNDA*ORQ + /ASTN*BD8', '/UNDA*ORQ')
+        self.assertNotEqual(_adpcm(pals), [])
+
+    def test_count_ignores_shift_out(self):
+        pals = _mutated(' + PH1*PH0*/SI5N*/ORQ + SI5N*FD*/SEC*ORQ', ' + PH1*PH0*/SI5N*/ORQ')
+        self.assertNotEqual(_adpcm(pals), [])
+
+    def test_nibble_order(self):
+        pals = _mutated('FD*/SEC*/REPL*LOWF*/D3 + FD*/SEC*/REPL*/LOWF*/D7 + FD*SEC*/O3',
+                        'FD*/SEC*/REPL*LOWF*/D7 + FD*/SEC*/REPL*/LOWF*/D3 + FD*SEC*/O3')
+        self.assertNotEqual(_adpcm(pals), [])
+
+    def test_replace_despite_norep(self):
+        pals = _mutated('/REPL = ORQ + NOREP', '/REPL = ORQ')
+        self.assertNotEqual(_adpcm(pals), [])
+
+    def test_reset_keeps_ares(self):
+        pals = _mutated('/ARES := RSTN*/ACTN*/BD0 + RSTN*ACTN*/ARES', '/ARES := /ACTN*/BD0 + ACTN*/ARES')
+        self.assertNotEqual(_adpcm(pals), [])
+
+    def test_vck_rule_one_slot_early(self):
+        with mock.patch.object(bl, 'emu_vck_head', lambda t: math.ceil((t - bl.TAU3) / bl.SLOT)):
+            self.assertNotEqual(_adpcm(bl.load()), [])
+
+    # ---- 本体 DAC
+    def test_bs3_every_edge(self):
+        pals = _mutated('/BS3 := /WPHN*/BS2 + WPHN*/BS3', '/BS3 := /BS2')
+        self.assertNotEqual(_dac(pals), [])
+
+    def test_load_in_direct(self):
+        pals = _mutated('/LDDN := /WPHN*BS2*/BS3*/DIRECT*ORQD', '/LDDN := /WPHN*BS2*/BS3*ORQD')
+        self.assertNotEqual(_dac(pals), [])
+
+    def test_dac_underrun_w1c_wrong_bit(self):
+        pals = _mutated('RESN*/UNDDN*/BD8', 'RESN*/UNDDN*/BD0')
+        self.assertNotEqual(_dac(pals), [])
+
+    def test_reset_keeps_direct(self):
+        pals = _mutated('/DIRECT := /RSTN + /DCN*/BD0', '/DIRECT := /DCN*/BD0')
+        self.assertNotEqual(_dac(pals), [])
+
+    def test_orqd_only_at_q0(self):
+        pals = _mutated('/ORQD := WPHN*/OR2 + /WPHN*/ORQD', '/ORQD := /WPHN*/OR2 + WPHN*/ORQD')
+        self.assertNotEqual(_dac(pals), [])
+
+    def test_dac_count_ignores_shift_out(self):
+        pals = _mutated('\n+ /WPHN*SIDN*BS2*/BS3*/DIRECT*ORQD + /WPHN*SIDN*/BS2*BS3*/DIRECT*ORQD', '')
+        self.assertNotEqual(_dac(pals), [])
+
+    def test_beat_rule_one_slot_late(self):
+        with mock.patch.object(bl, 'emu_beat_head', lambda t: math.ceil((t - bl.SIGMA) / bl.SLOT) + 1):
+            self.assertNotEqual(_dac(bl.load()), [])
+
+    # ---- 音声クロック
+    def test_term_at_zero(self):
+        pals = _mutated('/TERMN = /Q11*/Q10*/Q9*/Q8*/Q7*/Q6*/Q5*/Q4*/Q3*/Q2*/Q1*Q0',
+                        '/TERMN = /Q11*/Q10*/Q9*/Q8*/Q7*/Q6*/Q5*/Q4*/Q3*/Q2*/Q1*/Q0')
+        self.assertNotEqual(_audio(pals), [])
+
+    def test_trigger_one_clock(self):
+        pals = _mutated('/TRG3 := TERMN*/H1', '/TRG3 := TERMN')
+        self.assertNotEqual(_audio(pals), [])
+
+    def test_btg_with_doc(self):
+        pals = _mutated('/BTG := /RESN + /BTG*TERMN + /BTG*DOC + BTG*/TERMN*/DOC', '/BTG := /RESN + /BTG*TERMN + BTG*/TERMN')
+        self.assertNotEqual(_audio(pals), [])
 
 
 if __name__ == '__main__':

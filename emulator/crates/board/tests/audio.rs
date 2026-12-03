@@ -1,10 +1,12 @@
 //! 音声クロック（TRIGGER 3）、本体 DAC（port 2）、ADPCM のアダプタ（port 5、TRIGGER 5）の試験。
 //! 期待値は DR-017、DR-018、DR-019、台帳 MSM5205.md §3（V̄C̄K̄ の周期）と、そこからの手計算で取る。
 
-use fc85_board::adpcm::AdpcmCtrl;
+use fc85_board::adpcm::{self, AdpcmCtrl};
+use fc85_board::bend::Pin;
 use fc85_board::fabric::{Decision, Fabric, HostReply, Phase, SlotRecord};
+use fc85_board::fifo::Fifo;
 use fc85_board::ports::FabricPorts;
-use fc85_core::time::PERIOD_8M;
+use fc85_core::time::{PERIOD_8M, PERIOD_384K, SLOT};
 
 const SRC: u16 = 0x00;
 const DST: u16 = 0x02;
@@ -129,10 +131,11 @@ fn adpcm_on(r: &mut Rig, f: impl FnOnce(&mut AdpcmCtrl)) {
 #[test]
 fn audio_clock_divides_8mhz_by_n_from_the_next_beat() {
     let mut r = Rig::new();
-    // 電源投入時の N は 0（4096 として数える）。最初の拍は 4096 クロック＝2048 スロットの終わりのスロット
+    // 電源投入時の N は 0（4096 として数える）。最初の拍は 4096 個目の立上り（スロット 2047 の q2）で、本体 DAC は
+    // 次のスロットの頭で取り込む（DSQ。q2(s−1) と q0(s) の拍はスロット s。DR-170）
     r.write(AUDIO_N, 100);
     let first = r.next_beat(3000);
-    assert_eq!(first, 2047);
+    assert_eq!(first, 2048);
     // 書いた N は次の拍から：100 クロック＝12.5 µs＝50 スロットごと
     let beats: Vec<u64> = (0..4).map(|_| r.next_beat(200)).collect();
     assert_eq!(gaps(&[vec![first], beats].concat()), vec![50; 4]);
@@ -341,6 +344,109 @@ fn selecting_a_high_source_right_before_start_counts_as_an_edge() {
     // 1 つ目は選んだときの立上り（74LS151 → U36 → STS。fabric.md §06）、2 つ目は次の本当の立上り
     assert!(s[0] - t0 <= 8, "{s:?}");
     assert!(s[1] - s[0] > 450, "{s:?}");
+}
+
+// ---------------------------------------------------------------- 回路の時点と語数のカウンタ（bports.md §05、DR-170）
+
+#[test]
+fn adpcm_takes_a_byte_at_the_head_of_the_slot_after_tau3() {
+    // V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3(j) はスロット j の q3＋15 ns）にあれば、スロット j+1 の頭で置く
+    assert_eq!(adpcm::rise_head(5 * SLOT + adpcm::TAU3), 6);
+    assert_eq!(adpcm::rise_head(5 * SLOT + adpcm::TAU3 + 1), 7);
+    assert_eq!(adpcm::rise_head(5 * SLOT), 6);
+    let mut r = Rig::new();
+    for b in 0..8 {
+        r.p.adpcm.shift_in(0x11 * b);
+    }
+    adpcm_on(&mut r, |_| {});
+    let mut heads = Vec::new();
+    let mut pops = Vec::new();
+    let mut vck = r.p.adpcm_port.vck();
+    let mut len = r.p.adpcm.len();
+    while pops.len() < 3 {
+        let s = r.step().slot;
+        if r.p.adpcm.len() != len {
+            len = r.p.adpcm.len();
+            pops.push(s);
+        }
+        if r.p.adpcm_port.vck() && !vck {
+            // 384 kHz の立上りはスロットに 1 つまで。このスロットの中の最後の立上りの時刻
+            let at = ((s + 1) * SLOT - 1) / PERIOD_384K * PERIOD_384K;
+            assert!(at >= s * SLOT);
+            heads.push(adpcm::rise_head(at));
+        }
+        vck = r.p.adpcm_port.vck();
+    }
+    // byte の 1 つ目のニブルの立上り（1・3・5 つ目）で取り出す
+    assert_eq!(pops, vec![heads[0], heads[2], heads[4]], "{heads:?}");
+}
+
+#[test]
+fn main_dac_takes_a_word_when_the_beats_of_the_slot_are_odd() {
+    // BTG は拍ごとに返り、DSQ は q0 の縁で前の q0 の縁の値と比べる。8 MHz の入力では、スロット s の頭に
+    // q2(s−1) と q0(s) の拍が入る：N＝1 は 2 拍ずつ打ち消して取り込まない、N＝2 は毎スロット、N＝3 は 3 スロットに
+    // 2 回、N＝4 は 2 スロットに 1 回
+    for (n, want) in [(1u16, 0u64), (2, 60), (3, 40), (4, 30)] {
+        let mut r = Rig::new();
+        r.write(AUDIO_N, n);
+        while r.trace.len() < 2100 {
+            r.step();
+        }
+        let b = r.p.main_dac.beats;
+        for _ in 0..60 {
+            r.step();
+        }
+        assert_eq!(r.p.main_dac.beats - b, want, "N＝{n}");
+    }
+}
+
+#[test]
+fn the_word_counter_counts_pulses_not_words() {
+    let mut f = Fifo::new(8);
+    f.shift_in(1);
+    assert_eq!(f.count(), 1);
+    // 空の Shift Out も、満杯で捨てた Shift In も数える（74S169×2 は 67401 の中を見ない）
+    f.shift_out();
+    f.shift_out();
+    assert_eq!((f.len(), f.count()), (0, 127));
+    for i in 0..70 {
+        f.shift_in(i);
+    }
+    assert_eq!((f.len(), f.count()), (64, (127 + 70) & 0x7F));
+    assert_eq!(f.peek(), 0);
+    f.reset();
+    assert_eq!(f.count(), 0);
+}
+
+#[test]
+fn adpcm_no_replace_with_the_empty_pin_high_repeats_the_head_byte() {
+    // EMPTY のテストピンを H（OR の線が 0）：取り出さず、67401 の出力（先頭の byte）を使う
+    let mut r = Rig::new();
+    r.p.adpcm.shift_in(0x56);
+    r.p.adpcm.shift_in(0x78);
+    r.p.adpcm.pins.empty = Pin::High;
+    adpcm_on(&mut r, |c| c.no_replace = true);
+    let got: Vec<u8> = (0..7).map(|_| r.next_capture(600)).collect();
+    let s = got.iter().position(|&n| n == 5).unwrap();
+    assert!(s <= 1, "{got:?}");
+    assert_eq!(&got[s..s + 6], &[5, 6, 5, 6, 5, 6]);
+    assert_eq!((r.p.adpcm.len(), r.p.adpcm.count()), (2, 2));
+    assert!(r.p.adpcm_port.underrun);
+}
+
+#[test]
+fn adpcm_half_irq_follows_the_counter_when_the_empty_pin_is_low() {
+    // EMPTY のテストピンを L（OR の線が 1）：空でも Shift Out してカウンタが 0 から 127 に回り、半分空きが下がる
+    let mut r = Rig::new();
+    r.p.adpcm.shift_in(0x12);
+    r.p.adpcm.pins.empty = Pin::Low;
+    adpcm_on(&mut r, |c| c.half_irq = true);
+    assert!(r.p.adpcm_port.irq(&r.p.adpcm));
+    while r.p.adpcm.count() != 127 {
+        r.step();
+    }
+    assert!(!r.p.adpcm_port.irq(&r.p.adpcm));
+    assert!(!r.p.adpcm_port.underrun);
 }
 
 #[test]

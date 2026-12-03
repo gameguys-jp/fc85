@@ -72,7 +72,7 @@
 | 回路 | 段階 2 の範囲（仕様書 §12） | 状況 |
 |---|---|---|
 | Data Fabric | 2 DMA チャネル、待機、IRQ、変換、FIFO、競合、周期トリガ。trace で順序と所要時間を確認 | スロットの模型を実装した：2 チャネル、再設定と START の検査、変換、トリガ（EACH、LOOP、保留、MISS）、STALL・WAIT・ERROR・IRQ、CPU の A ファイルのアクセス、延びるアクセスの時間切れ。試験 26 件。port 1 は、ACRTC のつなぎ（ブリッジの同期化の FF と P1A）と、DONE と COUNT の照合を足した（試験 8 件）。DOC 子基板の port 2 は、P2A（E の同期化と窓の待ち、アクセスの預かり。DR-050）と波形 RAM、ES5503 の走査を足した（試験 11 件）。子基板のバスのテストピン（ベンド点「DOC波形RAMの線」）と波形 RAM の保持（DR-072）も足した（試験 10 件）。判断と状態の PAL の式をつないだ門の模型（試験の側の `tests/fabric_gate/`。DR-085）を足し、スロットの模型と突き合わせた（試験 3 件） |
-| ポートの側 | 同上 | Staging RAM（port 0）、本体 DAC・DSP・ADPCM・音声入力の FIFO（port 2・3・4・5・10）、Temporal RAM（port 6・7）、文字 ROM（port 9）。本体 DAC（port 2）と ADPCM（port 5）のアダプタ、音声クロック（TRIGGER 3）と V̄C̄K̄（TRIGGER 5）は実装した（試験 12 件）。DSP のアダプタ（port 3・4、プログラム RAM、メールボックス、BIO の選択）も実装した（試験 9 件）。ブリッジと Temporal RAM の CPU 側のレジスタの番地はまだ |
+| ポートの側 | 同上 | Staging RAM（port 0）、本体 DAC・DSP・ADPCM・音声入力の FIFO（port 2・3・4・5・10）、Temporal RAM（port 6・7）、文字 ROM（port 9）。本体 DAC（port 2）と ADPCM（port 5）のアダプタ、音声クロック（TRIGGER 3）と V̄C̄K̄（TRIGGER 5）は実装した（試験 17 件。取込みの時点と語数のカウンタは回路に合わせた。DR-170）。DSP のアダプタ（port 3・4、プログラム RAM、メールボックス、BIO の選択）も実装した（試験 9 件）。ブリッジと Temporal RAM の CPU 側のレジスタの番地はまだ |
 | DOC のブリッジ（段階 3） | 68000 から DOC のレジスタ（仕様書 §05 の 0x210000〜0x2101FF） | 番地のデコード、CS の登録、E の同期化、P2A との窓の取り合い、DTACK を実装した。試験 7 件はバスサイクルを直接始め、68000 から通す試験は「本体のバス」（規則は OI-055） |
 | 音声のアナログの段（段階 4） | 仕様書 §10 の DAC から LINE OUT まで（DOC の I/V・S/H・LPF、本体 DAC と ADPCM の LPF、ミキサ、結合容量） | 部品の値を [P] で決めて組んだ（§03 の「音声のアナログの段」）。DOC 子基板の S/H と SIG± のジャンパ（DR-011）、MSM5205 の DA OUT の遅れも足した（試験 11 件）。DR-054 のデジタルの出力は、別の流れとしてビット列を変えずに残した |
 | 本体のバス（段階 3） | アドレスマップ（仕様書 §05）、待ち、バスの時間切れ、割込み、I/O レジスタ | 解読、メモリ（Boot ROM、文字 ROM、Main RAM、Staging RAM、カートリッジ）、各窓の待ち、バスの時間切れ、割込みのレベル（74LS148）、オートベクタ、ACIA、入力、DSP・ADPCM・本体 DAC・Temporal のレジスタ、RESET 命令、音声の出力（48 kHz）を実装した。68000 のコアとつないだ `Console` で Boot ROM とカートリッジが動く（§04 の「本体のバス」。DR-052〜DR-054） |
@@ -304,11 +304,11 @@
 |---|---|---|---|
 | 音声クロック（DR-018） | 8 MHz を N で割る。N＝0 は 4096 として数える。N の書換えは次の拍から効く。拍の出力（TRIGGER 3）は入力の 2 クロック High | 分周器の作りは仕様にない [P]。N＝0 は [V] | N が 2 以下では High のままで、トリガの立上りが出ない [V] |
 | 本体 DAC（DR-019） | 拍ごとに port 2 の FIFO から 1 語を取り込む。空なら保ち、UNDERRUN を記録する。DOC 子基板があれば読まない。電源投入時のラッチは 0 | DR-019 (2)(3)。初期値は [V] | LINE OUT では、BIOS が中央を書くまでの約 2.9 ms（139 標本。2026-11-27）が −1.0 V の段になる（OI-061） |
-| FIFO の受け渡しの時刻 | 本体 DAC と ADPCM のアダプタの取り出しは、スロットの頭（Fabric のアクセスの前）にまとめる | 簡単のため [P] | ずれは 1 スロット（250 ns）以内 |
-| ADPCM のニブル（DR-017 (2)(3)） | V̄C̄K̄ の立上りで次のニブルを D3〜D0 に置く（取込みは立下りの 6 クロック後）。byte の 1 つ目のニブルで FIFO から取り出す。既定は上位から。空なら 0x08（0000 と 1000 が交互）で UNDERRUN。置換しない Bend では、FIFO の出力に残った前の byte を使う | 立上りで置くのは [P]（台帳 §3.2 の取込みの時刻に間に合う） | — |
+| FIFO の受け渡しの時刻（DR-170） | 回路（bports.md §05）のスロットの規則に合わせる。ADPCM：V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 は q3＋15 ns）にあれば、スロット j＋1 の頭（Fabric のアクセス j の後）で置く（`adpcm::rise_head`）。本体 DAC：(σ(h−1), σ(h)]（σ は q1＋15 ns）の拍の数が奇数なら、スロット h の頭で取り込む（`AudioClock::run_split`。8 MHz では N＝1 で取り込まない）。68000 の窓の書込みは q1(K＋2)、読出しはスロット K＋1 の終わりの値 | 回路の縁の順。`tools/bports/bports_logic.py` が縁ごとの模型と突き合わせる | 74S175 の取りの窓（約 10 ns）にかかる縁、V̄C̄K̄ の緩衝器の遅れ、外部クロックの位相は扱わない [V]（OI-118） |
+| ADPCM のニブル（DR-017 (2)(3)） | V̄C̄K̄ の立上りで次のニブルを D3〜D0 に置く（取込みは立下りの 6 クロック後）。byte の 1 つ目のニブルで FIFO から取り出す。既定は上位から。空なら 0x08（0000 と 1000 が交互）で UNDERRUN。置換しない Bend では Shift Out をせず FIFO の出力（Q）を使う：空なら前に出した byte、EMPTY のテストピンを H にしたときは先頭の byte（DR-170） | 立上りで置くのは [P]（台帳 §3.2 の取込みの時刻に間に合う） | — |
 | ADPCM の RESET | 電源投入時は CTRL の RESET＝1。RESET の間は FIFO から取り出さず、解除の後と PORT_RESET の bit 5 の後は、byte の 1 つ目のニブルから始める | [P] | 解除の直後の 1 回は、前に置いたニブル（電源投入時は 0）を取り込むことがある |
 | MSM5205 の DA OUT（台帳 §3.2） | V̄C̄K̄ の立下りの 2 クロック（384 kHz）後に、それまでに取り込んだ値の DAC の符号を出す（`da_out` と、変わった時刻 `da_at`）。8 kHz では取込みから 44 クロック（114.6 µs）後 | 台帳 §3.2 の 5.2 µs と「次の周期で出る」。段数は [V] | LINE OUT だけが使う。DR-054 のデジタルの出力は、遅れのない符号のまま |
-| 半分空きの割込み（DR-017 (4)） | FIFO の残りが 32 byte 以下の間のレベル | 「半分空いたら」をレベルと読んだ [P]。仕様書 §05 に写した（DR-119） | 書き足して 33 byte 以上になると下がる |
+| 半分空きの割込み（DR-017 (4)） | 語数のカウンタ（74S169×2 の下位 7 bit。`Fifo::count`）が 32 以下の間のレベル。カウンタは Shift In・Shift Out のパルスを数え、STATUS の bit 6–0 もこの値（DR-170） | 「半分空いたら」をレベルと読んだ [P]。仕様書 §05 に写した（DR-119） | 書き足して 33 byte 以上になると下がる。テストピンを固定すると中身とずれる（空の Shift Out で 0 から 127 に回る） |
 | S1＝S2＝H | V̄C̄K̄ を駆動しないので、取込みは起きない | Bend のモード。外から V̄C̄K̄ を入れる回路は決めていない [V] | — |
 | ブリッジのレジスタ | CTRL を構造体の値（RESET、S1、S2、ニブルの順、置換しない、半分空きの割込み）で持つ。CPU から見た番地とビット（0x230000〜）は段階 3 で決める | CPU をつないでいない | — |
 | ポートの向こうのトリガ（DR-018） | `Ports::trigger_levels` が TRIGGER 3（音声クロック）と 5（V̄C̄K̄）のレベルを出し、`Fabric::set_trigger_inputs` の値と OR をとる。スロットの終わりのレベルを取り込む | — | 250 ns 以上のパルスは、必ず 1 回取り込まれる |
@@ -687,10 +687,11 @@ SST と合わない 5735 件の内訳（§03 の [V] の行）：
 | 分野 | テスト | 判定基準 | 状況 |
 |---|---|---|---|
 | 時刻 | `periods_are_exact`、`clock_edges_within_a_slot` | 各クロックの周期が単位で割り切れる。1 秒は 4,000,000 スロット。立上りの列と周期の変更 | 合格 |
-| 音声クロック | `audio_clock_divides_8mhz_by_n_from_the_next_beat` | N＝0 の最初の拍は 2048 スロット目、N＝100 で 50 スロットごと（8 MHz÷N）。入力を 4 MHz にすると倍（DR-035） | 合格 |
+| 音声クロック | `audio_clock_divides_8mhz_by_n_from_the_next_beat` | N＝0 の最初の拍は 2048 スロット目（スロット 2047。本体 DAC が取り込むのは次のスロット 2048 の頭。DR-170）、N＝100 で 50 スロットごと（8 MHz÷N）。入力を 4 MHz にすると倍（DR-035） | 合格 |
 | 本体 DAC | `main_dac_takes_one_word_per_beat_and_holds_when_empty`、`the_fabric_keeps_the_dac_fifo_filled_from_staging_ram` | 拍ごとに 1 語、上位 byte が L。空なら保って UNDERRUN（DR-019）。Fabric が満杯の FIFO で STALL しながら 100 語を順に渡し、UNDERRUN が出ない | 合格 |
 | ADPCM | `adpcm_uses_the_high_nibble_first_and_0x08_when_empty`、`adpcm_low_first_and_no_replace`、`adpcm_capture_period_follows_s1_s2`、`adpcm_reset_leaves_the_fifo_alone`、`adpcm_half_empty_irq_is_a_level` | 0x12・0x34 から 1、2、3、4 の後に 0、8、0、8。下位から・置換しないで 2、1、4、3、4、3。S1・S2 で 500・667・1000 スロット（384 kHz÷48・64・96）。RESET の間は取り出さない。32 byte 以下で割込み（DR-017） | 合格 |
 | トリガ | `trigger3_paces_one_element_per_beat`、`trigger5_follows_vck`、`selecting_a_high_source_right_before_start_counts_as_an_edge` | 拍（20 スロットごと）と V̄C̄K̄（500 スロットごと）に 1 要素。High の入力を選んで直後に START すると、最初の要素がすぐ始まる | 合格 |
+| 回路の時点（DR-170） | `adpcm_takes_a_byte_at_the_head_of_the_slot_after_tau3`、`main_dac_takes_a_word_when_the_beats_of_the_slot_are_odd`、`the_word_counter_counts_pulses_not_words`、`adpcm_no_replace_with_the_empty_pin_high_repeats_the_head_byte`、`adpcm_half_irq_follows_the_counter_when_the_empty_pin_is_low` | V̄C̄K̄ の立上りは τ3 の規則のスロットの頭で byte を取り出す。8 MHz の拍で 60 スロットの取込みは N＝1 で 0、2 で 60、3 で 40、4 で 30。語数のカウンタは空の Shift Out・捨てた Shift In も数え、MR で 0。EMPTY を H にした置換しない動作は先頭の byte を繰り返し、L にすると 0 から 127 に回って半分空きが下がる（bports.md §05） | 合格 |
 | 保存 | `snapshot_round_trip_with_audio_running` | 音声クロック、本体 DAC、ADPCM が動いている途中で保存して戻すと、同じスロットの列と状態になる | 合格 |
 
 ### DSP のアダプタ

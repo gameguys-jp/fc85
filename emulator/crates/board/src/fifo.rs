@@ -13,6 +13,9 @@
 //! - EMPTY・FULL のテストピン（DR-034、DR-065）を GND か +5 V に固定すると、外の回路が見る
 //!   OR・IR の線だけが変わる。FIFO の中は線によらない（満杯の Shift In は捨て、空の Shift Out は
 //!   前の値）。
+//! - 外の語数のカウンタ（port 2・5 の 74S169×2。bports.md §05、DR-170）：Shift In のパルスで 1 上げ、Shift Out の
+//!   パルスで 1 下げ、MR で 0。捨てた Shift In も空の Shift Out も数えるので、テストピンを固定すると中身とずれる。
+//!   CPU が読むのと半分空きの判定は下位 7 bit。
 
 use crate::bend::{FifoPins, Pin};
 use serde::{Deserialize, Serialize};
@@ -33,6 +36,9 @@ pub struct Fifo {
     /// EMPTY・FULL のテストピン（Bend モードで `System::apply_bends` が入れる）。
     #[serde(default)]
     pub pins: FifoPins,
+    /// 外の語数のカウンタの下位 7 bit（DR-170）。
+    #[serde(default)]
+    count: u8,
 }
 
 impl Fifo {
@@ -49,7 +55,28 @@ impl Fifo {
             rejected: 0,
             empty_reads: 0,
             pins: FifoPins::default(),
+            count: 0,
         }
+    }
+
+    /// 外の語数のカウンタ（下位 7 bit）。
+    pub fn count(&self) -> u8 {
+        self.count
+    }
+
+    /// 読み手が OR の線のとおりに Shift Out を続けたとき、カウンタが 0 から下へ回りうるか（EMPTY のテストピンを
+    /// L に固定したか、カウンタが中身より少ない）。
+    pub fn count_may_wrap(&self) -> bool {
+        match self.pins.empty {
+            Pin::Open => usize::from(self.count) < self.data.len(),
+            Pin::Low => true,
+            Pin::High => false,
+        }
+    }
+
+    /// 出力の値（Q）：先頭の語。空なら最後に出した語。
+    pub fn peek(&self) -> u16 {
+        self.data.front().copied().unwrap_or(self.out)
     }
 
     /// IR の線：書き込める。FULL のテストピン（IR の反転）を固定していればその値。
@@ -81,6 +108,7 @@ impl Fifo {
 
     /// Shift In。満杯なら捨てて `false`。
     pub fn shift_in(&mut self, v: u16) -> bool {
+        self.count = (self.count + 1) & 0x7F;
         if self.data.len() < DEPTH {
             self.data.push_back(v & self.mask);
             true
@@ -92,6 +120,7 @@ impl Fifo {
 
     /// 出力の値を読んで Shift Out する。空なら前の値を返す。
     pub fn shift_out(&mut self) -> u16 {
+        self.count = self.count.wrapping_sub(1) & 0x7F;
         match self.data.pop_front() {
             Some(v) => {
                 self.out = v;
@@ -108,5 +137,6 @@ impl Fifo {
     pub fn reset(&mut self) {
         self.data.clear();
         self.out = 0;
+        self.count = 0;
     }
 }

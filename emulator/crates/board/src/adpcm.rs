@@ -5,16 +5,21 @@
 //!   替えられる（DR-035。`set_input_period`）。
 //! - V̄C̄K̄ の立上りで、次の取込み（立下りの 6 クロック後。台帳 MSM5205.md §3.2）に使うニブルを D3〜D0 に
 //!   置く [P]。byte の 1 つ目のニブルのときに FIFO から 1 byte を取り出す。既定は上位のニブルから、CTRL で
-//!   下位からにできる（DR-017 (3)）。
-//! - FIFO が空なら 0x08 を使い（ニブル 0000 と 1000 が交互になる）、UNDERRUN を記録する（DR-017 (2)）。
-//!   CTRL の「置換しない」（Bend）では、FIFO の出力に残った前の byte を使う（67401 の空の読出し）。
+//!   下位からにできる（DR-017 (3)）。もう片方のニブルは 1 つ目のときに分けて覚える（ANB の O3–O0）。
+//! - 置く時点は回路（bports.md §05、DR-170）に合わせる：74S175 が q1・q3＋15 ns で 2 段に取り、APS が q3 の縁で
+//!   立上りを見て、次の q0 の縁で置く。立上りが (τ3(j−1), τ3(j)]（τ3(j) はスロット j の q3＋15 ns）にあれば、
+//!   スロット j＋1 の頭（Fabric のアクセス j の後、j＋1 の前）。FIFO の空は ORQ（q2(j＋1) の OR）で見るので、
+//!   アクセス j までを含む。
+//! - FIFO が空（OR の線が 0）なら 0x08 を使い（ニブル 0000 と 1000 が交互になる）、UNDERRUN を記録する
+//!   （DR-017 (2)）。CTRL の「置換しない」（Bend）では、Shift Out をせず FIFO の出力（Q）の byte を使う：空なら
+//!   前に出した byte、EMPTY のテストピンを H に固定したときは先頭の byte（取り出さない）。
 //! - RESET（CTRL の RESET。電源投入時は 1 [P]）の間は FIFO から取り出さず、解除の後は byte の 1 つ目の
 //!   ニブルから始める [P]。
-//! - 半分空きの割込みは、FIFO の残り（7 bit のカウンタ）が 32 byte 以下の間のレベルとする [P]（DR-017 (4)）。
+//! - 半分空きの割込みは、外の語数のカウンタ（74S169×2 の下位 7 bit。`Fifo::count`）が 32 以下の間のレベル
+//!   （DR-017 (4)、DR-170）。
 //! - TRIGGER 5 は V̄C̄K̄ のピンのレベル（DR-018）。
 //! - S1＝S2＝H（V̄C̄K̄ が入力になる Bend のモード）では V̄C̄K̄ を駆動しないので、取込みは起きない [V]。
-//! - CPU から見たレジスタ（0x230000〜）の番地とビットは段階 3 で決める。ここでは CTRL を構造体の値で持つ。
-//! - FIFO の受け渡しは、スロットの頭（Fabric のアクセスの前）にまとめる（`audio` と同じ）[P]。
+//! - CTRL は構造体の値で持つ（ビットは console.rs の窓）。
 //! - DA OUT（段階 4、analog.rs の入力）：V̄C̄K̄ の立下りから 2 クロック（5.2 µs）後に、そのときの DAC の符号
 //!   （前の周期に取り込んだニブルを復号した値）に変わる（台帳 MSM5205.md §3.2 の図。段数は [V]）。取込みは
 //!   立下りの 6 クロック後なので、取り込んだ値が DA OUT に出るのは、次の周期の立下りの 2 クロック後
@@ -22,11 +27,19 @@
 
 use crate::fifo::Fifo;
 use fc85_chips::msm5205::{Edge, Msm5205};
-use fc85_core::time::{Clock, PERIOD_384K, Time};
+use fc85_core::time::{Clock, PERIOD_16M, PERIOD_384K, SLOT, Time};
 use serde::{Deserialize, Serialize};
 
 /// FIFO が空のときに使う byte（DR-017 (2)）。
 pub const UNDERRUN_BYTE: u8 = 0x08;
+
+/// スロットの頭から、74S175 が V̄C̄K̄ を取る時刻のうち APS が見るもの（q3＋15 ns。PH0↑）。
+pub const TAU3: Time = 3 * PERIOD_16M + 227;
+
+/// 時刻 `t` の V̄C̄K̄ の立上りを置くスロット（その頭）。
+pub fn rise_head(t: Time) -> u64 {
+    (t + SLOT - 1 - TAU3) / SLOT + 1
+}
 
 /// V̄C̄K̄ の立下りから DA OUT が変わるまでの発振のクロック数（台帳 MSM5205.md §3.2）。
 pub const DA_OUT_DELAY: u8 = 2;
@@ -65,10 +78,17 @@ pub struct AdpcmPort {
     pub msm: Msm5205,
     clk: Clock,
     ctrl: AdpcmCtrl,
-    /// 今の byte。
-    byte: u8,
+    /// byte のもう片方のニブル（ANB の O3–O0）。
+    #[serde(default)]
+    other: u8,
     /// 次に使うのが byte の 2 つ目のニブルか。
     second: bool,
+    /// V̄C̄K̄ の立上りを置くスロット（`rise_head`）。
+    #[serde(default)]
+    pending: Option<u64>,
+    /// V̄C̄K̄ の最後の縁の時刻（STATUS の bit 10 が過去のレベルを見る）。
+    #[serde(default)]
+    vck_at: Time,
     /// UNDERRUN（STATUS、W1C）。
     pub underrun: bool,
     /// 空の FIFO から byte を取ろうとした回数。
@@ -98,8 +118,10 @@ impl AdpcmPort {
             msm: Msm5205::new(),
             clk: Clock::new(PERIOD_384K, 0),
             ctrl: AdpcmCtrl::default(),
-            byte: 0,
+            other: 0,
             second: false,
+            pending: None,
+            vck_at: 0,
             underrun: false,
             underruns: 0,
             captures: 0,
@@ -141,14 +163,28 @@ impl AdpcmPort {
         self.msm.vck()
     }
 
-    /// 半分空きの割込み。
-    pub fn irq(&self, fifo: &Fifo) -> bool {
-        self.ctrl.half_irq && fifo.len() <= 32
+    /// 時刻 `t`（進めた時刻より前で、最後の縁の 1 つ前の縁より後）の V̄C̄K̄ のピンのレベル。V̄C̄K̄ の縁の間は発振の
+    /// 24 クロック以上あく。
+    pub fn vck_at_time(&self, t: Time) -> bool {
+        // 最後の縁より前なら、今のレベルの反対
+        self.msm.vck() == (t >= self.vck_at)
     }
 
-    /// `end` より前の発振の立上りを進める。
+    /// 半分空きの割込み。
+    pub fn irq(&self, fifo: &Fifo) -> bool {
+        self.ctrl.half_irq && fifo.count() <= 32
+    }
+
+    /// `end` より前の発振の立上りを進める。V̄C̄K̄ の立上りは `rise_head` のスロットの頭で置く（`end` が呼ぶ側の
+    /// スロットの終わりなので、そのスロットの中の発振の立上りより前に置く）。
     pub fn run(&mut self, end: Time, fifo: &mut Fifo) {
         while let Some(at) = self.clk.take_before(end) {
+            if let Some(h) = self.pending
+                && h * SLOT <= at
+            {
+                self.pending = None;
+                self.act(fifo);
+            }
             let t = self.msm.tick();
             if let Some(c) = t.capture {
                 self.captures += 1;
@@ -162,37 +198,52 @@ impl AdpcmPort {
                 }
             }
             match t.edge {
-                Some(Edge::Rise) => self.feed(fifo),
-                Some(Edge::Fall) => self.da_wait = DA_OUT_DELAY,
+                Some(Edge::Rise) => {
+                    self.vck_at = at;
+                    self.pending = Some(rise_head(at));
+                }
+                Some(Edge::Fall) => {
+                    self.vck_at = at;
+                    self.da_wait = DA_OUT_DELAY;
+                }
                 None => {}
             }
         }
+        if let Some(h) = self.pending
+            && h * SLOT < end
+        {
+            self.pending = None;
+            self.act(fifo);
+        }
     }
 
-    /// V̄C̄K̄ の立上り：次のニブルを置く。
-    fn feed(&mut self, fifo: &mut Fifo) {
+    /// 取込み（APS の FD の q0 の縁）：次のニブルを置く。
+    fn act(&mut self, fifo: &mut Fifo) {
         if self.ctrl.reset {
             self.second = false;
             return;
         }
-        let first = !self.second;
-        if first {
-            self.byte = if fifo.is_empty() {
+        let nibble = if self.second {
+            self.other
+        } else {
+            let byte = if fifo.or() {
+                fifo.shift_out() as u8
+            } else {
                 self.underrun = true;
                 self.underruns += 1;
                 if self.ctrl.no_replace {
-                    fifo.shift_out() as u8
+                    fifo.peek() as u8
                 } else {
                     UNDERRUN_BYTE
                 }
-            } else {
-                fifo.shift_out() as u8
             };
-        }
-        let nibble = if first != self.ctrl.low_first {
-            self.byte >> 4
-        } else {
-            self.byte & 0x0F
+            let (first, other) = if self.ctrl.low_first {
+                (byte & 0x0F, byte >> 4)
+            } else {
+                (byte >> 4, byte & 0x0F)
+            };
+            self.other = other;
+            first
         };
         self.msm.set_data(nibble);
         self.second = !self.second;

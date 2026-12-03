@@ -52,3 +52,63 @@ IF (/RHN) /BD12 = A4 + /A4
 IF (/RHN) /BD13 = A4 + /A4
 IF (/RHN) /BD14 = A4 + /A4
 IF (/RHN) /BD15 = A4 + /A4
+
+; APS (PAL20R8A)  ADPCM の取込みの順序。C16 の縁ごと。PH1・PH0 は TIM の位相（縁で見る値は q0 の縁で 3、q1 で 0、q2 で 1、q3 で 2）。V̄C̄K̄ は HD14050B で緩衝し、74S175（PH0↑ ＝ q1・q3＋15 で取る）の 2 段で同期化した VS2 を、q3 の縁で VS3 に取り直す。FD（V̄C̄K̄ の立上り）は q3 の縁で VS2・/VS3 かつ RESET（ACT の ARES）でないときに立ち、次の q0 の縁で落ちる。q0 の縁（取込み）で SEC（byte の 2 つ目のニブル）を返し、1 つ目なら、ORQ（port 5 の FIFO の OR を q2 の縁で取ったもの。ORQ から ACT の REPL を通って ANB に着く道 65 ns を 2 周期に収めるため。FD は 2 スロットに 1 回までなので、SO の後の OR の戻りは次の取込みに間に合う）が 1 なら SO5（67401 の Shift Out。q0 から q1 まで H）を出し、0 なら UNDA（UNDERRUN）を立てる。UNDA は CPU の STATUS の書込み（ASTN：ストローブの符号 1。q1 の縁）の BD8 と電源投入（RESN）で消す。CEN5N・UD5 は FIFO の byte 数のカウンタ（74S169×2）の許可と向きで、q0 の縁で決めて q1 の縁で数える：上げは Fabric の Shift In（SI5N を q0 の縁で L と見る）、下げは SO5。両方なら数えない。SEC は PORT_RESET の bit 5（RST5N）と RESET で 0（docs/spec/bports.md §05）
+PIN C16 PH1 PH0 VS2 ARES RST5N OR5 SI5N ASTN BD8 RESN GND GND NC VS3 FD SEC SO5 UNDA CEN5N UD5 ORQ NC VCC
+/VS3 := PH1*/PH0*/VS2 + /PH1*/VS3 + PH0*/VS3
+/FD := /PH1 + PH0 + /VS2 + VS3 + ARES
+/SEC := /RST5N + ARES + FD*SEC + /FD*/SEC
+/SO5 := /FD + SEC + /ORQ
+/UNDA := /RESN + /UNDA*/FD + /UNDA*SEC + /UNDA*ORQ + /ASTN*BD8
+/CEN5N := PH1*PH0*/SI5N*/FD + PH1*PH0*/SI5N*SEC + PH1*PH0*/SI5N*/ORQ + SI5N*FD*/SEC*ORQ
+/UD5 := /PH1 + /PH0 + SI5N
+/ORQ := /PH1*PH0*/OR5 + PH1*/ORQ + /PH0*/ORQ
+
+; ANB (PAL20R8A)  MSM5205 の D3–D0（N3–N0。4.7 kΩ で引き上げる）と、byte のもう片方のニブル（O3–O0）。C16 の縁ごと。APS の FD の q0 の縁で、1 つ目のニブル（/SEC）なら、FIFO の出力 D7–D0（67401×2 の Q。SO の間は前の語を保つ）か置換の 0x08（REPL）を、LOWF（下位から）に従って N と O に分け、2 つ目（SEC）なら N に O を移す。ほかの縁では保つ（docs/spec/bports.md §05）
+PIN C16 D7 D6 D5 D4 D3 D2 D1 D0 FD SEC GND GND LOWF N3 N2 N1 N0 O3 O2 O1 O0 REPL VCC
+/N3 := FD*/SEC*REPL*/LOWF + FD*/SEC*/REPL*LOWF*/D3 + FD*/SEC*/REPL*/LOWF*/D7 + FD*SEC*/O3 + /FD*/N3
+/N2 := FD*/SEC*REPL + FD*/SEC*/REPL*LOWF*/D2 + FD*/SEC*/REPL*/LOWF*/D6 + FD*SEC*/O2 + /FD*/N2
+/N1 := FD*/SEC*REPL + FD*/SEC*/REPL*LOWF*/D1 + FD*/SEC*/REPL*/LOWF*/D5 + FD*SEC*/O1 + /FD*/N1
+/N0 := FD*/SEC*REPL + FD*/SEC*/REPL*LOWF*/D0 + FD*/SEC*/REPL*/LOWF*/D4 + FD*SEC*/O0 + /FD*/N0
+/O3 := FD*/SEC*REPL*LOWF + FD*/SEC*/REPL*LOWF*/D7 + FD*/SEC*/REPL*/LOWF*/D3 + /FD*/O3 + SEC*/O3
+/O2 := FD*/SEC*REPL + FD*/SEC*/REPL*LOWF*/D6 + FD*/SEC*/REPL*/LOWF*/D2 + /FD*/O2 + SEC*/O2
+/O1 := FD*/SEC*REPL + FD*/SEC*/REPL*LOWF*/D5 + FD*/SEC*/REPL*/LOWF*/D1 + /FD*/O1 + SEC*/O1
+/O0 := FD*/SEC*REPL + FD*/SEC*/REPL*LOWF*/D4 + FD*/SEC*/REPL*/LOWF*/D0 + /FD*/O0 + SEC*/O0
+
+; ACT (PAL16R6A)  ADPCM の CTRL。C16 の縁ごと。CPU の CTRL の書込み（ACTN：ストローブの符号 0。q1 の縁）で BD5–BD0 を取る：ARES（MSM5205 の RESET、bit 0）、AS1・AS2（S1・S2、bit 1・2）、LOWF（下位のニブルから、bit 3）、NOREP（置換しない、bit 4）、HIRQ（半分空きの割込み、bit 5）。68000 の RESET（RSTN。電源投入を含む）で既定（ARES＝1、AS1＝1、ほかは 0）に戻す。MSM5205 の RESET・S1・S2 は 4.7 kΩ で引き上げ、4B は H に固定する。読出しは 74LS253 の CTRL の入力。REPL（組合せ）は ORQ（APS）が 0 で NOREP が 0 のとき 1（置換する）（docs/spec/bports.md §05）
+PIN C16 ACTN RSTN BD0 BD1 BD2 BD3 BD4 BD5 GND GND ORQ ARES AS1 AS2 LOWF NOREP HIRQ REPL VCC
+/ARES := RSTN*/ACTN*/BD0 + RSTN*ACTN*/ARES
+/AS1 := RSTN*/ACTN*/BD1 + RSTN*ACTN*/AS1
+/AS2 := /RSTN + /ACTN*/BD2 + ACTN*/AS2
+/LOWF := /RSTN + /ACTN*/BD3 + ACTN*/LOWF
+/NOREP := /RSTN + /ACTN*/BD4 + ACTN*/NOREP
+/HIRQ := /RSTN + /ACTN*/BD5 + ACTN*/HIRQ
+/REPL = ORQ + NOREP
+
+; HLF (PAL16L8A)  組合せ。port 5 の FIFO（67401×2）の IR と OR の AND（IR5 は Fabric の RDY、OR5 は APS）、byte 数（74S169×2 の Q6–Q0）が 32 以下（HALF。RMX の BD9）、半分空きの割込み（IRQ3N：HIRQ と HALF のときだけ L を出し、ほかは出力を切る。開放コレクタの代わりで、A 基板のレベル 3 の線に Data Fabric の割込みと並べる。hostbus.md §05）（docs/spec/bports.md §05）
+PIN Q0 Q1 Q2 Q3 Q4 Q5 Q6 IR5A IR5B GND OR5A IRQ3N OR5B HIRQ HALF IR5 OR5 NC NC VCC
+/HALF = Q6 + Q5*Q4 + Q5*Q3 + Q5*Q2 + Q5*Q1 + Q5*Q0
+/IR5 = /IR5A + /IR5B
+/OR5 = /OR5A + /OR5B
+IF (HIRQ*HALF) /IRQ3N = HIRQ + /HIRQ
+
+; DSQ (PAL20R8A)  本体 DAC の取込みの順序（DOC 子基板がないとき）。C16 の縁ごと。WPHN は q0 の縁で L。ACK の BTG（拍ごとに返る）を 74S175（PH0↑）の 2 段で同期化した BS2 を q0 の縁で BS3 に取り直し、BS2≠BS3 の q0 の縁を取込みにする。ORQD は port 2 の FIFO の OR（U55）を q0 のほかの縁で取ったもの（q0 の縁で使うのは q3 の縁の値）。取込みで DIRECT でなければ、ORQD が 1 なら LDDN（74LS298×4 の CLK。q0 から q1 まで L で、立下りで FIFO の出力を取る）と SO2（q0 から q1 まで H）を出し、0 なら UNDDN（L で UNDERRUN）を立てる。CPU の DAC_DATA の書込み（DDN：ストローブの符号 6。q1 の縁）は DIRECT のときだけ LDDN を q1 から q2 まで出す（74LS298 の WS は DIRECT で、CPU のデータ BD15–BD0 を選ぶ）。DIRECT は DAC_CTRL の書込み（DCN：符号 4）の BD0 で、68000 の RESET（RSTN）で 0。UNDDN は DAC_STATUS の書込み（DSN：符号 5）の BD8 と電源投入（RESN）で消す。CEN2N・UD2 は FIFO の語数のカウンタ（74S169×2）の許可と向き（q1 の縁で数える。上げは Fabric の Shift In（SIDN を q0 の縁で L と見る）、下げは SO2）（docs/spec/bports.md §05）
+PIN C16 WPHN BS2 OR2 SIDN DCN DSN DDN BD0 BD8 RSTN GND GND RESN BS3 ORQD LDDN SO2 UNDDN DIRECT CEN2N UD2 NC VCC
+/BS3 := /WPHN*/BS2 + WPHN*/BS3
+/ORQD := WPHN*/OR2 + /WPHN*/ORQD
+/LDDN := /WPHN*BS2*/BS3*/DIRECT*ORQD + /WPHN*/BS2*BS3*/DIRECT*ORQD + /DDN*DIRECT
+/SO2 := WPHN + BS2*BS3 + /BS2*/BS3 + DIRECT + /ORQD
+/UNDDN := RESN*/UNDDN*DSN + RESN*/UNDDN*/BD8 + RESN*/WPHN*BS2*/BS3*/DIRECT*/ORQD
++ RESN*/WPHN*/BS2*BS3*/DIRECT*/ORQD
+/DIRECT := /RSTN + /DCN*/BD0 + DCN*/DIRECT
+/CEN2N := /WPHN*/SIDN*BS2*BS3 + /WPHN*/SIDN*/BS2*/BS3 + /WPHN*/SIDN*DIRECT + /WPHN*/SIDN*/ORQD
++ /WPHN*SIDN*BS2*/BS3*/DIRECT*ORQD + /WPHN*SIDN*/BS2*BS3*/DIRECT*ORQD
+/UD2 := WPHN + SIDN
+
+; ACK (PAL20R4A)  音声クロックの分周器。ACLK（8 MHz の CLK8 か、ジャンパで外部のクロック。DR-035）の縁ごと。74LS169×3（Q11–Q0）は N（AUDIO_N。74LS273＋74LS175 が WAUDN↑ で Fabric の ID11–ID0 を取り、RESN で 0）から下へ数え、数が 1（TERMN が L）の間に来る縁で N を読み込む（LOADN。RESN の間も読み込む）。周期は N クロック（N＝0 は 4096）。TRG3（TRIGGER 3。Fabric のトリガと DSP 子基板の拍）は読み込む縁から 2 クロック H（N≦2 では H のまま）。BTG は DOC 子基板がなければ読み込む縁ごとに返り、DSQ が取込みにする（docs/spec/bports.md §05）
+PIN ACLK Q0 Q1 Q2 Q3 Q4 Q5 Q6 Q7 Q8 Q9 GND GND Q10 TERMN LOADN H1 TRG3 BTG NC RESN DOC Q11 VCC
+/TERMN = /Q11*/Q10*/Q9*/Q8*/Q7*/Q6*/Q5*/Q4*/Q3*/Q2*/Q1*Q0
+/LOADN = /Q11*/Q10*/Q9*/Q8*/Q7*/Q6*/Q5*/Q4*/Q3*/Q2*/Q1*Q0 + /RESN
+/H1 := TERMN
+/TRG3 := TERMN*/H1
+/BTG := /RESN + /BTG*TERMN + /BTG*DOC + BTG*/TERMN*/DOC

@@ -25,7 +25,7 @@ use fc85_core::time::{PERIOD_2CLK, PERIOD_8M, PERIOD_21M, SLOT, Time};
 use serde::{Deserialize, Serialize};
 
 use crate::acrtc;
-use crate::adpcm::AdpcmCtrl;
+use crate::adpcm::{AdpcmCtrl, TAU3};
 use crate::analog::{self, Analog, SigWiring, TICK};
 use crate::bend::{Bends, FifoPins, Mode, RomLines, SyncStages};
 use crate::doc;
@@ -435,6 +435,9 @@ impl System {
             return None;
         }
         self.analog.due_after()?;
+        if self.ports.dac_pending() {
+            return Some(0);
+        }
         let now = self.ports.now();
         let to_end = (t - now) / SLOT;
         let to_beat = self.ports.audio.next_beat().saturating_sub(now) / SLOT;
@@ -520,13 +523,15 @@ impl System {
     pub fn ipl_stable_until(&self) -> Time {
         let p = &self.ports;
         let f = &self.fabric;
-        // ADPCM の半分の割込みは、再生で FIFO が減るか、Fabric が足すと変わる。ACRTC のフラグは、Fabric の
-        // DMA で FIFO とコマンドが動くと変わる
+        // ADPCM の半分の割込みは、再生で語数のカウンタが減るか、Fabric が足すと変わる（0 から下へ回ると 127）。
+        // ACRTC のフラグは、Fabric の DMA で FIFO とコマンドが動くと変わる
         let stable = self.midi_line.is_empty()
             && self.acia.quiet()
             && f.irq_stable()
             && (!p.adpcm_port.ctrl().half_irq
-                || (p.adpcm.len() <= 32 && f.leaves_port(regmap::PORT_ADPCM as u8)))
+                || (p.adpcm.count() <= 32
+                    && !p.adpcm.count_may_wrap()
+                    && f.leaves_port(regmap::PORT_ADPCM as u8)))
             && (!self.dsp_irq_en || p.dsp.idling())
             && p.acrtc
                 .acrtc
@@ -1107,18 +1112,20 @@ impl System {
         if at % 2 == 1 { 1 } else { 2 }
     }
 
-    /// ADPCM bridge と本体 DAC（DR-017、DR-019、DR-053）。待ちは BWQ（DR-169）。値を読む時点と書込みが効く時点は
-    /// まだ S0 の前のスロットの終わり（回路に合わせるのは DR-170 の段）。
+    /// ADPCM bridge と本体 DAC（DR-017、DR-019、DR-053）。待ちは BWQ（DR-169）。回路（bports.md §03・§05、DR-170）の
+    /// 時点に合わせる：S0 のスロットを K とすると、書込みのストローブは q1(K+2) の縁で効き（スロット K+1 の終わり
+    /// まで進めてから）、68000 が q3(K+2) で取る読出し（74LS253・RMX・74LS244 を通る）は、スロット K+1 の終わりの
+    /// 値。STATUS の V̄C̄K̄ は 74S175 の VS2 で、τ3(K+1)（q3(K+1)＋15 ns）のレベル。
     fn adpcm_bridge(&mut self, at: u64, addr: u32, size: Size, write: Option<u16>) -> Access {
-        self.sync(at);
-        if size == Size::Byte {
-            return None;
-        }
-        let p = &mut self.ports;
         let off = addr & 0x1F;
-        if off >= 0x10 && p.doc {
+        let dac = matches!(off, 0x10 | 0x12 | 0x14);
+        if size == Size::Byte || !(matches!(off, 0x00 | 0x02) || dac) || (dac && self.ports.doc) {
+            self.sync(at);
             return None;
         }
+        let k = at / 2;
+        self.sync(2 * k + 4);
+        let p = &mut self.ports;
         let waits = Self::bports_waits(at);
         let r = match (off, write) {
             (0x00, Some(v)) => {
@@ -1143,13 +1150,13 @@ impl System {
                 ok(v, 0)
             }
             (0x02, None) => {
-                // bit 10 は V̄C̄K̄ のピンのレベル（読出しの緩衝器の空いたビット。DR-096、OI-064）。基板はスロットの
-                // 終わりまで進んでいるので、レベルはそのスロットの終わりの値 [P]
-                let n = p.adpcm.len() as u16;
+                // bit 6–0 は語数のカウンタ、bit 10 は V̄C̄K̄ を同期化した VS2（DR-096、OI-064、DR-170）
+                let n = u16::from(p.adpcm.count());
+                let vck = p.adpcm_port.vck_at_time((k + 1) * SLOT + TAU3);
                 let v = n
                     | (u16::from(p.adpcm_port.underrun) << 8)
                     | (u16::from(n <= 32) << 9)
-                    | (u16::from(p.adpcm_port.vck()) << 10);
+                    | (u16::from(vck) << 10);
                 ok(v, 0)
             }
             (0x02, Some(v)) => {
@@ -1164,7 +1171,7 @@ impl System {
             }
             (0x10, None) => ok(u16::from(p.main_dac.direct), 0),
             (0x12, None) => {
-                let v = p.dac.len() as u16 | (u16::from(p.main_dac.underrun) << 8);
+                let v = u16::from(p.dac.count()) | (u16::from(p.main_dac.underrun) << 8);
                 ok(v, 0)
             }
             (0x12, Some(v)) => {

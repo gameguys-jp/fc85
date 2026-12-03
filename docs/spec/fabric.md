@@ -745,7 +745,7 @@ PIN WPRSTN D2 D3 D4 D5 D6 D7 D10 RESN GND NC RST2N RST3N RST4N RST5N RST6N RST7N
 | 6、7 | U56（74LS245）で Temporal RAM のデータとつなぐ。ポインタは Temporal RAM のカウンタ | Temporal RAM |
 | 8、10〜15 | U57（74LS245）で拡張の端子とつなぐ。番地は PA、準備は XRDY、ある・なしは /PRES | 映像入力基板、拡張 |
 
-- 67401 を 4 個並べた 16 bit の FIFO は、IR と OR を 4 個の AND にする（U53–U55、74LS21。[review-digital.md](../parts/review-digital.md) 付録 A.1）。port 5 の 2 個の AND はつなぎのゲートで作る。
+- 67401 を 4 個並べた 16 bit の FIFO は、IR と OR を 4 個の AND にする（U53–U55、74LS21。[review-digital.md](../parts/review-digital.md) 付録 A.1）。port 5 の 2 個の AND はつなぎのゲートで作る（B 基板の HLF。[bports.md](bports.md) §05、DR-170）。
 - port 3・4 の FIFO（67401×8）と、U51–U52、U53–U54（port 3・4 の AND。U55 は本体 DAC の FIFO）は、DSP 子基板に載せる（DR-099、[board.md](board.md) §03）。コネクタを渡るのは、FD の 16 本、port 3 の SI と IR、port 4 の SO と OR、U51–U52 の /OE、port 3・4 の PORT_RESET。コネクタとソケットの負荷と配線の延びが、67401 の SI・SO の幅とデータの準備（11 の 2）に足りるかは OI-093 [V]。
 
 ## 09　部品表

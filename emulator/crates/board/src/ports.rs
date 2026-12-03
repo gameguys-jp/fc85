@@ -21,7 +21,7 @@
 
 use crate::acrtc::AcrtcBridge;
 use crate::adpcm::AdpcmPort;
-use crate::audio::{AudioClock, MainDac};
+use crate::audio::{AudioClock, DAC_SIGMA, MainDac};
 use crate::doc::{self, DocBoard, HostDone};
 use crate::dsp::DspPort;
 use crate::fabric::{Access, Dir, HostReply, PortReply, Ports};
@@ -340,6 +340,9 @@ pub struct FabricPorts {
     pub audio: AudioClock,
     /// 本体 DAC（DOC 子基板がないとき port 2 の FIFO を読む）。
     pub main_dac: MainDac,
+    /// 前のスロットの σ（q1＋15 ns）より後の拍の数が奇数か（次のスロットの頭の取込みに足す。DR-170）。
+    #[serde(default)]
+    dac_carry: bool,
     /// ADPCM のアダプタ（port 5 の FIFO を読む）。
     pub adpcm_port: AdpcmPort,
     /// DSP のアダプタ（port 3・4 の FIFO の向こう）。
@@ -371,6 +374,7 @@ impl FabricPorts {
             acrtc: AcrtcBridge::new(),
             audio: AudioClock::new(),
             main_dac: MainDac::new(),
+            dac_carry: false,
             adpcm_port: AdpcmPort::new(),
             dsp: DspPort::new(),
             doc_board: DocBoard::new(),
@@ -517,6 +521,7 @@ impl FabricPorts {
         let end = self.now + n * SLOT;
         let beats = self.audio.run(end);
         debug_assert_eq!(beats, 0);
+        debug_assert!(!self.dac_pending());
         self.adpcm_port.run(end, &mut self.adpcm);
         if !self.dsp.idling() {
             if self.defer.dsp_from < self.now {
@@ -556,6 +561,11 @@ impl FabricPorts {
     /// 次に進めるスロットの頭の時刻。
     pub fn now(&self) -> Time {
         self.now
+    }
+
+    /// 前のスロットの拍が、次のスロットの頭の本体 DAC の取込みに効くか（拍のないスロットでも `run_slot` で進める）。
+    pub fn dac_pending(&self) -> bool {
+        self.dac_carry && !self.doc
     }
 
     /// 68000 から DOC の窓（0x210000〜0x2101FF）へのバスサイクルを始める。`s0` は S0 の立上り。
@@ -603,11 +613,14 @@ impl Ports for FabricPorts {
         let end = t0 + SLOT;
         self.acrtc.run_slot(t0, starting.filter(|a| a.port == 1));
         let beat = self.audio.beat_at();
-        let beats = self.audio.run(end);
+        // 本体 DAC：(σ(t0−1), σ(t0)] の拍の数が奇数なら、このスロットの頭で取り込む（DR-170）
+        let (early, late) = self.audio.run_split(t0 + DAC_SIGMA + 1, end);
+        let beats = early + late;
         if !self.doc {
-            for _ in 0..beats {
-                self.main_dac.beat(&mut self.dac);
+            if self.dac_carry != (early & 1 == 1) {
+                self.main_dac.act(&mut self.dac);
             }
+            self.dac_carry = late & 1 == 1;
         }
         self.adpcm_port.run(end, &mut self.adpcm);
         // DSP：RESET の間は、拍の来ないスロットを後でまとめて進める（FIFO を変える側が先に進める）

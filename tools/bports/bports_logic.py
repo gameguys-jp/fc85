@@ -1,8 +1,9 @@
-"""B 基板のポートのつなぎ（docs/spec/bports.md、DR-169）の PAL の式と時間を確かめる。
+"""B 基板のポートのつなぎ（docs/spec/bports.md、DR-169、DR-170）の PAL の式と時間を確かめる。
 
-PAL の式は `pal/bports.pal`（BDC、BWQ、TA、TB、RMX）。ほかの部品（74S260、74S138×2、74S03、74S00、74S74、
-74LS163A×8、74S157×4、74LS688×2、74LS374×6、74LS283×4、74LS240×2、74LS244、HM6264P-10×8）は、ここで
-振る舞いの模型にする。ADPCM と本体 DAC の中身（ADPCM の窓の読出しの値）は次の段で足す。
+PAL の式は `pal/bports.pal`（BDC、BWQ、TA、TB、RMX、APS、ANB、ACT、HLF、DSQ、ACK）。ほかの部品（74S260、
+74S138×2、74S03、74S00、74S74、74LS163A×8、74S157×4、74LS688×2、74LS374×6、74LS283×4、74LS240×2、74LS244、
+HM6264P-10×8、74S175、74S169×4、74LS169×3、74LS273、74LS175、74LS253×4、74LS298×4、67401）は、ここで振る舞いの
+模型にする。
 
 - BDC・RMX（組合せ）：入力の全部の組合せで、意図した論理と同じか。BWQ の WC2–WC0 も番地の全部で。
 - 窓の答え（`check_bus`）：68000 のバスサイクル（2 つの窓の正しい語・外れた番地・バイトの読み書き、ほかの
@@ -15,11 +16,24 @@ PAL の式は `pal/bports.pal`（BDC、BWQ、TA、TB、RMX）。ほかの部品�
   立上り（非同期）、PORT_RESET、68000 の RESET を乱数で混ぜる。スロットの規則（エミュレータの模型。下の
   `TemporalRef`）とスロットごとに同じか。ポインタが q1 の縁でだけ変わり、SRAM のアクセスの間は番地と SEL が
   正しいか。
+- HLF（組合せ）：入力の全部の組合せで、意図した論理と同じか。
+- ADPCM（`check_adpcm`）：APS・ANB・ACT・HLF・74S175・74S169×2・67401×2 を縁ごとに回し、非同期の V̄C̄K̄、
+  Fabric の port 5 の書込み、CPU の CTRL・STATUS の読み書き、68000 の RESET、PORT_RESET、EMPTY のテストピンを
+  乱数で混ぜる。スロットの規則（エミュレータの模型。下の `AdpcmRef`）とスロットごとに同じか。V̄C̄K̄ の立上りを
+  取り込むスロットが、エミュレータの時刻の規則（`emu_vck_head`）と同じか。
+- 本体 DAC（`check_dac`）：DSQ・74S175・74S169×2・74LS298×4・67401×4 を縁ごとに回し、拍（BTG。8 MHz か外部の
+  クロック）、Fabric の port 2 の書込み、CPU の DAC_CTRL・DAC_STATUS・DAC_DATA の読み書き、RESET、PORT_RESET、
+  テストピンを混ぜて、`DacRef` と比べる。拍を取り込むスロットが、エミュレータの時刻の規則（`emu_beat_head`）と
+  同じか。
+- 音声クロック（`check_audio`）：ACK・74LS169×3・N のレジスタを ACLK の縁ごとに回し、AUDIO_N の書込みと
+  電源投入を混ぜて、エミュレータの `AudioClock`（`AudioRef`）と拍と TRIGGER 3 のレベルが同じか。
 - 時間の予算（`--budget`）。
 
 `py tools/bports/bports_logic.py` で全部を回す（--seed）。
 """
 import argparse
+import bisect
+import math
 import random
 import sys
 from pathlib import Path
@@ -686,6 +700,743 @@ def check_temporal(pals, rng, runs=4, slots=6000, mix=None):
     return total, errors
 
 
+# ---------------------------------------------------------------- ADPCM・本体 DAC・音声クロック（§05）
+
+SLOT = 4 * P
+TAU3 = 3 * P + 15.0     # 74S175 が V̄C̄K̄ を取る時刻のうち、APS が見るもの（q3＋15。PH0↑）
+SIGMA = P + 15.0        # 74S175 が BTG を取る時刻のうち、DSQ が見るもの（q1＋15。PH0↑）
+ORH = 70.0              # 67401 の SO↓ → OR↑（tORH の最大。付録 A.1）
+WIN = 10.0              # 74S175 の取りの窓（tSU 5・保持 3 に余裕を足したもの）。この中の変化は乱数で取る
+
+
+def emu_vck_head(t):
+    """エミュレータの規則（adpcm.rs）：時刻 t の V̄C̄K̄ の立上りを取り込むスロットの頭。t が (τ3(j−1), τ3(j)]
+    なら j＋1（τ3(j) はスロット j の q3＋15）。"""
+    return math.ceil((t - TAU3) / SLOT) + 1
+
+
+def emu_beat_head(t):
+    """エミュレータの規則（ports.rs）：時刻 t の拍（音声クロックの縁）を取り込むスロットの頭。t が
+    (σ(h−1), σ(h)] なら h（σ(h) はスロット h の q1＋15）。"""
+    return math.ceil((t - SIGMA) / SLOT)
+
+
+class Wave:
+    """非同期の信号。変化の時刻の列（昇順）と、始めのレベル。"""
+
+    def __init__(self, level, edges):
+        self.level0 = level
+        self.edges = edges
+
+    def at(self, t):
+        return self.level0 != bool(bisect.bisect_right(self.edges, t) & 1)
+
+    def clean(self, t):
+        i = bisect.bisect_left(self.edges, t - WIN)
+        return not (i < len(self.edges) and self.edges[i] <= t + WIN)
+
+    def sample(self, t, rng):
+        """74S175 が時刻 t に取る値（変化が窓の中なら乱数）。"""
+        return self.at(t) if self.clean(t) else rng.random() < 0.5
+
+
+class Fifo401:
+    """67401 を幅に並べた FIFO（付録 A.1）。出力 Q は先頭の語（空なら最後に出した語）。SO の立上りで先頭の語を
+    渡し（OR が下がる）、立下りで次の語を出す（tORH の後に OR が上がる）。空のときに上げた SO は、途中で語が来ても
+    捨てる [P]。書いた語は SI の立上りで出力に見える（通り抜けの時間は扱わない。エミュレータと同じ [V]）。
+    MR の後の Q は 0 [V]。"""
+
+    def __init__(self, mask):
+        self.mask = mask
+        self.items = []
+        self.last = 0
+        self.so = False
+        self.take = False
+        self.fall = -1e9
+
+    def q(self):
+        return self.items[0] if self.items else self.last
+
+    def or_line(self, t):
+        return bool(self.items) and not self.so and t >= self.fall + ORH
+
+    def push(self, v):
+        if len(self.items) < 64:
+            self.items.append(v & self.mask)
+
+    def so_up(self):
+        self.so = True
+        self.take = bool(self.items)
+
+    def so_down(self, t):
+        self.so = False
+        self.fall = t
+        if self.take and self.items:
+            self.last = self.items.pop(0)
+        self.take = False
+
+    def reset(self):
+        self.items = []
+        self.last = 0
+
+
+class FifoRef:
+    """エミュレータの fifo.rs：中身と、外の 7 bit のカウンタ（Shift In と Shift Out のパルスを数える）。`pin` は
+    EMPTY のテストピン（'low' で OR の線が 1、'high' で 0）。"""
+
+    def __init__(self, mask, pin=None):
+        self.mask = mask
+        self.items = []
+        self.last = 0
+        self.count = 0
+        self.pin = pin
+
+    def or_(self):
+        return {None: bool(self.items), 'low': True, 'high': False}[self.pin]
+
+    def shift_in(self, v):
+        self.count = (self.count + 1) & 0x7F
+        if len(self.items) < 64:
+            self.items.append(v & self.mask)
+
+    def shift_out(self):
+        self.count = (self.count - 1) & 0x7F
+        if self.items:
+            self.last = self.items.pop(0)
+        return self.last
+
+    def peek(self):
+        return self.items[0] if self.items else self.last
+
+    def reset(self):
+        self.items = []
+        self.last = 0
+        self.count = 0
+
+
+class AdpcmRef:
+    """スロットの規則（エミュレータの adpcm.rs。DR-170）。スロット s の頭で取込み（V̄C̄K̄ の立上り）、アクセス s で
+    Fabric の書込み、そのあとに q1(s+1) の縁の CPU の書込み・68000 の RESET・PORT_RESET。CPU の読出し（q3(m) で
+    取る）はスロット m−1 の終わりの値。"""
+
+    CTRL0 = 0x03                 # RESET、S1
+
+    def __init__(self, pin):
+        self.fifo = FifoRef(0xFF, pin)
+        self.ctrl = self.CTRL0
+        self.under = False
+        self.second = False
+        self.nib = None          # MSM5205 の D（電源投入時は決まらない）
+        self.other = None
+
+    def act(self):
+        if self.ctrl & 1:
+            self.second = False
+            return
+        if not self.second:
+            if self.fifo.or_():
+                b = self.fifo.shift_out()
+            else:
+                self.under = True
+                b = self.fifo.peek() if self.ctrl & 0x10 else 0x08
+            hi, lo = b >> 4, b & 15
+            self.nib, self.other = (lo, hi) if self.ctrl & 8 else (hi, lo)
+        else:
+            self.nib = self.other
+        self.second = not self.second
+
+    def write_ctrl(self, v):
+        self.ctrl = v & 0x3F
+        if self.ctrl & 1:
+            self.second = False
+
+    def write_status(self, v):
+        if v & 0x100:
+            self.under = False
+
+    def rstn(self):
+        self.ctrl = self.CTRL0
+        self.second = False
+
+    def port_reset(self):
+        self.fifo.reset()
+        self.second = False
+
+    def status(self, vck):
+        c = self.fifo.count
+        return c | self.under << 8 | (c <= 32) << 9 | vck << 10
+
+
+def _windows(rng, n_edges, spans):
+    """非同期の窓（始め, 終わり）の列を、縁ごとの L（True）にする（tSU・保持にかかる縁は乱数）。"""
+    low = [False] * n_edges
+    for a, b in spans:
+        for n in range(max(0, int(a // P) - 2), min(n_edges, int(b // P) + 3)):
+            v = _seen(n, a, b)
+            if v or (v is None and rng.random() < 0.5):
+                low[n] = True
+    return low
+
+
+def _port_reset_span(rng, c):
+    """PORT_RESET の PRST の L の窓（Temporal と同じ。取込みのスロット c）。"""
+    e4 = 4 * (c - 1) if rng.random() < 0.5 else 4 * (c - 1) + 2
+    a = e4 * P + rng.uniform(5, 135)
+    b = rng.uniform((4 * (c + 1) + 1) * P + 5, (4 * (c + 2)) * P - 1.5)
+    return a, b
+
+
+def _first_low(low):
+    """L の窓ごとの、最初に L と見た縁（RESET 命令が効くスロット m ＝（縁＋1）÷4）。"""
+    firsts = []
+    prev = False
+    for n, v in enumerate(low):
+        if v and not prev:
+            firsts.append(n)
+        prev = v
+    return firsts
+
+
+class _Scenario:
+    """ADPCM と DAC の共通の筋書き：Fabric の書込みの割合、CPU の操作、RESET 命令、PORT_RESET（RESET・DIRECT の
+    間だけ）。"""
+
+    RESET_SLOTS = 3
+
+    def __init__(self, rng, slots, ops_w, ops_r, hold_on, hold_off, fresh):
+        self.rng = rng
+        self.slots = slots
+        self.p_write = rng.uniform(0.05, 0.45)
+        self.ops = {}
+        self.rst_spans = []
+        self.prst = {}
+        self.quiet_fab = set()
+        self.blind = set()
+        m = self.RESET_SLOTS + 2
+        self.ops[m] = fresh()
+        m += 3
+        while m < slots - 14:
+            x = rng.random()
+            if x < 0.01:
+                # PORT_RESET は止めている間（ADPCM は RESET、DAC は DIRECT）。c−1〜c+1 は Fabric が書かず、c−2〜c は
+                # 比べない（回路は早く消える。bports.md §05）
+                self.ops[m] = hold_on()
+                c = m + 3
+                self.prst[c] = _port_reset_span(rng, c)
+                self.quiet_fab.update(range(c - 1, c + 2))
+                self.blind.update(range(c - 2, c + 1))
+                self.ops[c + 4] = hold_off()
+                m = c + 7
+                continue
+            if x < 0.014:
+                a = (4 * m) * P + 30 + rng.uniform(0, 30)
+                b = a + rng.uniform(300, 1500)
+                self.rst_spans.append((a, b))
+                m = int(b // SLOT) + 3
+                self.ops[m] = fresh()
+                m += 3
+                continue
+            if x < 0.3:
+                self.ops[m] = ops_w(rng)
+                m += rng.randint(2, 4)
+            elif x < 0.55:
+                self.ops[m] = (rng.choice(ops_r),)
+                m += rng.randint(2, 4)
+            else:
+                m += 1
+        n = 4 * slots
+        self.resn = [k >= 4 * self.RESET_SLOTS for k in range(n)]
+        rl = _windows(rng, n, self.rst_spans)
+        self.rstn = [self.resn[k] and not rl[k] for k in range(n)]
+        self.rst_e = _first_low(rl)          # RSTN を最初に L と見た縁（RESET 命令ごと）
+        pl = _windows(rng, n, list(self.prst.values()))
+        self.prstn = [self.resn[k] and not pl[k] for k in range(n)]
+        self.prst_m = {c + 2 for c in self.prst}
+
+    def si_seen(self, wr, k, q):
+        """Fabric の STB1 の SI（q2＋50 〜 次の q0＋50 で L）を縁で見る値。"""
+        if q == 0 and wr[k - 1] is not None:
+            return False
+        if (q == 3 and wr[k] is not None) or (q == 1 and wr[k - 1] is not None):
+            return self.rng.random() < 0.5
+        return True
+
+
+class AdpcmSim:
+    """ADPCM の回路を縁ごとに回し、`AdpcmRef` とスロットごとに比べる。"""
+
+    def __init__(self, rng, slots, pin=None):
+        self.rng = rng
+        self.pin = pin
+
+        def ctrl(reset):
+            return (rng.randrange(1 << 16) & ~1 | reset) & 0xFFFF
+
+        def ops_w(r):
+            if r.random() < 0.6:
+                return ('C', ctrl(int(r.random() < 0.08)))
+            return ('S', r.randrange(1 << 16))
+        self.sc = _Scenario(rng, slots, ops_w, ('rC', 'rS', 'rS'), lambda: ('C', ctrl(1)), lambda: ('C', ctrl(0)),
+                            lambda: ('C', ctrl(0)))
+        # RESET 命令：縁 e で ARES が立つ。q0〜q2(x) なら q3(x) の FD を止める（頭 x の前 ＝ m＝x）。q3(x) なら頭 x の
+        # 取込みは起きる（m＝x＋1）。q2(x) のときは、比べる q1(x) の縁ではまだ消えていないので、s＝x−1 は比べない
+        self.rst_m = {(e + 1) // 4 for e in self.sc.rst_e}
+        self.rst_blind = {(e + 1) // 4 - 1 for e in self.sc.rst_e if e % 4 == 2}
+        # V̄C̄K̄（384 kHz の分周で、16 MHz と非同期）。H・L の長さを 2.5〜12 スロットに縮める
+        t, edges = rng.uniform(0, SLOT), []
+        while t < slots * SLOT:
+            t += rng.uniform(2.5, 12) * SLOT
+            edges.append(t)
+        self.vck = Wave(rng.random() < 0.5, edges)
+
+    def run(self, pals):
+        rng, sc = self.rng, self.sc
+        aps, anb, act, hlf = pals['APS'], pals['ANB'], pals['ACT'], pals['HLF']
+        slots = sc.slots
+        ref = AdpcmRef(self.pin)
+        fifo = Fifo401(0xFF)
+        # 電源投入時はでたらめ
+        r_aps = {k: rng.random() < 0.5 for k in ('VS3', 'FD', 'SEC', 'SO5', 'UNDA', 'CEN5N', 'UD5', 'ORQ')}
+        r_anb = {k: rng.random() < 0.5 for k in ('N3', 'N2', 'N1', 'N0', 'O3', 'O2', 'O1', 'O0')}
+        r_act = {k: rng.random() < 0.5 for k in ('ARES', 'AS1', 'AS2', 'LOWF', 'NOREP', 'HIRQ')}
+        vs1, vs2 = rng.random() < 0.5, rng.random() < 0.5
+        cnt = rng.randrange(256)
+        wr = [None] * (slots + 1)
+        acts = {}                       # スロットの頭 → 取り込む（74S175 の τ3 の取りの立上り）
+        prev_s = None
+        snaps = {}
+        errors = []
+        counts = {'acts': 0, 'under': 0, 'writes': 0, 'reads': 0, 'ops': 0, 'prst': len(sc.prst),
+                  'rst': len(self.rst_m), 'wrap': 0, 'emu': 0}
+
+        def nib(r, names):
+            return sum(r[k] << (3 - i) for i, k in enumerate(names))
+
+        def hlf_out(t):
+            o = fifo.or_line(t)
+            ir = len(fifo.items) < 64
+            e = {f'Q{i}': bool(cnt >> i & 1) for i in range(7)}
+            e.update({'IR5A': ir, 'IR5B': ir, 'OR5A': o, 'OR5B': o, 'HIRQ': r_act['HIRQ']})
+            c = pal_comb(hlf, e)
+            line = {None: c['OR5'][0], 'low': True, 'high': False}[self.pin]
+            return c, line
+
+        for k in range(slots):
+            for q in range(4):
+                n = 4 * k + q
+                t = n * P
+                ph = (q - 1) % 4
+                op = sc.ops.get(k) if q == 1 else None
+                kind = op[0] if op else None
+                bd = op[1] if kind in ('C', 'S') else rng.randrange(1 << 16)
+                if q == 3 and kind is None and sc.ops.get(k, ('',))[0] in ('rC', 'rS'):
+                    # 68000 が q3(k) で取る読出し（縁の前の値）
+                    rk = sc.ops[k][0]
+                    c, _ = hlf_out(t)
+                    if rk == 'rC':
+                        g = sum(r_act[x] << i for i, x in enumerate(('ARES', 'AS1', 'AS2', 'LOWF', 'NOREP', 'HIRQ')))
+                        e = snaps[k - 1][0]
+                    else:
+                        g = (cnt & 0x7F) | r_aps['UNDA'] << 8 | c['HALF'][0] << 9 | vs2 << 10
+                        tv = (k - 1) * SLOT + TAU3
+                        vck = self.vck.at(tv) if self.vck.clean(tv) else vs2
+                        e = snaps[k - 1][1] | vck << 10
+                    counts['reads'] += 1
+                    if g != e:
+                        errors.append(f'スロット {k}：CPU の読出し {rk} {g:04X}（規則 {e:04X}）')
+                if q == 2 and k >= sc.RESET_SLOTS and k not in sc.quiet_fab and \
+                        (len(ref.fifo.items) < 64) and rng.random() < sc.p_write:
+                    wr[k] = rng.randrange(256)
+                if q == 2:
+                    # SO の後の q2 では OR がまだ戻っていない（tORH）が、次の取込みは 2 スロット以上あと
+                    _, or5 = hlf_out(t)
+                else:
+                    or5 = rng.random() < 0.5                # q2 のほかの縁では使わない
+                env_act = {'ACTN': kind != 'C', 'RSTN': sc.rstn[n], 'ORQ': r_aps['ORQ'], **r_act}
+                env_act.update({f'BD{i}': bool(bd >> i & 1) for i in range(6)})
+                c_act, _, n_act = act.eval(env_act)
+                env_aps = {'PH1': bool(ph & 2), 'PH0': bool(ph & 1), 'VS2': vs2, 'ARES': r_act['ARES'],
+                           'RST5N': sc.prstn[n], 'OR5': or5, 'SI5N': sc.si_seen(wr, k, q), 'ASTN': kind != 'S',
+                           'BD8': bool(bd & 0x100), 'RESN': sc.resn[n], **r_aps}
+                _, _, n_aps = aps.eval(env_aps)
+                d = fifo.q()
+                env_anb = {f'D{i}': bool(d >> i & 1) for i in range(8)}
+                env_anb.update({'FD': r_aps['FD'], 'SEC': r_aps['SEC'], 'LOWF': r_act['LOWF'],
+                                'REPL': c_act['REPL'], **r_anb})
+                _, _, n_anb = anb.eval(env_anb)
+                # 74S169×2（縁の前の値で）
+                if not sc.prstn[n]:
+                    cnt = 0
+                elif not r_aps['CEN5N']:
+                    cnt = (cnt + (1 if r_aps['UD5'] else -1)) & 0xFF
+                so_old = r_aps['SO5']
+                r_aps = {x: n_aps[x] for x in r_aps}
+                r_act = {x: n_act[x] for x in r_act}
+                r_anb = {x: n_anb[x] for x in r_anb}
+                # 縁の後
+                if not sc.prstn[n]:
+                    fifo.reset()
+                if r_aps['SO5'] and not so_old:
+                    fifo.so_up()
+                elif so_old and not r_aps['SO5']:
+                    fifo.so_down(t + 10)
+                if q == 0 and k and wr[k - 1] is not None and sc.prstn[n]:
+                    fifo.push(wr[k - 1])
+                if q in (1, 3):
+                    vs2, vs1 = vs1, self.vck.sample(t + 15, rng)
+                    if q == 3:
+                        if vs1 and prev_s is False:
+                            acts[k + 1] = True
+                        prev_s = vs1
+                if q != 1 or k == 0:
+                    continue
+                # ---- スロットの規則：スロット s＝k−1 を進め、q1(k) の縁の後の回路と比べる
+                s = k - 1
+                if acts.get(s):
+                    po, pu = ref.fifo.count, ref.under
+                    ref.act()
+                    counts['acts'] += not ref.ctrl & 1
+                    counts['under'] += ref.under and not pu
+                    counts['wrap'] += ref.fifo.count > 64 and po <= 64
+                if wr[s] is not None:
+                    ref.fifo.shift_in(wr[s])
+                    counts['writes'] += 1
+                if s == sc.RESET_SLOTS - 2:
+                    # RESN（と PRST）が戻るのは q0(RESET_SLOTS)。その前の取込みと書込みは消える
+                    ref.port_reset()
+                    ref.under = False
+                m = s + 1
+                if m in self.rst_m:
+                    ref.rstn()
+                o = sc.ops.get(m)
+                if o and o[0] == 'C':
+                    ref.write_ctrl(o[1])
+                    counts['ops'] += 1
+                elif o and o[0] == 'S':
+                    ref.write_status(o[1])
+                    counts['ops'] += 1
+                if m in sc.prst_m:
+                    ref.port_reset()
+                snaps[s] = (ref.ctrl, ref.status(0))
+                if s < sc.RESET_SLOTS or s in sc.blind or s in self.rst_blind:
+                    continue
+                c, _ = hlf_out(t + 20)
+                # ARES を立てた縁の次の縁で SEC が消える（q1 で書いて q2 で消える。次の取込みは q0 なので見えない）
+                cur = (fifo.items, fifo.q(), cnt & 0x7F, r_aps['UNDA'], r_aps['SEC'] and not r_act['ARES'],
+                       sum(r_act[x] << i for i, x in enumerate(('ARES', 'AS1', 'AS2', 'LOWF', 'NOREP', 'HIRQ'))),
+                       c['IRQ3N'][1] and not c['IRQ3N'][0])
+                want = (ref.fifo.items, ref.fifo.peek(), ref.fifo.count, ref.under, ref.second, ref.ctrl,
+                        bool(ref.ctrl & 0x20) and ref.fifo.count <= 32)
+                if cur != want:
+                    errors.append(f'スロット {s}：回路 {cur[1:]}・{cur[0][:4]}、規則 {want[1:]}・{want[0][:4]}')
+                if ref.nib is not None and nib(r_anb, ('N3', 'N2', 'N1', 'N0')) != ref.nib:
+                    errors.append(f'スロット {s}：MSM5205 の D {nib(r_anb, ("N3", "N2", "N1", "N0"))}（規則 {ref.nib}）')
+                if ref.other is not None and nib(r_anb, ('O3', 'O2', 'O1', 'O0')) != ref.other:
+                    errors.append(f'スロット {s}：もう片方のニブル（規則 {ref.other}）')
+                if len(errors) > 20:
+                    return counts, errors
+        # エミュレータの時刻の規則：取りの窓にかからない立上りは、emu_vck_head のスロットで取り込む
+        for t in self.vck.edges:
+            if not self.vck.at(t + 1) or t > (slots - 4) * SLOT or t < 4 * SLOT:
+                continue
+            j = math.ceil((t - TAU3) / SLOT)
+            if self.vck.clean(j * SLOT + TAU3) and self.vck.clean((j - 1) * SLOT + TAU3):
+                counts['emu'] += 1
+                if not acts.get(emu_vck_head(t)):
+                    errors.append(f'V̄C̄K̄ の立上り {t:.1f}：エミュレータの規則のスロット {emu_vck_head(t)} で取り込まない')
+        return counts, errors
+
+
+def check_adpcm(pals, rng, runs=4, slots=5000):
+    total = {}
+    errors = []
+    for i in range(runs):
+        pin = (None, None, 'low', 'high')[i % 4]
+        c, e = AdpcmSim(rng, slots, pin).run(pals)
+        for k, v in c.items():
+            total[k] = total.get(k, 0) + v
+        errors += e
+    return total, errors
+
+
+class DacRef:
+    """スロットの規則（エミュレータの audio.rs の MainDac。DR-170）。スロット s の頭で取込み、アクセス s で Fabric の
+    書込み、そのあとに q1(s+1) の縁の CPU の書込み・RESET 命令・PORT_RESET。"""
+
+    def __init__(self, pin):
+        self.fifo = FifoRef(0xFFFF, pin)
+        self.latch = None        # 74LS298 の電源投入時の値は決まらない
+        self.direct = False
+        self.under = False
+
+    def act(self):
+        if self.direct:
+            return
+        if self.fifo.or_():
+            self.latch = self.fifo.shift_out()
+        else:
+            self.under = True
+
+
+class DacSim:
+    """本体 DAC の回路を縁ごとに回し、`DacRef` とスロットごとに比べる。拍は 8 MHz（N は 1〜33）か外部のクロック。"""
+
+    def __init__(self, rng, slots, pin=None, external=False):
+        self.rng = rng
+        self.pin = pin
+
+        def ops_w(r):
+            x = r.random()
+            if x < 0.35:
+                return ('DC', r.randrange(1 << 16) & ~1 | int(r.random() < 0.15))
+            if x < 0.6:
+                return ('DS', r.randrange(1 << 16))
+            return ('DD', r.randrange(1 << 16))
+        self.sc = _Scenario(rng, slots, ops_w, ('rDC', 'rDS', 'rDD'), lambda: ('DC', 1), lambda: ('DC', 0),
+                            lambda: ('DC', 0))
+        # RESET 命令：縁 e で DIRECT が落ちる。頭 h の取込み（縁 4h＋4）は e ≦ 4h＋3 なら新しい値を見る（m＝e÷4）。
+        # q2・q3 のときは、比べる q1(m) の縁ではまだ落ちていないので、s＝m−1 は比べない
+        self.rst_m = {e // 4 for e in self.sc.rst_e}
+        self.rst_blind = {e // 4 - 1 for e in self.sc.rst_e if e % 4 in (2, 3)}
+        # 拍：ACLK の立上り（8 MHz は q0・q2＋t_div、外部は非同期）の N 個ごと。BTG はそこから tCO 後に返る
+        self.external = external
+        n = rng.choice((1, 2, 3, 3, 4, 5, 7, 10, 17, 33))
+        if external:
+            period = rng.uniform(60, 400)
+            t0 = rng.uniform(0, period)
+            n = rng.choice((1, 2, 3, 5, 9))
+        else:
+            period = 2 * P
+            t0 = rng.uniform(9, 15)
+        self.n = n
+        beats, toggles = [], []
+        k = rng.randrange(n)
+        while True:
+            at = t0 + k * period
+            if at > slots * SLOT:
+                break
+            beats.append(at - (0 if external else t0))
+            toggles.append(at + rng.uniform(3, 15))
+            k += n
+        self.beats = beats
+        self.btg = Wave(rng.random() < 0.5, toggles)
+
+    def run(self, pals):
+        rng, sc = self.rng, self.sc
+        dsq = pals['DSQ']
+        slots = sc.slots
+        ref = DacRef(self.pin)
+        fifo = Fifo401(0xFFFF)
+        regs = {k: rng.random() < 0.5 for k in ('BS3', 'ORQD', 'LDDN', 'SO2', 'UNDDN', 'DIRECT', 'CEN2N', 'UD2')}
+        bs1, bs2 = rng.random() < 0.5, rng.random() < 0.5
+        cnt = rng.randrange(256)
+        latch = rng.randrange(1 << 16)
+        wr = [None] * (slots + 1)
+        acts = set()
+        prev_s = None
+        snaps = {}
+        errors = []
+        counts = {'acts': 0, 'under': 0, 'writes': 0, 'reads': 0, 'ops': 0, 'prst': len(sc.prst),
+                  'rst': len(self.rst_m), 'wrap': 0, 'emu': 0}
+        for k in range(slots):
+            for q in range(4):
+                n = 4 * k + q
+                t = n * P
+                op = sc.ops.get(k) if q == 1 else None
+                kind = op[0] if op else None
+                bd = op[1] if kind in ('DC', 'DS', 'DD') else rng.randrange(1 << 16)
+                if q == 3 and kind is None and sc.ops.get(k, ('',))[0] in ('rDC', 'rDS', 'rDD'):
+                    rk = sc.ops[k][0]
+                    g = {'rDC': int(regs['DIRECT']), 'rDS': (cnt & 0x7F) | (not regs['UNDDN']) << 8,
+                         'rDD': latch}[rk]
+                    e = snaps[k - 1][('rDC', 'rDS', 'rDD').index(rk)]
+                    counts['reads'] += 1
+                    if e is not None and g != e:
+                        errors.append(f'スロット {k}：CPU の読出し {rk} {g:04X}（規則 {e:04X}）')
+                if q == 2 and k >= sc.RESET_SLOTS and k not in sc.quiet_fab and \
+                        (len(ref.fifo.items) < 64) and rng.random() < sc.p_write:
+                    wr[k] = rng.randrange(1 << 16)
+                if q == 0:
+                    or2 = rng.random() < 0.5                # q0 の縁では取らない
+                else:
+                    or2 = {None: fifo.or_line(t), 'low': True, 'high': False}[self.pin]
+                env = {'WPHN': q != 0, 'BS2': bs2, 'OR2': or2, 'SIDN': sc.si_seen(wr, k, q),
+                       'DCN': kind != 'DC', 'DSN': kind != 'DS', 'DDN': kind != 'DD',
+                       'BD0': bool(bd & 1), 'BD8': bool(bd & 0x100), 'RSTN': sc.rstn[n], 'RESN': sc.resn[n], **regs}
+                _, _, nxt = dsq.eval(env)
+                if not sc.prstn[n]:
+                    cnt = 0
+                elif not regs['CEN2N']:
+                    cnt = (cnt + (1 if regs['UD2'] else -1)) & 0xFF
+                old = regs
+                regs = {x: nxt[x] for x in regs}
+                if not sc.prstn[n]:
+                    fifo.reset()
+                if old['LDDN'] and not regs['LDDN']:
+                    latch = bd if regs['DIRECT'] else fifo.q()
+                if regs['SO2'] and not old['SO2']:
+                    fifo.so_up()
+                elif old['SO2'] and not regs['SO2']:
+                    fifo.so_down(t + 10)
+                if q == 0 and k and wr[k - 1] is not None and sc.prstn[n]:
+                    fifo.push(wr[k - 1])
+                if q in (1, 3):
+                    bs2, bs1 = bs1, self.btg.sample(t + 15, rng)
+                    if q == 1:
+                        if prev_s is not None and bs1 != prev_s:
+                            acts.add(k)
+                        prev_s = bs1
+                if q != 1 or k == 0:
+                    continue
+                s = k - 1
+                if s in acts:
+                    counts['acts'] += not ref.direct
+                    counts['under'] += not ref.direct and not ref.fifo.or_()
+                    ref.act()
+                if wr[s] is not None:
+                    ref.fifo.shift_in(wr[s])
+                    counts['writes'] += 1
+                    counts['wrap'] += ref.fifo.count > 64
+                if s == sc.RESET_SLOTS - 2:
+                    # RESN（と PRST）が戻るのは q0(RESET_SLOTS)。その前の取込みと書込みは消える
+                    ref.fifo.reset()
+                    ref.under = False
+                m = s + 1
+                if m in self.rst_m:
+                    ref.direct = False
+                o = sc.ops.get(m)
+                if o and o[0] == 'DC':
+                    ref.direct = bool(o[1] & 1)
+                elif o and o[0] == 'DS' and o[1] & 0x100:
+                    ref.under = False
+                elif o and o[0] == 'DD' and ref.direct:
+                    ref.latch = o[1]
+                counts['ops'] += bool(o and o[0] in ('DC', 'DS', 'DD'))
+                if m in sc.prst_m:
+                    ref.fifo.reset()
+                snaps[s] = (int(ref.direct), ref.fifo.count | ref.under << 8, ref.latch)
+                if s < sc.RESET_SLOTS or s in sc.blind or s in self.rst_blind:
+                    continue
+                cur = (fifo.items, fifo.q(), cnt & 0x7F, not regs['UNDDN'], regs['DIRECT'])
+                want = (ref.fifo.items, ref.fifo.peek(), ref.fifo.count, ref.under, ref.direct)
+                if cur != want:
+                    errors.append(f'スロット {s}：回路 {cur[1:]}・{cur[0][:3]}、規則 {want[1:]}・{want[0][:3]}')
+                if ref.latch is not None and latch != ref.latch:
+                    errors.append(f'スロット {s}：DAC の語 {latch:04X}（規則 {ref.latch:04X}）')
+                if len(errors) > 20:
+                    return counts, errors
+        # エミュレータの時刻の規則：8 MHz では、拍の数が奇数のスロットの頭で取り込む
+        if not self.external:
+            per = {}
+            for b in self.beats:
+                h = emu_beat_head(b)
+                per[h] = per.get(h, 0) + 1
+            for h in range(4, slots - 2):
+                want = per.get(h, 0) % 2 == 1
+                counts['emu'] += want
+                if want != (h in acts):
+                    errors.append(f'拍（N＝{self.n}）：スロット {h} の頭の取込みがエミュレータの規則と違う'
+                                  f'（拍 {per.get(h, 0)}）')
+                    break
+        return counts, errors
+
+
+def check_dac(pals, rng, runs=6, slots=4000):
+    total = {}
+    errors = []
+    for i in range(runs):
+        pin = (None, None, 'low', None, 'high', None)[i % 6]
+        c, e = DacSim(rng, slots, pin, external=i % 3 == 2).run(pals)
+        for k, v in c.items():
+            total[k] = total.get(k, 0) + v
+        errors += e
+    return total, errors
+
+
+class AudioRef:
+    """エミュレータの audio.rs の AudioClock：立上りごとに数え、N（0 は 4096）に達した立上りが拍。書いた N は次の
+    拍から。TRIGGER 3 は拍から 2 クロック H。"""
+
+    def __init__(self):
+        self.count = 0
+        self.n = 0
+        self.n_next = 0
+        self.high = 0
+
+    def rise(self):
+        self.high = max(0, self.high - 1)
+        self.count += 1
+        if self.count >= (self.n or 4096):
+            self.count = 0
+            self.n = self.n_next
+            self.high = 2
+            return True
+        return False
+
+
+def check_audio(pals, rng, runs=3, edges=30000):
+    """ACK・74LS169×3・N のレジスタ（74LS273＋74LS175）を ACLK の縁ごとに回す。AUDIO_N の書込みは ACLK の縁の
+    5〜40 ns 後（次の縁の tSU に間に合う。縁の近くの書込みは [V]）。"""
+    ack = pals['ACK']
+    errors = []
+    counts = {'beats': 0, 'writes': 0}
+    for run in range(runs):
+        doc = run % 3 == 2
+        reset_edges = rng.randint(3, 8)
+        regs = {k: rng.random() < 0.5 for k in ('H1', 'TRG3', 'BTG')}
+        q = rng.randrange(1 << 12)
+        nreg = rng.randrange(1 << 12)
+        ref = AudioRef()
+        btg_ref = False
+        for e in range(edges):
+            resn = e >= reset_edges
+            if not resn:
+                nreg = 0
+            env = {f'Q{i}': bool(q >> i & 1) for i in range(12)}
+            env.update({'RESN': resn, 'DOC': doc, **regs})
+            comb, _, nxt = ack.eval(env)
+            q = nreg if not comb['LOADN'] else (q - 1) & 0xFFF
+            old = regs
+            regs = {k: nxt[k] for k in regs}
+            if not resn:
+                continue
+            beat = ref.rise()
+            counts['beats'] += beat
+            if beat and not doc:
+                btg_ref = not btg_ref
+            if e > reset_edges + 2:
+                if regs['TRG3'] != (ref.high > 0):
+                    errors.append(f'run {run} 縁 {e}：TRG3 {regs["TRG3"]}（規則 {ref.high > 0}、N {ref.n}）')
+                if regs['BTG'] != btg_ref:
+                    errors.append(f'run {run} 縁 {e}：BTG（拍 {beat}）')
+            if old['BTG'] != regs['BTG'] and doc:
+                errors.append(f'run {run} 縁 {e}：DOC 子基板があるのに BTG が返った')
+            if len(errors) > 20:
+                return counts, errors
+            # AUDIO_N の書込み（縁の後）
+            if rng.random() < 0.004:
+                v = rng.choice((0, 1, 2, 3, 4, 5, 9, 17, 40, 100, 0xFFF)) if rng.random() < 0.95 else 0
+                nreg = v
+                ref.n_next = v
+                counts['writes'] += 1
+    return counts, errors
+
+
+HLF_INPUTS = ('Q0', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'IR5A', 'IR5B', 'OR5A', 'OR5B', 'HIRQ')
+
+
+def hlf_intent(e):
+    c = sum(e[f'Q{i}'] << i for i in range(7))
+    half = c <= 32
+    on = e['HIRQ'] and half
+    return {'HALF': (half, True), 'IR5': (e['IR5A'] and e['IR5B'], True), 'OR5': (e['OR5A'] and e['OR5B'], True),
+            'IRQ3N': (False, on)}
+
+
+def check_hlf(pals):
+    return exhaustive(pals['HLF'], HLF_INPUTS, hlf_intent, 'HLF')
+
+
 # ---------------------------------------------------------------- 時間の予算（§06）
 
 TIMES = {
@@ -711,6 +1462,16 @@ TIMES = {
     'PULLUP_1K': 35.0,
     # B と Temporal 子基板の間のヘッダと配線、片道 [P]（渡る回数だけ足す。受ける側のクロックが同じく遅れる分は差し引かない）
     'HDR': 1.5,
+    # TI 1985 Vol 2：74S175（CLK→Q、tSU）、74S169（CLK→Q、ENT→RCO、U/D→RCO、tSU の ENP・ENT と U/D）、
+    # 74LS169B（CLK→Q、CLK→RCO、ENT→RCO、tSU の ENP・ENT と LOAD）、74LS253（データ→Y、/G→Y、S→Y）、
+    # 74LS298（CLK→Q、tSU のデータと WS）、74LS21（tPLH）
+    'S175_CQ': 17.0, 'S175_TSU': 5.0,
+    'S169_CQ': 15.0, 'S169_ENT_RCO': 25.0, 'S169_UD_RCO': 22.0, 'S169_TSU_EN': 14.0, 'S169_TSU_UD': 20.0,
+    'LS169_CQ': 25.0, 'LS169_RCO': 40.0, 'LS169_ENT_RCO': 25.0, 'LS169_TSU_EN': 30.0, 'LS169_TSU_LD': 35.0,
+    'LS253': 25.0, 'LS253_EN': 28.0, 'LS253_SEL': 45.0,
+    'LS298_CQ': 32.0, 'LS298_TSU': 15.0, 'LS298_WS': 25.0, 'LS21': 15.0,
+    # 67401：SO↓ → OR↑（tORH。MMI85 p.7-18、付録 A.1）。次の語は OR↑ までに出るとする [V]
+    'ORH': ORH,
 }
 
 
@@ -777,6 +1538,51 @@ def budget():
          P, t['PAL_TCO'] + t['STB'] + h + t['RAM_TWR']),
         ('t_hold', 'HOLD（q1＋tCO）→ 74S00 → 74S138 の G1 → CS が /WE↓（q2）より前',
          P, t['PAL_TCO'] + t['S00'] + t['S138_EN']),
+        # ---- ADPCM・本体 DAC・音声クロック（§05）
+        ('s_vs2', 'V̄C̄K̄・BTG の同期化：PH0↑（q1・q3＋tCO）→ 74S175 の VS2 → APS（2 つ後の縁、tSU）',
+         2 * P, t['PAL_TCO'] + t['S175_CQ'] + t['PAL_TSU']),
+        ('s_bs2', 'PH0↑（q3＋tCO）→ 74S175 の BS2 → DSQ（次の q0、tSU）',
+         P, t['PAL_TCO'] + t['S175_CQ'] + t['PAL_TSU']),
+        ('s_btg', 'BTG：CLK8（q0・q2＋t_div）→ ACK（tCO）→ 74S175 の BS1（PH0↑ ≧ q1、tSU）',
+         P, t['T_DIV'] + t['PAL_TCO'] + t['S175_TSU']),
+        ('s_si', 'Fabric の Shift In（STB1：q2＋tCO＋STB）→ APS の SI5N・DSQ の SIDN（次の q0、tSU）',
+         2 * P, t['PAL_TCO'] + t['STB'] + t['PAL_TSU']),
+        ('a_repl', 'ORQ（q2＋tCO）→ ACT の REPL → ANB（次の q0、tSU）',
+         2 * P, t['PAL_TCO'] + t['PAL_TPD'] + t['PAL_TSU']),
+        ('a_or', 'SO5↓（q1＋tCO）→ 67401 の OR（tORH）→ HLF → APS の ORQ（次の取込みの前の q2 ＝ 早くて次のスロットの q2、'
+         'tSU）', SLOT + P, t['PAL_TCO'] + t['ORH'] + t['PAL_TPD'] + t['PAL_TSU']),
+        ('d_or', 'SO2↓（q1＋tCO）→ 67401 の OR（tORH）→ U55（74LS21）→ DSQ の ORQD（q3、tSU）。毎スロットの取込みに要る',
+         2 * P, t['PAL_TCO'] + t['ORH'] + t['LS21'] + t['PAL_TSU']),
+        ('c_en', 'CEN5N・CEN2N（q0＋tCO）→ 74S169 の ENT → RCO → 上の 74S169 の ENT（q1、tSU）',
+         P, t['PAL_TCO'] + t['S169_ENT_RCO'] + t['S169_TSU_EN']),
+        ('c_ud', 'UD5・UD2（q0＋tCO）→ 74S169 の U/D → RCO → 上の 74S169 の ENT（q1、tSU）',
+         P, t['PAL_TCO'] + max(t['S169_UD_RCO'] + t['S169_TSU_EN'], t['S169_TSU_UD'])),
+        ('r_cnt', 'CPU の読出し：74S169・ACT・DSQ（q1＋tCO）→ 74LS253 → 74LS245 → 68000（q3 の立下り、tDICL）',
+         2 * P - t['DICL'], max(t['S169_CQ'], t['PAL_TCO']) + t['LS253'] + t['LS245'] + sk),
+        ('r_half', 'CPU の読出し：74S169（q1＋tCO）→ HLF の HALF → RMX → 74LS245 → 68000（q3 の立下り、tDICL）',
+         2 * P - t['DICL'], t['S169_CQ'] + 2 * t['PAL_TPD'] + t['LS245'] + sk),
+        ('r_vck', 'CPU の読出し：PH0↑（q1＋tCO）→ 74S175 の VS2 → RMX → 74LS245 → 68000（q3 の立下り、tDICL）',
+         2 * P - t['DICL'], t['PAL_TCO'] + t['S175_CQ'] + t['PAL_TPD'] + t['LS245'] + sk),
+        ('r_a_oe', 'CPU の読出し：Y3N → BDC（RAN・RDDN）→ 74LS253・74LS244 の許可 → 74LS245 → 68000（S2 から 7 縁、tDICL）',
+         7 * P - t['DICL'], y_at_b + t['PAL_TPD'] + max(t['LS253_EN'], t['LS244_EN']) + t['LS245'] + sk),
+        ('r_a_sel', 'CPU の読出し：番地 A4・A1（AS より前）→ 74LS244 → 74LS253 の S → 74LS245 → 68000（S2 から 7 縁、tDICL）',
+         7 * P - t['DICL'], t['T_DIV'] + t['CHSL'] + t['LS244'] + sk + t['LS253_SEL'] + t['LS245'] + sk),
+        ('r_dac', 'CPU の DAC_DATA の読出し：取込み（LDDN↓ ＝ q0＋tCO）→ 74LS298 → 74LS244 → 74LS245 → 68000'
+         '（q3 の立下り、tDICL）', 3 * P - t['DICL'], t['PAL_TCO'] + t['LS298_CQ'] + t['LS244'] + t['LS245'] + sk),
+        ('d_word', 'SO2↓（q1＋tCO）→ 67401 の次の語（tORH の内）→ 74LS298（次の LDDN↓ ＝ q0＋0、tSU）',
+         3 * P, t['PAL_TCO'] + t['ORH'] + t['LS298_TSU']),
+        ('d_ws', 'DIRECT（q1＋tCO）→ 74LS298 の WS（次の LDDN↓ ＝ q0＋0、tSU）',
+         3 * P, t['PAL_TCO'] + t['LS298_WS']),
+        ('d_cpu', 'CPU の DAC_DATA の書込み：D（S3 の立下り＋t_div＋tCLDO）→ 74LS245 → 74LS298（LDDN↓ ＝ q1＋0、tSU）',
+         4 * P, t['T_DIV'] + t['CLDO'] + t['LS245'] + sk + t['LS298_TSU']),
+        ('k_load', 'ACK（8 MHz）：74LS169（ACLK＋tCO）→ LOADN → 74LS169 の /LOAD（次の ACLK、tSU）',
+         2 * P, t['LS169_CQ'] + t['PAL_TPD'] + t['LS169_TSU_LD']),
+        ('k_term', 'ACK（8 MHz）：74LS169 → TERMN → 帰還 → H1・TRG3・BTG（次の ACLK、tSU）',
+         2 * P, t['LS169_CQ'] + t['PAL_TPD'] + t['PAL_TSU']),
+        ('k_rco', 'ACK（8 MHz）：下の 74LS169 の RCO（ACLK＋CLK→RCO）→ 中の ENP・ENT、上の ENP（次の ACLK、tSU）',
+         2 * P, t['LS169_RCO'] + t['LS169_TSU_EN']),
+        ('k_rco2', 'ACK（8 MHz）：下の RCO（ACLK＋CLK→RCO）→ 中の ENT → RCO → 上の 74LS169 の ENT（次の ACLK、tSU）',
+         2 * P, t['LS169_RCO'] + t['LS169_ENT_RCO'] + t['LS169_TSU_EN']),
     ]
     return rows
 
@@ -819,6 +1625,15 @@ def main(argv=None):
     print(f'temporal: {counts}, {len(errs)} errors')
     show(errs)
     bad += len(errs)
+    errs = check_hlf(pals)
+    print(f'hlf: {len(errs)} errors')
+    show(errs)
+    bad += len(errs)
+    for name, f in (('adpcm', check_adpcm), ('dac', check_dac), ('audio', check_audio)):
+        counts, errs = f(pals, rng)
+        print(f'{name}: {counts}, {len(errs)} errors')
+        show(errs)
+        bad += len(errs)
     errs = check_budget()
     print(f'budget: {len(budget())} paths, {len(errs)} errors')
     show(errs)
