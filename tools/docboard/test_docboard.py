@@ -40,6 +40,9 @@ class TestDocboard(unittest.TestCase):
     def test_budget(self):
         self.assertEqual(dl.check_budget(), [])
 
+    def test_verilog_is_current(self):
+        self.assertEqual(dl.stale(), [])
+
     def test_pal_mutations(self):
         for old, new in (
                 ('/BLK := /E + /S1N', '/BLK := /S1N'),

@@ -335,7 +335,8 @@ fn a_slow_doc_clock_can_time_out_on_the_second_write() {
     // 待ちは E の 1 周期より短い。E の位相（16 MHz の 1 クロックずつ）をすべて試し、終わる位相と止まる位相を
     // 数える。2 byte 目の答えの縁は手計算（`write_answers_by_hand`）と同じ。止まったときも、預かった 1 byte 目は
     // 書く。2 byte 目を 16 スロット目の q1〜q3 にラッチした位相（3 MHz の 1 通り、2 MHz の 3 通り）では、
-    // Fabric は数えないが、P2A が預かったので窓で書く
+    // Fabric は数えず、P2A は預かったので窓で書くが、打ち切りで P2R が出ず U50 は 1 byte 目の値のままなので、
+    // 2 byte 目の番地に 1 byte 目の値を書く（DR-177。回路の HDL の模型と同じ）
     //
     // DR-091 の前は 3 MHz が 36 通りと 6 通り、2 MHz が 15 通りと 49 通り。要素の間隔が 4 から 6 スロットに
     // 延びて、2 byte 目の待ちが 2 スロット短くなった（16 スロット目の q1〜q3 を失う分より大きい）
@@ -367,7 +368,9 @@ fn a_slow_doc_clock_can_time_out_on_the_second_write() {
                 ERROR => {
                     assert!(timed_out, "CLK {clk} 位相 {k}");
                     let latched = k2 == 16;
-                    assert_eq!(written, 1 + usize::from(latched), "CLK {clk} 位相 {k}");
+                    assert_eq!(written, 1, "CLK {clk} 位相 {k}");
+                    let second = r.p.doc_board.wave[0x1001];
+                    assert_eq!(second, if latched { 0x5A } else { 0 }, "CLK {clk} 位相 {k}");
                     n.1 += 1;
                 }
                 x => panic!("CLK {clk} 位相 {k}：{x:#x}"),

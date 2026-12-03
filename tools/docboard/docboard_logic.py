@@ -15,7 +15,8 @@ PAL の式は `pal/docboard.pal`（DRC。クロックは DOC の RAS̄ の反転
 - 時間の予算（`--budget`）：データブックの最大値で。[V] の行は、DOC の資料が値を書かないか、読み方が確かでない
   もので、表に出すが誤りにはしない。
 
-`py tools/docboard/docboard_logic.py` で全部を回す（--seed、--cycles）。
+`py tools/docboard/docboard_logic.py` で全部を回す（--seed、--cycles）。`--verilog` で HDL の模型（tests/docboard_hdl）の
+PAL の Verilog（docboard_pal.v）を書き、`--check` でそれが今の式と同じかを見る（DR-177）。
 """
 import argparse
 import random
@@ -23,10 +24,13 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent / 'fabric'))
 import palasm  # noqa: E402
 
 PAL_FILE = HERE / 'pal' / 'docboard.pal'
+VERILOG_OUT = ROOT / 'tests' / 'docboard_hdl' / 'docboard_pal.v'
+REGEN_V = 'py tools/docboard/docboard_logic.py --verilog'
 
 # 時刻は ns。DOC の CLK は 8 MHz（125 ns）、E の周期は 1000 ns。周期 k は E Low が [1000k, 1000k+500)、
 # E High が [1000k+500, 1000k+1000)。半周期 h の頭（E の縁）を s とする。
@@ -558,12 +562,56 @@ def print_budget():
         print(f'{n:12s} {a:7.1f} {b:7.1f} {a - b:7.1f}{" [V]" if v else "    "}  {desc}')
 
 
+def verilog_source(pals):
+    """PAL ごとの module（doc_<名前>）。HDL の模型（tests/docboard_hdl）が使う。"""
+    out = [
+        '// DOC 子基板の PAL の式（生成したファイル。手で直さない）。',
+        '//',
+        '// 元は tools/docboard/pal/docboard.pal（PALASM の式。docs/spec/docboard.md）。作り直すには、リポジトリの根で',
+        f'// `{REGEN_V}` を実行する。今の式と同じかは `py -m unittest discover -s tools/docboard` で確かめる。',
+        '//',
+        '// 1 つの PAL を 1 つの module にし、口はピン（名前は式のまま、ピンの値）。出力は反転する（`/X := 積和` のピン X',
+        '// は積和の否定）。ピン 1 のクロック（DRC は RAS：DOC の RAS̄ の反転）は、その縁（clk）と許可（ce）に直した（ce は',
+        '// 1）。登録出力の電源投入時の値は INIT_<名前>（既定 1）。つなぎ方は tests/docboard_hdl/docboard.v。',
+        '',
+        '`timescale 1ns / 1ps',
+        '`default_nettype none',
+        '',
+    ]
+    for p in pals.values():
+        out.append(palasm.verilog_module(p, prefix='doc_'))
+        out.append('')
+    out.append('`default_nettype wire')
+    return '\n'.join(out) + '\n'
+
+
+def stale():
+    """生成した Verilog が今の式と違えば、その説明を返す。"""
+    want = verilog_source(load())
+    have = VERILOG_OUT.read_bytes().decode('utf-8') if VERILOG_OUT.exists() else ''
+    if want != have:
+        return [f'{VERILOG_OUT.relative_to(ROOT).as_posix()} が古い（{REGEN_V}）']
+    return []
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--cycles', type=int, default=600)
     ap.add_argument('--budget', action='store_true')
+    ap.add_argument('--verilog', action='store_true', help='tests/docboard_hdl/docboard_pal.v を書く')
+    ap.add_argument('--check', action='store_true', help='docboard_pal.v が今の式と同じか')
     a = ap.parse_args(argv)
+    if a.verilog:
+        VERILOG_OUT.parent.mkdir(parents=True, exist_ok=True)
+        VERILOG_OUT.write_bytes(verilog_source(load()).encode('utf-8'))
+        print(f'wrote {VERILOG_OUT.relative_to(ROOT).as_posix()}')
+        return 0
+    if a.check:
+        errs = stale()
+        for e in errs:
+            print(e)
+        return 1 if errs else 0
     if a.budget:
         print_budget()
         return 0

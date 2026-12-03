@@ -13,9 +13,10 @@
 //!   預かっているものがなければ、番地・データ・向きをラッチする（スロットの頭の 20 ns 後の、16 MHz の
 //!   次の立上り）。回路では、番地の U48–U49（74LS377）は P2A が登録する LDQ でラッチの次の 16 MHz の縁に、
 //!   書込みのデータの U50（74LS377）は答えを数えたスロットの LCLK に取る（fabric.md §08、DR-091）。どちらも
-//!   OP がアクセスの間保つ値で、窓（E High）より前に入るので、模型はラッチの時刻に取る。外部クロックで E を
-//!   短くしたときに U50 が窓に間に合うかは [V]（OI-089 (3)）。書込みはラッチしたらすぐ Fabric に
-//!   終わり（OPDN）を返す。預かっているものがあれば、その窓が終わるまで Fabric を待たせる。
+//!   OP がアクセスの間保つ値で、窓（E High）より前に入るので、模型は番地をラッチの時刻に、U50 を答えを
+//!   数えるスロットの頭に取る。U50 は読出しの答えのスロットにも P2R で FD（U58 が出す読んだ値）を取る [P]
+//!   （DR-177）。外部クロックで E を短くしたときに U50 が窓に間に合うかは [V]（OI-089 (3)）。書込みは
+//!   ラッチしたらすぐ Fabric に終わり（OPDN）を返す。預かっているものがあれば、その窓が終わるまで Fabric を待たせる。
 //! - E を 16 MHz の 2 段の FF で同期化し、預かったアクセスは、同期化した E の立下り（ラッチと同じ縁を
 //!   含む）で次の E High の窓を取る。1 段目は 74ALS74、2 段目は P2A の登録（DR-088）。立下りは
 //!   「2 段目が High で 1 段目が Low」で、それを使う登録は 3 つ（68000 への DTACK、預かりを空ける、窓を
@@ -27,7 +28,9 @@
 //!   直前の E Low の間に出す）による。
 //! - 打ち切り（時間切れ、STOP）：待たせている間なら取り消す。預かった読出しは、窓を取る前なら取り消し、
 //!   窓を取った後なら（E が上がる前でも）窓のアクセスは行い、答えだけを捨てる。P2A の式の「捨てる」段
-//!   （DR-089、DR-110）[V]。預かった書込みは答えた後なので、打ち切りとは関係なく窓で書く。
+//!   （DR-089、DR-110）[V]。預かった書込みは、打ち切りとは関係なく窓で書く。ただし答えを次のスロットに数える
+//!   前に打ち切ると P2R が出ず、U50 は前の値のままなので、窓は前の U50 の値を書く（DR-177。回路の HDL の模型で
+//!   見つけた）。
 //! - 波形 RAM は 64 KiB。DOC の BS（番地の bit 16）はつながず、上下のバンクは同じ RAM（台帳 §2）。
 //! - 68000 のブリッジ（段階 3。OI-055）：DOC の窓（0x210000〜0x2101FF）の reg n は 0x210000＋2n で、
 //!   上位バイトレーン（UDS だけ）。ほかの幅と、子基板がないときは DTACK を返さず、バスの時間切れで
@@ -63,6 +66,9 @@
 //!   （NMOS の入力のピンに残る電荷）[P][V]。CAS̄↓ は取り込みの CLK 2 つ前、RAS̄↓ は 3 つ前、データの
 //!   セットアップは 100 ns（台帳 §3.5）。P2A の窓（E High）の読み書きは入れない（取り込むラッチのセット
 //!   アップが短く、DOC の読出しより後に崩れる）[P][V]。
+//! - 試験の記録（`trace`。DR-177）：`Some` の間は、E の周期ごとに E Low の DOC のサイクルと続く E High の窓の
+//!   使い道を、68000 のブリッジが DTACK を返したアクセスと一緒に残す（DOC 子基板の HDL の模型 tests/docboard_hdl が
+//!   突き合わせに使う）。動きは変えない。
 
 use crate::access::{AccessTime, Path};
 use crate::acrtc::T_OUT;
@@ -403,6 +409,54 @@ pub struct Window {
     pub data: u8,
 }
 
+/// E High の窓の使い道（記録。DR-177）。読出しの値は窓の終わり（E の立下り）で入る。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HighUse {
+    /// 窓なし：CAS̄ を止め、RAS̄ だけで U49 の行を活性化する。
+    Idle {
+        row: u8,
+    },
+    /// P2A の書込み・読出し（読んだ値）。
+    P2aWrite {
+        addr: u16,
+        data: u8,
+    },
+    P2aRead {
+        addr: u16,
+        data: u8,
+    },
+    /// 68000 のブリッジの書込み・読出し（DOC のレジスタの番号と値）。
+    HostWrite {
+        reg: u8,
+        data: u8,
+    },
+    HostRead {
+        reg: u8,
+        data: u8,
+    },
+}
+
+/// E の 1 周期の記録（DR-177）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DocCycle {
+    /// E の立下り（E Low の頭）。
+    pub fall: Time,
+    /// E Low の DOC のサイクル。
+    pub slot: Slot,
+    /// リフレッシュの行（`Slot::Refresh` のとき。ほかは 0）。
+    pub refresh_row: u8,
+    /// 続く E High の窓（E が上がる前は `None`）。
+    pub high: Option<HighUse>,
+}
+
+/// 試験の記録（DR-177）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DocTrace {
+    pub cycles: Vec<DocCycle>,
+    /// 68000 のブリッジが DTACK を返したアクセス（順に）。
+    pub host: Vec<HostDone>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocBoard {
     pub doc: Es5503,
@@ -453,6 +507,12 @@ pub struct DocBoard {
     /// 数える（DR-091）。
     #[serde(default)]
     reply_edge: u8,
+    /// U50（74LS377。LCLK、/EN ＝ P2R）の値。P2A の窓の書込みはこの値を書く（DR-177）。
+    #[serde(default)]
+    u50: u8,
+    /// 次のスロットの P2R で U50 が取る値（答えが q1〜q3 の縁に来た。打ち切りで P2R が出なければ取らない）。
+    #[serde(default)]
+    u50_next: Option<u8>,
     /// DOC のサイクルの数。
     pub cycles: u64,
     /// 最後に訪れたオシレータの読出しと、最後の SIG±。
@@ -491,6 +551,9 @@ pub struct DocBoard {
     /// DOC の読出しの間に合わない bit（CLK の周期と、`dram` の個体と温度で決める。DR-083）。
     #[serde(default)]
     wave_time: AccessTime,
+    /// 試験の記録（DR-177）。既定は `None`。
+    #[serde(skip)]
+    pub trace: Option<DocTrace>,
 }
 
 fn default_sh_alpha() -> u32 {
@@ -579,6 +642,8 @@ impl DocBoard {
             discard: false,
             reply: None,
             reply_edge: 0,
+            u50: 0,
+            u50_next: None,
             cycles: 0,
             last_osc: None,
             last_sig: 0,
@@ -596,6 +661,7 @@ impl DocBoard {
             lines: None,
             dram: wave_dram(),
             wave_time: AccessTime::default(),
+            trace: None,
         }
     }
 
@@ -735,6 +801,9 @@ impl DocBoard {
     /// 打ち切り（時間切れ、STOP）。
     pub fn abort(&mut self) {
         self.reply = None;
+        // 次のスロットに数える答え：打ち切り（q3 の ABQ）で P2R が出ないので、U50 は取らない。預かった書込みは
+        // 窓で前の U50 の値を書く（DR-177）
+        self.u50_next = None;
         // 待たせているアクセス：取り消す。預かっているもの（前の書込み）はそのまま
         if self.queued.take().is_some() {
             return;
@@ -786,6 +855,10 @@ impl DocBoard {
             });
         }
         self.reply_edge = 0;
+        // 前のスロットの q1〜q3 の縁で来た答え：このスロットの P2R で、U50 が LCLK に FD を取る
+        if let Some(v) = self.u50_next.take() {
+            self.u50 = v;
+        }
         // 16 MHz の 4 つの縁と E の縁を時刻の順に。同じ時刻なら E の縁を先にする（FF はセットアップの分だけ
         // 前の値を取る）。次の E の縁は E の縁でだけ変わる
         let mut e = self.next_e_edge();
@@ -806,8 +879,21 @@ impl DocBoard {
             }
             let had = self.reply.is_some();
             self.ff_edge(f);
-            if !had && self.reply.is_some() {
+            if let (false, Some(v)) = (had, self.reply) {
                 self.reply_edge = q as u8;
+                // 答えのスロットの FD：この縁でラッチした書込みなら Fabric が出したデータ、ほかは読出しの答えで
+                // U58 が出した値
+                let fd = match self.req {
+                    Some(r) if r.write && r.at == f => r.data,
+                    _ => v as u8,
+                };
+                // U50 が FD を取るのは P2R の出たスロットの LCLK（q2）。窓の E の立上りはそれより後（fabric.md
+                // §08）なので、q0 の縁の答えはここで、q1〜q3 は次のスロットの頭で入れる
+                if q == 0 {
+                    self.u50 = fd;
+                } else {
+                    self.u50_next = Some(fd);
+                }
             }
         }
         while e.0 < end {
@@ -966,8 +1052,8 @@ impl DocBoard {
                 if let Some(r) = self.req.filter(|r| r.write) {
                     // 列の番地（U48）は A のバス、データ（U50）は AD のバスを通る。行（U49）は通らない
                     let (i, v) = match self.lines.as_mut() {
-                        Some(l) => (wave_index(r.addr, l.a(r.addr as u8)), l.ad(r.data)),
-                        None => (usize::from(r.addr), r.data),
+                        Some(l) => (wave_index(r.addr, l.a(r.addr as u8)), l.ad(self.u50)),
+                        None => (usize::from(r.addr), self.u50),
                     };
                     activate_row(&mut self.wave, &mut self.dram, (r.addr >> 8) as u8, t);
                     self.wave[i] = v;
@@ -975,6 +1061,9 @@ impl DocBoard {
             } else {
                 // P2A の窓でない E High：CAS̄ は止まり、RAS̄ だけで U49 の行を活性化する（DR-172）
                 activate_row(&mut self.wave, &mut self.dram, self.u49, t);
+            }
+            if self.trace.is_some() {
+                self.trace_rise();
             }
             return;
         }
@@ -998,6 +1087,9 @@ impl DocBoard {
                         None => v,
                     }
                 };
+                if !r.write {
+                    self.trace_read(v);
+                }
                 self.op_done = Some(v);
                 self.last_window = Some(Window {
                     latched: r.at,
@@ -1005,7 +1097,7 @@ impl DocBoard {
                     fall: t,
                     write: r.write,
                     addr: r.addr,
-                    data: if r.write { r.data } else { v },
+                    data: if r.write { self.u50 } else { v },
                 });
                 self.windows += 1;
             }
@@ -1030,10 +1122,12 @@ impl DocBoard {
                     }
                     None => {
                         let v = self.doc.read(reg);
-                        Some(match self.lines.as_mut() {
+                        let v = match self.lines.as_mut() {
                             Some(l) => l.ad(v),
                             None => v,
-                        })
+                        };
+                        self.trace_read(v);
+                        Some(v)
                     }
                 };
                 self.bridge.op = Some((read, t));
@@ -1045,6 +1139,7 @@ impl DocBoard {
         self.rise_pending = true;
         // DOC のサイクル：E Low で波形 RAM を読む
         self.cycles += 1;
+        let refresh_row = self.doc.refresh_row();
         let tick = self.doc.tick(&mut WaveRam {
             wave: &mut self.wave,
             lines: self.lines.as_mut(),
@@ -1052,6 +1147,18 @@ impl DocBoard {
             time: &mut self.wave_time,
             now: t,
         });
+        if let Some(tr) = self.trace.as_mut() {
+            tr.cycles.push(DocCycle {
+                fall: t,
+                slot: tick.slot,
+                refresh_row: if tick.slot == Slot::Refresh {
+                    refresh_row
+                } else {
+                    0
+                },
+                high: None,
+            });
+        }
         if let Slot::Osc { n, addr, wave } = tick.slot {
             self.last_osc = Some(OscRead { n, addr, wave });
         }
@@ -1122,6 +1229,45 @@ impl DocBoard {
         self.chan_sum = [0; 16];
         self.chan_cycles = 0;
         out
+    }
+
+    /// E の立上りで、この E High の窓の使い道を記録する（DR-177）。
+    fn trace_rise(&mut self) {
+        let host = self.bridge.req.filter(|_| self.bridge.owned);
+        let p2a = self.req.filter(|_| self.owned);
+        let high = match (host, p2a) {
+            (Some(r), _) => match r.write {
+                Some(data) => HighUse::HostWrite { reg: r.reg, data },
+                None => HighUse::HostRead {
+                    reg: r.reg,
+                    data: 0,
+                },
+            },
+            (None, Some(r)) if r.write => HighUse::P2aWrite {
+                addr: r.addr,
+                data: self.u50,
+            },
+            (None, Some(r)) => HighUse::P2aRead {
+                addr: r.addr,
+                data: 0,
+            },
+            (None, None) => HighUse::Idle { row: self.u49 },
+        };
+        if let Some(c) = self.trace.as_mut().and_then(|tr| tr.cycles.last_mut()) {
+            c.high = Some(high);
+        }
+    }
+
+    /// 窓の終わり（E の立下り）で、読んだ値を記録に入れる（DR-177）。
+    fn trace_read(&mut self, v: u8) {
+        if let Some(HighUse::P2aRead { data, .. } | HighUse::HostRead { data, .. }) = self
+            .trace
+            .as_mut()
+            .and_then(|tr| tr.cycles.last_mut())
+            .and_then(|c| c.high.as_mut())
+        {
+            *data = v;
+        }
     }
 
     /// E の同期化の縁：E の立下りを使う 3 つの登録が見た立下り。
@@ -1202,7 +1348,7 @@ impl DocBoard {
         {
             if let Some(r) = b.req.filter(|_| !b.discard) {
                 let (recognized, waits) = host_recognize(r.s0, t);
-                b.done = Some(HostDone {
+                let d = HostDone {
                     reg: r.reg,
                     write: r.write,
                     read,
@@ -1212,7 +1358,11 @@ impl DocBoard {
                     dtack: t,
                     recognized,
                     waits,
-                });
+                };
+                b.done = Some(d);
+                if let Some(tr) = self.trace.as_mut() {
+                    tr.host.push(d);
+                }
             }
             b.discard = false;
             b.stage = Stage::Idle;
