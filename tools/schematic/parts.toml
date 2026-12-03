@@ -15,6 +15,11 @@ footprint = "Package_DIP:DIP-16_W7.62mm"
 power = { 8 = "+5V", 16 = "GND" }
 nc = [1]
 
+[HM6264P-10]
+symbol = "Memory_RAM:HY6264AxP"        # 6264 の並び（28 ピン、600 mil）
+footprint = "Package_DIP:DIP-28_W15.24mm"
+power = { 28 = "+5V", 14 = "GND" }
+
 [TMS32010]
 symbol = "fc85:TMS32010"               # 台帳 TMS32010.md §2 の並び
 footprint = "Package_DIP:DIP-40_W15.24mm"
@@ -143,6 +148,41 @@ symbol = "74xx:74LS245"
 footprint = "Package_DIP:DIP-20_W7.62mm"
 power = { 20 = "+5V", 10 = "GND" }
 
+[74S00]
+symbol = "74xx:74LS00"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S74]
+symbol = "74xx:74LS74"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S157]
+symbol = "74xx:74LS157"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS163A]
+symbol = "74xx:74LS163"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS283]
+symbol = "74xx:74LS283"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS240]
+symbol = "74xx:74LS240"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[74LS688]
+symbol = "74xx:74LS688"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
 [DELAY_5TAP]
 # TTL の入出力、5 タップ、1 タップ 60 ns。ピンの並びは DIP-14 の遅延線でよくある形をとった [V]（docboard.md §02）
 symbol = "fc85:DELAY_5TAP"
@@ -217,6 +257,10 @@ footprint = "Connector_PinSocket_2.54mm:PinSocket_2x40_P2.54mm_Vertical"
 [SOCKET_2x25]                         # 子基板の下面のソケット（B のピンヘッダに差す）
 symbol = "Connector_Generic:Conn_02x25_Odd_Even"
 footprint = "Connector_PinSocket_2.54mm:PinSocket_2x25_P2.54mm_Vertical"
+
+[SOCKET_2x30]                         # 子基板の下面のソケット（B のピンヘッダに差す）
+symbol = "Connector_Generic:Conn_02x30_Odd_Even"
+footprint = "Connector_PinSocket_2.54mm:PinSocket_2x30_P2.54mm_Vertical"
 
 [HEADER_2x10]
 symbol = "Connector_Generic:Conn_02x10_Odd_Even"

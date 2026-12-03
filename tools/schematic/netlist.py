@@ -61,7 +61,8 @@ def yosys_json(board, name):
     out = OUT / f'{name}.yosys.json'
     out.unlink(missing_ok=True)
     files = ' '.join(shlex.quote(sim.path(ROOT / f)) for f in board['hdl']['files'])
-    cmd = (f'read_verilog -DSYNTHESIS {files}; hierarchy -top {board["hdl"]["top"]}; proc; opt_clean; '
+    # opt_expr は generate の中の定数の選択（i == 0 ? 1'b1 : x）を線にたたむ
+    cmd = (f'read_verilog -DSYNTHESIS {files}; hierarchy -top {board["hdl"]["top"]}; proc; opt_expr; opt_clean; '
            f'write_json {shlex.quote(sim.path(out))}')
     grep = ' '.join(f'-e {shlex.quote(n)}' for n in YOSYS_NOISE)
     code, text = sim.run(f'set -e\nyosys -q -p "{cmd}" 2>&1 | grep -v {grep} || true\n', name=f'schematic_{name}.sh')

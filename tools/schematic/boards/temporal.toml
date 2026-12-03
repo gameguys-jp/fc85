@@ -1,0 +1,78 @@
+# Temporal 子基板の部品とつなぎ（docs/spec/bports.md §02・§04）。デジタルのつなぎは HDL の模型
+# （tests/bports_hdl/temporal.v の module tboard）から取り、模型にない部品（ヘッダ、パスコン）をここに書く。
+# 線の名前：小文字は HDL の線の名前、大文字は新しい線（boards/doc.toml と同じ）。部品の番号は U1 から（DR-180）。
+
+title = "Temporal 子基板"
+project = "hardware/pcb/temporal/fc85_temporal.kicad_pro"
+schematic = "hardware/pcb/temporal/fc85_temporal.kicad_sch"
+
+[hdl]
+top = "tboard"
+files = ["tests/bports_hdl/bports_pal.v", "tests/hostbus_hdl/ttl.v", "tests/bports_hdl/temporal.v"]
+
+[hdl.parts]
+"ram[0].chip" = { ref = "U1", part = "HM6264P-10" }
+"ram[1].chip" = { ref = "U2", part = "HM6264P-10" }
+"ram[2].chip" = { ref = "U3", part = "HM6264P-10" }
+"ram[3].chip" = { ref = "U4", part = "HM6264P-10" }
+"ram[4].chip" = { ref = "U5", part = "HM6264P-10" }
+"ram[5].chip" = { ref = "U6", part = "HM6264P-10" }
+"ram[6].chip" = { ref = "U7", part = "HM6264P-10" }
+"ram[7].chip" = { ref = "U8", part = "HM6264P-10" }
+"u_ta" = { ref = "U9", part = "PAL20R8A", pal = "tools/bports/pal/bports.pal:TA" }
+"u_tb" = { ref = "U10", part = "PAL20R8A", pal = "tools/bports/pal/bports.pal:TB" }
+"ptr[0].uw" = { ref = "U11", part = "74LS163A" }
+"ptr[1].uw" = { ref = "U12", part = "74LS163A" }
+"ptr[2].uw" = { ref = "U13", part = "74LS163A" }
+"ptr[3].uw" = { ref = "U14", part = "74LS163A" }
+"ptr[0].ur" = { ref = "U15", part = "74LS163A" }
+"ptr[1].ur" = { ref = "U16", part = "74LS163A" }
+"ptr[2].ur" = { ref = "U17", part = "74LS163A" }
+"ptr[3].ur" = { ref = "U18", part = "74LS163A" }
+"ueq0" = { ref = "U19", part = "74LS688" }
+"ueq1" = { ref = "U20", part = "74LS688" }
+"u74" = { ref = "U21", part = "74S74" }
+"mux[0].um" = { ref = "U22", part = "74S157" }
+"mux[1].um" = { ref = "U23", part = "74S157" }
+"mux[2].um" = { ref = "U24", part = "74S157" }
+"mux[3].um" = { ref = "U25", part = "74S157" }
+"u00" = { ref = "U26", part = "74S00" }
+"ucs" = { ref = "U27", part = "74S138" }
+"uinv0" = { ref = "U28", part = "74LS240" }
+"uinv1" = { ref = "U29", part = "74LS240" }
+"sub[0].ua" = { ref = "U30", part = "74LS283" }
+"sub[1].ua" = { ref = "U31", part = "74LS283" }
+"sub[2].ua" = { ref = "U32", part = "74LS283" }
+"sub[3].ua" = { ref = "U33", part = "74LS283" }
+"uwl" = { ref = "U34", part = "74LS374" }
+"uwh" = { ref = "U35", part = "74LS374" }
+"url" = { ref = "U36", part = "74LS374" }
+"urh" = { ref = "U37", part = "74LS374" }
+"udl" = { ref = "U38", part = "74LS374" }
+"udh" = { ref = "U39", part = "74LS374" }
+"uctl" = { ref = "U40", part = "74LS244" }
+
+# ---------------------------------------------------------------- B 基板とのヘッダ（bports.md §02。子基板の下面の 2×30 のソケット）
+# クロック（C16・SCLK）の向かいと、Fabric の側と 68000 の側の間に GND を置く
+[[part]]
+ref = "J1"
+part = "SOCKET_2x30"
+pins = [[1, "GND"], [2, "GND"], [3, "c16"], [4, "GND"], [5, "sclk"], [6, "GND"], [7, "ph0"], [8, "wphn"], [9, "opp0"],
+        [10, "t6wn"], [11, "t7rn"], [12, "GND"], [21, "rst6n"], [22, "rst7n"], [23, "vblank"], [24, "resn"],
+        [25, "rstn"], [26, "GND"], [27, "twn"], [28, "trn"], [29, "tcn"], [30, "rtwn"], [31, "rtrn"], [32, "rtcn"],
+        [33, "rtdn"], [34, "ovrn"], [35, "undn"], [36, "GND"], [53, "GND"], [54, "GND"], [55, "+5V"], [56, "+5V"],
+        [57, "+5V"], [58, "+5V"], [59, "+5V"], [60, "GND"]]
+bus = [["sd", [13, 14, 15, 16, 17, 18, 19, 20]],
+       ["bd", [37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52]]]
+
+# 2 本足の部品：[番号, 値, 1 番の線, 2 番の線]。CP は 1 番が ＋
+[passive]
+cp = [["C1", "22u", "+5V", "GND"], ["C2", "22u", "+5V", "GND"]]
+
+# パスコン（0.1 µF のセラミック）。番号は C10 から順に振る。
+[[decouple]]
+first = 10
+rails = ["+5V", "GND"]
+parts = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15", "U16", "U17",
+         "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U25", "U26", "U27", "U28", "U29", "U30", "U31", "U32", "U33",
+         "U34", "U35", "U36", "U37", "U38", "U39", "U40"]

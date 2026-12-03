@@ -51,6 +51,15 @@ NAMES = {
     'ttl_74s260': ('fc85:74S260', {'a': ['1A', '1B', '1C', '1D', '1E'], 'b': ['2A', '2B', '2C', '2D', '2E'],
                                    'y1': ['1Y'], 'y2': ['2Y']}),
     'hm6168': ('fc85:HM6168', {'a': seq('A{}', 12), 'd': seq('I/O{}', 4, 1), 'csn': ['~{CS}'], 'wen': ['~{WE}']}),
+    'ttl_74ls163': ('74xx:74LS163', {'clk': ['CP'], 'clrn': ['~{MR}'], 'loadn': ['~{PE}'], 'enp': ['CEP'],
+                                     'ent': ['CET'], 'd': seq('D{}', 4), 'q': seq('Q{}', 4), 'rco': ['TC']}),
+    'ttl_74ls688': ('74xx:74LS688', {'gn': ['G'], 'p': seq('P{}', 8), 'q': seq('R{}', 8), 'peqn': ['P=R']}),
+    'ttl_74ls240': ('74xx:74LS240', {'gn': ['OEa', 'OEb'], 'a': seq('I{}a', 4) + seq('I{}b', 4),
+                                     'y': seq('O{}a', 4) + seq('O{}b', 4)}),
+    'ttl_74ls283': ('74xx:74LS283', {'a': seq('A{}', 4, 1), 'b': seq('B{}', 4, 1), 'c0': ['C0'], 's': seq('S{}', 4, 1),
+                                     'c4': ['C4']}),
+    'hm6264': ('Memory_RAM:HY6264AxP', {'a': seq('A{}', 13), 'dq': seq('I/O{}', 8), 'cs1n': ['~{CS1}'], 'cs2': ['CS2'],
+                                        'oen': ['~{OE}'], 'wen': ['~{WE}']}),
     'mmi_67401': ('fc85:67401', {'mrn': ['~{MR}'], 'si': ['SI'], 'so': ['SO'], 'd': seq('D{}', 4), 'q': seq('Q{}', 4),
                                  'ir': ['IR'], 'or_': ['OR']}),
 }
@@ -143,6 +152,13 @@ class Boards(unittest.TestCase):
         # ヘッダの A1 は J1 の 21 番（[12:1] の bit の番号のずれがない）
         self.assertIn(('J1', '21'), n.nets['A1'])
         self.assertIn(('U20', '2'), n.nets['A1'])
+
+    def test_temporal(self):
+        n = netlist.build('temporal')
+        self.assertEqual(n.errors, [])
+        self.assertEqual(len(n.parts), 83)
+        # generate の中の定数の選択（ENT ＝ 前段の RCO）が線にたたまれている
+        self.assertEqual(sorted(n.nets['WRCO0']), [('U11', '15'), ('U12', '10')])
 
 
 if __name__ == '__main__':

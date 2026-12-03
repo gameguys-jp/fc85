@@ -115,14 +115,16 @@ def draw(name, k):
     # つながないピン
     ncs = {(r, p) for r, p in data['nc']}
     refs = sorted({r for r, _ in ncs})
-    flags = []
+    flags = {}                    # 74LS00 などはド・モルガンの形の分も同じ場所で返るので、ピンごとに 1 つ
     for rs in chunks(refs, 20):
         loc = k.call('batch_get_schematic_pin_locations', schematic=sch, references=rs)
         for comp in loc.get('components', loc.get('results', [])):
             ref = comp.get('reference')
             for pin in comp.get('pins', []):
-                if (ref, str(pin.get('number', pin.get('pin_number')))) in ncs:
-                    flags.append({'x': pin['x'], 'y': pin['y']})
+                key = (ref, str(pin.get('number', pin.get('pin_number'))))
+                if key in ncs:
+                    flags.setdefault(key, {'x': pin['x'], 'y': pin['y']})
+    flags = list(flags.values())
     if len(flags) != len(ncs):
         print(f'  注意：つながないピン {len(ncs)} のうち、場所が分かったのは {len(flags)}')
     for f in chunks(flags, 100):
