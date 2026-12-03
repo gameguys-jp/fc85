@@ -42,10 +42,25 @@ NAMES = {
     'hm4864': ('Memory_RAM:MK4164N', {'din': ['DIN'], 'wen': ['~{WRITE}'], 'rasn': ['~{RAS}'], 'a': seq('A{}', 8),
                                       'dout': ['DOUT'], 'casn': ['~{CAS}']}),
     'delay_line': ('fc85:DELAY_5TAP', {'in': ['IN'], 't1': ['T1'], 't2': ['T5']}),
+    'ttl_74s138': ('74xx:74LS138', {'sel': ['A0', 'A1', 'A2'], 'g1': ['E3'], 'g2an': ['E1'], 'g2bn': ['E2'],
+                                    'yn': seq('O{}', 8)}),
+    'ttl_74ls175': ('74xx:74LS175', {'clk': ['Cp'], 'clrn': ['~{Mr}'], 'd': seq('D{}', 4), 'q': seq('Q{}', 4),
+                                     'qn': seq('~{{Q{}}}', 4)}),
+    'ttl_74s157': ('74xx:74LS157', {'s': ['S'], 'gn': ['E'], 'a': ['I0a', 'I0b', 'I0c', 'I0d'],
+                                    'b': ['I1a', 'I1b', 'I1c', 'I1d'], 'y': ['Za', 'Zb', 'Zc', 'Zd']}),
+    'ttl_74s260': ('fc85:74S260', {'a': ['1A', '1B', '1C', '1D', '1E'], 'b': ['2A', '2B', '2C', '2D', '2E'],
+                                   'y1': ['1Y'], 'y2': ['2Y']}),
+    'hm6168': ('fc85:HM6168', {'a': seq('A{}', 12), 'd': seq('I/O{}', 4, 1), 'csn': ['~{CS}'], 'wen': ['~{WE}']}),
+    'mmi_67401': ('fc85:67401', {'mrn': ['~{MR}'], 'si': ['SI'], 'so': ['SO'], 'd': seq('D{}', 4), 'q': seq('Q{}', 4),
+                                 'ir': ['IR'], 'or_': ['OR']}),
 }
-# ゲート：bit i の入力と出力が同じユニットにあり、入力は input、出力は output
+# ゲート：bit i の入力と出力が同じユニットにあり、入力は input、出力は output（74S03 は開放コレクタ）
 GATES = {'ttl_74s00': ('74xx:74LS00', ['a', 'b'], 'y'), 'ttl_74s32': ('74xx:74LS32', ['a', 'b'], 'y'),
-         'ttl_74s04': ('74xx:74HCT04', ['a'], 'y')}
+         'ttl_74s04': ('74xx:74HCT04', ['a'], 'y'), 'ttl_74s08': ('74xx:74LS08', ['a', 'b'], 'y'),
+         'ttl_74s03': ('74xx:74LS03', ['a', 'b'], 'y')}
+# 1 個の門に入力が何本も入る部品：(シンボル, [(入力のポート, 出力のポート)])。同じユニットにある
+WIDE = {'ttl_74ls21': ('74xx:74LS21', [('a', 'y1'), ('b', 'y2')]),
+        'ttl_74s260': ('fc85:74S260', [('a', 'y1'), ('b', 'y2')])}
 
 
 @unittest.skipUnless(HAVE_KICAD, 'KiCad のシンボルのライブラリがない')
@@ -54,7 +69,19 @@ class Models(unittest.TestCase):
         self.models = netlist.load_toml(HERE / 'models.toml')
 
     def test_every_model_is_checked(self):
-        self.assertEqual(set(self.models), set(NAMES) | set(GATES))
+        self.assertEqual(set(self.models), set(NAMES) | set(GATES) | set(WIDE))
+
+    def test_wide_gates(self):
+        for model, (sym, groups) in WIDE.items():
+            m = self.models[model]
+            unit = {p.number: (p.unit, p.etype) for p in kicadlib.pins(sym)}
+            units = set()
+            for ins, out in groups:
+                (u, et), = {unit[str(n)] for n in m[out]}
+                self.assertEqual(et, 'output', f'{model}.{out}')
+                self.assertEqual({unit[str(n)] for n in m[ins]}, {(u, 'input')}, f'{model}.{ins}')
+                units.add(u)
+            self.assertEqual(len(units), len(groups), model)
 
     def test_pin_names(self):
         for model, (sym, ports) in NAMES.items():
@@ -77,7 +104,7 @@ class Models(unittest.TestCase):
             pins = kicadlib.pins(sym)
             for i, opin in enumerate(m[out]):
                 o = [p for p in pins if p.number == str(opin)]
-                self.assertTrue(o and all(p.etype == 'output' for p in o), f'{model}.{out}[{i}]')
+                self.assertTrue(o and all(p.etype in ('output', 'open_collector') for p in o), f'{model}.{out}[{i}]')
                 unit = o[0].unit
                 for port in ins:
                     q = [p for p in pins if p.number == str(m[port][i])]
@@ -108,6 +135,14 @@ class Boards(unittest.TestCase):
         self.assertEqual(sorted(n.nets['E']), sorted([('J1', '40'), ('J2', '19'), ('U1', '5'), ('U10', '2'),
                                                       ('U12', '1'), ('U12', '4'), ('U12', '12'), ('U15', '2'),
                                                       ('U16', '2'), ('U17', '2'), ('U18', '2')]))
+
+    def test_dsp(self):
+        n = netlist.build('dsp')
+        self.assertEqual(n.errors, [])
+        self.assertEqual(len(n.parts), 110)
+        # ヘッダの A1 は J1 の 21 番（[12:1] の bit の番号のずれがない）
+        self.assertIn(('J1', '21'), n.nets['A1'])
+        self.assertIn(('U20', '2'), n.nets['A1'])
 
 
 if __name__ == '__main__':

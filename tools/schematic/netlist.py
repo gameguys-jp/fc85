@@ -140,10 +140,12 @@ class Netlist:
             if v.get('hide_name'):
                 continue
             bits = v['bits']
+            off = v.get('offset', 0)                       # [12:1] なら 1
             for i, b in enumerate(bits):
                 if not isinstance(b, int):
                     continue
-                nm = n if len(bits) == 1 else f'{n}[{i}]'
+                idx = off + (len(bits) - 1 - i if v.get('upto') else i)
+                nm = n if len(bits) == 1 and not off else f'{n}[{idx}]'
                 self.byname[nm] = b
                 bitnames[b].append((n in top['ports'], nm))
         for b, cands in bitnames.items():
@@ -189,6 +191,16 @@ class Netlist:
                         pmap[port] = [pins.index(f'{port}{i}') + 1 for i in range(len(bits))]
                     else:
                         raise BoardError(f'{cname}（{spec["pal"]}）：ポート {port} のピンがない')
+                # 模型でつながない出力（.C2() など。PAL の中で帰還にだけ使う登録出力）は「つながない」
+                used = {p for ps in pmap.values() for p in ps}
+                sym = {q.number: q for q in kicadlib.pins(self.lib[spec['part']]['symbol'])}
+                for i, pn in enumerate(pins, 1):
+                    if i in used or pn in ('NC', 'GND', 'VCC'):
+                        continue
+                    if sym[str(i)].etype in ('output', 'tri_state', 'bidirectional'):
+                        self.nc.add((ref, str(i)))
+                    else:
+                        raise BoardError(f'{cname}：入力のピン {i}（{pn}）が模型でつながっていない')
             else:
                 if mtype not in self.models:
                     raise BoardError(f'{cname}：models.toml に {mtype} がない')
@@ -240,8 +252,8 @@ class Netlist:
                 k = self.key(net)
                 self.connect(ref, str(pin), k)
                 self.extra_keys.add(k)
-            for bus, pins in p.get('bus', []):
-                for i, pin in enumerate(pins):
+            for bus, pins, *start in p.get('bus', []):    # [名前, ピンの並び, 初めの bit（省けば 0）]
+                for i, pin in enumerate(pins, start[0] if start else 0):
                     k = self.key(f'{bus}[{i}]')
                     self.connect(ref, str(pin), k)
                     self.extra_keys.add(k)
@@ -261,7 +273,7 @@ class Netlist:
                 k = self.key(net)
                 self.connect(ref, pin, k)
                 self.extra_keys.add(k)
-        n = 40
+        n = (self.board.get('decouple') or [{}])[0].get('first', 40)     # パスコンの初めの番号
         for d in self.board.get('decouple', []):
             for item in d['parts']:
                 for r in item.split('/'):

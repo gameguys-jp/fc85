@@ -15,11 +15,47 @@ footprint = "Package_DIP:DIP-16_W7.62mm"
 power = { 8 = "+5V", 16 = "GND" }
 nc = [1]
 
+[TMS32010]
+symbol = "fc85:TMS32010"               # 台帳 TMS32010.md §2 の並び
+footprint = "Package_DIP:DIP-40_W15.24mm"
+power = { 30 = "+5V", 10 = "GND" }
+nc = [7]                               # X1：外部クロックを CLKIN に入れるときは開放
+
+[HM6168H-55]
+symbol = "fc85:HM6168"                 # 4K×4、20 ピン。足の並びは [V]（DR-179）
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[67401]
+symbol = "fc85:67401"                  # 64×4 の FIFO、16 ピン。足の並びは [V]（DR-179）
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[OSC_DIP14]                            # 金属ケースの水晶発振器（TTL の出力）
+symbol = "Oscillator:CXO_DIP14"
+footprint = "Oscillator:Oscillator_DIP-14"
+power = { 14 = "+5V", 7 = "GND" }
+
 # ---------------------------------------------------------------- PAL
 [PAL16R6A]
 symbol = "fc85:PAL16R6"
 footprint = "Package_DIP:DIP-20_W7.62mm"
 power = { 20 = "+5V", 10 = "GND" }
+
+[PAL16L8A]
+symbol = "Logic_Programmable:PAL16L8"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[PAL20L8A]
+symbol = "Logic_Programmable:PAL20L8"
+footprint = "Package_DIP:DIP-24_W7.62mm"
+power = { 24 = "+5V", 12 = "GND" }
+
+[PAL20R8A]
+symbol = "Logic_Programmable:PAL20R8xx-P"
+footprint = "Package_DIP:DIP-24_W7.62mm"
+power = { 24 = "+5V", 12 = "GND" }
 
 # ---------------------------------------------------------------- TTL・CMOS
 [74HCT04]
@@ -49,6 +85,61 @@ power = { 16 = "+5V", 8 = "GND" }
 
 [74LS244]
 symbol = "74xx:74LS244"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[74S03]
+symbol = "74xx:74LS03"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S04]
+symbol = "74xx:74LS04"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S08]
+symbol = "74xx:74LS08"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74LS21]
+symbol = "74xx:74LS21"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74LS74]
+symbol = "74xx:74LS74"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S260]
+symbol = "fc85:74S260"                 # 足の並びは [V]（DR-179）
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S138]
+symbol = "74xx:74LS138"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS157]
+symbol = "74xx:74LS157"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS175]
+symbol = "74xx:74LS175"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS374]
+symbol = "74xx:74LS374"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[74LS245]
+symbol = "74xx:74LS245"
 footprint = "Package_DIP:DIP-20_W7.62mm"
 power = { 20 = "+5V", 10 = "GND" }
 
@@ -122,6 +213,10 @@ footprint = "NetTie:NetTie-2_THT_Pad1.0mm"
 [SOCKET_2x40]                         # 子基板の下面のソケット（B のピンヘッダに差す）
 symbol = "Connector_Generic:Conn_02x40_Odd_Even"
 footprint = "Connector_PinSocket_2.54mm:PinSocket_2x40_P2.54mm_Vertical"
+
+[SOCKET_2x25]                         # 子基板の下面のソケット（B のピンヘッダに差す）
+symbol = "Connector_Generic:Conn_02x25_Odd_Even"
+footprint = "Connector_PinSocket_2.54mm:PinSocket_2x25_P2.54mm_Vertical"
 
 [HEADER_2x10]
 symbol = "Connector_Generic:Conn_02x10_Odd_Even"

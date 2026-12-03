@@ -28,6 +28,8 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 - PAL は 7 個。DBQ は 16 MHz の縁ごと、DRS は CLKOUT↓（74S04 で反転した CLKOUTN の立上り）ごと、DSY は CLKOUT↑ ごとに動き、DBC・DRD・DIA・DIB は組合せ。
 - 4 層で約 +84 cm²（1 個あたり約 5.6 cm²。DR-169 と同じ）になり、約 180×140 mm（約 252 cm²）の DSP 子基板には収まらない（DR-099 の中身 約 232 cm² に足して約 316 cm²）。子基板を左へ広げて約 240×140 mm（約 336 cm²、約 94%）にする [P][V]。B の上面の前側で DOC 子基板（120 mm）と並べて約 360 mm で、B の幅（400 mm）に入る。右端のジャンパは上面の点検蓋の下のまま。配置と大きさは pcb.md §05 の 7 で確かめる（OI-113、OI-093）。
 - B と DSP 子基板のヘッダ（50 ピン級×2。board.md §03）は、ホストバスの側が約 42 本になる [P][V]：D15–D0、A12–A1、Y2N・PRGSN、Z1・Z2（B の 74S260）、AS・R/W・UDS・LDS、C16・PH1・PH0、IODTKN、IRQ2N、RESN、RSTN（68000 の RESET。DR-176 で足した。03）。PRGBUS は子基板の中で使い、B へは出さない。CPU のクロックの代わりに C16 と位相を渡す。ホストバスの側が約 43 本、全体で約 88 本。
+- ピンの並び（DR-179 [P]。子基板の下面の 2×25 のソケット 2 本。正は `tools/schematic/boards/dsp.toml`）：J1 はホストバスの側で、3 が C16（向かいの 4 と 1・2 は GND）、5–18 が PH1・PH0・AS・R/W・UDS・LDS・Y2N・PRGSN・Z1・Z2・IODTKN・IRQ2N・RESN・RSTN、21–32 が A1–A12、35–50 が D0–D15、19・20・33 が GND、34 が +5 V。J2 は Fabric の側と電源で、7–16 が SI3・SO4・OE4N・RST3N・RST4N・TRG3・IR3・OR4（SI3・SO4 の隣は GND）、19–34 が FD0–FD15、+5 V 12 本、GND 14 本。信号は 67 本、電源と GND は 33 本。
+- DSP のクロックは 20 MHz の発振器（金属ケースの DIP-14）から 3 ピンのジャンパ（1–2）を通して CLKIN に入れ、1.0 kΩ で引き上げる（CLKIN の VIH 2.8 V。台帳 TMS32010.md §2）。ジャンパを外すと 2 番に外のクロックを入れ、3 番をその GND にする（DR-035）。X1 は開放、MC/MP̄ は L [V]。
 
 ## 03　68000 の側
 
@@ -224,11 +226,12 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 | 74S08 | 1 | RAM の /CS・/WE、PS1 の /CLR、RESPONSE の /CLR |
 | 74S260 | 1 | ZA（A11–A7 が 0）、ZB（A6–A3 が 0） |
 
-- HM6168H-55×4、TMS32010、20 MHz の発振器とジャンパは board.md の DSP の行。UNDERRUN・OVERRUN の D の引上げ（1 kΩ）2 本は子基板。IODTKN の引上げは A 基板（input.md §08）、IRQ2N はレベル 2 の線の引上げ（A 基板。hostbus.md §04）。
+- HM6168H-55×4、TMS32010、20 MHz の発振器とジャンパは board.md の DSP の行。UNDERRUN・OVERRUN の D の引上げ（1 kΩ）2 本は子基板。
+- 回路図（DR-179。`hardware/pcb/dsp/`、定義は `tools/schematic/boards/dsp.toml`）では、ほかに CLKIN の引上げ 1.0 kΩ、2×25 のソケット 2 本、電解 22 µF×2、パスコン 0.1 µF×51。部品は Fabric の port 3・4 の分を含めて 110 個。IODTKN の引上げは A 基板（input.md §08）、IRQ2N はレベル 2 の線の引上げ（A 基板。hostbus.md §04）。
 
 ## 09　未確定の点
 
-課題台帳は OI-119。DSP 子基板の大きさは OI-113、OI-093。
+課題台帳は OI-119、OI-123。DSP 子基板の大きさは OI-113、OI-093。
 
 - [V] HM6168H-55 の書込みの時間（tWP・tCW・tDW・tLZ）。TBLW の書込みの幅 t_cw の余裕 2.5 ns は tCW を 40 とみた値で、足りなければ 06 の [O]。
 - [V] TMS32010 のバスの明け渡し（特性値）の最悪で、IN・OUT・TBLW の次のフェッチと 15〜30 ns 重なる（06）。TBLW の番地の保持（t_wr）も、74LS157 の最小の遅れに頼る。
@@ -236,5 +239,7 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 - [V] RS1 の FF（74LS175 の Q を CLKOUT↓ で取る）と、FIFO の印を取る DSY の 1 段の準安定。次の段までの 1 サイクル近くで落ち着くとみた。
 - [V] BIOZ が BIO を見る時点（DR-032）。拍の BIO と IN 2 の印の古さは、この時点で変わる。
 - [V] TRIGGER 3 の幅と DSP のクロック（04）。DSP のクロックを遅くするか、音声クロックの入力を速くすると、回路は拍を落とすことがある。
-- [V] DSP 子基板の大きさ（約 240×140 mm）、位置、ヘッダの本数（約 88 本）。06 ではヘッダと配線を片道 1.5 ns とみた。
+- [V] DSP 子基板の大きさ（約 240×140 mm）、位置。ヘッダは 2×25 の 2 本に決めた（DR-179 [P]）。06 ではヘッダと配線を片道 1.5 ns とみた。
+- [V] 67401、HM6168H-55、74S260 の足の並びを 1985 年の資料で確かめていない（DR-179。OI-123）。HM6168H の番地と I/O の並びは、書く側と読む側が同じ線を通るので、違っても働きは変わらない。
+- [V] TMS32010 の MC/MP̄ を L に固定する扱い（台帳 TMS32010.md §2）。CLKIN の引上げ 1.0 kΩ（DR-179）。
 - [P] RESET を 0 に書いてから PG が下がるまでの窓のアクセスと、MAILBOX・RESPONSE の競りは、ソフトの規約で避ける（03・05）。BIOS と SDK の文書に書く。

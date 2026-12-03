@@ -1,0 +1,126 @@
+# DSP 子基板の部品とつなぎ（docs/spec/dspboard.md）。デジタルのつなぎは HDL の模型（tests/dspboard_hdl/dspboard.v）から
+# 取り、模型にない部品（TMS32010、発振器とジャンパ、引上げ、ヘッダ、パスコン）をここに書く。
+# 線の名前：小文字は HDL の線の名前、大文字は新しい線（boards/doc.toml と同じ）。
+# 部品の番号は U1 から（DR-179）。Data Fabric の port 3・4 の部品は fabric.md の U51–U54 の番号のまま。
+
+title = "DSP 子基板"
+project = "hardware/pcb/dsp/fc85_dsp.kicad_pro"
+schematic = "hardware/pcb/dsp/fc85_dsp.kicad_sch"
+
+[hdl]
+top = "dboard"
+files = ["tests/dspboard_hdl/dspboard_pal.v", "tests/hostbus_hdl/ttl.v", "tests/dspboard_hdl/dspboard.v"]
+# 試験台が見るだけのポート（基板の中の線で、ヘッダには出さない）
+probe = ["prgn", "pg", "or3", "ir4", "cmd", "rsp", "und", "ovr", "tick", "ps1", "si4", "so3", "reset", "bsel[0]",
+         "bsel[1]", "ie"]
+
+[hdl.parts]
+"uram0" = { ref = "U2", part = "HM6168H-55" }
+"uram1" = { ref = "U3", part = "HM6168H-55" }
+"uram2" = { ref = "U4", part = "HM6168H-55" }
+"uram3" = { ref = "U5", part = "HM6168H-55" }
+"u_dbc" = { ref = "U6", part = "PAL16L8A", pal = "tools/dspboard/pal/dspboard.pal:DBC" }
+"u_dbq" = { ref = "U7", part = "PAL20R8A", pal = "tools/dspboard/pal/dspboard.pal:DBQ" }
+"u_drd" = { ref = "U8", part = "PAL20L8A", pal = "tools/dspboard/pal/dspboard.pal:DRD" }
+"u_dia" = { ref = "U9", part = "PAL16L8A", pal = "tools/dspboard/pal/dspboard.pal:DIA" }
+"u_dib" = { ref = "U10", part = "PAL16L8A", pal = "tools/dspboard/pal/dspboard.pal:DIB" }
+"u_dsy" = { ref = "U11", part = "PAL20R8A", pal = "tools/dspboard/pal/dspboard.pal:DSY" }
+"u_drs" = { ref = "U12", part = "PAL16R6A", pal = "tools/dspboard/pal/dspboard.pal:DRS" }
+"u04" = { ref = "U13", part = "74S04" }
+"u138a" = { ref = "U14", part = "74S138" }
+"u138b" = { ref = "U15", part = "74S138" }
+"u175" = { ref = "U16", part = "74LS175" }
+"u03" = { ref = "U17", part = "74S03" }
+"u08" = { ref = "U18", part = "74S08" }
+"u260" = { ref = "U19", part = "74S260" }
+"u157a" = { ref = "U20", part = "74LS157" }
+"u157b" = { ref = "U21", part = "74LS157" }
+"u157c" = { ref = "U22", part = "74LS157" }
+"u245a" = { ref = "U23", part = "74LS245" }
+"u245b" = { ref = "U24", part = "74LS245" }
+"umb0" = { ref = "U25", part = "74LS374" }
+"umb1" = { ref = "U26", part = "74LS374" }
+"urp0" = { ref = "U27", part = "74LS374" }
+"urp1" = { ref = "U28", part = "74LS374" }
+"uod0" = { ref = "U29", part = "74LS374" }
+"uod1" = { ref = "U30", part = "74LS374" }
+"uff1" = { ref = "U31", part = "74LS74" }
+"uff2" = { ref = "U32", part = "74LS74" }
+"uff3" = { ref = "U33", part = "74LS74" }
+"u244h" = { ref = "U34", part = "74LS244" }
+"ust0" = { ref = "U35", part = "74LS244" }
+"ust1" = { ref = "U36", part = "74LS244" }
+"uin0" = { ref = "U37", part = "74LS244" }
+"uin1" = { ref = "U38", part = "74LS244" }
+"p3[0].f" = { ref = "U41", part = "67401" }
+"p3[1].f" = { ref = "U42", part = "67401" }
+"p3[2].f" = { ref = "U43", part = "67401" }
+"p3[3].f" = { ref = "U44", part = "67401" }
+"p4[0].f" = { ref = "U45", part = "67401" }
+"p4[1].f" = { ref = "U46", part = "67401" }
+"p4[2].f" = { ref = "U47", part = "67401" }
+"p4[3].f" = { ref = "U48", part = "67401" }
+"u51" = { ref = "U51", part = "74LS244" }
+"u52" = { ref = "U52", part = "74LS244" }
+"u53" = { ref = "U53", part = "74LS21" }
+"u54" = { ref = "U54", part = "74LS21" }
+
+# ---------------------------------------------------------------- TMS32010（台帳 TMS32010.md §2）
+[[part]]
+ref = "U1"
+part = "TMS32010"
+pins = [[8, "CLKIN"], [4, "rsn"], [5, "intn"], [9, "bio"], [3, "GND"], [6, "clkout"], [33, "men"], [32, "den"],
+        [31, "we"]]
+# MC/MP は L（マイクロプロセッサの形。T1 に扱いの記述がない [V]）。X1 は開放（外部のクロック）
+bus = [["dd", [26, 25, 24, 23, 22, 21, 20, 19, 11, 12, 13, 14, 15, 16, 17, 18]],
+       ["da", [2, 1, 40, 39, 38, 37, 36, 35, 34, 29, 28, 27]]]
+
+# ---------------------------------------------------------------- クロック（DR-035 のジャンパ）
+[[part]]
+ref = "X1"                    # 20 MHz の発振器（金属ケース、DIP-14）。1 番は使わない
+part = "OSC_DIP14"
+value = "20MHz"
+pins = { 8 = "OSC20" }
+nc = [1]
+
+[[part]]
+ref = "JP1"                   # 1–2 で発振器。外すと 2 番に外のクロックを入れ、3 番をその GND にする
+part = "JUMPER_3"
+pins = { 1 = "OSC20", 2 = "CLKIN", 3 = "GND" }
+
+# ---------------------------------------------------------------- B 基板とのヘッダ（dspboard.md §02。子基板の下面の 2×25 のソケット 2 本）
+[[part]]
+ref = "J1"                    # ホストバスの側
+part = "SOCKET_2x25"
+pins = [[1, "GND"], [2, "GND"], [3, "c16"], [4, "GND"], [5, "ph1"], [6, "ph0"], [7, "asn"], [8, "rw"], [9, "udsn"],
+        [10, "ldsn"], [11, "y2n"], [12, "prgsn"], [13, "z1"], [14, "z2"], [15, "iodtkn"], [16, "irq2n"], [17, "resn"],
+        [18, "rstn"], [19, "GND"], [20, "GND"], [33, "GND"], [34, "+5V"]]
+bus = [["a", [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32], 1],
+       ["bd", [35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]]]
+
+[[part]]
+ref = "J2"                    # Data Fabric の port 3・4 の側と電源
+part = "SOCKET_2x25"
+pins = [[1, "GND"], [2, "GND"], [3, "+5V"], [4, "+5V"], [5, "+5V"], [6, "+5V"], [7, "si3"], [8, "GND"], [9, "so4"],
+        [10, "GND"], [11, "oe4n"], [12, "rst3n"], [13, "rst4n"], [14, "trg3"], [15, "ir3"], [16, "or4"], [17, "GND"],
+        [18, "GND"], [35, "GND"], [36, "GND"], [37, "+5V"], [38, "+5V"], [39, "+5V"], [40, "+5V"], [41, "GND"],
+        [42, "GND"], [43, "GND"], [44, "GND"], [45, "+5V"], [46, "+5V"], [47, "+5V"], [48, "+5V"], [49, "GND"],
+        [50, "GND"]]
+bus = [["fd", [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34]]]
+
+# 2 本足の部品：[番号, 値, 1 番の線, 2 番の線]。CP は 1 番が ＋
+[passive]
+r = [
+  ["R1", "1.0k", "und_d", "+5V"], ["R2", "1.0k", "ovr_d", "+5V"],     # 74S03 の UNDERRUN・OVERRUN の D の引上げ
+  ["R3", "1.0k", "CLKIN", "+5V"],                                     # CLKIN の VIH 2.8 V（TTL より高い）
+]
+cp = [["C1", "22u", "+5V", "GND"], ["C2", "22u", "+5V", "GND"]]
+
+# パスコン（0.1 µF のセラミック）。番号は C10 から順に振る。
+[[decouple]]
+first = 10
+rails = ["+5V", "GND"]
+parts = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15", "U16", "U17",
+         "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U25", "U26", "U27", "U28", "U29", "U30", "U31", "U32", "U33",
+         "U34", "U35", "U36", "U37", "U38", "U41", "U42", "U43", "U44", "U45", "U46", "U47", "U48", "U51", "U52", "U53",
+         "U54", "X1"]
