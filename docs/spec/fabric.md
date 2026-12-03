@@ -537,7 +537,7 @@ NX と OP の制御、アクセスの終わりと時間切れ、ポートごと�
 | OPA | PAL20R4A | SCLK | OP が空くか（OPLD：OP の 74LS377 の /EN）、NX が STOP で消えないか（OPVD：OP の有効の入力）、判断してよいか（CD）、延びたアクセスの打切り（ABT：時間切れか STOP）。このスロットで終わる 1 スロットのアクセス（SD）と延びたアクセス（LA）を登録する |
 | OPB | PAL20R4A | LCLK | このスロットの読出し・書込みの完了（DNR、DNW）、ERROR（ERRK：port 1 の DONE の食い違いか時間切れ）。OP のアクセスが終わった（ODN）、時間切れ（TOR）、読出しの完了（DNRQ：IL の /EN。DR-091）を登録する |
 | STB0 | PAL16L8A-2 | — | A 基板のポート（0、9）の要求、U45–U47 の緩衝器、Temporal RAM（U56）と拡張（U57）の緩衝器、ANX の出力の許可 |
-| STB1 | TIBPAL16L8-15C（B 品、tPD 15） | — | 本体 DAC・port 3・5 の FIFO の SI、port 4 の SO（q3 の H のパルス）と U51–U52、Temporal RAM の書込みと読出し（DR-175 で 16L8A-2 から） |
+| STB1 | TIBPAL16L8-15C（B 品、tPD 15） | — | 本体 DAC・port 3・5 の FIFO の SI、port 4 の SO（q3 の H のパルス）と U51–U52、Temporal RAM の書込みと読出し（DR-175 で 16L8A-2 から）、U58 の /OE（OE2N。DR-183） |
 | P1A | PAL16R6A | 16 MHz | port 1（ACRTC）：OP に入る q0 の縁で DACK を出し、同期化した DTACK で答え、そのときの DONE を印にする。答えは q0 の縁ならそのスロット（P1R、P1M）、q1〜q3 の縁なら預かり（PND）、次の q0 の縁で P1R。打切り（ABQ、q0 の縁）で DACK を戻し、預かりを捨てる。P2A のために、port 2 の延びたアクセスが OP にあるか（L2）を OP の写しとして持つ（DR-091 で 16R4A-2 から） |
 | P2A | PAL16R8A | 16 MHz | port 2（DOC 子基板）：E の同期化の 2 段目（SYN2）、預かりの段（空き、窓を待つ、窓を取った、取った読出しを捨てる）、預かったものが読出しか、答えの預かり（PND）とこのスロットの答え（P2R、q0 の縁で登録）。U48–U49 の許可（LDQ）。OP の向きの写し（WQ）（DR-091 で 16R6A-2 から） |
 
@@ -607,8 +607,8 @@ PIN OPV OPW OPP0 OPP1 OPP2 OPP3 OPWORD PA0 NC GND NC RQ0N RQ9N ABHN ABLN ABSN T6
 /XSN = OPV*OPP3*/OPP2*/OPP1*/OPP0 + OPV*OPP3*/OPP2*OPP1 + OPV*OPP3*OPP2
 /WEN = /OPV + /OPW
 
-; STB1 (TIBPAL16L8-15C)  B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI と port 4 の SO（q3 の間 H。67401 は SI↑ で D を取って SI↓ の後に送り、SO↑ で先頭の語を渡して SO↓ で次を出す。DR-175）、port 4 の出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）
-PIN OPV OPP0 OPP1 OPP2 OPP3 DOC PH1 WPHN NC GND NC SID SI3 SI5 SO4 OE4N T6WN T7RN NC VCC
+; STB1 (TIBPAL16L8-15C)  B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI と port 4 の SO（q3 の間 H。67401 は SI↑ で D を取って SI↓ の後に送り、SO↑ で先頭の語を渡して SO↓ で次を出す。DR-175）、port 4 の出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）、port 2 の読出しの値のラッチ（U58。DOC 子基板のとき）の /OE（OE2N。OP が port 2 の読出しの間。DR-183）
+PIN OPV OPP0 OPP1 OPP2 OPP3 DOC PH1 WPHN OPW GND NC SID SI3 SI5 SO4 OE4N T6WN T7RN OE2N VCC
 /SID = /OPV + OPP3 + OPP2 + /OPP1 + OPP0 + DOC + WPHN
 /SI3 = /OPV + OPP3 + OPP2 + /OPP1 + /OPP0 + WPHN
 /SI5 = /OPV + OPP3 + /OPP2 + OPP1 + /OPP0 + WPHN
@@ -616,6 +616,7 @@ PIN OPV OPP0 OPP1 OPP2 OPP3 DOC PH1 WPHN NC GND NC SID SI3 SI5 SO4 OE4N T6WN T7R
 /OE4N = OPV*/OPP3*OPP2*/OPP1*/OPP0
 /T6WN = OPV*/OPP3*OPP2*OPP1*/OPP0*PH1
 /T7RN = OPV*/OPP3*OPP2*OPP1*OPP0
+/OE2N = OPV*/OPP3*/OPP2*OPP1*/OPP0*/OPW*DOC
 
 ; P1A (PAL16R6A)  port 1（ACRTC）。16 MHz の縁ごと。NX の port 1 のアクセスが OP に入る q0 の縁（WPHN が Low）で DACK を出し（DACKN）、同期化した DTACK（DTS）で答え、そのときの DONE（DNF）を印にする（DNM）。答えは、q0 の縁ならそのスロットの答え（P1R、印 P1M）、q1〜q3 の縁なら預かり（PND）にして次の q0 の縁で P1R にする。打切り（ABQ ＝ ABT∧WPH。74S32）は q0 の縁だけで効き、DACK を戻し、預かった答えを捨てる。L2（port 2 の延びたアクセスが OP にある：DOC 子基板のとき。P2A へ）は、OP の写しとして、OP に入る q0 の縁で NX から取り込む（DR-091：OP の 74LS377 は SCLK の 27 ns 後で、P2A の q1 の縁に間に合わない）
 PIN C16 WPHN OPLDN OPVD NXLG NXP0 DTS DNF ABQN GND GND NC DACKN PNDN DNMN P1RN P1MN L2N NC VCC
@@ -649,7 +650,7 @@ PIN C16 SYN1 L2N OPLDN NXW ABQN WPHN BWN NC GND GND SYN2N S1N S0N RDHN PNDN P2RN
 | DPA | 13 | 4 | 3／7 | 1 |
 | OPA | 12 | 6 | 6／7・4／8 | 2 |
 | OPB | 13 | 6 | 7／7・4／8 | 1 |
-| STB0・STB1 | 8・8 | 8・7 | 3／7・7／7 | 2・3 |
+| STB0・STB1 | 8・9 | 8・8 | 3／7・7／7 | 2・1 |
 | P1A | 8 | 6 | 4／8 | 2 |
 | P2A | 7 | 8 | 8／8 | 1 |
 
@@ -755,7 +756,7 @@ PIN WPRSTN D2 D3 D4 D5 D6 D7 D10 RESN GND NC RST2N RST3N RST4N RST5N RST6N RST7N
 |---|---|---|
 | 0、1、9 | U45–U47（74LS245×3）：FD の上位・下位と、FD の下位を上位の線へ入れ替える 1 個。port 0 の 8-bit のアクセスの偶数番地（DR-046 (3)）と、port 9（文字 ROM は上位バイトレーン。仕様書 §05）は、上位の線を使う。PA の 16 本と、STB の要求・向き・バイトの信号 | A 基板：Staging RAM の調停、ACRTC のブリッジ、文字 ROM |
 | 1 | P1A（PAL16R6A。DR-091 で 16R4A-2 から）：ACRTC の DACK を出し、DONE を受けて OPB に渡す（DR-022）。q1〜q3 の縁の答えは次のスロットに数える（DR-091）。DREQ は A 基板のブリッジで同期化したもの（DR-016） | ACRTC |
-| 2 | P2A（PAL16R8A。DR-089 で 16R4A-2 から 16R6A-2、DR-091 で 16R8A）：DOC の E の同期化の 2 段目（1 段目は 74ALS74。DR-088）、窓を待つ（DR-035）。アクセスを 1 つ預かり、書込みはラッチしたときに答える。預かりが空いていれば、ラッチはアクセスを始めたスロットの q1 の縁なので、答えは次のスロットに数え、書込みは 2 スロット（DR-091）。続くアクセスは、預かったものの窓が終わるまで待たせる（DR-050）。U48–U49（番地のラッチ）、U50（書込みのデータのラッチ）、U58（読出しの値のラッチ）。DOC 子基板がなければ、FD を本体 DAC の FIFO（67401×4）に書く | DOC 子基板、本体 DAC の FIFO |
+| 2 | P2A（PAL16R8A。DR-089 で 16R4A-2 から 16R6A-2、DR-091 で 16R8A）：DOC の E の同期化の 2 段目（1 段目は 74ALS74。DR-088）、窓を待つ（DR-035）。アクセスを 1 つ預かり、書込みはラッチしたときに答える。預かりが空いていれば、ラッチはアクセスを始めたスロットの q1 の縁なので、答えは次のスロットに数え、書込みは 2 スロット（DR-091）。続くアクセスは、預かったものの窓が終わるまで待たせる（DR-050）。U48–U49（番地のラッチ）、U50（書込みのデータのラッチ）、U58（読出しの値のラッチ。/OE は STB1 の OE2N で、OP が port 2 の読出しの間 FD に出す。DR-183）。DOC 子基板がなければ、FD を本体 DAC の FIFO（67401×4）に書く | DOC 子基板、本体 DAC の FIFO |
 | 3、5 | FIFO（67401×4、×2）の入力は FD に直結。SI は STB から | DSP、MSM5205 のアダプタ |
 | 4 | FIFO（67401×4）の出力を U51–U52（74LS244）で FD へ。67401 は出力を切れないため | DSP のアダプタ |
 | 6、7 | U56（74LS245）で Temporal RAM のデータとつなぐ。ポインタは Temporal RAM のカウンタ | Temporal RAM |
@@ -820,9 +821,9 @@ PIN WPRSTN D2 D3 D4 D5 D6 D7 D10 RESN GND NC RST2N RST3N RST4N RST5N RST6N RST7N
 | 順序と状態 | U33 | 74LS151 | 1 | ポートがあるか（port 8〜15 の /PRES を選ぶ） |
 | 順序と状態 | U34–U35 | 74LS151 | 2 | トリガの発生源を選ぶ（ch0、ch1） |
 | 順序と状態 | U36 | 74LS74 | 1 | トリガの同期化の 1 段目（ch0、ch1）。桁上げのラッチは DR-085 でなくした。CPU の要求の FF（U37、U59 の 74LS74、U60–U61 の 74LS175。DR-085）は DR-098 で REQ0–REQ1 に替えた |
-| 順序と状態 | U62–U63 | 74LS04・74LS00 | 2 | つなぎ：PD の /OE と PSC・PDC・HRC の反転（U62）、REQ への BUSY と DONE ∨ ERROR の NAND（U63）（DR-085、DR-089。FLAG の FF と SOK・CD は DPA・OPA へ移した。DR-182 で門を割り当てた。RDY2 の OR は省いた） |
+| 順序と状態 | U62–U63 | 74LS04・74LS00 | 2 | つなぎ：PD の /OE と PSC・PDC・HRC・DOC の窓の DCS の反転（U62）、REQ への BUSY と DONE ∨ ERROR の NAND（U63）（DR-085、DR-089。FLAG の FF と SOK・CD は DPA・OPA へ移した。DR-182 で門を割り当てた。RDY2 の OR は省いた） |
 | 順序と状態 | U68 | 74S32 | 1 | 打切りを q0 の縁だけに（ABQ ＝ ABT∧WPH）、A ファイルの書込み（/AWE ＝ AWQN ∨ 16 MHz）（DR-091）。USEL と LG の OR（DR-182） |
-| 順序と状態 | U69–U72 | 74LS03・74S00・74S10・74S08 | 4 | IRQ の開放コレクタ（U69）、USEL・OKS・NX の有効・LG の NAND（U70）、OKS の 3 入力の NAND（U71）、PS・PD・U7–U8 のゲートした LCLK（U72）（DR-182） |
+| 順序と状態 | U69–U72 | 74LS03・74S00・74S10・74S08 | 4 | IRQ の開放コレクタ（U69）、USEL・OKS・NX の有効・LG の NAND（U70）、OKS の 3 入力の NAND とブリッジの 74LS374 の /OE（U71。DR-183）、PS・PD・U7–U8 のゲートした LCLK（U72）（DR-182） |
 | 順序と状態 | U38 | 74LS163 | 1 | 時間切れ（延びたアクセスの間の LCLK を数え、16 スロット目に TOUT。DR-089 で 74LS393 から） |
 | 順序と状態 | U39 | 74LS244 | 1 | クロックの分配：SCLK 3 本、LCLK 4 本、MCLK 1 本（DR-182） |
 | 順序と状態 | U40–U44 | 74LS04・74LS08・74LS27×2・74S86 | 5 | つなぎ：反転（DBCH、A6、OP の CH、LA、NX のポートの bit 3、DOC。U40）、BUSYN・HOLD・F4 の AND（U41）、LG・HOLD・IMM・F4 の 3 入力の NOR（U42–U43）、T3 ＝ S3⊕F4 と LG の XOR（U44）（DR-182 で門を割り当てた） |
@@ -857,6 +858,7 @@ PIN WPRSTN D2 D3 D4 D5 D6 D7 D10 RESN GND NC RST2N RST3N RST4N RST5N RST6N RST7N
 - DR-098 で CPU の側の要求を同期化し、127 個になった。要求の FF の 4 個（U37、U59 の 74LS74、U60–U61 の 74LS175）を、チャネルごとの REQ0–REQ1（PAL16R6A-2）の 2 個に替え、HACK を PAL16R4A から PAL16R8A にした。要求の登録は 1 チャネルに 5 個（STRQ、STPQ、WDQ、WEQ、WMQ）で、2 チャネルの 10 個は PAL 1 個（登録は最大 8 個）に入らないので、チャネルごとに 1 個にした。入力は CAP、CTRL・STATUS の解読、ID の 4 本、BUSY の 8 本 [P]。
 - DR-099 で、数は変えず、port 3・4 の FIFO（67401×8）と U51–U54 を DSP 子基板に載せた（[board.md](board.md) §03）。B に残るのは 123 個と 67401×6。
 - DR-182 でつなぎを門に割り当て、131 個になった（B に残るのは 127 個）。U40–U44・U62–U63 の 7 個に入らず、U69–U72（74LS03・74S00・74S10・74S08）の 4 個を足した。速さの要る経路（START の検査、NX の取込み）の門を 74S にし、U32 は 74S157、U64 は 74S10、U44 は 74S86 にした。RDY2 の OR は省いた。余りの門は U62 の反転 2、U69 の開放コレクタの NAND 2、U44 の XOR 2、U71 の 3 入力の NAND 1、U72 の AND 1 [P]。
+- DR-183 で、DOC の窓のブリッジの 74LS374 の /OE ＝ ¬(DCS ∧ R/W) を U62 の反転 1 と U71 の NAND で作った（部品は増えない。OI-122）。U58 の /OE は STB1 の空きのピン（入力 9 に OPW、出力 19 に OE2N）で作った（OI-121）。余りの門は U62 の反転 1、U69 の NAND 2、U44 の XOR 2、U72 の AND 1 [P]。
 - 74LS534（U7–U8）は、1985年以前の TI・Motorola・National の資料に見つからない（74ALS534 はある。[PAL.md](../parts/PAL.md) の付記）。74LS374 と反転の組か 74ALS534 にするかは [V]（OI-050）。SL0–SL1 は DR-091 で 74ALS534 にした（tSU 10 が要る）。
 - 数の大半は、レジスタ（74LS374・173・174 が 30 個）、緩衝器（74LS240・244・245 が 19 個）、A ファイルの経路（20 個）で、PAL にまとめても減らない。PAL をさらに増やして TTL を減らす手当て（board.md §09 の ①）の余地は小さい。
 - 部品の出典：PAL20L8A・20R8A・20R6A・20R4A は MMI の 1985年のデータブック p.5-31 [D MMI85]、PAL16L8・16R4・16R8 の A 品と半電力の A-2 品（電源電流 最大 90 mA）は 1983年の PAL ハンドブック [D MMIPAL83]、63S281A（256×8、3 ステート、20 ピン）は同じデータブック p.3-17 [D MMI85]。74S189、74LS670、74LS534、74S283 は 1985年に日立の品があったかを確かめていない [V]（OI-050）。DR-091 で足した 74S02・74S30・74S32・74S157 は TI の 1985年の本 [D TITTL85V2]、74ALS534 は TI の 1984年の本 [D TITTL84V1]（PAL.md の付記）。74ALS534 が日立の HD74ALS（1984年の早見表で 16 品種。早見表に品種の一覧はない）に入るかは確かめられない [V]。

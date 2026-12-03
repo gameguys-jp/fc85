@@ -1637,7 +1637,7 @@ module pal_stb0 (
     );
 endmodule
 
-// STB1（TIBPAL16L8-15C）  B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI と port 4 の SO（q3 の間 H。67401 は SI↑ で D を取って SI↓ の後に送り、SO↑ で先頭の語を渡して SO↓ で次を出す。DR-175）、port 4 の出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）
+// STB1（TIBPAL16L8-15C）  B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI と port 4 の SO（q3 の間 H。67401 は SI↑ で D を取って SI↓ の後に送り、SO↑ で先頭の語を渡して SO↓ で次を出す。DR-175）、port 4 の出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）、port 2 の読出しの値のラッチ（U58。DOC 子基板のとき）の /OE（OE2N。OP が port 2 の読出しの間。DR-183）
 module pal_stb1 (
     input  wire OPV,   // ピン 1、入力
     input  wire OPP0,  // ピン 2、入力
@@ -1647,13 +1647,15 @@ module pal_stb1 (
     input  wire DOC,   // ピン 6、入力
     input  wire PH1,   // ピン 7、入力
     input  wire WPHN,  // ピン 8、入力
+    input  wire OPW,   // ピン 9、入力
     output wire SID,   // ピン 12、組合せの出力
     output wire SI3,   // ピン 13、組合せの出力
     output wire SI5,   // ピン 14、組合せの出力
     output wire SO4,   // ピン 15、組合せの出力
     output wire OE4N,  // ピン 16、組合せの出力
     output wire T6WN,  // ピン 17、組合せの出力
-    output wire T7RN   // ピン 18、組合せの出力
+    output wire T7RN,  // ピン 18、組合せの出力
+    output wire OE2N   // ピン 19、組合せの出力
 );
     assign SID = ~(1'b0
         | (~OPV)
@@ -1696,6 +1698,9 @@ module pal_stb1 (
     );
     assign T7RN = ~(1'b0
         | (OPV & ~OPP3 & OPP2 & OPP1 & OPP0)
+    );
+    assign OE2N = ~(1'b0
+        | (OPV & ~OPP3 & ~OPP2 & OPP1 & ~OPP0 & ~OPW & DOC)
     );
 endmodule
 

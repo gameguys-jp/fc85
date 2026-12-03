@@ -51,8 +51,8 @@ PIN OPV OPW OPP0 OPP1 OPP2 OPP3 OPWORD PA0 NC GND NC RQ0N RQ9N ABHN ABLN ABSN T6
 /XSN = OPV*OPP3*/OPP2*/OPP1*/OPP0 + OPV*OPP3*/OPP2*OPP1 + OPV*OPP3*OPP2
 /WEN = /OPV + /OPW
 
-; STB1 (TIBPAL16L8-15C)  B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI と port 4 の SO（q3 の間 H。67401 は SI↑ で D を取って SI↓ の後に送り、SO↑ で先頭の語を渡して SO↓ で次を出す。DR-175）、port 4 の出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）
-PIN OPV OPP0 OPP1 OPP2 OPP3 DOC PH1 WPHN NC GND NC SID SI3 SI5 SO4 OE4N T6WN T7RN NC VCC
+; STB1 (TIBPAL16L8-15C)  B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI と port 4 の SO（q3 の間 H。67401 は SI↑ で D を取って SI↓ の後に送り、SO↑ で先頭の語を渡して SO↓ で次を出す。DR-175）、port 4 の出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）、port 2 の読出しの値のラッチ（U58。DOC 子基板のとき）の /OE（OE2N。OP が port 2 の読出しの間。DR-183）
+PIN OPV OPP0 OPP1 OPP2 OPP3 DOC PH1 WPHN OPW GND NC SID SI3 SI5 SO4 OE4N T6WN T7RN OE2N VCC
 /SID = /OPV + OPP3 + OPP2 + /OPP1 + OPP0 + DOC + WPHN
 /SI3 = /OPV + OPP3 + OPP2 + /OPP1 + /OPP0 + WPHN
 /SI5 = /OPV + OPP3 + /OPP2 + OPP1 + /OPP0 + WPHN
@@ -60,6 +60,7 @@ PIN OPV OPP0 OPP1 OPP2 OPP3 DOC PH1 WPHN NC GND NC SID SI3 SI5 SO4 OE4N T6WN T7R
 /OE4N = OPV*/OPP3*OPP2*/OPP1*/OPP0
 /T6WN = OPV*/OPP3*OPP2*OPP1*/OPP0*PH1
 /T7RN = OPV*/OPP3*OPP2*OPP1*OPP0
+/OE2N = OPV*/OPP3*/OPP2*OPP1*/OPP0*/OPW*DOC
 
 ; P1A (PAL16R6A)  port 1（ACRTC）。16 MHz の縁ごと。NX の port 1 のアクセスが OP に入る q0 の縁（WPHN が Low）で DACK を出し（DACKN）、同期化した DTACK（DTS）で答え、そのときの DONE（DNF）を印にする（DNM）。答えは、q0 の縁ならそのスロットの答え（P1R、印 P1M）、q1〜q3 の縁なら預かり（PND）にして次の q0 の縁で P1R にする。打切り（ABQ ＝ ABT∧WPH。74S32）は q0 の縁だけで効き、DACK を戻し、預かった答えを捨てる。L2（port 2 の延びたアクセスが OP にある：DOC 子基板のとき。P2A へ）は、OP の写しとして、OP に入る q0 の縁で NX から取り込む（DR-091：OP の 74LS377 は SCLK の 27 ns 後で、P2A の q1 の縁に間に合わない）
 PIN C16 WPHN OPLDN OPVD NXLG NXP0 DTS DNF ABQN GND GND NC DACKN PNDN DNMN P1RN P1MN L2N NC VCC

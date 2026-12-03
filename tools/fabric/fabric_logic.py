@@ -605,7 +605,8 @@ def check_stb(pals):
                          'SO4': on(4) and wph}
                 for k, w in high1.items():
                     assert c1[k] == w, (k, port, v, wph)
-                want1 = {'OE4N': on(4), 'T6WN': on(6) and ph1, 'T7RN': on(7)}
+                want1 = {'OE4N': on(4), 'T6WN': on(6) and ph1, 'T7RN': on(7),
+                         'OE2N': on(2) and not opw and doc}       # U58 の /OE（DR-183）
                 for k, w in want1.items():
                     assert (not c1[k]) == w, (k, port, v, wph)
 

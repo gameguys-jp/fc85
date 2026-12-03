@@ -71,8 +71,8 @@ module docb (
         .clk(c16), .ce(1'b1), .AREQN(1'b1), .VLDN(1'b1), .SCLK(sclk), .SYN1(syn1), .SYN2N(syn2n), .DCSN(dcsn),
         .YN(hack_yn), .CAPN(hack_capn), .HREQN(hack_hreqn), .DTKN(dtkn), .BWN(bwn), .BCN(bcn), .BDTN(bdtn));
 
-    // U58（74LS374。P2A の読出しのラッチ。CLK ＝ 子基板の P2CK）。/OE（FD に出す）は fabric.md に書いていない。
-    // ここでは OP が port 2 の読出しを持つ間に出す [P]（DR-177）。u58q は出す前の値
+    // U58（74LS374。P2A の読出しのラッチ。CLK ＝ 子基板の P2CK）。/OE（FD に出す）は STB1 の OE2N で、OP が port 2 の
+    // 読出しを持つ間（DOC 子基板のとき）に出す（DR-183。試験台の fdr はその反転）。u58q は出す前の値
     wire p2ck;
     ttl_74ls374 u58 (.clk(p2ck), .oen(1'b0), .d(ad), .q(u58q));
     wire [7:0] fdb = fdr ? u58q : fd;
@@ -85,7 +85,8 @@ module docb (
     ttl_74ls377 u50 (.clk(lclk), .gn(p2rn), .d(fdb), .q(u50q));
 
     // ブリッジ（DR-051）：74LS244（A8–A1 → A のバス。/G ＝ CSN）、74LS245（D15–D8 → AD のバスの一方向。/G ＝ BWEN）、
-    // 74LS374（AD のバス → D15–D8。CLK ＝ BRCK、/OE ＝ ¬(DCS ∧ R/W) はブリッジの PAL の組合せの出力）
+    // 74LS374（AD のバス → D15–D8。CLK ＝ BRCK、/OE ＝ ¬(DCS ∧ R/W) は Fabric の U62 の反転と U71 の NAND の余り。
+    // DR-183。ここでは式のまま）
     wire bwen, brck;
     wire b374_oen = ~(~dcsn & rw);
     ttl_74ls244 u_b244 (.gn({csn, csn}), .a(cpu_a), .y(a));

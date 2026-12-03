@@ -869,12 +869,14 @@ pub struct Stb1Out {
     pub t6wn: bool,
     /// 組合せの出力：T7RN
     pub t7rn: bool,
+    /// 組合せの出力：OE2N
+    pub oe2n: bool,
 }
 
-/// STB1（TIBPAL16L8-15C）。B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI と port 4 の SO（q3 の間 H。67401 は SI↑ で D を取って SI↓ の後に送り、SO↑ で先頭の語を渡して SO↓ で次を出す。DR-175）、port 4 の出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）
+/// STB1（TIBPAL16L8-15C）。B 基板の FIFO と Temporal RAM のアクセスの信号：本体 DAC の FIFO（port 2、DOC 子基板がないとき）・port 3・5 の SI と port 4 の SO（q3 の間 H。67401 は SI↑ で D を取って SI↓ の後に送り、SO↑ で先頭の語を渡して SO↓ で次を出す。DR-175）、port 4 の出力の緩衝器（U51–U52）、Temporal RAM の書込み（port 6、q2〜q3）と読出し（port 7）、port 2 の読出しの値のラッチ（U58。DOC 子基板のとき）の /OE（OE2N。OP が port 2 の読出しの間。DR-183）
 #[inline]
 #[allow(clippy::too_many_arguments, clippy::identity_op, clippy::nonminimal_bool)]
-pub fn stb1(opv: bool, opp: u32, doc: bool, ph: u32, wphn: bool) -> Stb1Out {
+pub fn stb1(opv: bool, opp: u32, doc: bool, ph: u32, wphn: bool, opw: bool) -> Stb1Out {
     let sid = !((!opv) | ((opp & 0x8) == 0x8) | ((opp & 0x4) == 0x4) | ((opp & 0x2) == 0x0) | ((opp & 0x1) == 0x1) | (doc) | (wphn));
     let si_3 = !((!opv) | ((opp & 0x8) == 0x8) | ((opp & 0x4) == 0x4) | ((opp & 0x2) == 0x0) | ((opp & 0x1) == 0x0) | (wphn));
     let si_5 = !((!opv) | ((opp & 0x8) == 0x8) | ((opp & 0x4) == 0x0) | ((opp & 0x2) == 0x2) | ((opp & 0x1) == 0x0) | (wphn));
@@ -882,6 +884,7 @@ pub fn stb1(opv: bool, opp: u32, doc: bool, ph: u32, wphn: bool) -> Stb1Out {
     let oe4n = !(opv & ((opp & 0xf) == 0x4));
     let t6wn = !(opv & ((opp & 0xf) == 0x6) & ((ph & 0x2) == 0x2));
     let t7rn = !(opv & ((opp & 0xf) == 0x7));
+    let oe2n = !(opv & !opw & doc & ((opp & 0xf) == 0x2));
     Stb1Out {
         sid,
         si: (si_3 as u32) << 3 | (si_5 as u32) << 5,
@@ -889,6 +892,7 @@ pub fn stb1(opv: bool, opp: u32, doc: bool, ph: u32, wphn: bool) -> Stb1Out {
         oe4n,
         t6wn,
         t7rn,
+        oe2n,
     }
 }
 

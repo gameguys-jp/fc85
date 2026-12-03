@@ -59,12 +59,51 @@ module fabric (
     output wire        abqn,      // 打切り（ABQ ＝ ABT ∧ WPH。U68）→ P1A・P2A
     output wire [15:0] id,        // 内部の書込みバス（AUDIO_N のラッチへ）
     output wire        waudn,     // AUDIO_N の書込みの信号（HDEC1）
-    output wire [15:0] rstn       // PORT_RESET（bit n が port n。2〜7、10 のほかは 1）
+    output wire [15:0] rstn,      // PORT_RESET（bit n が port n。2〜7、10 のほかは 1）
+    // B 基板の最上位でつなぐ口（DR-183）。この模型の試験台は、入力を今までの定数にし、出力はつながない
+    output wire        sclk,      // TIM の SCLK・LCLK・WPHN・位相（P1A・P2A・U50、子基板のヘッダへ）
+    output wire        lclk,
+    output wire        wphn,
+    output wire        ph1,
+    output wire        ph0,
+    output wire        opldn,     // OPA：OP が空く（OP に NX を取り込む）、OP の有効（P1A・P2A）
+    output wire        opvd,
+    output wire        nxlg,      // NX の LG・ポートの bit 0・向き（P1A・P2A）
+    output wire        nxp0,
+    output wire        nxw,
+    output wire        opp0,      // OP のポートの bit 0（Temporal 子基板）
+    output wire        rq0n,      // STB0：port 0・9 の要求、A 側の緩衝器（U45–U47）の /G、port 6・7 と拡張の緩衝器の /G
+    output wire        rq9n,
+    output wire        abhn,
+    output wire        abln,
+    output wire        absn,
+    output wire        t67n,
+    output wire        xsn,
+    output wire        opw,       // OP の向き（1 で書込み。U45–U47・U56・U57 の DIR）
+    output wire        sid,       // STB1：FIFO の SI・SO（q3 の間 H）、U51–U52 の /OE、Temporal RAM、U58 の /OE
+    output wire        si3,
+    output wire        si5,
+    output wire        so4,
+    output wire        oe4n,
+    output wire        t6wn,
+    output wire        t7rn,
+    output wire        oe2n,
+    input  wire        syn1,      // HACK の DOC の窓のブリッジの側（E の同期化、/DCS）。試験台は 0・1・1
+    input  wire        syn2n,
+    input  wire        dcsn,
+    output wire        bwn,       // HACK：ブリッジが窓を待っていない（P2A へ）、窓を取った（DOC 子基板へ）
+    output wire        bcn,
+    output wire        b374oen    // ブリッジの 74LS374 の /OE ＝ ¬(DCS ∧ R/W)（U62・U71 の余り。DR-183）
 );
     // ------------------------------------------------------------------ 時刻（TIM、U68）とクロックの分配（U39）
     wire PH1, PH0, SX, SCLK, MCLK, LCLK, WPHN, AWQN, AWN;
     pal_tim u_tim (.clk(c16), .ce(1'b1), .RESN(resn), .AWN(AWN), .PH1(PH1), .PH0(PH0), .SX(SX),
                    .SCLK(SCLK), .MCLK(MCLK), .LCLK(LCLK), .WPHN(WPHN), .AWQN(AWQN));
+    assign sclk = SCLK;
+    assign lclk = LCLK;
+    assign wphn = WPHN;
+    assign ph1 = PH1;
+    assign ph0 = PH0;
 
     // クロック（DR-182）。模型は 16 MHz の縁と許可（ce）で数える：`FCK_*` は c16、`FCE_S` は SCLK が立つ縁、`FCE_L` は
     // MCLK・LCLK が立つ縁。論理合成（回路図）では、TIM の SCLK・LCLK・MCLK を U39（74LS244）の 8 本に分けて部品の
@@ -117,12 +156,15 @@ module fabric (
                        .A2(cpu_a[2]), .A1(cpu_a[1]), .W1XN(W1XN), .WSRCN(WSRCN), .WDSTN(WDSTN), .WBFN(WBFN),
                        .WPRSTN(WPRSTN), .WAUDN(waudn), .RST0N(RDST0N), .RST1N(RDST1N));
 
-    // HACK の DOC の窓のブリッジの側（SYN1、SYN2、/DCS）は門の模型と同じく使わない。
+    // HACK の DOC の窓のブリッジの側（SYN1、SYN2、/DCS）は外から（B 基板の SYN1・P2A と A の解読）。この模型の試験台は
+    // 門の模型と同じく使わない（0・1・1）。
     wire YN, CAPN, HREQN, DTKN, BWN, BCN, BDTN;
-    pal_hack u_hack (.clk(c16), .ce(1'b1), .AREQN(AREQN), .VLDN(VLDN), .SCLK(SCLK), .SYN1(1'b0),
-                     .SYN2N(1'b1), .DCSN(1'b1), .YN(YN), .CAPN(CAPN), .HREQN(HREQN), .DTKN(DTKN), .BWN(BWN),
+    pal_hack u_hack (.clk(c16), .ce(1'b1), .AREQN(AREQN), .VLDN(VLDN), .SCLK(SCLK), .SYN1(syn1),
+                     .SYN2N(syn2n), .DCSN(dcsn), .YN(YN), .CAPN(CAPN), .HREQN(HREQN), .DTKN(DTKN), .BWN(BWN),
                      .BCN(BCN), .BDTN(BDTN));
     assign dtackn = DTKN;
+    assign bwn = BWN;
+    assign bcn = BCN;
 
     // U5–U6（74LS138）：チャネルごとに 0x10〜0x1E の書込みの信号（A6 でチャネル）。Y1 FORMAT、Y2 MASK、Y3 XOR、
     // Y4 SHIFT、Y5 TRIGGER、Y6 CTRL、Y7 STATUS。
@@ -260,6 +302,13 @@ module fabric (
     wire op_v = op[0];
     wire [3:0] op_port = op[5:2];
     wire op_w = op[6];
+    assign opldn = OPLDN;
+    assign opvd = OPVD;
+    assign nxlg = nx[11];
+    assign nxp0 = nx[2];
+    assign nxw = nx[6];
+    assign opp0 = op_port[0];
+    assign opw = op_w;
     wire [2:0] op_fmt = op[9:7];
     wire op_w16 = op[10];
     wire op_lg = op[11];
@@ -464,10 +513,12 @@ module fabric (
     pal_stb0 u_stb0 (.OPV(op_v), .OPW(op_w), .OPP0(op_port[0]), .OPP1(op_port[1]), .OPP2(op_port[2]),
                      .OPP3(op_port[3]), .OPWORD(op_w16), .PA0(pa[0]), .RQ0N(RQ0N), .RQ9N(RQ9N), .ABHN(ABHN),
                      .ABLN(ABLN), .ABSN(ABSN), .T67N(T67N), .XSN(XSN), .WEN(WEN));
-    wire SID, SI3, SI5, SO4, OE4N, T6WN, T7RN;   // 67401 の SI・SO は q3 の間 H（DR-175）
+    wire SID, SI3, SI5, SO4, OE4N, T6WN, T7RN, OE2N;   // 67401 の SI・SO は q3 の間 H（DR-175）。OE2N は DR-183
     pal_stb1 u_stb1 (.OPV(op_v), .OPP0(op_port[0]), .OPP1(op_port[1]), .OPP2(op_port[2]), .OPP3(op_port[3]),
-                     .DOC(doc), .PH1(PH1), .WPHN(WPHN), .SID(SID), .SI3(SI3), .SI5(SI5), .SO4(SO4),
-                     .OE4N(OE4N), .T6WN(T6WN), .T7RN(T7RN));
+                     .DOC(doc), .PH1(PH1), .WPHN(WPHN), .OPW(op_w), .SID(SID), .SI3(SI3), .SI5(SI5), .SO4(SO4),
+                     .OE4N(OE4N), .T6WN(T6WN), .T7RN(T7RN), .OE2N(OE2N));
+    assign {rq0n, rq9n, abhn, abln, absn, t67n, xsn} = {RQ0N, RQ9N, ABHN, ABLN, ABSN, T67N, XSN};
+    assign {sid, si3, si5, so4, oe4n, t6wn, t7rn, oe2n} = {SID, SI3, SI5, SO4, OE4N, T6WN, T7RN, OE2N};
 
     pal_anx0 u_anx0 (.R0(rr[0]), .R1(rr[1]), .R2(rr[2]), .R3(rr[3]), .M0(msk[0]), .M1(msk[1]), .M2(msk[2]),
                      .M3(msk[3]), .K0(k_mask[0]), .K1(k_mask[1]), .K2(k_mask[2]), .K3(k_mask[3]), .X0(k_xor[0]),
@@ -491,14 +542,14 @@ module fabric (
     wire usel_or = u68_y[2];        // CRLDN ∨ CK0N
     wire lg_or = u68_y[3];          // NXP0 ∨ DOC
     wire lg_x, lg_n, oks_a, oks_b, h0, h1, f4a, irqs0, irqs1;
-    wire [1:0] u62_nc, u69_nc, u44_nc;
-    wire u71_nc;
+    wire [1:0] u69_nc, u44_nc;
+    wire u62_nc, DCS;
     // U68（74S32）：ABQN、/AWE、USEL の OR、LG の OR
     ttl_74s32 u68 (.a({nxport[0], CRLDN, AWQN, ABTN}), .b({doc, CK0N, c16, WPHN}), .y(u68_y));
     // U40（74LS04）：DBCH、A6 の反転（ch1 の SRC・DST の取込み）、OP の CH の反転、LA、NXP3 の反転（U33 の /G）、DOCN
     ttl_74s04 u40 (.a({doc, nxport[3], LAN, op_ch, cpu_a[6], DBCHN}), .y({DOCN, NX3N, LA, OPCHN, CH6N, DBCH}));
-    // U62（74LS04）：OP の向きの反転（PD の /OE）、PSC・PDC・HRC（U72 の門）
-    ttl_74s04 u62 (.a({2'b00, HRCN, PDCN, PSCN, op_w}), .y({u62_nc, HRC, PDC, PSC, OPWN}));
+    // U62（74LS04）：OP の向きの反転（PD の /OE）、PSC・PDC・HRC（U72 の門）、DOC の窓の DCS（U71 へ。DR-183）
+    ttl_74s04 u62 (.a({1'b0, dcsn, HRCN, PDCN, PSCN, op_w}), .y({u62_nc, DCS, HRC, PDC, PSC, OPWN}));
     // U41（74LS08）：BUSYN ＝ P2N ∧ P1N（U9–U10 へ）、HOLD、F4
     ttl_74s08 u41 (.a({op_fmt[2], h0, P2N1, P2N0}), .b({f4a, h1, P1N1, P1N0}), .y({f4, hold, busyn1, busyn0}));
     // U42（74LS27）：LG ＝ ¬(NXP3 ∨ NXP2 ∨ ¬((NXP1 ⊕ NXP0) ∧ (NXP0 ∨ DOC)))、HOLD の 2 個の NOR
@@ -516,8 +567,9 @@ module fabric (
     ttl_74s86 u44 (.a({2'b00, nxport[1], k_shift[3]}), .b({2'b00, nxport[0], f4}), .y({u44_nc, lg_x, T3}));
     // U70（74S00）：USEL、OKS、NX の有効（NXV ＝ GR ∨ GW）、LG の NAND
     ttl_74s00 u70 (.a({lg_x, GRN, oks_a, INFN}), .b({lg_or, GWN, oks_b, usel_or}), .y({lg_n, nxv, oks, usel}));
-    // U71（74S10）：OKS の 2 個の NAND（DOC で OKD か OKN、W ＝ U33 の /Y）
-    ttl_74s10 u71 (.a({1'b0, DOCN, doc}), .b({1'b0, atr[4], atr[3]}), .c({1'b0, u33_w, u33_w}), .y({u71_nc, oks_b, oks_a}));
+    // U71（74S10）：OKS の 2 個の NAND（DOC で OKD か OKN、W ＝ U33 の /Y）、ブリッジの 74LS374 の /OE ＝ ¬(DCS ∧ R/W)
+    // （DOC の窓の読出しの間だけ D15–D8 に出す。3 つ目の入力は DCS をもう 1 本。DR-183、OI-122）
+    ttl_74s10 u71 (.a({DCS, DOCN, doc}), .b({cpu_rw, atr[4], atr[3]}), .c({DCS, u33_w, u33_w}), .y({b374oen, oks_b, oks_a}));
 
 `undef FCK_S1
 `undef FCK_S2

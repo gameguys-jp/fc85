@@ -84,7 +84,7 @@ module tb_fabric;
         .cpu_ldsn(cpu_ldsn), .cpu_d(cpu_d), .cpu_q(cpu_q), .dtackn(dtackn), .irq3n(irq3n), .fd(fd), .pa(pa),
         .doc(doc), .presn(presn), .rdy1(rdy1), .rdy2(rdy2), .ir3(ir3), .or4(or4), .ir5(ir5), .or10(or10),
         .xrdy(xrdy), .trig(trig), .p1rn(p1rn), .p2rn(p2rn), .p1mn(p1mn), .abqn(abqn), .id(id), .waudn(waudn),
-        .rstn(rstn)
+        .rstn(rstn), .syn1(1'b0), .syn2n(1'b1), .dcsn(1'b1)    // DOC の窓のブリッジは門の模型と同じく使わない
     );
 
     // ------------------------------------------------------------------ 食い違いの報告
