@@ -16,13 +16,13 @@ v0.2（2026-12-03）。DR-172、DR-177。PAL の式は `tools/docboard/pal/docbo
 |---|---|---|
 | DOC と波形 RAM | ES5503、HM4864A-15×8 | 音源と 64 KiB の波形 RAM（DIN と DOUT を AD のバスにつなぐ。早い書込み） |
 | 窓の段 | DRC（PAL16R6A） | DOC の RAS̄↓ ごとに、その半周期が E High のどの窓かを登録する：CAS̄ を止める（BLK）、波形 RAM の WE̅（WEN）、U58 のクロックの許可（PRD）、ブリッジの書込みと読出し（BWCN、BRD）。U50 の緩衝器の /G（PDON）、ブリッジの 74LS245 の /G（BWEN）（03） |
-| 門 | 74HCT04、74LS00、74S32 | DOC の CLK（CMOS の振幅）、DRC のクロック（RAS）、BC・P2A の反転。CS̄（CSN）、U48 の緩衝器の /G（PAON）、U58 のクロック（P2CK）、ブリッジのラッチのクロック（BRCK）。波形 RAM の CAS̄（CAS̄ ∨ BLK）、行と列の切替（MUX）（03・04） |
+| 門 | 74HCT04、74LS00、74S32 | DOC の CLK（CMOS の振幅）、DRC のクロック（RAS）、BC・P2A の反転。CS̄（CSN）、U48 の緩衝器の /G（PAON）、U58 のクロック（P2CK）、ブリッジのラッチのクロック（BRCK）。波形 RAM の CAS̄（CAS̄ ∨ BLK）、行と列の切替（MUX）（03・04）。余りで 4051 の INH（¬CA3、CSTRB̄ ∨ CA3、CSTRB̄ ∨ ¬CA3。05） |
 | 番地の切替 | 74LS373、74LS153×4、遅延線（5 タップ、1 タップ 60 ns） | E Low の行（AD のバスの A8–A15 を RAS̄ で取る）と列（A のバス）、E High の行（U49）と列（A のバス）を、E と MUX で選ぶ（04） |
 | P2A の緩衝器 | 74LS244×2 | U48（列の番地）を A のバスへ、U50（書込みの値）を AD のバスへ（04） |
-| 引上げ | 10 kΩ の SIP×2、IRQ̄ の 4.7 kΩ | だれも出さない E High の A・AD のバス（DOC の入力を浮かせない）、IRQ̄（開放ドレイン） |
+| 引上げ | 10 kΩ の SIP×2、4.7 kΩ の SIP×1 | だれも出さない E High の A・AD のバス（DOC の入力を浮かせない）。IRQ̄（開放ドレイン）と、4051 に入る CA0–CA3・CSTRB̄・INH を CMOS の振幅に（DR-178） |
 | アナログ | LM318×2、4558×4、TL082×8、CD4051×2、79L05 | DR-068 の出力段（I/V、差、4051 と S/H×16、L・R の加算、Sallen-Key）、DR-129 の A/D の入力の段、VVREF の −5 V（05） |
 
-- 部品は 38 個（デジタル 21：ES5503、HM4864A-15×8、PAL 1、TTL 10、遅延線 1。アナログ 17）。ほかに SIP の抵抗 2、DOC の CLK と SIG± のジャンパ、テストピン（A・AD のバス、RAS̄・CAS̄・E。仕様書 §11 のベンド点）、ヘッダ、音声の 3 本のコネクタ。
+- 部品は 38 個（デジタル 21：ES5503、HM4864A-15×8、PAL 1、TTL 10、遅延線 1。アナログ 17）。ほかに SIP の抵抗 3、DOC の CLK と SIG± のジャンパ、テストピン（2×10。A・AD のバス、RAS̄・CAS̄・E。仕様書 §11 のベンド点）、ヘッダ。音声もヘッダを通す（DR-178。前の版の「音声の 3 本のコネクタ」はやめた）。抵抗・容量・パスコンを合わせた回路図の部品は 162 個（DR-178）。
 - board.md の DOC 子基板（120×80 mm）は、ES5503・DRAM・出力のアンプ・A/D の段・−5 V だけを見込み、つなぎの TTL と DR-068 の S/H×16 を数えていなかった。4 層で 1 個あたり約 5.6 cm²（DR-169 と同じ。ES5503 は約 2.5 個分、8 ピンのオペアンプは抵抗・容量を含めて約 0.7 個分）とヘッダ・コネクタ・ジャンパ・取付けの穴 約 20 cm² で、約 190〜230 cm²（中央 約 210 cm²）になる [P][V]。
 - 子基板を B の上面の前の列で右へ広げ、約 150×140 mm（約 210 cm²、4 層）にする [P][V]。DSP 子基板（約 240 mm。DR-171）と並べて約 390 mm で、B の幅（400 mm）に入る。高さ（B の上に部品込みで約 25 mm）と点検蓋の下の位置は変えない。筐体の体積は変わらない。密度は中央で約 100% で、余りがない。配置と大きさは pcb.md §05 の 7 で確かめる（OI-113、OI-093、OI-120）。
 - B と DOC 子基板のヘッダ（2×40 ピン級 [P][V]）：
@@ -32,8 +32,9 @@ v0.2（2026-12-03）。DR-172、DR-177。PAL の式は `tools/docboard/pal/docbo
   - 音声：DOC の L・R、A/D の入力（音声子基板から B を経て）、AGND
   - 電源：+5 V、GND、+12 V、−12 V
   - 信号は 56 本、電源と GND を合わせて約 80 本。
+  - ピンの並び（DR-178 [P]。子基板の下面の 2×40 のソケット）：1–4 と 65–68 が GND と +5 V、5–12・15–22・23–30 が U48・U49・U50 の Q、33–45 が CLK8・RESN・RW・S1N・BCN・RDHN・E・IRQN・CSN・BWEN・BRCK・P2CK（34 は GND）、46 が PRESN（子基板の側で GND）、49–56 が A、57–64 が AD、69–72 が ±12 V、73–80 が DOC の L・R と A/D の入力を AGND で挟む。GND 11 本、+5 V 4 本。正は `tools/schematic/boards/doc.toml`。
 - 子基板がないとき（DR-019）、B の側で CSN・BWEN・BRCK・P2CK を引き上げ（4.7 kΩ）、PRESN で P2A は本体 DAC の FIFO に書く。ブリッジのアクセスは E が来ないので DR-079 の時間切れ（DTACK、$FFFF）で終わる [P]。
-- ブリッジの 74LS374 の /OE（¬(DCS ∧ R/W)）と 74LS245 の向き（AD のバスへの一方向）は、B 基板のブリッジの側に置く（DR-051 の PAL16R4 の空いた組合せの出力。DR-089 で順序回路は HACK に移った）[P]。
+- ブリッジの 74LS374 の /OE（¬(DCS ∧ R/W)）と 74LS245 の向き（AD のバスへの一方向）は、B 基板のブリッジの側に置く（DR-051 の PAL16R4 の空いた組合せの出力。DR-089 で順序回路は HACK に移った）[P]。HACK は PAL16R8A で組合せの出力がないので、作る部品は B の回路図で決める（OI-122）。
 
 ## 03　窓の段（DRC）
 
@@ -89,6 +90,7 @@ PIN RAS E S1N BCN RDHN RW NC NC NC GND GND PDON BLK WEN PRD BWCN BRD NC BWEN VCC
 - A/D の入力の段は DR-129（仕様書 §10）：(L＋R)/2 を反転（中央 1.25 V）、Sallen-Key（7.9 kHz）、1 kΩ とダイオードの挟みで、DOC の A/D に入れる（4558×1）。
 - SIG± の片側の配線（ジャンパ）とテストピンは仕様書 §11 のベンド点。SIG± の電流の形は [V]（OI-066）。
 - オペアンプの電源は ±12 V。AGND は DOC の Vss とヘッダの 1 点でつなぐ [P]。
+- 部品の値（DR-178 [P]。回路図は `hardware/pcb/doc/`、定義は `tools/schematic/boards/doc.toml`）：差の段は 4558 の 1 回路（10 kΩ×4、利得 1）で、100 Ω はその出力と 4051 の間。LM318 の I/V の帰還に 22 pF [V]。音量の DAC の I/V の帰還は 5.1 kΩ [V]。4051 は VDD 5 V・VEE −5 V で、INH0＝CSTRB̄ ∨ CA3、INH1＝CSTRB̄ ∨ ¬CA3（74S32・74HCT04 の余り）。ES5503 の CA0–CA3・CSTRB̄ と INH を 4.7 kΩ で引き上げる。A/D の入力の段の中央は +12 V から 18 kΩ・1.0 kΩ・10 µF で 0.63 V（反転の出力の中央 約 1.26 V）、挟みは 1.0 kΩ と 1N4148×2（+5 V と AGND へ）。79L05 の GND の足は AGND。AGND と GND はネットタイ 1 個でつなぐ。DOC の CLK のジャンパは 1–2 で B の 8 MHz、2–3 で止める。SIG− のジャンパは 1–2 で両側の差、2–3 で片側。
 
 ## 06　時間の予算
 
@@ -160,9 +162,9 @@ PIN RAS E S1N BCN RDHN RW NC NC NC GND GND PDON BLK WEN PRD BWCN BRD NC BWEN VCC
 | ES5503 | 1 | DOC |
 | HM4864A-15 | 8 | 波形 RAM（64K×1） |
 | PAL16R6A | 1 | DRC |
-| 74HCT04 | 1 | DOC の CLK、RAS、BC、P2A（2 個余る） |
+| 74HCT04 | 1 | DOC の CLK、RAS、BC、P2A、¬CA3（1 個余る） |
 | 74LS00 | 1 | CSN、PAON、P2CK、BRCK |
-| 74S32 | 1 | 波形 RAM の CAS̄、MUX（2 個余る） |
+| 74S32 | 1 | 波形 RAM の CAS̄、MUX、4051 の INH×2 |
 | 74LS373 | 1 | E Low の行 |
 | 74LS153 | 4 | 波形 RAM の番地の切替 |
 | 遅延線（TTL、5 タップ、1 タップ 60 ns） | 1 | MUX（60 ns）、U58 のクロック（300 ns）[V] |
@@ -173,11 +175,11 @@ PIN RAS E S1N BCN RDHN RW NC NC NC GND GND PDON BLK WEN PRD BWCN BRD NC BWEN VCC
 | CD4051 | 2 | S/H への振り分け |
 | 79L05 | 1 | VVREF の −5 V |
 
-- ほかに SIP の抵抗 2（10 kΩ×8）、IRQ̄ の引上げ、DOC の CLK と SIG± のジャンパ、テストピン、ヘッダ（2×40 ピン級）、音声の 3 本のコネクタ。B の側のブリッジ（PAL16R4、74LS244、74LS245、74LS374）、U48–U50、U58 と、子基板がないときの引上げ 4 本は B の部品。
+- ほかに SIP の抵抗 3（10 kΩ×8 が 2、4.7 kΩ×8 が 1）、DOC の CLK と SIG± のジャンパ、テストピン（2×10）、ヘッダ（2×40）、ネットタイ、抵抗 37、容量 32、ダイオード 2、パスコン 0.1 µF×45（DR-178）。B の側のブリッジ（74LS244、74LS245、74LS374。/OE と向きを作る部品は OI-122）、U48–U50、U58 と、子基板がないときの引上げ 4 本は B の部品。
 
 ## 09　未確定の点
 
-課題台帳は OI-120、OI-121。DOC 子基板の大きさは OI-113、OI-093。
+課題台帳は OI-120、OI-121、OI-122。DOC 子基板の大きさは OI-113、OI-093。
 
 - [V] B の U58 の /OE（FD に出す許可）が fabric.md の回路にない（OI-121）。HDL の模型は、OP が port 2 の読出しを持つ間に出すとした [P]。
 - [P] 答えを数える前に打ち切った P2A の書込みは、前の U50 の値を書く（DR-177。fabric.md §08）。
@@ -187,5 +189,7 @@ PIN RAS E S1N BCN RDHN RW NC NC NC GND GND PDON BLK WEN PRD BWCN BRD NC BWEN VCC
 - [V] DOC の RAS̄ のピンの負荷（DRAM 8、74LS373、74S32、74HCT04、遅延線）。足りなければ 74S04 などで受ける [O]。
 - [V] HM4864A-15 の tRAH・tCAH・tOFF・tDH、74LS153・74LS244・74HCT04 の 1985 年の頁の値、遅延線の誤差と 1985 年の品。
 - [V] U58 の保持は、DRAM の tOFF の最小 0 とクロックの最大で 60 ns 余るが、74LS374 の tH の値を拾っていない。
-- [V] 子基板の大きさ（約 150×140 mm、4 層）と、B の前の列での位置、ヘッダの本数（約 80 本）。
+- [V] 子基板の大きさ（約 150×140 mm、4 層）と、B の前の列での位置。ヘッダは 2×40 に決めた（DR-178 [P]）。
+- [V] 遅延線の足の並び（1985 年の品を決めていない）、LM318 の帰還の 22 pF、音量の DAC の I/V の 5.1 kΩ（DR-178）。
+- [V] ブリッジの 74LS374 の /OE と 74LS245 の向きを作る部品が B の側にない（02 の DR-051 の PAL16R4 は HACK になり、登録出力だけ。OI-122）。
 - [P] U49 の行の RAS̄ だけのサイクルは、DRAM の中身を変えない。P2A が使わない E High が続くと同じ行だけを活性化するが、リフレッシュは DOC の E Low の 2 サイクルが受け持つ。

@@ -71,7 +71,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `emulator/` | §12 の core・chips・board・host と、その単体テスト |
 | `firmware/` | Boot ROM（BIOS）、漢字 ROM の生成元。作中の機械に載る中身 |
 | `sdk/` | §12 の SDK：アセンブラ、C の SDK、ROM builder、MMIO ヘッダ、BIOS ABI の文書、サンプル |
-| `hardware/fpga/`・`hardware/pcb/` | 段階5以降。PCB は基板ごとに分ける。ライセンスは CERN-OHL-P v2（DR-045） |
+| `hardware/fpga/`・`hardware/pcb/` | 段階5以降。PCB は基板ごとに分ける。ライセンスは CERN-OHL-P v2（DR-045）。KiCad のファイル（.kicad_sch・.kicad_pcb・.kicad_pro・.kicad_sym・ライブラリの表）は Konnect の道具だけで変え、文字で直さない。回路図は手で描かず、`py tools/schematic/netlist.py <基板>` で HDL の模型と `tools/schematic/boards/<基板>.toml` から結線表を作り、`py tools/schematic/draw.py <基板>` で Konnect を通して空の回路図に描き、KiCad の結線表と照合して ERC をかける（`--check` は照合だけ。Konnect の場所は環境変数 KONNECT。DR-178）。自作のシンボルは `hardware/lib/fc85.kicad_sym` |
 | `tests/` | §12 の独立参照モデル・ゴールデンデータ・テスト ROM。エミュレータと FPGA で共通に使う |
 | `tools/`・`third_party/` | 補助スクリプト。外部のコード（MAME、fx68k など）は元のライセンスのまま置く |
 
@@ -114,7 +114,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - ファームウェアと SDK は Python 3 の標準ライブラリだけ。`py firmware/charrom/build.py`（文字 ROM）、`py firmware/boot/build.py`（Boot ROM と、BIOS の約束を試すカートリッジ `build/abitest.bin`。DR-094）。ROM のイメージ（`build/`）はリポジトリに入れない。起動の試験（`console_boot.rs`）はこれを読み、なければ飛ばす。68000 と TMS32010 のアセンブラは `sdk/m68kasm`・`sdk/dspasm`（DR-062）。
 - サンプル（`sdk/samples/`）：SAMPLE 1 `game`、2 `dsp`、3 `patches`、4 `video`、5 `bend`、6 `showcase`、7 `raster`、8 `echo`、9 `midi`、10 `sampler`、11 `dspwave`。7〜11 は C で、GCC がなければ組まずに 2 を返す。組み方と動かし方は `README.md` の「動かし方」。
 - 新しい ROM は `py sdk/tools/new_rom.py <フォルダ> [--title 題] [--lang c|asm]`（ひな形 `sdk/template/`）。C の ROM（既定）は外の GCC で組む（Ubuntu・WSL なら `gcc-m68k-linux-gnu`。DR-103）。C の手引きと周辺の見出し（`acrtc.h` など）は `sdk/docs/c.md`、ROM が守ること・頼ってよいことは `sdk/docs/guarantees.md`（出典の要約で、出典が正）、BIOS の約束は `sdk/docs/bios-abi.md`（DR-057。版 2 は DR-094・DR-095。保証しないことは §11）。Python から窓口を使う道具は `sdk/tools/fc85emu.py`（DR-102）。
-- Python の試験は `py -m unittest discover -s <dir>` を、`sdk/m68kasm`・`sdk/dspasm`・`sdk/c`・`sdk/tools`・`sdk/template`・`sdk/samples/` の各サンプル・`firmware`・`tools/fabric`・`tools/hostbus`・`tools/staging`・`tools/video`・`tools/input`・`tools/bports`・`tools/dspboard`・`tools/docboard`・`tools/regmap`・`emulator/embed`・`tests/fabric_hdl`・`tests/hostbus_hdl`・`tests/video_hdl`・`tests/bports_hdl`・`tests/dspboard_hdl`・`tests/docboard_hdl`（シミュレータがなければ飛ばす）で（`emulator/embed` は cargo で release を組み、Node と wasm32 の target があれば WebAssembly も突き合わせる）。
+- Python の試験は `py -m unittest discover -s <dir>` を、`sdk/m68kasm`・`sdk/dspasm`・`sdk/c`・`sdk/tools`・`sdk/template`・`sdk/samples/` の各サンプル・`firmware`・`tools/fabric`・`tools/hostbus`・`tools/staging`・`tools/video`・`tools/input`・`tools/bports`・`tools/dspboard`・`tools/docboard`・`tools/schematic`（KiCad のライブラリと Yosys がなければ飛ばす）・`tools/regmap`・`emulator/embed`・`tests/fabric_hdl`・`tests/hostbus_hdl`・`tests/video_hdl`・`tests/bports_hdl`・`tests/dspboard_hdl`・`tests/docboard_hdl`（シミュレータがなければ飛ばす）で（`emulator/embed` は cargo で release を組み、Node と wasm32 の target があれば WebAssembly も突き合わせる）。
 - 仮想機が停止するのは許容するが、PCアプリは停止させない。ホスト側の安全層（音声リミッタ、DC除去、表示保持）は仮想機の挙動を変えない別層にする。
 - 開発段階：0 仕様・資料 → 1 Chip sandbox → 2 Data Fabric → 3 Console → 4 AV/HCI → 5 PCB/拡張。各段階の合格条件は仕様書§12の表を参照。
 - 検証目標：正常系はビット列一致（V2）と独立実装との比較（V3）。

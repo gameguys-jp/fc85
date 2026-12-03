@@ -1,0 +1,250 @@
+# DOC 子基板の部品とつなぎ（docs/spec/docboard.md）。デジタルのつなぎは HDL の模型（tests/docboard_hdl/docboard.v）から
+# 取り、模型にない部品（ES5503、アナログ、引上げ、ヘッダ、ジャンパ、パスコン）をここに書く。
+# 線の名前：小文字は HDL の線の名前（Yosys の名前。'a[3]' など）、大文字は新しい線。電源は +5V・GND・+12V・-12V・-5V・AGND。
+# 部品の番号は U1 から（DR-178）。B 基板の部品（U48–U50、U58、P2A、HACK、ブリッジ）は B の回路図に描く。
+
+title = "DOC 子基板"
+project = "hardware/pcb/doc/fc85_doc.kicad_pro"
+schematic = "hardware/pcb/doc/fc85_doc.kicad_sch"
+
+[hdl]
+top = "docb"
+files = ["tests/docboard_hdl/docboard_pal.v", "tests/fabric_hdl/fabric_pal.v", "tests/hostbus_hdl/ttl.v",
+         "tests/docboard_hdl/docboard.v"]
+probe = ["casw", "wen"]       # 試験台が見るだけのポート（基板の外には出ない）
+
+# HDL の部品のうち、この基板に載るもの。ほかの部品（B 基板の側）につながる線は、ヘッダ J1 を通す。
+[hdl.parts]
+"ram0" = { ref = "U2", part = "HM4864A-15" }
+"ram1" = { ref = "U3", part = "HM4864A-15" }
+"ram2" = { ref = "U4", part = "HM4864A-15" }
+"ram3" = { ref = "U5", part = "HM4864A-15" }
+"ram4" = { ref = "U6", part = "HM4864A-15" }
+"ram5" = { ref = "U7", part = "HM4864A-15" }
+"ram6" = { ref = "U8", part = "HM4864A-15" }
+"ram7" = { ref = "U9", part = "HM4864A-15" }
+"u_drc" = { ref = "U10", part = "PAL16R6A", pal = "tools/docboard/pal/docboard.pal:DRC" }
+"u_hct04" = { ref = "U11", part = "74HCT04" }
+"u_ls00" = { ref = "U12", part = "74LS00" }
+"u_s32" = { ref = "U13", part = "74S32" }
+"u_373" = { ref = "U14", part = "74LS373" }
+"mx[0].u_153" = { ref = "U15", part = "74LS153" }
+"mx[1].u_153" = { ref = "U16", part = "74LS153" }
+"mx[2].u_153" = { ref = "U17", part = "74LS153" }
+"mx[3].u_153" = { ref = "U18", part = "74LS153" }
+"u_p244" = { ref = "U19", part = "74LS244" }
+"u_d244" = { ref = "U20", part = "74LS244" }
+"u_dl" = { ref = "DL1", part = "DELAY_5TAP" }
+
+# 模型が簡単にしたところ（試験台が使わないので 0 にした入力と、余りのゲート）を、回路のつなぎに置き換える。
+[hdl.override]
+"u_hct04.a[0]" = "CLKSEL"     # DOC の CLK：ジャンパ JP1 を通した 8 MHz を反転して ES5503 へ（CMOS の振幅）
+"u_hct04.y[0]" = "CLKDOC"
+"u_hct04.a[4]" = "CA3"        # 余りの 1 個：CA3 の反転（2 個目の 4051 の INH）
+"u_hct04.y[4]" = "NCA3"
+"u_s32.a[2]" = "CSTRBN"       # 余りの 2 個：4051 の INH ＝ CSTRB̄ ∨ CA3、CSTRB̄ ∨ ¬CA3（4.7 kΩ で引き上げて CMOS の振幅）
+"u_s32.b[2]" = "CA3"
+"u_s32.y[2]" = "INH0"
+"u_s32.a[3]" = "CSTRBN"
+"u_s32.b[3]" = "NCA3"
+"u_s32.y[3]" = "INH1"
+
+# ---------------------------------------------------------------- ES5503（台帳 ES5503.md §2）
+[[part]]
+ref = "U1"
+part = "ES5503"
+pins = [[1, "CLKDOC"], [2, "rasn"], [3, "casn"], [5, "e"], [6, "CSTRBN"], [7, "CA0"], [8, "CA1"], [9, "CA2"],
+        [10, "CA3"], [11, "-5V"], [12, "VOLV"], [13, "VOLN"], [14, "VOLV"], [15, "SIGP"], [16, "SIGN"], [17, "ADCL"],
+        [18, "IRQN"], [20, "RESN"], [21, "csn"], [22, "rw"]]
+bus = [["ad", [30, 29, 28, 27, 26, 25, 24, 23]], ["a", [38, 37, 36, 35, 34, 33, 32, 31]]]
+nc = [4, 40]                  # Q は使わない。BS は波形 RAM が 64 KiB なのでつながない
+
+# ---------------------------------------------------------------- B 基板とのヘッダ（docboard.md §02。B の下面のピンヘッダに差す）
+[[part]]
+ref = "J1"
+part = "SOCKET_2x40"
+pins = [[1, "GND"], [2, "GND"], [3, "+5V"], [4, "+5V"], [13, "GND"], [14, "GND"], [31, "GND"], [32, "GND"],
+        [33, "CLK8"], [34, "GND"], [35, "RESN"], [36, "rw"], [37, "s1n"], [38, "bcn"], [39, "rdhn"], [40, "e"],
+        [41, "IRQN"], [42, "csn"], [43, "bwen"], [44, "brck"], [45, "p2ck"], [46, "GND"],
+        [47, "GND"], [48, "GND"], [65, "GND"], [66, "GND"], [67, "+5V"], [68, "+5V"], [69, "+12V"], [70, "+12V"],
+        [71, "-12V"], [72, "-12V"], [73, "AGND"], [74, "AGND"], [75, "DOCL"], [76, "AGND"], [77, "DOCR"], [78, "AGND"],
+        [79, "ADIN"], [80, "AGND"]]
+# 46 は PRESN（子基板の有無。DR-019）：子基板の側で GND につなぎ、B の側で引き上げる
+bus = [["u48q", [5, 6, 7, 8, 9, 10, 11, 12]], ["u49q", [15, 16, 17, 18, 19, 20, 21, 22]],
+       ["u50q", [23, 24, 25, 26, 27, 28, 29, 30]], ["a", [49, 50, 51, 52, 53, 54, 55, 56]],
+       ["ad", [57, 58, 59, 60, 61, 62, 63, 64]]]
+
+# ---------------------------------------------------------------- ジャンパ・テストピン・引上げ
+[[part]]
+ref = "JP1"                   # DOC の CLK（DR-035 のクロックのジャンパ）：1–2 で B の 8 MHz、2–3 で止める。外すと 2 番に外のクロックを入れられる
+part = "JUMPER_3"
+pins = { 1 = "CLK8", 2 = "CLKSEL", 3 = "GND" }
+
+[[part]]
+ref = "JP2"                   # SIG− の側（DR-011）：1–2 で両側の差、2–3 で片側（SIG+ だけ）
+part = "JUMPER_3"
+pins = { 1 = "IVN", 2 = "IVNJ", 3 = "AGND" }
+
+[[part]]
+ref = "J2"                    # テストピン（仕様書 §11 のベンド点）：A・AD のバス、RAS̄・CAS̄・E
+part = "HEADER_2x10"
+pins = { 17 = "rasn", 18 = "casn", 19 = "e", 20 = "GND" }
+bus = [["a", [1, 3, 5, 7, 9, 11, 13, 15]], ["ad", [2, 4, 6, 8, 10, 12, 14, 16]]]
+
+[[part]]
+ref = "RN1"                   # A のバスの引上げ（E High に浮かせない。docboard.md §04）
+part = "RN8"
+value = "10k"
+pins = { 1 = "+5V" }
+bus = [["a", [2, 3, 4, 5, 6, 7, 8, 9]]]
+
+[[part]]
+ref = "RN2"                   # AD のバスの引上げ
+part = "RN8"
+value = "10k"
+pins = { 1 = "+5V" }
+bus = [["ad", [2, 3, 4, 5, 6, 7, 8, 9]]]
+
+[[part]]
+ref = "RN3"                   # ES5503 の NMOS の出力を 4051（CMOS、VDD 5 V）に合わせる引上げと、IRQ̄（開放ドレイン）
+part = "RN8"
+value = "4.7k"
+pins = { 1 = "+5V", 2 = "CA0", 3 = "CA1", 4 = "CA2", 5 = "CA3", 6 = "CSTRBN", 7 = "INH0", 8 = "INH1", 9 = "IRQN" }
+
+[[part]]
+ref = "NT1"                   # AGND は ES5503 の Vss の近くの 1 点で GND とつなぐ（docboard.md §05）
+part = "NETTIE"
+pins = { 1 = "GND", 2 = "AGND" }
+
+# ---------------------------------------------------------------- アナログ（DR-068、DR-129。値は emulator/crates/board/src/analog.rs の parts）
+[[part]]
+ref = "U21"                   # SIG+ の I/V（2.0 kΩ）
+part = "LM318"
+pins = { 2 = "SIGP", 3 = "AGND", 6 = "IVP" }
+
+[[part]]
+ref = "U22"                   # SIG− の I/V
+part = "LM318"
+pins = { 2 = "SIGN", 3 = "AGND", 6 = "IVN" }
+
+[[part]]
+ref = "U23"                   # A：差（利得 1。全振幅で ±R×I_FS）、B：音量の DAC の I/V（VOL− → VOLFDBK・WVREF）
+part = "4558"
+pins = { 3 = "DIFFP", 2 = "DIFFN", 1 = "DIFF", 5 = "AGND", 6 = "VOLN", 7 = "VOLV" }
+
+[[part]]
+ref = "U24"                   # S/H 0–7 への分配（CA3 が 0。INH0）
+part = "CD4051"
+pins = [[3, "SHIN"], [6, "INH0"], [11, "CA0"], [10, "CA1"], [9, "CA2"], [13, "SH0"], [14, "SH1"], [15, "SH2"],
+        [12, "SH3"], [1, "SH4"], [5, "SH5"], [2, "SH6"], [4, "SH7"]]
+
+[[part]]
+ref = "U25"                   # S/H 8–15 への分配（CA3 が 1。INH1）
+part = "CD4051"
+pins = [[3, "SHIN"], [6, "INH1"], [11, "CA0"], [10, "CA1"], [9, "CA2"], [13, "SH8"], [14, "SH9"], [15, "SH10"],
+        [12, "SH11"], [1, "SH12"], [5, "SH13"], [2, "SH14"], [4, "SH15"]]
+
+[[part]]
+ref = "U26"
+part = "TL082"
+pins = { 3 = "SH0", 2 = "BUF0", 1 = "BUF0", 5 = "SH1", 6 = "BUF1", 7 = "BUF1" }
+[[part]]
+ref = "U27"
+part = "TL082"
+pins = { 3 = "SH2", 2 = "BUF2", 1 = "BUF2", 5 = "SH3", 6 = "BUF3", 7 = "BUF3" }
+[[part]]
+ref = "U28"
+part = "TL082"
+pins = { 3 = "SH4", 2 = "BUF4", 1 = "BUF4", 5 = "SH5", 6 = "BUF5", 7 = "BUF5" }
+[[part]]
+ref = "U29"
+part = "TL082"
+pins = { 3 = "SH6", 2 = "BUF6", 1 = "BUF6", 5 = "SH7", 6 = "BUF7", 7 = "BUF7" }
+[[part]]
+ref = "U30"
+part = "TL082"
+pins = { 3 = "SH8", 2 = "BUF8", 1 = "BUF8", 5 = "SH9", 6 = "BUF9", 7 = "BUF9" }
+[[part]]
+ref = "U31"
+part = "TL082"
+pins = { 3 = "SH10", 2 = "BUF10", 1 = "BUF10", 5 = "SH11", 6 = "BUF11", 7 = "BUF11" }
+[[part]]
+ref = "U32"
+part = "TL082"
+pins = { 3 = "SH12", 2 = "BUF12", 1 = "BUF12", 5 = "SH13", 6 = "BUF13", 7 = "BUF13" }
+[[part]]
+ref = "U33"
+part = "TL082"
+pins = { 3 = "SH14", 2 = "BUF14", 1 = "BUF14", 5 = "SH15", 6 = "BUF15", 7 = "BUF15" }
+
+[[part]]
+ref = "U34"                   # 偶数のチャネルを L、奇数を R に反転加算（39 kΩ×8、10 kΩ∥1 nF：15.9 kHz）
+part = "4558"
+pins = { 3 = "AGND", 2 = "SUML", 1 = "SUMLO", 5 = "AGND", 6 = "SUMR", 7 = "SUMRO" }
+
+[[part]]
+ref = "U35"                   # Sallen-Key（利得 1。9.1 kΩ、2.2 nF、560 pF：15.8 kHz、Q 0.99）
+part = "4558"
+pins = { 3 = "SKLP", 2 = "DOCL", 1 = "DOCL", 5 = "SKRP", 6 = "DOCR", 7 = "DOCR" }
+
+[[part]]
+ref = "U36"                   # A/D の入力の段（DR-129）：A は反転（中央 1.25 V）、B は Sallen-Key（7.9 kHz、Q 0.67）
+part = "4558"
+pins = { 3 = "ADBIAS", 2 = "ADINV", 1 = "ADI", 5 = "ADSKP", 6 = "ADSKO", 7 = "ADSKO" }
+
+[[part]]
+ref = "U37"                   # VVREF と 4051 の VEE の −5 V（−12 V から）
+part = "79L05"
+pins = { 1 = "AGND", 2 = "-12V", 3 = "-5V" }
+
+# 2 本足の部品：[番号, 値, 1 番の線, 2 番の線]。CP は 1 番が ＋。ダイオードは [番号, 型番, 陽極, 陰極]
+[passive]
+r = [
+  ["R1", "2.0k", "IVP", "SIGP"], ["R2", "2.0k", "IVN", "SIGN"],
+  ["R3", "10k", "IVP", "DIFFP"], ["R4", "10k", "DIFFP", "AGND"], ["R5", "10k", "IVNJ", "DIFFN"], ["R6", "10k", "DIFFN", "DIFF"],
+  ["R7", "100", "DIFF", "SHIN"],
+  ["R8", "5.1k", "VOLV", "VOLN"],
+  ["R9", "39k", "BUF0", "SUML"], ["R10", "39k", "BUF1", "SUMR"], ["R11", "39k", "BUF2", "SUML"], ["R12", "39k", "BUF3", "SUMR"],
+  ["R13", "39k", "BUF4", "SUML"], ["R14", "39k", "BUF5", "SUMR"], ["R15", "39k", "BUF6", "SUML"], ["R16", "39k", "BUF7", "SUMR"],
+  ["R17", "39k", "BUF8", "SUML"], ["R18", "39k", "BUF9", "SUMR"], ["R19", "39k", "BUF10", "SUML"], ["R20", "39k", "BUF11", "SUMR"],
+  ["R21", "39k", "BUF12", "SUML"], ["R22", "39k", "BUF13", "SUMR"], ["R23", "39k", "BUF14", "SUML"], ["R24", "39k", "BUF15", "SUMR"],
+  ["R25", "10k", "SUMLO", "SUML"], ["R26", "10k", "SUMRO", "SUMR"],
+  ["R27", "9.1k", "SUMLO", "SKL1"], ["R28", "9.1k", "SKL1", "SKLP"], ["R29", "9.1k", "SUMRO", "SKR1"], ["R30", "9.1k", "SKR1", "SKRP"],
+  ["R31", "10k", "ADIN", "ADINV"], ["R32", "10k", "ADI", "ADINV"], ["R33", "18k", "+12V", "ADBIAS"], ["R34", "1.0k", "ADBIAS", "AGND"],
+  ["R35", "10k", "ADI", "ADSK1"], ["R36", "10k", "ADSK1", "ADSKP"], ["R37", "1.0k", "ADSKO", "ADCL"],
+]
+c = [
+  ["C1", "22p", "IVP", "SIGP"], ["C2", "22p", "IVN", "SIGN"],
+  ["C28", "0.33u", "-12V", "AGND"], ["C29", "0.1u", "-5V", "AGND"],
+]
+c_film = [
+  ["C19", "1n", "SUMLO", "SUML"], ["C20", "1n", "SUMRO", "SUMR"],
+  ["C21", "2.2n", "SKL1", "DOCL"], ["C22", "560p", "SKLP", "AGND"], ["C23", "2.2n", "SKR1", "DOCR"], ["C24", "560p", "SKRP", "AGND"],
+  ["C26", "2.7n", "ADSK1", "ADSKO"], ["C27", "1.5n", "ADSKP", "AGND"],
+]
+c_ps = [
+  ["C3", "470p", "SH0", "AGND"], ["C4", "470p", "SH1", "AGND"], ["C5", "470p", "SH2", "AGND"], ["C6", "470p", "SH3", "AGND"],
+  ["C7", "470p", "SH4", "AGND"], ["C8", "470p", "SH5", "AGND"], ["C9", "470p", "SH6", "AGND"], ["C10", "470p", "SH7", "AGND"],
+  ["C11", "470p", "SH8", "AGND"], ["C12", "470p", "SH9", "AGND"], ["C13", "470p", "SH10", "AGND"], ["C14", "470p", "SH11", "AGND"],
+  ["C15", "470p", "SH12", "AGND"], ["C16", "470p", "SH13", "AGND"], ["C17", "470p", "SH14", "AGND"], ["C18", "470p", "SH15", "AGND"],
+]
+cp = [
+  ["C25", "10u", "ADBIAS", "AGND"],
+  ["C30", "22u", "+5V", "GND"], ["C31", "10u", "+12V", "AGND"], ["C32", "10u", "AGND", "-12V"],
+]
+d = [["D1", "1N4148", "ADCL", "+5V"], ["D2", "1N4148", "AGND", "ADCL"]]   # A/D の入力の挟み（1 kΩ と 2 本）
+
+# パスコン（0.1 µF のセラミック）。番号は C40 から順に振る。
+[[decouple]]
+rails = ["+5V", "GND"]
+parts = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15", "U16", "U17",
+         "U18", "U19", "U20", "DL1", "U24", "U25"]
+[[decouple]]
+rails = ["+12V", "AGND"]
+parts = ["U21", "U22", "U23", "U34", "U35", "U36", "U26/U27", "U28/U29", "U30/U31", "U32/U33"]
+[[decouple]]
+rails = ["AGND", "-12V"]
+parts = ["U21", "U22", "U23", "U34", "U35", "U36", "U26/U27", "U28/U29", "U30/U31", "U32/U33"]
+[[decouple]]
+rails = ["-5V", "AGND"]
+parts = ["U24", "U25"]

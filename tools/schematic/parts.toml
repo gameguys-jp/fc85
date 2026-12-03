@@ -1,0 +1,132 @@
+# 部品の型番 → KiCad のシンボルとフットプリント、電源のピン、つながないピン。
+# power のピンは、部品表の電源の線（+5V、GND、+12V、-12V、-5V、AGND）につなぐ。nc は「つながない」の印を付ける。
+# シンボルは KiCad 10 の標準のライブラリか、fc85（hardware/lib/fc85.kicad_sym）。フットプリントは標準のライブラリ。
+# 1985年の部品はすべて挿入部品（pcb.md §01）。小さな部品の足の間隔は、DIP の列の間に入る寸法を選んだ [P]。
+
+# ---------------------------------------------------------------- 大きな IC
+[ES5503]
+symbol = "fc85:ES5503"
+footprint = "Package_DIP:DIP-40_W15.24mm"
+power = { 39 = "+5V", 19 = "GND" }
+
+[HM4864A-15]
+symbol = "Memory_RAM:MK4164N"          # 4164 と同じ並び。1 番（MK4164 の RFSH）は HM4864A では空き
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 8 = "+5V", 16 = "GND" }
+nc = [1]
+
+# ---------------------------------------------------------------- PAL
+[PAL16R6A]
+symbol = "fc85:PAL16R6"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+# ---------------------------------------------------------------- TTL・CMOS
+[74HCT04]
+symbol = "74xx:74HCT04"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74LS00]
+symbol = "74xx:74LS00"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S32]
+symbol = "74xx:74LS32"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74LS373]
+symbol = "74xx:74LS373"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[74LS153]
+symbol = "74xx:74LS153"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS244]
+symbol = "74xx:74LS244"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[DELAY_5TAP]
+# TTL の入出力、5 タップ、1 タップ 60 ns。ピンの並びは DIP-14 の遅延線でよくある形をとった [V]（docboard.md §02）
+symbol = "fc85:DELAY_5TAP"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+nc = [2, 3, 4, 5, 6, 9, 10, 11, 13]
+
+# ---------------------------------------------------------------- アナログ
+[LM318]
+symbol = "Amplifier_Operational:LM318N"
+footprint = "Package_DIP:DIP-8_W7.62mm"
+power = { 7 = "+12V", 4 = "-12V" }
+nc = [1, 5, 8]                       # 補償のピンは使わない（利得 1 で安定な内部の補償）
+
+[4558]
+symbol = "Amplifier_Operational:NJM4558"
+footprint = "Package_DIP:DIP-8_W7.62mm"
+power = { 8 = "+12V", 4 = "-12V" }
+
+[TL082]
+symbol = "Amplifier_Operational:TL082"
+footprint = "Package_DIP:DIP-8_W7.62mm"
+power = { 8 = "+12V", 4 = "-12V" }
+
+[CD4051]
+symbol = "Analog_Switch:CD4051B"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND", 7 = "-5V" }
+
+[79L05]
+symbol = "Regulator_Linear:LM79L05_TO92"
+footprint = "Package_TO_SOT_THT:TO-92_Inline"
+
+# ---------------------------------------------------------------- 受動部品
+[R]
+symbol = "Device:R"
+footprint = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal"
+
+[RN8]                                 # 8 個の抵抗、1 番が共通（SIP-9）
+symbol = "Device:R_Network08"
+footprint = "Resistor_THT:R_Array_SIP9"
+
+[C]                                   # セラミック（パスコンと小さな値）
+symbol = "Device:C"
+footprint = "Capacitor_THT:C_Disc_D3.0mm_W1.6mm_P2.50mm"
+
+[C_FILM]                              # フィルタの容量（ポリエステルのフィルム）
+symbol = "Device:C"
+footprint = "Capacitor_THT:C_Rect_L7.2mm_W2.5mm_P5.00mm"
+
+[C_PS]                                # S/H の保持容量（ポリスチレン、軸方向の足）
+symbol = "Device:C"
+footprint = "Capacitor_THT:C_Axial_L5.1mm_D3.1mm_P7.50mm_Horizontal"
+
+[CP]
+symbol = "Device:C_Polarized"
+footprint = "Capacitor_THT:CP_Radial_D5.0mm_P2.00mm"
+
+[1N4148]
+symbol = "Diode:1N4148"
+footprint = "Diode_THT:D_DO-35_SOD27_P7.62mm_Horizontal"
+
+[NETTIE]
+symbol = "Device:NetTie_2"
+footprint = "NetTie:NetTie-2_THT_Pad1.0mm"
+
+# ---------------------------------------------------------------- コネクタとジャンパ
+[SOCKET_2x40]                         # 子基板の下面のソケット（B のピンヘッダに差す）
+symbol = "Connector_Generic:Conn_02x40_Odd_Even"
+footprint = "Connector_PinSocket_2.54mm:PinSocket_2x40_P2.54mm_Vertical"
+
+[HEADER_2x10]
+symbol = "Connector_Generic:Conn_02x10_Odd_Even"
+footprint = "Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical"
+
+[JUMPER_3]                            # 3 ピンのジャンパ（1–2 を短絡して出荷）
+symbol = "Jumper:Jumper_3_Bridged12"
+footprint = "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
