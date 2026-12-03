@@ -1,7 +1,8 @@
 // DOC 子基板の HDL の模型のつなぎ方（DR-177）。docs/spec/docboard.md §02〜§04 の回路を、部品ごとの module で
 // つなぐ。子基板のデジタルの部品の全部（§08 の部品表のうち、ES5503 とアナログを除くもの）と、B 基板の DOC の側
 // （E の同期化の 74ALS74、P2A、HACK の DOC のブリッジの部分、U48–U50、U58、ブリッジの 74LS244・74LS245・74LS374）を
-// 載せる。ES5503・Data Fabric・68000 は試験台（tb_doc.v）が代わりをする。
+// 載せる。ES5503・Data Fabric・68000 は試験台（tb_doc.v）が代わりをする。B の側は DR-184 で module docb_b に分け
+// （B 基板の最上位の模型も使う）、B では Data Fabric の中にある HACK とブリッジの /OE の門だけを docb に置く。
 //
 // - 部品の module は ../hostbus_hdl/ttl.v（遅れは 0。74HCT04・74LS00・74LS153・74ALS74 は同じ働きの 74S の module で
 //   代わりにする）。PAL は、DRC が docboard_pal.v（tools/docboard/docboard_logic.py --verilog）、P2A と HACK が
@@ -56,42 +57,30 @@ module docb (
 );
     // ================================================================ B 基板の DOC の側
 
-    // E の同期化の 1 段目（74ALS74 の半分。DR-088）。もう半分は使わない
-    wire [1:0] syn_q, syn_qn;
-    ttl_74s74 #(.INIT(2'b01)) u_syn (.clk({1'b0, c16}), .prn(2'b11), .clrn(2'b11), .d({1'b0, e}), .q(syn_q),
-                                     .qn(syn_qn));
-    wire syn1 = syn_q[0];
-
-    // P2A（PAL16R8A）と HACK（PAL16R8A）の DOC のブリッジの部分（A ファイルの要求と CPU の窓は使わない）
-    wire syn2n, s0n, rdhn, pndn, ldqn, wqn, bwn, bdtn, hack_yn, hack_capn, hack_hreqn;
-    pal_p2a #(.INIT_SYN2N(1'b0)) u_p2a (
-        .clk(c16), .ce(1'b1), .SYN1(syn1), .L2N(l2n), .OPLDN(opldn), .NXW(nxw), .ABQN(abqn), .WPHN(wphn), .BWN(bwn),
-        .SYN2N(syn2n), .S1N(s1n), .S0N(s0n), .RDHN(rdhn), .PNDN(pndn), .P2RN(p2rn), .LDQN(ldqn), .WQN(wqn));
+    // HACK（PAL16R8A）の DOC のブリッジの部分（A ファイルの要求と CPU の窓は使わない）と、ブリッジの 74LS374 の
+    // /OE ＝ ¬(DCS ∧ R/W)。B 基板ではどちらも Data Fabric の中（HACK、U62・U71。DR-183）なので、ここで代わりに置く
+    wire syn1, syn2n, rdhn, bwn, bdtn, hack_yn, hack_capn, hack_hreqn;
     pal_hack u_hack (
         .clk(c16), .ce(1'b1), .AREQN(1'b1), .VLDN(1'b1), .SCLK(sclk), .SYN1(syn1), .SYN2N(syn2n), .DCSN(dcsn),
         .YN(hack_yn), .CAPN(hack_capn), .HREQN(hack_hreqn), .DTKN(dtkn), .BWN(bwn), .BCN(bcn), .BDTN(bdtn));
-
-    // U58（74LS374。P2A の読出しのラッチ。CLK ＝ 子基板の P2CK）。/OE（FD に出す）は STB1 の OE2N で、OP が port 2 の
-    // 読出しを持つ間（DOC 子基板のとき）に出す（DR-183。試験台の fdr はその反転）。u58q は出す前の値
-    wire p2ck;
-    ttl_74ls374 u58 (.clk(p2ck), .oen(1'b0), .d(ad), .q(u58q));
-    wire [7:0] fdb = fdr ? u58q : fd;
-
-    // U48・U49（74LS377。番地。16 MHz、/EN ＝ LDQ）、U50（74LS377。書込みのデータ。LCLK、/EN ＝ P2R。読出しの
-    // 答えのスロットにも FD を取る）
-    wire [7:0] u48q, u50q;
-    ttl_74ls377 u48 (.clk(c16), .gn(ldqn), .d(fa[7:0]), .q(u48q));
-    ttl_74ls377 u49 (.clk(c16), .gn(ldqn), .d(fa[15:8]), .q(u49q));
-    ttl_74ls377 u50 (.clk(lclk), .gn(p2rn), .d(fdb), .q(u50q));
-
-    // ブリッジ（DR-051）：74LS244（A8–A1 → A のバス。/G ＝ CSN）、74LS245（D15–D8 → AD のバスの一方向。/G ＝ BWEN）、
-    // 74LS374（AD のバス → D15–D8。CLK ＝ BRCK、/OE ＝ ¬(DCS ∧ R/W) は Fabric の U62 の反転と U71 の NAND の余り。
-    // DR-183。ここでは式のまま）
-    wire bwen, brck;
     wire b374_oen = ~(~dcsn & rw);
-    ttl_74ls244 u_b244 (.gn({csn, csn}), .a(cpu_a), .y(a));
-    ttl_74ls245 u_b245 (.dir(1'b1), .gn(bwen), .a(cpu_d), .b(ad));
-    ttl_74ls374 u_b374 (.clk(brck), .oen(b374_oen), .d(ad), .q(cpu_d));
+
+    // 残りの B の側（SYN1、P2A、U48–U50、U58、ブリッジ）は docb_b（下。B 基板の最上位 bboard も使う。DR-184）。
+    // 試験台は FD を port 2 の読出しの間だけ離し（fdr）、その間は U58 が出す（/OE ＝ STB1 の OE2N ＝ ¬fdr。DR-183）
+    wire p2ck, bwen, brck;
+    wire [7:0] u48q, u50q;
+    wire [7:0] fdbus;
+    assign fdbus = fdr ? 8'bz : fd;
+    docb_b u_b (.c16(c16), .lclk(lclk), .wphn(wphn), .l2n(l2n), .opldn(opldn), .nxw(nxw), .abqn(abqn), .bwn(bwn),
+                .e(e), .syn1(syn1), .syn2n(syn2n), .s1n(s1n), .rdhn(rdhn), .p2rn(p2rn), .fa(fa), .fd(fdbus),
+                .oe2n(~fdr), .p2ck(p2ck), .u48q(u48q), .u49q(u49q), .u50q(u50q), .csn(csn), .bwen(bwen),
+                .brck(brck), .b374oen(b374_oen), .cpu_a(cpu_a), .cpu_d(cpu_d), .a(a), .ad(ad));
+    // 試験台が見る U58 の中身（/OE の前の値）
+`ifdef SYNTHESIS
+    assign u58q = 8'h00;
+`else
+    assign u58q = u_b.u58.r;
+`endif
 
     // ================================================================ DOC 子基板（§02〜§04）
 
@@ -189,6 +178,68 @@ module docb (
     hm4864 #(.CHECK(1)) ram5 (.rasn(rasn), .casn(casw), .wen(wen), .a(ma), .din(ad[5]), .dout(dq[5]));
     hm4864 #(.CHECK(1)) ram6 (.rasn(rasn), .casn(casw), .wen(wen), .a(ma), .din(ad[6]), .dout(dq[6]));
     hm4864 #(.CHECK(1)) ram7 (.rasn(rasn), .casn(casw), .wen(wen), .a(ma), .din(ad[7]), .dout(dq[7]));
+endmodule
+
+// B 基板の DOC の側（DR-184 で docb から分けた。B 基板の最上位 ../bboard_hdl/bboard.v も使う）：E の同期化の 1 段目
+// （74ALS74 の半分。DR-088）、P2A、U48–U50、U58、ブリッジの 74LS244・74LS245・74LS374（DR-051）。HACK とブリッジの
+// /OE は Data Fabric の中（外から受ける）。
+module docb_b (
+    input  wire        c16,
+    input  wire        lclk,      // Fabric の TIM の LCLK（U50）
+    input  wire        wphn,
+    input  wire        l2n,       // P1A の L2
+    input  wire        opldn,     // OPA の OPLD
+    input  wire        nxw,       // NX の向き
+    input  wire        abqn,      // 打切り（U68）
+    input  wire        bwn,       // HACK：ブリッジが窓を待っていない
+    input  wire        e,         // DOC の E（ヘッダ）
+    output wire        syn1,      // E の同期化の 1 段目（P2A と HACK へ）
+    output wire        syn2n,     // P2A の 2 段目（HACK へ）
+    output wire        s1n,       // P2A が窓を取った（ヘッダへ）
+    output wire        rdhn,      // P2A の預かりが読出し（ヘッダへ）
+    output wire        p2rn,      // P2A の答え（Fabric の OPB へ）
+    input  wire [15:0] fa,        // port 2 の番地（PA。U48–U49 の D）
+    inout  wire [7:0]  fd,        // FD の下位（U50 の D、U58 の Q）
+    input  wire        oe2n,      // STB1 の OE2N：U58 を FD に出す（DR-183）
+    input  wire        p2ck,      // ヘッダ：U58 のクロック
+    output wire [7:0]  u48q,      // ヘッダへ：U48–U50 の Q
+    output wire [7:0]  u49q,
+    output wire [7:0]  u50q,
+    input  wire        csn,       // ヘッダ：ブリッジの 74LS244 の /G
+    input  wire        bwen,      // ヘッダ：ブリッジの 74LS245 の /G
+    input  wire        brck,      // ヘッダ：ブリッジの 74LS374 のクロック
+    input  wire        b374oen,   // ブリッジの 74LS374 の /OE（Fabric の U71）
+    input  wire [7:0]  cpu_a,     // A8–A1
+    inout  wire [7:0]  cpu_d,     // D15–D8
+    inout  wire [7:0]  a,         // ヘッダ：DOC の A のバス
+    inout  wire [7:0]  ad         // ヘッダ：DOC の AD のバス
+);
+    // E の同期化の 1 段目（もう半分は使わない）
+    wire [1:0] syn_q, syn_qn;
+    ttl_74s74 #(.INIT(2'b01)) u_syn (.clk({1'b0, c16}), .prn(2'b11), .clrn(2'b11), .d({1'b0, e}), .q(syn_q),
+                                     .qn(syn_qn));
+    assign syn1 = syn_q[0];
+
+    // P2A（PAL16R8A）
+    wire s0n, pndn, ldqn, wqn;
+    pal_p2a #(.INIT_SYN2N(1'b0)) u_p2a (
+        .clk(c16), .ce(1'b1), .SYN1(syn1), .L2N(l2n), .OPLDN(opldn), .NXW(nxw), .ABQN(abqn), .WPHN(wphn), .BWN(bwn),
+        .SYN2N(syn2n), .S1N(s1n), .S0N(s0n), .RDHN(rdhn), .PNDN(pndn), .P2RN(p2rn), .LDQN(ldqn), .WQN(wqn));
+
+    // U58（74LS374。P2A の読出しのラッチ。CLK ＝ 子基板の P2CK、/OE ＝ OE2N）
+    ttl_74ls374 u58 (.clk(p2ck), .oen(oe2n), .d(ad), .q(fd));
+
+    // U48・U49（74LS377。番地。16 MHz、/EN ＝ LDQ）、U50（74LS377。書込みのデータ。LCLK、/EN ＝ P2R。読出しの
+    // 答えのスロットにも FD を取る）
+    ttl_74ls377 u48 (.clk(c16), .gn(ldqn), .d(fa[7:0]), .q(u48q));
+    ttl_74ls377 u49 (.clk(c16), .gn(ldqn), .d(fa[15:8]), .q(u49q));
+    ttl_74ls377 u50 (.clk(lclk), .gn(p2rn), .d(fd), .q(u50q));
+
+    // ブリッジ（DR-051）：74LS244（A8–A1 → A のバス。/G ＝ CSN）、74LS245（D15–D8 → AD のバスの一方向。/G ＝ BWEN、
+    // DIR 固定）、74LS374（AD のバス → D15–D8。CLK ＝ BRCK、/OE ＝ ¬(DCS ∧ R/W)。DR-183）
+    ttl_74ls244 u_b244 (.gn({csn, csn}), .a(cpu_a), .y(a));
+    ttl_74ls245 u_b245 (.dir(1'b1), .gn(bwen), .a(cpu_d), .b(ad));
+    ttl_74ls374 u_b374 (.clk(brck), .oen(b374oen), .d(ad), .q(cpu_d));
 endmodule
 
 `default_nettype wire

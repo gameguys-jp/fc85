@@ -525,15 +525,15 @@ module tb_audio;
             h_ctrl = {2'b00, ua.hirq, ua.norep, ua.lowf, ua.as2, ua.as1, ua.ares};
             h_sec = ua.sec & ~ua.ares;
             if (ua.cnt5[6:0] !== w_c5[6:0] || h_l5 != w_l5 || {8'h00, ua.q5} !== w_p5 || unda !== w_u5[0]
-                || h_sec != w_sec || ua.o !== w_oth || ua.n !== w_d || h_ctrl !== w_ctrl
+                || h_sec != w_sec || ua.o !== w_oth || ua.adn !== w_d || h_ctrl !== w_ctrl
                 || (irq3n === 1'b0) != w_irq[0] || ua.cnt2[6:0] !== w_c2[6:0] || h_l2 != w_l2 || ua.q2 !== w_p2
-                || !unddn !== w_u2[0] || ua.direct !== w_dir[0] || ua.latch !== w_dac) begin
+                || !unddn !== w_u2[0] || ua.direct !== w_dir[0] || ua.dac !== w_dac) begin
                 fail(E_STATE);
                 if (errors <= 10) begin
                     $display("  スロット %0d：数5 語5 Q5 UND5 SEC O D CTRL IRQ 数2 語2 Q2 UND2 DIRECT DAC", s);
                     $display("  回路 %02X %0d %02X %0d %0d %X %X %02X %0d %02X %0d %04X %0d %0d %04X", ua.cnt5[6:0],
-                             h_l5, ua.q5, unda, h_sec, ua.o, ua.n, h_ctrl, irq3n === 1'b0, ua.cnt2[6:0], h_l2,
-                             ua.q2, !unddn, ua.direct, ua.latch);
+                             h_l5, ua.q5, unda, h_sec, ua.o, ua.adn, h_ctrl, irq3n === 1'b0, ua.cnt2[6:0], h_l2,
+                             ua.q2, !unddn, ua.direct, ua.dac);
                     $display("  記録 %02X %0d %02X %0d %0d %X %X %02X %0d %02X %0d %04X %0d %0d %04X", w_c5, w_l5,
                              w_p5, w_u5, w_sec, w_oth, w_d, w_ctrl, w_irq, w_c2, w_l2, w_p2, w_u2, w_dir, w_dac);
                 end

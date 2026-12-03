@@ -38,12 +38,14 @@ module fabric (
     input  wire        cpu_ldsn,
     input  wire [15:0] cpu_d,     // 68000 の書込みデータ（U1–U2 へ）
     output wire [15:0] cpu_q,     // U3–U4 の出力（RDEN の間。ほかは z）
-    output wire        dtackn,    // HACK の DTK（A 基板の DTACK の集めへ）
+    output wire        dtackn,    // HACK の DTK（試験台が見る。基板では下の iodtkn）
+    output wire        iodtkn,    // HACK の DTK を U62・U69 で開放コレクタにしたもの（A 基板の DTACK の集めの IODTKN へ。DR-184）
     output wire        irq3n,     // IRQ_EN ∧ (DONE ∨ ERROR) の 2 チャネル。開放コレクタ（U69）でレベル 3 の線へ（DR-182）
     // ポートの側
     inout  wire [15:0] fd,        // Fabric のデータ（W のスロットは ANX が、R のスロットはポートが出す）
     output wire [15:0] pa,        // ポートの番地（PS か PD）
-    input  wire        doc,       // DOC 子基板がある
+    input  wire        docpresn,  // DOC 子基板の /PRES（子基板の側で GND、B 基板で引上げ。DR-184）。DOCN はこの線
+    output wire        doc,       // DOC 子基板がある（U40 の反転。STB1、U68・U71 と B の窓・ADPCM の部へ）
     input  wire [15:8] presn,     // モジュールの /PRES（port 8、10〜15。9 は使わない）
     input  wire        rdy1,      // RDY の PAL の入力の線（fabric.md §06）
     input  wire        rdy2,
@@ -71,7 +73,7 @@ module fabric (
     output wire        nxlg,      // NX の LG・ポートの bit 0・向き（P1A・P2A）
     output wire        nxp0,
     output wire        nxw,
-    output wire        opp0,      // OP のポートの bit 0（Temporal 子基板）
+    output wire [3:0]  opp,       // OP のポート（bit 0 は Temporal 子基板、全部を拡張のモジュールへ。DR-184）
     output wire        rq0n,      // STB0：port 0・9 の要求、A 側の緩衝器（U45–U47）の /G、port 6・7 と拡張の緩衝器の /G
     output wire        rq9n,
     output wire        abhn,
@@ -93,7 +95,9 @@ module fabric (
     input  wire        dcsn,
     output wire        bwn,       // HACK：ブリッジが窓を待っていない（P2A へ）、窓を取った（DOC 子基板へ）
     output wire        bcn,
-    output wire        b374oen    // ブリッジの 74LS374 の /OE ＝ ¬(DCS ∧ R/W)（U62・U71 の余り。DR-183）
+    output wire        b374oen,   // ブリッジの 74LS374 の /OE ＝ ¬(DCS ∧ R/W)（U62・U71 の余り。DR-183）
+    output wire        brgn,      // DOC のブリッジが受けて待っている（DR-079 の時間切れを DTACK に）＝ ¬(DCS ∧ DOC)。U69 の開放コレクタ（DR-184）
+    output wire        opword     // OP の W16（A 基板の Staging の調停へ）
 );
     // ------------------------------------------------------------------ 時刻（TIM、U68）とクロックの分配（U39）
     wire PH1, PH0, SX, SCLK, MCLK, LCLK, WPHN, AWQN, AWN;
@@ -282,8 +286,9 @@ module fabric (
     // U33（74LS151）：port 8〜15 の /PRES（port 9 は常にある。port 0〜7 は /G で「ある」。/G は U40 の反転）
     wire u33_y, u33_w, NX3N;
     ttl_74ls151 u33 (.d({presn[15:10], 1'b0, presn[8]}), .sel(nxport[2:0]), .gn(NX3N), .y(u33_y), .w(u33_w));
-    // START の検査（OKS ＝ (DOC ? OKD : OKN) ∧ W。U71・U70。DOCN は U40 の反転）
-    wire oks, DOCN;
+    // START の検査（OKS ＝ (DOC ? OKD : OKN) ∧ W。U71・U70。DOCN は DOC 子基板の /PRES そのもの、DOC は U40 の反転。DR-184）
+    wire oks;
+    wire DOCN = docpresn;
 
     // つなぎ：LG（延びたアクセス：port 1、DOC 子基板の port 2。U44・U68・U70・U42）、HOLD（S のスロットの port 0 の
     // 候補。U42・U41）、NX の有効（U70）
@@ -307,10 +312,11 @@ module fabric (
     assign nxlg = nx[11];
     assign nxp0 = nx[2];
     assign nxw = nx[6];
-    assign opp0 = op_port[0];
+    assign opp = op_port;
     assign opw = op_w;
     wire [2:0] op_fmt = op[9:7];
     wire op_w16 = op[10];
+    assign opword = op_w16;
     wire op_lg = op[11];
     wire op_flag = op[12];
     wire op_two = op[13];
@@ -480,7 +486,7 @@ module fabric (
     wire [5:0] status1n = {WAITN1, MISSN1, ERRN1, STALN1, DONEN1, busyn1};
     ttl_74ls244 u9 (.gn({RDST0N, RDST0N}), .a({2'b11, status0n}), .y(rd[7:0]));
     ttl_74ls244 u10 (.gn({RDST1N, RDST1N}), .a({2'b11, status1n}), .y(rd[7:0]));
-    // MODULES（U11、74LS244）：bit 2 DOC 子基板（DOCN は U40 の反転）、8・10〜15 のモジュール（/PRES）
+    // MODULES（U11、74LS244）：bit 2 DOC 子基板（DOCN ＝ /PRES）、8・10〜15 のモジュール（/PRES）
     ttl_74ls244 u11 (.gn({RMODN, RMODN}), .a({presn[15:10], presn[8], DOCN}), .y({rd[15:10], rd[8], rd[2]}));
     // U3–U4（74LS240）：RD → CPU
     ttl_74ls240 u3 (.gn({RDENN, RDENN}), .a(rd[7:0]), .y(cpu_q[7:0]));
@@ -542,14 +548,16 @@ module fabric (
     wire usel_or = u68_y[2];        // CRLDN ∨ CK0N
     wire lg_or = u68_y[3];          // NXP0 ∨ DOC
     wire lg_x, lg_n, oks_a, oks_b, h0, h1, f4a, irqs0, irqs1;
-    wire [1:0] u69_nc, u44_nc;
-    wire u62_nc, DCS;
+    wire [1:0] u44_nc;
+    wire DCS, DTK;
     // U68（74S32）：ABQN、/AWE、USEL の OR、LG の OR
     ttl_74s32 u68 (.a({nxport[0], CRLDN, AWQN, ABTN}), .b({doc, CK0N, c16, WPHN}), .y(u68_y));
-    // U40（74LS04）：DBCH、A6 の反転（ch1 の SRC・DST の取込み）、OP の CH の反転、LA、NXP3 の反転（U33 の /G）、DOCN
-    ttl_74s04 u40 (.a({doc, nxport[3], LAN, op_ch, cpu_a[6], DBCHN}), .y({DOCN, NX3N, LA, OPCHN, CH6N, DBCH}));
-    // U62（74LS04）：OP の向きの反転（PD の /OE）、PSC・PDC・HRC（U72 の門）、DOC の窓の DCS（U71 へ。DR-183）
-    ttl_74s04 u62 (.a({1'b0, dcsn, HRCN, PDCN, PSCN, op_w}), .y({u62_nc, DCS, HRC, PDC, PSC, OPWN}));
+    // U40（74LS04）：DBCH、A6 の反転（ch1 の SRC・DST の取込み）、OP の CH の反転、LA、NXP3 の反転（U33 の /G）、
+    // DOC（DOC 子基板の /PRES の反転。DR-184 で DOC から DOCN を作るのをやめた）
+    ttl_74s04 u40 (.a({docpresn, nxport[3], LAN, op_ch, cpu_a[6], DBCHN}), .y({doc, NX3N, LA, OPCHN, CH6N, DBCH}));
+    // U62（74LS04）：OP の向きの反転（PD の /OE）、PSC・PDC・HRC（U72 の門）、DOC の窓の DCS（U71 へ。DR-183）、
+    // HACK の DTK（U69 で開放コレクタにして IODTKN の線へ。DR-184）
+    ttl_74s04 u62 (.a({DTKN, dcsn, HRCN, PDCN, PSCN, op_w}), .y({DTK, DCS, HRC, PDC, PSC, OPWN}));
     // U41（74LS08）：BUSYN ＝ P2N ∧ P1N（U9–U10 へ）、HOLD、F4
     ttl_74s08 u41 (.a({op_fmt[2], h0, P2N1, P2N0}), .b({f4a, h1, P1N1, P1N0}), .y({f4, hold, busyn1, busyn0}));
     // U42（74LS27）：LG ＝ ¬(NXP3 ∨ NXP2 ∨ ¬((NXP1 ⊕ NXP0) ∧ (NXP0 ∨ DOC)))、HOLD の 2 個の NOR
@@ -562,7 +570,9 @@ module fabric (
     // U63（74LS00）：BUSY（REQ へ）、DONE ∨ ERROR
     ttl_74s00 u63 (.a({DONEN1, DONEN0, P2N1, P2N0}), .b({ERRN1, ERRN0, P1N1, P1N0}), .y({irqs1, irqs0, BUSY1, BUSY0}));
     // U69（74LS03）：IRQ ＝ IRQ_EN ∧ (DONE ∨ ERROR) を開放コレクタで（引上げはレベル 3 の線の側）
-    ttl_74s03 u69 (.a({2'b00, trg1[5], trg0[5]}), .b({2'b00, irqs1, irqs0}), .y({u69_nc, irq3n, irq3n}));
+    // 3 つ目は DOC のブリッジの BRGN ＝ ¬(DCS ∧ DOC)（A 基板の BCT が時間切れを DTACK にする。DR-079）、4 つ目は
+    // HACK の DTACK を IODTKN の線へ（HACK の出力はいつも出ているので、ほかの窓の開放コレクタと並べるため。DR-184）
+    ttl_74s03 u69 (.a({DTK, DCS, trg1[5], trg0[5]}), .b({DTK, doc, irqs1, irqs0}), .y({iodtkn, brgn, irq3n, irq3n}));
     // U44（74S86）：T3 ＝ S3 ⊕ F4、LG の XOR
     ttl_74s86 u44 (.a({2'b00, nxport[1], k_shift[3]}), .b({2'b00, nxport[0], f4}), .y({u44_nc, lg_x, T3}));
     // U70（74S00）：USEL、OKS、NX の有効（NXV ＝ GR ∨ GW）、LG の NAND

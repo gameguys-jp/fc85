@@ -4,7 +4,7 @@ v0.2（2026-12-03）。DR-169、DR-170。PAL の式は `tools/bports/pal/bports.
 
 ## 01　前提と範囲
 
-- board.md §02 の「Temporal RAM」と「ADPCM・本体 DAC・音声クロック」のブロックのうち、デジタルのつなぎの回路を、ピンまで決める。68000 から見た 2 つの窓（ADPCM の窓 0x230000、Temporal の窓 0x240000）の解読と答え（03）、Temporal RAM（04。DR-169）、ADPCM・本体 DAC・音声クロック（05。DR-170）。MSM5205 の DA OUT と HA17408 から先のアナログの段（I/V 変換、LPF）は、仕様書 §10 と board.md のまま。
+- board.md §02 の「Temporal RAM」と「ADPCM・本体 DAC・音声クロック」のブロックのうち、デジタルのつなぎの回路を、ピンまで決める。68000 から見た 2 つの窓（ADPCM の窓 0x230000、Temporal の窓 0x240000）の解読と答え（03）、Temporal RAM（04。DR-169）、ADPCM・本体 DAC・音声クロック（05。DR-170）。MSM5205 の DA OUT と HA17408 から先のアナログの段（I/V 変換、LPF）は、仕様書 §10 と board.md のまま（DR-184 で、B の上の音声子基板に置き、B からは DAC の電流と DA OUT を 2×10 のヘッダで渡すとした。OI-125）。
 - 元にする決まり：仕様書 §05（アドレスマップ）・§06（port 2・5）・§07（Temporal RAM）、DR-017（ポートのアダプタ、空・満杯、半分空き）、DR-018（音声クロック、TRIGGER 3・5）、DR-019（本体 DAC）、DR-031（Temporal RAM の部品）、DR-035（外部クロックのジャンパ）、DR-053（窓のレジスタ）、DR-067（印、HOLD、W1C、繰返し）、DR-096（STATUS の V̄C̄K̄）、台帳 [MSM5205.md](../parts/MSM5205.md)、67401 は [review-digital.md](../parts/review-digital.md) 付録 A.1。Fabric の側は [fabric.md](fabric.md)（TIM の位相、port 6・7 の STB1、PRST、U56 と IL）、窓の選択（74LS138 の出力 3 と 4）と DTACK の集め（IODTKN、74S11）は [hostbus.md](hostbus.md) §04、B 基板へのホストバスの緩衝器は [input.md](input.md) §08。
 - 書き方は hostbus.md §01 と同じ（PALASM。`/X` はピン X が Low になる条件、`:=` は登録出力。信号の名前の N は Low が有効）。時刻は 16 MHz の縁（C16）で数え、スロットの縁を q0〜q3 とする（fabric.md §03。q0 と q2 が CLK8 の立上り）。TIM の位相 PH1・PH0 を PAL が縁で見る値は、q0 の縁で 3、q1 で 0、q2 で 1、q3 で 2（q0 の縁では WPHN が L）。68000 の S0 の縁を e0（＝2·at）、S0 を含むスロットを K とする。
 - PCB v1 の合格の条件（pcb.md §03）の 1（ピンまで決まった回路）と 3（時間の予算）にあたる。エミュレータは同じ規則に合わせた（DR-169、DR-170。07）。2（HDL の模型とエミュレータの一致）は、03・04 が DR-173、05 が DR-174（07）。
@@ -312,7 +312,7 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 - IODTKN の引上げ（1 kΩ）は A 基板（input.md §08）。
 - R1（1 kΩ）：74S03 の AS の反転の出力の引上げ（開放コレクタ。DR-173）。B 基板。
 - Temporal 子基板の回路図（DR-180）で足したもの：ヘッダ J1（2×30 のソケット）、+5 V の 22 µF×2、0.1 µF のパスコン×40。部品は 83。回路図は `hardware/pcb/temporal`、起こし方は pcb.md §05 の 6。
-- 05 の 4.7 kΩ の引上げは 7 本（MSM5205 の D3–D0、RESET、S1、S2）。MSM5205、HA17408×2 と、その先のアナログの段は board.md の「ADPCM・本体 DAC・音声クロック」の行。
+- 05 の 4.7 kΩ の引上げは 7 本（MSM5205 の D3–D0、RESET、S1、S2）。MSM5205、HA17408×2 と、その先のアナログの段は board.md の「ADPCM・本体 DAC・音声クロック」の行。B の回路図では 8 個入りの集合抵抗にし、8 本目で 4B/3̄B̄ を H に固定した（DR-184）。HD14050B の残りの 5 個は入力を GND にした。
 
 ## 09　未確定の点
 

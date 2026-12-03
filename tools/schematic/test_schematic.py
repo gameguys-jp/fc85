@@ -72,15 +72,43 @@ NAMES = {
                                  'add': ['ADD_A', 'ADD_B', 'ADD_C'], 'in': 'analog', 'eoc': ['EOC'], 'q': seq('D{}', 8)}),
     'mmi_67401': ('fc85:67401', {'mrn': ['~{MR}'], 'si': ['SI'], 'so': ['SO'], 'd': seq('D{}', 4), 'q': seq('Q{}', 4),
                                  'ir': ['IR'], 'or_': ['OR']}),
+    # B 基板（DR-184）
+    'ttl_74ls138': ('74xx:74LS138', {'sel': ['A0', 'A1', 'A2'], 'g1': ['E3'], 'g2an': ['E1'], 'g2bn': ['E2'],
+                                     'yn': seq('O{}', 8)}),
+    'ttl_74ls534': ('fc85:74LS534', {'ocn': ['~{OE}'], 'clk': ['CP'], 'd': seq('D{}', 8), 'qn': seq('~{{Q{}}}', 8)}),
+    'ttl_74als534': ('fc85:74LS534', {'ocn': ['~{OE}'], 'clk': ['CP'], 'd': seq('D{}', 8), 'qn': seq('~{{Q{}}}', 8)}),
+    'ttl_74ls151': ('74xx:74LS151', {'d': seq('I{}', 8), 'sel': ['S0', 'S1', 'S2'], 'gn': ['~{E}'], 'y': ['Z'],
+                                     'w': ['~{Z}']}),
+    'ttl_74ls169': ('74xx:74LS169', {'ud': ['U/~{D}'], 'clk': ['CP'], 'd': seq('P{}', 4), 'enpn': ['~{CEP}'],
+                                     'loadn': ['~{PE}'], 'entn': ['~{CET}'], 'q': seq('Q{}', 4), 'rcon': ['~{TC}']}),
+    'ttl_74ls173': ('74xx:74LS173', {'m': ['Oe1'], 'n': ['Oe2'], 'q': seq('Q{}', 4), 'clk': ['Cp'], 'g1n': ['E1'],
+                                     'g2n': ['E2'], 'd': seq('D{}', 4), 'clr': ['Mr']}),
+    'ttl_74ls174': ('74xx:74LS174', {'clrn': ['~{Mr}'], 'clk': ['Cp'], 'd': seq('D{}', 6), 'q': seq('Q{}', 6)}),
+    'ttl_74ls253': ('74xx:74LS253', {'s1': ['A1'], 's0': ['A0'], 'gn': ['OEa', 'OEb'], 'c1': seq('I{}a', 4),
+                                     'c2': seq('I{}b', 4), 'y': ['Za', 'Zb']}),
+    'ttl_74ls273': ('74xx:74LS273', {'clrn': ['~{Mr}'], 'clk': ['Cp'], 'd': seq('D{}', 8), 'q': seq('Q{}', 8)}),
+    'ttl_74ls298': ('74xx:74LS298', {'ws': ['S'], 'clk': ['Cp'], 'a': ['I0a', 'I0b', 'I0c', 'I0d'],
+                                     'b': ['I1a', 'I1b', 'I1c', 'I1d'], 'q': ['Qa', 'Qb', 'Qc', 'Qd']}),
+    'ttl_74ls74': ('74xx:74LS74', {'clk': [['C', 'C']], 'prn': ['~{S}', '~{S}'], 'clrn': ['~{R}', '~{R}'],
+                                   'd': ['D', 'D'], 'q': ['Q', 'Q'], 'qn': ['~{Q}', '~{Q}']}),
+    'ttl_74s189': ('fc85:74S189', {'a': seq('A{}', 4), 'csn': ['~{CS}'], 'wen': ['~{WE}'], 'd': seq('D{}', 4),
+                                   'qn': seq('~{{Q{}}}', 4)}),
+    'ttl_74s283': ('74xx:74LS283', {'a': seq('A{}', 4, 1), 'b': seq('B{}', 4, 1), 'c0': ['C0'], 's': seq('S{}', 4, 1),
+                                    'c4': ['C4']}),
+    'prom_msk0': ('fc85:63S281A', {'A': seq('A{}', 8), 'E1N': ['~{E1}'], 'E2N': ['~{E2}'], 'Q': seq('Q{}', 8)}),
+    'prom_msk1': ('fc85:63S281A', {'A': seq('A{}', 8), 'E1N': ['~{E1}'], 'E2N': ['~{E2}'], 'Q': seq('Q{}', 8)}),
+    'prom_atr': ('fc85:63S281A', {'A': seq('A{}', 8), 'E1N': ['~{E1}'], 'E2N': ['~{E2}'], 'Q': seq('Q{}', 8)}),
 }
 # ゲート：bit i の入力と出力が同じユニットにあり、入力は input、出力は output（74S03 は開放コレクタ）
 GATES = {'ttl_74s00': ('74xx:74LS00', ['a', 'b'], 'y'), 'ttl_74s32': ('74xx:74LS32', ['a', 'b'], 'y'),
          'ttl_74s04': ('74xx:74HCT04', ['a'], 'y'), 'ttl_74s08': ('74xx:74LS08', ['a', 'b'], 'y'),
          'ttl_74s03': ('74xx:74LS03', ['a', 'b'], 'y'), 'ttl_74s86': ('74xx:74LS86', ['a', 'b'], 'y'),
-         'ttl_74s10': ('74xx:74LS10', ['a', 'b', 'c'], 'y'), 'ttl_74ls27': ('74xx:74LS27', ['a', 'b', 'c'], 'y')}
+         'ttl_74s10': ('74xx:74LS10', ['a', 'b', 'c'], 'y'), 'ttl_74ls27': ('74xx:74LS27', ['a', 'b', 'c'], 'y'),
+         'ttl_74s02': ('74xx:74LS02', ['a', 'b'], 'y')}
 # 1 個の門に入力が何本も入る部品：(シンボル, [(入力のポート, 出力のポート)])。同じユニットにある
 WIDE = {'ttl_74ls21': ('74xx:74LS21', [('a', 'y1'), ('b', 'y2')]),
-        'ttl_74s260': ('fc85:74S260', [('a', 'y1'), ('b', 'y2')])}
+        'ttl_74s260': ('fc85:74S260', [('a', 'y1'), ('b', 'y2')]),
+        'ttl_74s30': ('74xx:74LS30', [('a', 'y')])}
 
 
 @unittest.skipUnless(HAVE_KICAD, 'KiCad のシンボルのライブラリがない')
@@ -114,7 +142,8 @@ class Models(unittest.TestCase):
                 if isinstance(names, str):          # "analog"：ピンは基板の定義の [hdl.pins]
                     self.assertEqual(self.models[model][port], names, f'{model}.{port}')
                     continue
-                got = [byno[str(n)].name for n in self.models[model][port]]
+                got = [[byno[str(x)].name for x in n] if isinstance(n, list) else byno[str(n)].name
+                       for n in self.models[model][port]]
                 self.assertEqual(got, names, f'{model}.{port}')
             if model == 'ttl_74ls393':
                 units = {port: [byno[str(n)].unit for n in self.models[model][port]] for port in ports}
@@ -187,6 +216,25 @@ class Boards(unittest.TestCase):
         self.assertNotIn('C16', n.nets)
         # AXIS0 ＝ IN2 ＝ コントローラ A のアナログ 0
         self.assertEqual(sorted(n.nets['ANA0']), [('J2', '9'), ('U17', '28')])
+
+    def test_b(self):
+        n = netlist.build('b')
+        self.assertEqual(n.errors, [])
+        self.assertEqual(len(n.parts), 384)
+        # 5 枚のシートに全部の部品が 1 回ずつ
+        refs = [r for s in n.sheets for r in s['refs']]
+        self.assertEqual(len(n.sheets), 5)
+        self.assertEqual(sorted(refs), sorted(n.parts))
+        # 子基板のヘッダは子基板の定義から写す（DSP の J1 の 21 番は A1）。DOC の 46 番は子基板の GND を引上げの線に
+        self.assertIn(('J6', '21'), n.nets['A1'])
+        self.assertIn(('J9', '46'), n.nets['DOCPRESN'])
+        self.assertIn(('RN2', '7'), n.nets['DOCPRESN'])
+        self.assertNotIn(('J9', '46'), n.nets['GND'])
+        # HACK の DTACK は U69 の開放コレクタで、ケーブルと DSP 子基板と B の窓の IODTKN へ
+        self.assertEqual(sorted(n.nets['IODTKN']), [('J1', '24'), ('J6', '15'), ('U206', '6'), ('U69', '11')])
+        # 74LS74 の CLK は 2 個の FF に共通のピン 2 本
+        clk = [pins for pins in n.nets.values() if ('U36', '3') in pins][0]
+        self.assertIn(('U36', '11'), clk)
 
 
 if __name__ == '__main__':

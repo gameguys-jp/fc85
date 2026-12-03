@@ -6,6 +6,8 @@
 描き方（1 枚のシート）：部品を番号の順に棚に並べ（ユニットごと）、全部のピンに短い線とラベルを付けて線の名前でつなぐ。
 電源の線は、空いた所に電源の記号と PWR_FLAG を 1 つずつ置いて、同じ名前のラベルでつなぐ。使わないピンには
 「つながない」の印。描く先の回路図が空でなければ止まる（描き直すときは KiCad で中身を消してから）。
+A0 に入らない基板は、基板の定義の [[sheet]] でシートを分ける：子のシートを 1 枚ずつ上の形で描き、シートをまたぐ線は
+ピンごとのグローバルラベル、電源の記号はシートごと、PWR_FLAG は基板に 1 つ。最上位の回路図にはシートの箱だけを置く。
 Konnect の場所は環境変数 KONNECT（konnect.py）。
 """
 import argparse
@@ -71,15 +73,53 @@ def chunks(xs, n):
         yield xs[i:i + n]
 
 
-def draw(name, k):
-    data = json.loads((OUT / f'{name}.json').read_text(encoding='utf-8'))
-    sch = str(ROOT / data['schematic'])
-    k.load('sch_components', 'sch_wiring', 'sch_batch', 'sch_export')
+def must_be_empty(k, sch):
     have = k.call('list_schematic_components', schematic=sch)
     comps = have.get('components', have.get('symbols', []))
     if comps:
-        raise SystemExit(f'{data["schematic"]} は空でない（{len(comps)} 個）。描き直すときは中身を消してから')
-    parts = data['parts']
+        raise SystemExit(f'{sch} は空でない（{len(comps)} 個）。描き直すときは中身を消してから')
+
+
+def draw(name, k):
+    data = json.loads((OUT / f'{name}.json').read_text(encoding='utf-8'))
+    root = ROOT / data['schematic']
+    k.load('sch_components', 'sch_wiring', 'sch_batch', 'sch_export', 'sch_hierarchy')
+    parts, nets = data['parts'], data['nets']
+    # PWR_FLAG は、基板の中に電源の出力（レギュレータ）がない電源の線だけ（ヘッダから来る電源）。基板に 1 つ
+    flag = {net for net in netlist.POWER if net in nets and not any(
+        q.etype == 'power_out' for r, pin in nets[net] for q in kicadlib.pins(parts[r]['symbol']) if q.number == pin)}
+    state = {'pwr': 0, 'flag': flag}
+    sheets = data.get('sheets') or []
+    must_be_empty(k, str(root))
+    if not sheets:
+        draw_sheet(k, str(root), parts, nets, {}, data['nc'], state)
+        return
+    # 親（最上位の回路図）にシートの箱を置いて子のシートのファイルを作り（Konnect は親のない回路図に部品を置かない）、
+    # 子を 1 枚ずつ描く
+    k.call('set_schematic_page', schematic=str(root), size='A3')
+    h = k.call('get_sheet_hierarchy', schematic=str(root))
+    have = {c.get('file') for c in h.get('children', h.get('sheets', []))}
+    for i, s in enumerate(sheets):
+        if s['file'] not in have:
+            k.call('add_hierarchical_sheet', schematic=str(root), sheet_file=s['file'], sheet_name=s['name'],
+                   x=snap(30 + (i % 4) * 90), y=snap(50 + (i // 4) * 60), width=snap(70), height=snap(35))
+    where = {r: i for i, s in enumerate(sheets) for r in s['refs']}
+    for i, s in enumerate(sheets):
+        sch = root.parent / s['file']
+        must_be_empty(k, str(sch))
+        local, glob = {}, {}
+        for net, pins in nets.items():
+            mine = [p for p in pins if where[p[0]] == i]
+            if mine:
+                one = net in netlist.POWER or all(where[r] == i for r, _ in pins)
+                (local if one else glob)[net] = mine
+        print(f'シート {i + 1}「{s["name"]}」：部品 {len(s["refs"])}')
+        draw_sheet(k, str(sch), {r: parts[r] for r in s['refs']}, local, glob,
+                   [x for x in data['nc'] if where[x[0]] == i], state)
+
+
+def draw_sheet(k, sch, parts, nets, glob, nc, state):
+    """1 枚のシートを描く。nets はこのシートの中だけの線（ラベル）、glob はシートをまたぐ線（グローバルラベル）。"""
     size, place, bottom = layout(parts)
     k.call('set_schematic_page', schematic=sch, size=size)
     print(f'紙 {size}、ユニット {len(place)}')
@@ -91,29 +131,30 @@ def draw(name, k):
     for e in chunks(edits, 60):
         k.call('batch_edit_schematic_components', schematic=sch, edits=e)
     print(f'部品 {len(parts)} を置いた')
-    nets = data['nets']
     for i, (net, pins) in enumerate(sorted(nets.items())):
         k.call('batch_connect_to_net', schematic=sch, net_name=net,
                pins=[{'reference': r, 'pin_number': p} for r, p in pins])
-    print(f'線 {len(nets)} をつないだ')
-    # 電源の記号と PWR_FLAG（電源の線ごとに 1 組。下の空いた所）
-    # PWR_FLAG は、基板の中に電源の出力（レギュレータ）がない線だけ（ヘッダから来る電源）
+    for net, pins in sorted(glob.items()):
+        for r, p in pins:
+            k.call('connect_to_net', schematic=sch, net=net, reference=r, pin_number=p, label_type='global_label')
+    print(f'線 {len(nets)} をつないだ' + (f'（ほかにシートをまたぐ線 {len(glob)}）' if glob else ''))
+    # 電源の記号（電源の線ごとに 1 つ。下の空いた所）と PWR_FLAG
     x, y = BORDER + 10 * G, snap(bottom + 8 * G)
     for n, net in enumerate([n for n in netlist.POWER if n in nets]):
         px = snap(x + n * 16 * G)
-        driven = any(q.etype == 'power_out' for r, pin in nets[net]
-                     for q in kicadlib.pins(parts[r]['symbol']) if q.number == pin)
-        comps = [{'lib_id': POWER_SYMBOL[net], 'reference': f'#PWR{n + 1:02d}', 'unit': 1, 'value': net, 'x': px,
-                  'y': y, 'rotation': 0}]
-        if not driven:
-            comps.append({'lib_id': 'power:PWR_FLAG', 'reference': f'#FLG{n + 1:02d}', 'unit': 1,
+        state['pwr'] += 1
+        comps = [{'lib_id': POWER_SYMBOL[net], 'reference': f'#PWR{state["pwr"]:02d}', 'unit': 1, 'value': net,
+                  'x': px, 'y': y, 'rotation': 0}]
+        if net in state['flag']:
+            state['flag'].discard(net)
+            comps.append({'lib_id': 'power:PWR_FLAG', 'reference': f'#FLG{state["pwr"]:02d}', 'unit': 1,
                           'value': 'PWR_FLAG', 'x': px + 6 * G, 'y': y, 'rotation': 0})
         k.call('batch_place_components', schematic=sch, components=comps)
         for c in comps:
             k.call('connect_to_net', schematic=sch, net=net, reference=c['reference'], pin_number='1',
                    direction='down')
     # つながないピン
-    ncs = {(r, p) for r, p in data['nc']}
+    ncs = {(r, p) for r, p in nc}
     refs = sorted({r for r, _ in ncs})
     flags = {}                    # 74LS00 などはド・モルガンの形の分も同じ場所で返るので、ピンごとに 1 つ
     for rs in chunks(refs, 20):

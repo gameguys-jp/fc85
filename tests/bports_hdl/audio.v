@@ -44,6 +44,14 @@ module aboard (
     output wire        unddn,
     output wire        irq3n,     // A 基板のレベル 3 の線（出さないときは z）
     output wire        trg3,      // Fabric の TRIGGER 3 と DSP 子基板の拍
+    output wire        ir5,       // port 5 の FIFO の空き（HLF。Fabric の RDY へ。DR-184）
+    output wire        ir2,       // port 2 の FIFO の空き（U55。Fabric の RDY2 へ。DR-184）
+    // 模型の外の MSM5205 と HA17408×2 へ（B 基板の最上位でつなぐ。DR-184）
+    output wire [3:0]  adn,       // MSM5205 の D3–D0（ANB の N3–N0）
+    output wire        ares,      // MSM5205 の RESET（ACT）
+    output wire        as1,       // MSM5205 の S1・S2（ACT）
+    output wire        as2,
+    output wire [15:0] dac,       // 74LS298 の Q（上位 byte が L、下位 byte が R の HA17408）
     inout  wire [15:0] bd
 );
     // ---------------------------------------------------------------- 74S175（PH0）：V̄C̄K̄・BTG の同期化
@@ -54,8 +62,8 @@ module aboard (
 
     // ---------------------------------------------------------------- ADPCM（port 5）
     wire vs3, fdc, sec, so5, cen5n, ud5, orq;
-    wire ares, as1, as2, lowf, norep, hirq, repl;
-    wire or5, ir5, or5a, or5b, ir5a, ir5b;
+    wire lowf, norep, hirq, repl;
+    wire or5, or5a, or5b, ir5a, ir5b;
     wire [7:0] q5;
     wire [7:0] cnt5;
     bp_aps aps (.clk(c16), .ce(1'b1), .PH1(ph1), .PH0(ph0), .VS2(vs2), .ARES(ares), .RST5N(rst5n), .OR5(or5),
@@ -64,12 +72,12 @@ module aboard (
     bp_act act (.clk(c16), .ce(1'b1), .ACTN(actn), .RSTN(rstn), .BD0(bd[0]), .BD1(bd[1]), .BD2(bd[2]), .BD3(bd[3]),
                 .BD4(bd[4]), .BD5(bd[5]), .ORQ(orq), .ARES(ares), .AS1(as1), .AS2(as2), .LOWF(lowf), .NOREP(norep),
                 .HIRQ(hirq), .REPL(repl));
-    wire [3:0] n, o;
+    wire [3:0] o;
     bp_anb #(.INIT_N3(1'b0), .INIT_N2(1'b0), .INIT_N1(1'b0), .INIT_N0(1'b0),
              .INIT_O3(1'b0), .INIT_O2(1'b0), .INIT_O1(1'b0), .INIT_O0(1'b0))
         anb (.clk(c16), .ce(1'b1), .D7(q5[7]), .D6(q5[6]), .D5(q5[5]), .D4(q5[4]), .D3(q5[3]), .D2(q5[2]),
-             .D1(q5[1]), .D0(q5[0]), .FD(fdc), .SEC(sec), .LOWF(lowf), .REPL(repl), .N3(n[3]), .N2(n[2]),
-             .N1(n[1]), .N0(n[0]), .O3(o[3]), .O2(o[2]), .O1(o[1]), .O0(o[0]));
+             .D1(q5[1]), .D0(q5[0]), .FD(fdc), .SEC(sec), .LOWF(lowf), .REPL(repl), .N3(adn[3]), .N2(adn[2]),
+             .N1(adn[1]), .N0(adn[0]), .O3(o[3]), .O2(o[2]), .O1(o[1]), .O0(o[0]));
     mmi_67401 f5h (.mrn(rst5n), .si(si5), .so(so5), .d(fd[7:4]), .q(q5[7:4]), .ir(ir5a), .or_(or5a));
     mmi_67401 f5l (.mrn(rst5n), .si(si5), .so(so5), .d(fd[3:0]), .q(q5[3:0]), .ir(ir5b), .or_(or5b));
     bp_hlf hlf (.Q0(cnt5[0]), .Q1(cnt5[1]), .Q2(cnt5[2]), .Q3(cnt5[3]), .Q4(cnt5[4]), .Q5(cnt5[5]), .Q6(cnt5[6]),
@@ -84,10 +92,9 @@ module aboard (
 
     // ---------------------------------------------------------------- 本体 DAC（port 2）
     wire bs3, orqd, lddn, so2, direct, cen2n, ud2;
-    wire or2, ir2;
+    wire or2;
     wire [3:0] or2x, ir2x;
     wire [15:0] q2;
-    wire [15:0] latch;
     wire [7:0] cnt2;
     bp_dsq dsq (.clk(c16), .ce(1'b1), .WPHN(wphn), .BS2(bs2), .OR2(or2), .SID(sid), .DCN(dcn), .DSN(dsn),
                 .DDN(ddn), .BD0(bd[0]), .BD8(bd[8]), .RSTN(rstn), .RESN(resn), .BS3(bs3), .ORQD(orqd),
@@ -99,7 +106,7 @@ module aboard (
                             .ir(ir2x[i]), .or_(or2x[i]));
             // 74LS298：1 語目は 67401 の Q、2 語目は BD。WS は DIRECT、CLK は LDDN
             ttl_74ls298 dl (.clk(lddn), .ws(direct), .a(q2[4 * i + 3:4 * i]), .b(bd[4 * i + 3:4 * i]),
-                            .q(latch[4 * i + 3:4 * i]));
+                            .q(dac[4 * i + 3:4 * i]));
         end
     endgenerate
     ttl_74ls21 u55 (.a(or2x), .b(ir2x), .y1(or2), .y2(ir2));
@@ -109,8 +116,8 @@ module aboard (
     ttl_74ls169 c2h (.clk(c16), .loadn(rst2n), .ud(ud2), .enpn(cen2n), .entn(r2n), .d(4'h0), .q(cnt2[7:4]),
                      .rcon(nc_r2));
     // DAC_DATA の読出し（74LS244×2）
-    ttl_74ls244 udl (.gn({rddn, rddn}), .a(latch[7:0]), .y(bd[7:0]));
-    ttl_74ls244 udh (.gn({rddn, rddn}), .a(latch[15:8]), .y(bd[15:8]));
+    ttl_74ls244 udl (.gn({rddn, rddn}), .a(dac[7:0]), .y(bd[7:0]));
+    ttl_74ls244 udh (.gn({rddn, rddn}), .a(dac[15:8]), .y(bd[15:8]));
 
     // ---------------------------------------------------------------- 下位 8 bit の読出し（74LS253×4。S1・S0 は A4・A1）
     // {S1,S0}：0 CTRL、1 STATUS、2 DAC_CTRL、3 DAC_STATUS

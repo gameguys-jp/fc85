@@ -77,6 +77,31 @@ symbol = "Logic_Programmable:PAL20R8xx-P"
 footprint = "Package_DIP:DIP-24_W7.62mm"
 power = { 24 = "+5V", 12 = "GND" }
 
+[PAL20R6A]
+symbol = "fc85:PAL20R6"
+footprint = "Package_DIP:DIP-24_W7.62mm"
+power = { 24 = "+5V", 12 = "GND" }
+
+[PAL20R4A]
+symbol = "fc85:PAL20R4"
+footprint = "Package_DIP:DIP-24_W7.62mm"
+power = { 24 = "+5V", 12 = "GND" }
+
+[PAL16R6A-2]                           # 半電力品（DR-041）
+symbol = "fc85:PAL16R6"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[PAL16L8A-2]
+symbol = "Logic_Programmable:PAL16L8"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[TIBPAL16L8-15C]                       # TI の速い品（STB1。fabric.md §09）
+symbol = "Logic_Programmable:PAL16L8"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
 # ---------------------------------------------------------------- TTL・CMOS
 [74HCT04]
 symbol = "74xx:74HCT04"
@@ -248,6 +273,102 @@ symbol = "74xx:74LS688"
 footprint = "Package_DIP:DIP-20_W7.62mm"
 power = { 20 = "+5V", 10 = "GND" }
 
+# B 基板（DR-184。Data Fabric と ADPCM の部）
+[74LS138]
+symbol = "74xx:74LS138"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS151]
+symbol = "74xx:74LS151"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS169]
+symbol = "74xx:74LS169"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74S169]
+symbol = "74xx:74LS169"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS173]
+symbol = "74xx:74LS173"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS174]
+symbol = "74xx:74LS174"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74S175]
+symbol = "74xx:74LS175"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS253]
+symbol = "74xx:74LS253"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS273]
+symbol = "74xx:74LS273"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[74LS298]
+symbol = "74xx:74LS298"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74LS534]
+symbol = "fc85:74LS534"                # 74LS374 と同じ並びで、出力が反転
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[74ALS534]
+symbol = "fc85:74LS534"
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[74ALS74]
+symbol = "74xx:74LS74"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S02]
+symbol = "74xx:74LS02"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S30]
+symbol = "74xx:74LS30"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S189]
+symbol = "fc85:74S189"                 # 7489 の並び [V]（DR-184）
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[74S283]
+symbol = "74xx:74LS283"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
+[63S281A]
+symbol = "fc85:63S281A"                # 256×8 の PROM。足の並びは [V]（DR-184）
+footprint = "Package_DIP:DIP-20_W7.62mm"
+power = { 20 = "+5V", 10 = "GND" }
+
+[HD14050B]
+symbol = "4xxx:4050"                   # CMOS の緩衝器×6（CD4050B と同じ並び）
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 1 = "+5V", 8 = "GND" }
+
 [DELAY_5TAP]
 # TTL の入出力、5 タップ、1 タップ 60 ns。ピンの並びは DIP-14 の遅延線でよくある形をとった [V]（docboard.md §02）
 symbol = "fc85:DELAY_5TAP"
@@ -280,6 +401,21 @@ power = { 16 = "+5V", 8 = "GND", 7 = "-5V" }
 [79L05]
 symbol = "Regulator_Linear:LM79L05_TO92"
 footprint = "Package_TO_SOT_THT:TO-92_Inline"
+
+[MSM5205]
+symbol = "fc85:MSM5205"                # 台帳 MSM5205.md §2 の並び
+footprint = "Package_DIP:DIP-18_W7.62mm"
+power = { 18 = "+5V", 9 = "AGND" }
+nc = [13]                              # T2（工場試験用。開放）
+
+[HA17408]
+symbol = "Analog_DAC:DAC0808_DIP"      # MC1408・DAC0808 と同じ並びとみた [V]（DR-184）
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 13 = "+5V", 3 = "-12V", 2 = "AGND" }
+
+[CSB384D]                             # 384 kHz のセラミック発振子（村田。台帳 MSM5205.md §2）
+symbol = "Device:Crystal"
+footprint = "Crystal:Resonator-2Pin_W10.0mm_H5.0mm"
 
 # ---------------------------------------------------------------- 受動部品
 [R]
@@ -334,6 +470,30 @@ footprint = "Connector_PinHeader_2.54mm:PinHeader_2x08_P2.54mm_Vertical"
 [HEADER_2x10]
 symbol = "Connector_Generic:Conn_02x10_Odd_Even"
 footprint = "Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical"
+
+[HEADER_2x40]                         # B の上面のピンヘッダ（子基板の下面のソケットが差さる。DR-184）
+symbol = "Connector_Generic:Conn_02x40_Odd_Even"
+footprint = "Connector_PinHeader_2.54mm:PinHeader_2x40_P2.54mm_Vertical"
+
+[HEADER_2x25]
+symbol = "Connector_Generic:Conn_02x25_Odd_Even"
+footprint = "Connector_PinHeader_2.54mm:PinHeader_2x25_P2.54mm_Vertical"
+
+[HEADER_2x30]
+symbol = "Connector_Generic:Conn_02x30_Odd_Even"
+footprint = "Connector_PinHeader_2.54mm:PinHeader_2x30_P2.54mm_Vertical"
+
+[IDC_2x25]                            # 50 芯の平らなケーブルの箱形ヘッダ（A と B の間。DR-184）
+symbol = "Connector_Generic:Conn_02x25_Odd_Even"
+footprint = "Connector_IDC:IDC-Header_2x25_P2.54mm_Vertical"
+
+[KK396_8]                             # 電源の 3.96 mm の 8 極（電源ユニットから。DR-184）
+symbol = "Connector_Generic:Conn_01x08"
+footprint = "Connector_Molex:Molex_KK-396_5273-08A_1x08_P3.96mm_Vertical"
+
+[HEADER_1x02]                         # 外部のクロックの入口（信号と GND）
+symbol = "Connector_Generic:Conn_01x02"
+footprint = "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
 
 [JUMPER_3]                            # 3 ピンのジャンパ（1–2 を短絡して出荷）
 symbol = "Jumper:Jumper_3_Bridged12"

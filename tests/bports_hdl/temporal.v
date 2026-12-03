@@ -36,10 +36,11 @@ module bwin (
     output wire        rtdn,
     output wire        ran,
     output wire        rddn,
+    output wire        z1,        // 74S260 の出力（DSP 子基板のヘッダへも。dspboard.md §02、DR-184）
+    output wire        z2,
     inout  wire [15:0] bd
 );
     // 74S260：Z1 ＝ A11–A7 がみな 0、Z2 ＝ A6・A5・A3 が 0（残りの 2 入力は GND）
-    wire z1, z2;
     ttl_74s260 u260 (.a({a[11], a[10], a[9], a[8], a[7]}), .b({a[6], a[5], a[3], 1'b0, 1'b0}), .y1(z1), .y2(z2));
 
     wire vseln, rhn;

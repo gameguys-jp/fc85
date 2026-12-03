@@ -5,13 +5,17 @@
 
 1. Yosys で HDL の模型の最上位を、部品の module を平らにしないまま JSON にする（-DSYNTHESIS。シミュレータの探し方は
    tests/hostbus_hdl/run.py と同じ）。部品の module のポートを models.toml（PAL は .pal の PIN の行）でピン番号にする。
+   ブロックをつないだ最上位（B 基板）は、[hdl] flatten に書いたブロックの module だけを平らにする。
 2. 基板の定義の [hdl.parts] にある部品だけをこの基板に載せる。ほかの部品や最上位のポート（試験台）につながる線は、
    定義に書いた部品（ヘッダ、ES5503 など）が受けていなければならない（基板の境の抜けを見つける）。
-3. 模型にない部品（[[part]]、[passive]、[[decouple]]）と、parts.toml の電源のピンを足す。
+3. 模型にない部品（[[part]]、[passive]、[[decouple]]）と、parts.toml の電源のピンを足す。子基板のヘッダは
+   mate = "doc:J1" で子基板の定義のピンの並びを写す（rename で線の名前を読み替え、ここに書いた pins で置き換える）。
 4. KiCad のシンボルのピン（kicadlib.py）と比べ、全部のピンが 1 つの線か「つながない」の印にあることを確かめる。
+   [[sheet]] があれば、部品をシートに分ける（パスコンは相手の部品のシートへ）。
 5. emulator/target/schematic/<基板>.json に書く（リポジトリには入れない。回路図を描く draw.py が読む）。
 
 線の名前：HDL の線は Yosys の名前（最上位のポートの名前を優先）を大文字にし、[] を外す（'a[3]' → 'A3'）。
+平らにしたブロックの中の線は、ブロックの名前を外しても重ならなければ外す（'u_fab.LCLK' → 'LCLK'）。
 標準ライブラリだけを使う（Python 3.11 以降の tomllib）。
 """
 import argparse
@@ -61,9 +65,14 @@ def yosys_json(board, name):
     out = OUT / f'{name}.yosys.json'
     out.unlink(missing_ok=True)
     files = ' '.join(shlex.quote(sim.path(ROOT / f)) for f in board['hdl']['files'])
+    # ブロックの module（[hdl] flatten）は最上位に平らにし、部品の module は残す（部品の名前は 'u_fab.u39' になる）
+    flat = ''
+    if board['hdl'].get('flatten'):
+        flat = (f'setattr -mod -set keep_hierarchy 1; setattr -mod -unset keep_hierarchy '
+                f'{" ".join(board["hdl"]["flatten"])}; flatten; ')
     # opt_expr は generate の中の定数の選択（i == 0 ? 1'b1 : x）を線にたたむ
-    cmd = (f'read_verilog -DSYNTHESIS {files}; hierarchy -top {board["hdl"]["top"]}; proc; opt_expr; opt_clean; '
-           f'write_json {shlex.quote(sim.path(out))}')
+    cmd = (f'read_verilog -DSYNTHESIS {files}; hierarchy -top {board["hdl"]["top"]}; proc; {flat}opt_expr; '
+           f'opt_clean; write_json {shlex.quote(sim.path(out))}')
     grep = ' '.join(f'-e {shlex.quote(n)}' for n in YOSYS_NOISE)
     code, text = sim.run(f'set -e\nyosys -q -p "{cmd}" 2>&1 | grep -v {grep} || true\n', name=f'schematic_{name}.sh')
     if code != 0 or not out.exists():
@@ -149,9 +158,20 @@ class Netlist:
                 nm = n if len(bits) == 1 and not off else f'{n}[{idx}]'
                 self.byname[nm] = b
                 bitnames[b].append((n in top['ports'], nm))
+        # 平らにしたブロックの中の名前（'u_fab.SCLK'）より、最上位の名前を選ぶ。ブロックの名前は、外しても
+        # ほかの線と重ならないときだけ外す
         for b, cands in bitnames.items():
-            cands.sort(key=lambda c: (not c[0], bool(re.search(r'_y(\[|$)', c[1])), len(c[1]), c[1]))
-            self.keyname[b] = pretty(cands[0][1])
+            cands.sort(key=lambda c: (not c[0], '.' in c[1], bool(re.search(r'_y(\[|$)', c[1])), len(c[1]), c[1]))
+            self.keyname[b] = cands[0][1]
+        if h.get('flatten'):
+            short = collections.defaultdict(set)
+            for b, n in self.keyname.items():
+                short[pretty(n.split('.', 1)[1] if '.' in n else n)].add(b)
+            for b, n in self.keyname.items():
+                s = pretty(n.split('.', 1)[1] if '.' in n else n)
+                self.keyname[b] = s if len(short[s]) == 1 else pretty(n)
+        else:
+            self.keyname = {b: pretty(n) for b, n in self.keyname.items()}
         # どの部品がどの bit に触るか（基板の境を見るため）
         touch = collections.defaultdict(set)
         for cname, c in cells.items():
@@ -172,6 +192,8 @@ class Netlist:
             self.add_part(ref, spec['part'], spec.get('value'), near=cname)
             mtype = base_type(c['type'])
             if 'pal' in spec:
+                # PAL の I/O のピンで帰還にだけ使う組合せの出力（ACK の TERMN など）は「つながない」にしてよい
+                self.pal_refs = getattr(self, 'pal_refs', set()) | {ref}
                 pins = pal_pins(spec['pal'])
                 for i, pn in enumerate(pins, 1):
                     if pn == 'NC':
@@ -218,18 +240,20 @@ class Netlist:
                 if len(pmap[port]) != len(bits):
                     raise BoardError(f'{cname}：ポート {port} の幅 {len(bits)} とピンの数 {len(pmap[port])} が違う')
                 for i, b in enumerate(bits):
-                    pin = str(pmap[port][i])
+                    # 1 つの bit が 2 本のピンに行くもの（74LS74 の共通の CLK など）は [[3, 11]] と書く
+                    ps = pmap[port][i] if isinstance(pmap[port][i], list) else [pmap[port][i]]
                     k = f'{cname}.{port}' if len(bits) == 1 else f'{cname}.{port}[{i}]'
-                    if k in override:
-                        used_override.add(k)
-                        self.connect(ref, pin, self.key(override[k]))
-                    elif isinstance(b, int):
-                        self.connect(ref, pin, b)
-                        self.board_bits.add(b)
-                    elif b in CONST:
-                        self.connect(ref, pin, CONST[b])
-                    else:
-                        self.nc.add((ref, pin))
+                    for pin in map(str, ps):
+                        if k in override:
+                            used_override.add(k)
+                            self.connect(ref, pin, self.key(override[k]))
+                        elif isinstance(b, int):
+                            self.connect(ref, pin, b)
+                            self.board_bits.add(b)
+                        elif b in CONST:
+                            self.connect(ref, pin, CONST[b])
+                        else:
+                            self.nc.add((ref, pin))
         for k in set(override) - used_override:
             self.errors.append(f'使われない override：{k}')
         self.touch = touch
@@ -260,6 +284,8 @@ class Netlist:
         for p in self.board.get('part', []):
             ref = p['ref']
             self.add_part(ref, p['part'], p.get('value'))
+            if 'mate' in p:
+                p = self.mated(p)
             pins = p.get('pins', {})
             for pin, net in (pins.items() if isinstance(pins, dict) else pins):
                 k = self.key(net)
@@ -298,6 +324,26 @@ class Netlist:
                 self.connect(ref, '1', d['rails'][0])
                 self.connect(ref, '2', d['rails'][1])
 
+    def mated(self, p):
+        """子基板のヘッダ（mate = "doc:J1"）と同じピンの並びを、線の名前を rename で読み替えて写す。
+        子基板の下面のソケットとこの基板のピンヘッダは、ピン n どうしが合う。"""
+        board, ref = p['mate'].split(':')
+        other = load_toml(HERE / 'boards' / f'{board}.toml')
+        src = [q for q in other.get('part', []) if q['ref'] == ref]
+        if not src:
+            raise BoardError(f'{p["ref"]}：{board}.toml に {ref} がない')
+        src = src[0]
+        ren = p.get('rename', {})
+        pins = src.get('pins', {})
+        pins = list(pins.items()) if isinstance(pins, dict) else pins
+        q = dict(p)
+        # この基板の pins は同じ番号のピンを置き換える（子基板の側で GND にした /PRES を、こちらで引上げの線にするなど）
+        own = {int(pin): net for pin, net in p.get('pins', [])}
+        q['pins'] = [[pin, ren.get(net, net)] for pin, net in pins if int(pin) not in own] + list(own.items())
+        q['bus'] = [[ren.get(b[0], b[0]), *b[1:]] for b in src.get('bus', [])] + list(p.get('bus', []))
+        q['nc'] = list(src.get('nc', [])) + list(p.get('nc', []))
+        return q
+
     # ------------------------------------------------------------ 確かめる
     def check(self):
         # 基板の境：この基板の HDL の部品につながる線が、ほかの部品か最上位のポートにもつながるなら、定義の部品が受ける
@@ -315,7 +361,8 @@ class Netlist:
             off = [c for c in self.touch[k] if c not in self.board_cell_names]
             if off or k in self.extra_keys:
                 continue
-            if q is not None and q.etype in ('output', 'tri_state', 'open_collector'):
+            pal_io = q is not None and q.etype == 'bidirectional' and ref in getattr(self, 'pal_refs', ())
+            if q is not None and (q.etype in ('output', 'tri_state', 'open_collector') or pal_io):
                 del self.conn[k]
                 self.nc.add((ref, pin))
             else:
@@ -351,14 +398,45 @@ class Netlist:
             if len(pins) == 1 and name not in POWER:
                 self.errors.append(f'1 本だけの線：{name}（{pins[0][0]}.{pins[0][1]}）')
         self.nets = nets
+        self.sheets = self.split()
         return not self.errors
+
+    def split(self):
+        """[[sheet]]（A0 に入らない基板の回路図のシートの分け方）の refs を部品の番号に開く。
+        "U106-U135" は U106 から U135 までのある番号、パスコンは相手（near）の部品のシートへ。全部の部品が 1 枚に入ること。"""
+        sheets = self.board.get('sheet', [])
+        if not sheets:
+            return []
+        where = {}
+        for i, s in enumerate(sheets):
+            for item in s['refs']:
+                m = re.fullmatch(r'([A-Z]+)(\d+)-\1(\d+)', item)
+                if m:
+                    refs = [r for r in self.parts if re.fullmatch(rf'{m[1]}(\d+)', r)
+                            and int(m[2]) <= int(r[len(m[1]):]) <= int(m[3])]
+                else:
+                    refs = [item] if item in self.parts else []
+                if not refs:
+                    self.errors.append(f'シート {s["name"]}：{item} に当たる部品がない')
+                for r in refs:
+                    if r in where:
+                        self.errors.append(f'{r} が 2 枚のシートにある')
+                    where[r] = i
+        for ref, p in self.parts.items():
+            if ref not in where and p.get('near'):
+                where[ref] = where.get(p['near'].split('/')[0], -1)
+            if where.get(ref, -1) < 0:
+                self.errors.append(f'{ref} がどのシートにもない')
+        return [{'name': s['name'], 'file': s['file'], 'refs': sorted(r for r, i in where.items() if i == k)}
+                for k, s in enumerate(sheets)]
 
     def to_json(self):
         for ref, p in self.parts.items():
             p['units'] = kicadlib.units(p['symbol'])
         return {'board': self.name, 'title': self.board.get('title', self.name),
                 'schematic': self.board.get('schematic'), 'project': self.board.get('project'),
-                'parts': self.parts, 'nets': self.nets, 'nc': sorted([list(x) for x in self.nc])}
+                'sheets': getattr(self, 'sheets', []), 'parts': self.parts, 'nets': self.nets,
+                'nc': sorted([list(x) for x in self.nc])}
 
 
 def build(name):

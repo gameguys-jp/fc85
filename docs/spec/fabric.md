@@ -821,12 +821,12 @@ PIN WPRSTN D2 D3 D4 D5 D6 D7 D10 RESN GND NC RST2N RST3N RST4N RST5N RST6N RST7N
 | 順序と状態 | U33 | 74LS151 | 1 | ポートがあるか（port 8〜15 の /PRES を選ぶ） |
 | 順序と状態 | U34–U35 | 74LS151 | 2 | トリガの発生源を選ぶ（ch0、ch1） |
 | 順序と状態 | U36 | 74LS74 | 1 | トリガの同期化の 1 段目（ch0、ch1）。桁上げのラッチは DR-085 でなくした。CPU の要求の FF（U37、U59 の 74LS74、U60–U61 の 74LS175。DR-085）は DR-098 で REQ0–REQ1 に替えた |
-| 順序と状態 | U62–U63 | 74LS04・74LS00 | 2 | つなぎ：PD の /OE と PSC・PDC・HRC・DOC の窓の DCS の反転（U62）、REQ への BUSY と DONE ∨ ERROR の NAND（U63）（DR-085、DR-089。FLAG の FF と SOK・CD は DPA・OPA へ移した。DR-182 で門を割り当てた。RDY2 の OR は省いた） |
+| 順序と状態 | U62–U63 | 74LS04・74LS00 | 2 | つなぎ：PD の /OE と PSC・PDC・HRC・DOC の窓の DCS・HACK の DTK の反転（U62。DTK は DR-184）、REQ への BUSY と DONE ∨ ERROR の NAND（U63）（DR-085、DR-089。FLAG の FF と SOK・CD は DPA・OPA へ移した。DR-182 で門を割り当てた。RDY2 の OR は省いた） |
 | 順序と状態 | U68 | 74S32 | 1 | 打切りを q0 の縁だけに（ABQ ＝ ABT∧WPH）、A ファイルの書込み（/AWE ＝ AWQN ∨ 16 MHz）（DR-091）。USEL と LG の OR（DR-182） |
-| 順序と状態 | U69–U72 | 74LS03・74S00・74S10・74S08 | 4 | IRQ の開放コレクタ（U69）、USEL・OKS・NX の有効・LG の NAND（U70）、OKS の 3 入力の NAND とブリッジの 74LS374 の /OE（U71。DR-183）、PS・PD・U7–U8 のゲートした LCLK（U72）（DR-182） |
+| 順序と状態 | U69–U72 | 74LS03・74S00・74S10・74S08 | 4 | IRQ、HACK の DTACK（A 基板の IODTKN へ）、DOC のブリッジの待ちの印 BRGN ＝ ¬(DCS ∧ DOC) の開放コレクタ（U69。DTACK と BRGN は DR-184）、USEL・OKS・NX の有効・LG の NAND（U70）、OKS の 3 入力の NAND とブリッジの 74LS374 の /OE（U71。DR-183）、PS・PD・U7–U8 のゲートした LCLK（U72）（DR-182） |
 | 順序と状態 | U38 | 74LS163 | 1 | 時間切れ（延びたアクセスの間の LCLK を数え、16 スロット目に TOUT。DR-089 で 74LS393 から） |
 | 順序と状態 | U39 | 74LS244 | 1 | クロックの分配：SCLK 3 本、LCLK 4 本、MCLK 1 本（DR-182） |
-| 順序と状態 | U40–U44 | 74LS04・74LS08・74LS27×2・74S86 | 5 | つなぎ：反転（DBCH、A6、OP の CH、LA、NX のポートの bit 3、DOC。U40）、BUSYN・HOLD・F4 の AND（U41）、LG・HOLD・IMM・F4 の 3 入力の NOR（U42–U43）、T3 ＝ S3⊕F4 と LG の XOR（U44）（DR-182 で門を割り当てた） |
+| 順序と状態 | U40–U44 | 74LS04・74LS08・74LS27×2・74S86 | 5 | つなぎ：反転（DBCH、A6、OP の CH、LA、NX のポートの bit 3、DOC 子基板のヘッダの /PRES から DOC。U40）、BUSYN・HOLD・F4 の AND（U41）、LG・HOLD・IMM・F4 の 3 入力の NOR（U42–U43）、T3 ＝ S3⊕F4 と LG の XOR（U44）（DR-182 で門を割り当てた） |
 | ポートの側 | U45–U47 | 74LS245 | 3 | A 基板のポート（0、1、9）へのバス。上位・下位と、バイトの入れ替え |
 | ポートの側 | P1A | PAL16R6A | 1 | port 1：ACRTC の DACK と DONE の扱い、答えの預かり、P2A への OP の写し L2（DR-091 で 16R4A-2 から） |
 | ポートの側 | P2A | PAL16R8A | 1 | port 2：DOC の E の同期化の 2 段目と窓の待ち、アクセスの預かり、答えの預かり、OP の向きの写し WQ（DR-050、DR-089。DR-091 で 16R6A-2 から） |
@@ -859,6 +859,7 @@ PIN WPRSTN D2 D3 D4 D5 D6 D7 D10 RESN GND NC RST2N RST3N RST4N RST5N RST6N RST7N
 - DR-099 で、数は変えず、port 3・4 の FIFO（67401×8）と U51–U54 を DSP 子基板に載せた（[board.md](board.md) §03）。B に残るのは 123 個と 67401×6。
 - DR-182 でつなぎを門に割り当て、131 個になった（B に残るのは 127 個）。U40–U44・U62–U63 の 7 個に入らず、U69–U72（74LS03・74S00・74S10・74S08）の 4 個を足した。速さの要る経路（START の検査、NX の取込み）の門を 74S にし、U32 は 74S157、U64 は 74S10、U44 は 74S86 にした。RDY2 の OR は省いた。余りの門は U62 の反転 2、U69 の開放コレクタの NAND 2、U44 の XOR 2、U71 の 3 入力の NAND 1、U72 の AND 1 [P]。
 - DR-183 で、DOC の窓のブリッジの 74LS374 の /OE ＝ ¬(DCS ∧ R/W) を U62 の反転 1 と U71 の NAND で作った（部品は増えない。OI-122）。U58 の /OE は STB1 の空きのピン（入力 9 に OPW、出力 19 に OE2N）で作った（OI-121）。余りの門は U62 の反転 1、U69 の NAND 2、U44 の XOR 2、U72 の AND 1 [P]。
+- DR-184 で B 基板の最上位を組み、HACK の DTK を A 基板の DTACK の集めの線（IODTKN）へ、DOC のブリッジの待ちの印（BRGN。A 基板の BCT が時間切れを DTACK にする。DR-079）を、どちらも開放コレクタで出すことにして、U62 の反転 1 と U69 の NAND 2 を使った（部品は増えない）。余りの門は U44 の XOR 2、U72 の AND 1 [P]。回路図の部品の番号は、U の番号の部品はこの表のまま、記号の名前の部品（HDEC0 など）は U101 からこの表の順（`tools/schematic/boards/b.toml`）。
 - 74LS534（U7–U8）は、1985年以前の TI・Motorola・National の資料に見つからない（74ALS534 はある。[PAL.md](../parts/PAL.md) の付記）。74LS374 と反転の組か 74ALS534 にするかは [V]（OI-050）。SL0–SL1 は DR-091 で 74ALS534 にした（tSU 10 が要る）。
 - 数の大半は、レジスタ（74LS374・173・174 が 30 個）、緩衝器（74LS240・244・245 が 19 個）、A ファイルの経路（20 個）で、PAL にまとめても減らない。PAL をさらに増やして TTL を減らす手当て（board.md §09 の ①）の余地は小さい。
 - 部品の出典：PAL20L8A・20R8A・20R6A・20R4A は MMI の 1985年のデータブック p.5-31 [D MMI85]、PAL16L8・16R4・16R8 の A 品と半電力の A-2 品（電源電流 最大 90 mA）は 1983年の PAL ハンドブック [D MMIPAL83]、63S281A（256×8、3 ステート、20 ピン）は同じデータブック p.3-17 [D MMI85]。74S189、74LS670、74LS534、74S283 は 1985年に日立の品があったかを確かめていない [V]（OI-050）。DR-091 で足した 74S02・74S30・74S32・74S157 は TI の 1985年の本 [D TITTL85V2]、74ALS534 は TI の 1984年の本 [D TITTL84V1]（PAL.md の付記）。74ALS534 が日立の HD74ALS（1984年の早見表で 16 品種。早見表に品種の一覧はない）に入るかは確かめられない [V]。

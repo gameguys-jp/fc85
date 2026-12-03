@@ -1,0 +1,429 @@
+# B 基板の部品とつなぎ（docs/spec/fabric.md §08・§09、bports.md §03・§05、DR-184）。デジタルのつなぎは HDL の模型
+# （tests/bboard_hdl/bboard.v。Data Fabric、DOC のブリッジの B の側、B の窓、ADPCM の部をつないだもの）から取り、
+# 模型にない部品（MSM5205、HA17408、HD14050B、発振子、ジャンパ、引上げ、ヘッダ、パスコン）をここに書く。
+# 線の名前：小文字は HDL の線の名前、大文字は新しい線（boards/doc.toml と同じ）。ブロックの中の線は "u_fab.X" の形。
+# 部品の番号：Data Fabric の U1–U72 は fabric.md §09 の番号のまま（U37・U51–U54・U59–U61 はない。U51–U54 は
+# DSP 子基板）。記号の名前の部品（HDEC0 など）は U101 から fabric.md §09 の順、B の窓と ADPCM の部は U201 から。
+
+title = "B 基板"
+project = "hardware/pcb/b/fc85_b.kicad_pro"
+schematic = "hardware/pcb/b/fc85_b.kicad_sch"
+
+[hdl]
+top = "bboard"
+files = ["tests/fabric_hdl/fabric_pal.v", "tests/bports_hdl/bports_pal.v", "tests/docboard_hdl/docboard_pal.v",
+         "tests/hostbus_hdl/ttl.v", "tests/fabric_hdl/ttl.v", "tests/fabric_hdl/fabric.v",
+         "tests/docboard_hdl/docboard.v", "tests/bports_hdl/temporal.v", "tests/bports_hdl/audio.v",
+         "tests/bboard_hdl/bboard.v"]
+flatten = ["fabric", "docb_b", "bwin", "aboard"]
+
+[hdl.parts]
+"u_fab.u1" = { ref = "U1", part = "74LS244" }
+"u_fab.u2" = { ref = "U2", part = "74LS244" }
+"u_fab.u3" = { ref = "U3", part = "74LS240" }
+"u_fab.u4" = { ref = "U4", part = "74LS240" }
+"u_fab.u5" = { ref = "U5", part = "74LS138" }
+"u_fab.u6" = { ref = "U6", part = "74LS138" }
+"u_fab.u7" = { ref = "U7", part = "74LS534" }
+"u_fab.u8" = { ref = "U8", part = "74LS534" }
+"u_fab.u9" = { ref = "U9", part = "74LS244" }
+"u_fab.u10" = { ref = "U10", part = "74LS244" }
+"u_fab.u11" = { ref = "U11", part = "74LS244" }
+"u_fab.u12" = { ref = "U12", part = "74LS240" }
+"u_fab.u13" = { ref = "U13", part = "74LS240" }
+"u_fab.u14" = { ref = "U14", part = "74LS173" }
+"u_fab.u15" = { ref = "U15", part = "74LS173" }
+"u_fab.u16" = { ref = "U16", part = "74LS173" }
+"u_fab.u17" = { ref = "U17", part = "74LS173" }
+"u_fab.u18" = { ref = "U18", part = "74LS173" }
+"u_fab.u19" = { ref = "U19", part = "74LS173" }
+"u_fab.u20" = { ref = "U20", part = "74LS374" }
+"u_fab.u21" = { ref = "U21", part = "74LS374" }
+"u_fab.u22" = { ref = "U22", part = "74LS374" }
+"u_fab.u23" = { ref = "U23", part = "74LS374" }
+"u_fab.u24" = { ref = "U24", part = "74LS374" }
+"u_fab.u25" = { ref = "U25", part = "74LS374" }
+"u_fab.u26" = { ref = "U26", part = "74LS374" }
+"u_fab.u27" = { ref = "U27", part = "74LS374" }
+"u_fab.u28" = { ref = "U28", part = "74LS374" }
+"u_fab.u29" = { ref = "U29", part = "74LS374" }
+"u_fab.u30" = { ref = "U30", part = "74LS174" }
+"u_fab.u31" = { ref = "U31", part = "74LS174" }
+"u_fab.u32" = { ref = "U32", part = "74S157" }
+"u_fab.u33" = { ref = "U33", part = "74LS151" }
+"u_fab.u34" = { ref = "U34", part = "74LS151" }
+"u_fab.u35" = { ref = "U35", part = "74LS151" }
+"u_fab.u36" = { ref = "U36", part = "74LS74" }
+"u_fab.u38" = { ref = "U38", part = "74LS163A" }
+"u_fab.u39" = { ref = "U39", part = "74LS244" }
+"u_fab.u40" = { ref = "U40", part = "74LS04" }
+"u_fab.u41" = { ref = "U41", part = "74LS08" }
+"u_fab.u42" = { ref = "U42", part = "74LS27" }
+"u_fab.u43" = { ref = "U43", part = "74LS27" }
+"u_fab.u44" = { ref = "U44", part = "74S86" }
+"u45" = { ref = "U45", part = "74LS245" }
+"u46" = { ref = "U46", part = "74LS245" }
+"u47" = { ref = "U47", part = "74LS245" }
+"u_docb.u48" = { ref = "U48", part = "74LS377" }
+"u_docb.u49" = { ref = "U49", part = "74LS377" }
+"u_docb.u50" = { ref = "U50", part = "74LS377" }
+"u_aud.u55" = { ref = "U55", part = "74LS21" }
+"u56" = { ref = "U56", part = "74LS245" }
+"u57" = { ref = "U57", part = "74LS245" }
+"u_docb.u58" = { ref = "U58", part = "74LS374" }
+"u_fab.u62" = { ref = "U62", part = "74LS04" }
+"u_fab.u63" = { ref = "U63", part = "74LS00" }
+"u_fab.u64" = { ref = "U64", part = "74S10" }
+"u_fab.u65" = { ref = "U65", part = "74S02" }
+"u_fab.u66" = { ref = "U66", part = "74S02" }
+"u_fab.u67" = { ref = "U67", part = "74S30" }
+"u_fab.u68" = { ref = "U68", part = "74S32" }
+"u_fab.u69" = { ref = "U69", part = "74LS03" }
+"u_fab.u70" = { ref = "U70", part = "74S00" }
+"u_fab.u71" = { ref = "U71", part = "74S10" }
+"u_fab.u72" = { ref = "U72", part = "74S08" }
+"u_fab.u_hdec0" = { ref = "U101", part = "PAL20L8A", pal = "tools/fabric/pal/host.pal:HDEC0" }   # HDEC0
+"u_fab.u_hdec1" = { ref = "U102", part = "PAL16L8A-2", pal = "tools/fabric/pal/host.pal:HDEC1" }   # HDEC1
+"u_fab.u_hack" = { ref = "U103", part = "PAL16R8A", pal = "tools/fabric/pal/host.pal:HACK" }   # HACK
+"u_fab.u_req0" = { ref = "U104", part = "PAL16R6A-2", pal = "tools/fabric/pal/host.pal:REQ" }   # REQ0
+"u_fab.u_req1" = { ref = "U105", part = "PAL16R6A-2", pal = "tools/fabric/pal/host.pal:REQ" }   # REQ1
+"u_fab.af0" = { ref = "U106", part = "74S189" }   # AF0
+"u_fab.af1" = { ref = "U107", part = "74S189" }   # AF1
+"u_fab.af2" = { ref = "U108", part = "74S189" }   # AF2
+"u_fab.af3" = { ref = "U109", part = "74S189" }   # AF3
+"u_fab.bf0" = { ref = "U110", part = "74LS670" }   # BF0
+"u_fab.bf1" = { ref = "U111", part = "74LS670" }   # BF1
+"u_fab.bf2" = { ref = "U112", part = "74LS670" }   # BF2
+"u_fab.bf3" = { ref = "U113", part = "74LS670" }   # BF3
+"u_fab.ad0" = { ref = "U114", part = "74S283" }   # AD0
+"u_fab.ad1" = { ref = "U115", part = "74S283" }   # AD1
+"u_fab.ad2" = { ref = "U116", part = "74S283" }   # AD2
+"u_fab.ad3" = { ref = "U117", part = "74S283" }   # AD3
+"u_fab.sl0" = { ref = "U118", part = "74ALS534" }   # SL0
+"u_fab.sl1" = { ref = "U119", part = "74ALS534" }   # SL1
+"u_fab.ps0" = { ref = "U120", part = "74LS374" }   # PS0
+"u_fab.ps1" = { ref = "U121", part = "74LS374" }   # PS1
+"u_fab.pd0" = { ref = "U122", part = "74LS374" }   # PD0
+"u_fab.pd1" = { ref = "U123", part = "74LS374" }   # PD1
+"u_fab.il0" = { ref = "U124", part = "74LS377" }   # IL0
+"u_fab.il1" = { ref = "U125", part = "74LS377" }   # IL1
+"u_fab.u_rot0" = { ref = "U126", part = "PAL20L8A", pal = "tools/fabric/pal/transform.pal:ROT0" }   # ROT0
+"u_fab.u_rot1" = { ref = "U127", part = "PAL20L8A", pal = "tools/fabric/pal/transform.pal:ROT1" }   # ROT1
+"u_fab.u_rot2" = { ref = "U128", part = "PAL20L8A", pal = "tools/fabric/pal/transform.pal:ROT2" }   # ROT2
+"u_fab.u_rot3" = { ref = "U129", part = "PAL20L8A", pal = "tools/fabric/pal/transform.pal:ROT3" }   # ROT3
+"u_fab.u_msk0" = { ref = "U130", part = "63S281A" }   # MSK0
+"u_fab.u_msk1" = { ref = "U131", part = "63S281A" }   # MSK1
+"u_fab.u_anx0" = { ref = "U132", part = "PAL20L8A", pal = "tools/fabric/pal/transform.pal:ANX0" }   # ANX0
+"u_fab.u_anx1" = { ref = "U133", part = "PAL20L8A", pal = "tools/fabric/pal/transform.pal:ANX1" }   # ANX1
+"u_fab.u_anx2" = { ref = "U134", part = "PAL20L8A", pal = "tools/fabric/pal/transform.pal:ANX2" }   # ANX2
+"u_fab.u_anx3" = { ref = "U135", part = "PAL20L8A", pal = "tools/fabric/pal/transform.pal:ANX3" }   # ANX3
+"u_fab.u_tim" = { ref = "U136", part = "PAL16R8A", pal = "tools/fabric/pal/access.pal:TIM" }   # TIM
+"u_fab.u_seq" = { ref = "U137", part = "PAL20R8A", pal = "tools/fabric/pal/seq.pal:SEQ" }   # SEQ
+"u_fab.u_elg" = { ref = "U138", part = "PAL20L8A", pal = "tools/fabric/pal/seq.pal:ELG" }   # ELG
+"u_fab.u_cst" = { ref = "U139", part = "PAL20L8A", pal = "tools/fabric/pal/seq.pal:CST" }   # CST
+"u_fab.u_els" = { ref = "U140", part = "PAL20R8A", pal = "tools/fabric/pal/seq.pal:ELS" }   # ELS
+"u_fab.u_evt" = { ref = "U141", part = "PAL20L8A", pal = "tools/fabric/pal/seq.pal:EVT" }   # EVT
+"u_fab.u_adc" = { ref = "U142", part = "PAL16L8A-2", pal = "tools/fabric/pal/seq.pal:ADC" }   # ADC
+"u_fab.u_afc0" = { ref = "U143", part = "PAL20R6A", pal = "tools/fabric/pal/afc.pal:AFC0" }   # AFC0
+"u_fab.u_afc1" = { ref = "U144", part = "PAL16R8A", pal = "tools/fabric/pal/afc.pal:AFC1" }   # AFC1
+"u_fab.u_chs0" = { ref = "U145", part = "PAL20R6A", pal = "tools/fabric/pal/seq.pal:CHS" }   # CHS0
+"u_fab.u_chs1" = { ref = "U146", part = "PAL20R6A", pal = "tools/fabric/pal/seq.pal:CHS" }   # CHS1
+"u_fab.u_sts0" = { ref = "U147", part = "PAL20R6A", pal = "tools/fabric/pal/seq.pal:STS" }   # STS0
+"u_fab.u_sts1" = { ref = "U148", part = "PAL20R6A", pal = "tools/fabric/pal/seq.pal:STS" }   # STS1
+"u_fab.u_rdy" = { ref = "U149", part = "PAL20R4A", pal = "tools/fabric/pal/rdy.pal:RDY" }   # RDY
+"u_fab.u_stb0" = { ref = "U150", part = "PAL16L8A-2", pal = "tools/fabric/pal/access.pal:STB0" }   # STB0
+"u_fab.u_stb1" = { ref = "U151", part = "TIBPAL16L8-15C", pal = "tools/fabric/pal/access.pal:STB1" }   # STB1
+"u_fab.u_prst" = { ref = "U152", part = "PAL16L8A-2", pal = "tools/fabric/pal/host.pal:PRST" }   # PRST
+"u_fab.u_dpa" = { ref = "U153", part = "PAL16L8A", pal = "tools/fabric/pal/access.pal:DPA" }   # DPA
+"u_fab.u_opa" = { ref = "U154", part = "PAL20R4A", pal = "tools/fabric/pal/access.pal:OPA" }   # OPA
+"u_fab.u_opb" = { ref = "U155", part = "PAL20R4A", pal = "tools/fabric/pal/access.pal:OPB" }   # OPB
+"u_fab.nx0" = { ref = "U156", part = "74LS374" }   # NX0
+"u_fab.nx1" = { ref = "U157", part = "74LS374" }   # NX1
+"u_fab.op0" = { ref = "U158", part = "74LS377" }   # OP0
+"u_fab.op1" = { ref = "U159", part = "74LS377" }   # OP1
+"u_fab.u_atr" = { ref = "U160", part = "63S281A" }   # ATR
+"u_p1a" = { ref = "U161", part = "PAL16R6A", pal = "tools/fabric/pal/access.pal:P1A" }   # P1A
+"u_docb.u_p2a" = { ref = "U162", part = "PAL16R8A", pal = "tools/fabric/pal/access.pal:P2A" }   # P2A
+"u_docb.u_syn" = { ref = "U163", part = "74ALS74" }   # SYN1
+"u_docb.u_b244" = { ref = "U164", part = "74LS244" }   # DOC のブリッジ
+"u_docb.u_b245" = { ref = "U165", part = "74LS245" }   # DOC のブリッジ
+"u_docb.u_b374" = { ref = "U166", part = "74LS374" }   # DOC のブリッジ
+"u_win.u_bdc" = { ref = "U201", part = "PAL16L8A", pal = "tools/bports/pal/bports.pal:BDC" }   # BDC
+"u_win.u_bwq" = { ref = "U202", part = "PAL20R8A", pal = "tools/bports/pal/bports.pal:BWQ" }   # BWQ
+"u_win.u_rmx" = { ref = "U203", part = "PAL16L8A", pal = "tools/bports/pal/bports.pal:RMX" }   # RMX
+"u_win.u260" = { ref = "U204", part = "74S260" }
+"u_win.u138" = { ref = "U205", part = "74S138" }
+"u_win.u03" = { ref = "U206", part = "74S03" }
+"u_aud.aps" = { ref = "U207", part = "PAL20R8A", pal = "tools/bports/pal/bports.pal:APS" }   # APS
+"u_aud.anb" = { ref = "U208", part = "PAL20R8A", pal = "tools/bports/pal/bports.pal:ANB" }   # ANB
+"u_aud.act" = { ref = "U209", part = "PAL16R6A", pal = "tools/bports/pal/bports.pal:ACT" }   # ACT
+"u_aud.hlf" = { ref = "U210", part = "PAL16L8A", pal = "tools/bports/pal/bports.pal:HLF" }   # HLF
+"u_aud.dsq" = { ref = "U211", part = "PAL20R8A", pal = "tools/bports/pal/bports.pal:DSQ" }   # DSQ
+"u_aud.ack" = { ref = "U212", part = "PAL20R4A", pal = "tools/bports/pal/bports.pal:ACK" }   # ACK
+"u_aud.u175" = { ref = "U213", part = "74S175" }
+"u_aud.f5h" = { ref = "U214", part = "67401" }   # port 5
+"u_aud.f5l" = { ref = "U215", part = "67401" }   # port 5
+"u_aud.c5l" = { ref = "U216", part = "74S169" }
+"u_aud.c5h" = { ref = "U217", part = "74S169" }
+"u_aud.fifo2[0].chip" = { ref = "U218", part = "67401" }   # port 2
+"u_aud.fifo2[1].chip" = { ref = "U219", part = "67401" }   # port 2
+"u_aud.fifo2[2].chip" = { ref = "U220", part = "67401" }   # port 2
+"u_aud.fifo2[3].chip" = { ref = "U221", part = "67401" }   # port 2
+"u_aud.fifo2[0].dl" = { ref = "U222", part = "74LS298" }
+"u_aud.fifo2[1].dl" = { ref = "U223", part = "74LS298" }
+"u_aud.fifo2[2].dl" = { ref = "U224", part = "74LS298" }
+"u_aud.fifo2[3].dl" = { ref = "U225", part = "74LS298" }
+"u_aud.c2l" = { ref = "U226", part = "74S169" }
+"u_aud.c2h" = { ref = "U227", part = "74S169" }
+"u_aud.udl" = { ref = "U228", part = "74LS244" }
+"u_aud.udh" = { ref = "U229", part = "74LS244" }
+"u_aud.rd[0].mux" = { ref = "U230", part = "74LS253" }
+"u_aud.rd[1].mux" = { ref = "U231", part = "74LS253" }
+"u_aud.rd[2].mux" = { ref = "U232", part = "74LS253" }
+"u_aud.rd[3].mux" = { ref = "U233", part = "74LS253" }
+"u_aud.nlo" = { ref = "U234", part = "74LS273" }
+"u_aud.nhi" = { ref = "U235", part = "74LS175" }
+"u_aud.k0" = { ref = "U236", part = "74LS169" }
+"u_aud.k1" = { ref = "U237", part = "74LS169" }
+"u_aud.k2" = { ref = "U238", part = "74LS169" }
+
+# ---------------------------------------------------------------- A 基板とのケーブル（50 芯の平らなケーブル×4。DR-184）
+# 2 本ごとに GND（ケーブルの芯の順＝ピンの番号の順）。クロック（C16、CLK8、SCLK、WPHN）は両隣を GND に。
+
+[[part]]   # ホストバスの制御と番地
+ref = "J1"
+part = "IDC_2x25"
+pins = [[1, "GND"], [2, "c16"], [3, "GND"], [4, "clk8"], [5, "GND"], [6, "resn"], [7, "rstn"], [8, "GND"], [9,
+        "asn"], [10, "udsn"], [11, "GND"], [12, "ldsn"], [13, "rw"], [14, "GND"], [15, "dcsn"], [16, "y2n"], [17,
+        "GND"], [18, "y3n"], [19, "y4n"], [20, "GND"], [21, "fcsn"], [22, "prgsn"], [23, "GND"], [24, "iodtkn"], [25,
+        "brgn"], [26, "GND"], [27, "irq2n"], [28, "irq3n"], [29, "GND"], [30, "irq4n"], [31, "a[1]"], [32, "GND"],
+        [33, "a[2]"], [34, "a[3]"], [35, "GND"], [36, "a[4]"], [37, "a[5]"], [38, "GND"], [39, "a[6]"], [40, "a[7]"],
+        [41, "GND"], [42, "a[8]"], [43, "a[9]"], [44, "GND"], [45, "a[10]"], [46, "a[11]"], [47, "GND"], [48,
+        "a[12]"], [49, "GND"], [50, "GND"]]
+
+[[part]]   # ホストバスのデータ、TRIGGER、port 0・1・9 の制御
+ref = "J2"
+part = "IDC_2x25"
+pins = [[1, "GND"], [2, "bd[0]"], [3, "bd[1]"], [4, "GND"], [5, "bd[2]"], [6, "bd[3]"], [7, "GND"], [8, "bd[4]"], [9,
+        "bd[5]"], [10, "GND"], [11, "bd[6]"], [12, "bd[7]"], [13, "GND"], [14, "bd[8]"], [15, "bd[9]"], [16, "GND"],
+        [17, "bd[10]"], [18, "bd[11]"], [19, "GND"], [20, "bd[12]"], [21, "bd[13]"], [22, "GND"], [23, "bd[14]"],
+        [24, "bd[15]"], [25, "GND"], [26, "vblank"], [27, "hblank"], [28, "GND"], [29, "extrig"], [30, "rq0n"], [31,
+        "GND"], [32, "rq9n"], [33, "opw"], [34, "GND"], [35, "opword"], [36, "dackn"], [37, "GND"], [38, "dts"], [39,
+        "dnf"], [40, "GND"], [41, "rdy1"], [42, "GND"], [43, "GND"], [44, "GND"], [45, "GND"], [46, "GND"], [47,
+        "GND"], [48, "GND"], [49, "GND"], [50, "GND"]]
+
+[[part]]   # port 0・1・9 のデータと番地
+ref = "J3"
+part = "IDC_2x25"
+pins = [[1, "GND"], [2, "afd[0]"], [3, "afd[1]"], [4, "GND"], [5, "afd[2]"], [6, "afd[3]"], [7, "GND"], [8,
+        "afd[4]"], [9, "afd[5]"], [10, "GND"], [11, "afd[6]"], [12, "afd[7]"], [13, "GND"], [14, "afd[8]"], [15,
+        "afd[9]"], [16, "GND"], [17, "afd[10]"], [18, "afd[11]"], [19, "GND"], [20, "afd[12]"], [21, "afd[13]"], [22,
+        "GND"], [23, "afd[14]"], [24, "afd[15]"], [25, "GND"], [26, "pa[0]"], [27, "pa[1]"], [28, "GND"], [29,
+        "pa[2]"], [30, "pa[3]"], [31, "GND"], [32, "pa[4]"], [33, "pa[5]"], [34, "GND"], [35, "pa[6]"], [36,
+        "pa[7]"], [37, "GND"], [38, "pa[8]"], [39, "pa[9]"], [40, "GND"], [41, "pa[10]"], [42, "pa[11]"], [43,
+        "GND"], [44, "pa[12]"], [45, "pa[13]"], [46, "GND"], [47, "pa[14]"], [48, "pa[15]"], [49, "GND"], [50,
+        "GND"]]
+
+[[part]]   # 拡張のポート（port 8、10〜15）
+ref = "J4"
+part = "IDC_2x25"
+pins = [[1, "GND"], [2, "sclk"], [3, "GND"], [4, "wphn"], [5, "GND"], [6, "xd[0]"], [7, "xd[1]"], [8, "GND"], [9,
+        "xd[2]"], [10, "xd[3]"], [11, "GND"], [12, "xd[4]"], [13, "xd[5]"], [14, "GND"], [15, "xd[6]"], [16,
+        "xd[7]"], [17, "GND"], [18, "xsn"], [19, "opp[0]"], [20, "GND"], [21, "opp[1]"], [22, "opp[2]"], [23, "GND"],
+        [24, "opp[3]"], [25, "xrdy"], [26, "GND"], [27, "or10"], [28, "rst10n"], [29, "GND"], [30, "pres8n"], [31,
+        "presn[10]"], [32, "GND"], [33, "presn[11]"], [34, "presn[12]"], [35, "GND"], [36, "presn[13]"], [37,
+        "presn[14]"], [38, "GND"], [39, "presn[15]"], [40, "GND"], [41, "GND"], [42, "GND"], [43, "GND"], [44,
+        "GND"], [45, "GND"], [46, "GND"], [47, "GND"], [48, "GND"], [49, "GND"], [50, "GND"]]
+
+# ---------------------------------------------------------------- 電源（電源ユニットから。3.96 mm の 8 極。DR-184）
+[[part]]
+ref = "J5"
+part = "KK396_8"
+pins = [[1, "+5V"], [2, "+5V"], [3, "+5V"], [4, "GND"], [5, "GND"], [6, "GND"], [7, "+12V"], [8, "-12V"]]
+
+[[part]]   # AGND と GND を電源の入口の近くの 1 点でつなぐ
+ref = "NT1"
+part = "NETTIE"
+pins = [[1, "GND"], [2, "AGND"]]
+
+# ---------------------------------------------------------------- 子基板のヘッダ（B の上面のピンヘッダ。子基板の下面のソケットと
+# ピン n どうしが合う。並びは子基板の定義から写す）
+[[part]]   # DSP 子基板 J1（ホストバスの側）
+ref = "J6"
+part = "HEADER_2x25"
+mate = "dsp:J1"
+
+[[part]]   # DSP 子基板 J2（Fabric の側）
+ref = "J7"
+part = "HEADER_2x25"
+mate = "dsp:J2"
+
+[[part]]   # Temporal 子基板 J1
+ref = "J8"
+part = "HEADER_2x30"
+mate = "temporal:J1"
+rename = { opp0 = "opp[0]" }
+
+[[part]]   # DOC 子基板 J1。46 番の PRESN は子基板の側で GND、こちらで引上げて DOC の有無に
+ref = "J9"
+part = "HEADER_2x40"
+mate = "doc:J1"
+rename = { CLK8 = "clk8", RESN = "resn", IRQN = "irq4n", a = "doca", ad = "docad" }
+pins = [[46, "docpresn"]]
+
+[[part]]   # 音声子基板（DR-160）。DAC の出力（HA17408 の電流、MSM5205 の DA OUT）と DOC の L・R・A/D の入力を渡す。
+# I/V・LPF・4066 は音声子基板に置く [P][V]（DR-184）。4066 は DOC で切る
+ref = "J10"
+part = "HEADER_2x10"
+pins = [[1, "AGND"], [2, "DOCL"], [3, "AGND"], [4, "DOCR"], [5, "AGND"], [6, "ADIN"], [7, "AGND"], [8, "DACL"],
+        [9, "AGND"], [10, "DACR"], [11, "AGND"], [12, "ADPCMDA"], [13, "+12V"], [14, "-12V"], [15, "AGND"],
+        [16, "doc"], [17, "+5V"], [18, "GND"], [19, "+5V"], [20, "GND"]]
+
+# ---------------------------------------------------------------- 音声クロックと MSM5205 のクロックのジャンパ（DR-035。1–2 で出荷）
+[[part]]   # ACLK：1 ＝ CLK8、3 ＝ 外部（J11）
+ref = "JP1"
+part = "JUMPER_3"
+pins = [[1, "clk8"], [2, "aclk"], [3, "ACLKX"]]
+
+[[part]]   # 外部の音声クロックの入口
+ref = "J11"
+part = "HEADER_1x02"
+pins = [[1, "ACLKX"], [2, "GND"]]
+
+[[part]]   # MSM5205 の XT：1 ＝ 発振子、3 ＝ 外部（J12。データシートにない使い方 [V]。台帳 MSM5205.md §2）
+ref = "JP2"
+part = "JUMPER_3"
+pins = [[1, "XTR"], [2, "XT"], [3, "XTX"]]
+
+[[part]]
+ref = "J12"
+part = "HEADER_1x02"
+pins = [[1, "XTX"], [2, "AGND"]]
+
+[[part]]   # 384 kHz（台帳 MSM5205.md §2）
+ref = "Y1"
+part = "CSB384D"
+value = "CSB384D"
+pins = [[1, "XTR"], [2, "XTN"]]
+
+# ---------------------------------------------------------------- MSM5205、HA17408×2、HD14050B（bports.md §05）
+[[part]]
+ref = "U239"
+part = "MSM5205"
+pins = [[1, "as1"], [2, "as2"], [3, "MS4B"], [4, "adn[0]"], [5, "adn[1]"], [6, "adn[2]"], [7, "adn[3]"],
+        [10, "ADPCMDA"], [12, "AGND"], [14, "VCKRAW"], [15, "ares"], [16, "XT"], [17, "XTN"]]
+
+[[part]]   # 本体 DAC の L（上位 byte。A1 が MSB）
+ref = "U240"
+part = "HA17408"
+pins = [[12, "dac[15]"], [11, "dac[14]"], [10, "dac[13]"], [9, "dac[12]"], [8, "dac[11]"], [7, "dac[10]"], [6, "dac[9]"], [5, "dac[8]"],
+        [4, "DACL"], [14, "VRLP"], [15, "VRLN"], [16, "CMPL"]]
+
+[[part]]   # 本体 DAC の R（下位 byte。A1 が MSB）
+ref = "U241"
+part = "HA17408"
+pins = [[12, "dac[7]"], [11, "dac[6]"], [10, "dac[5]"], [9, "dac[4]"], [8, "dac[3]"], [7, "dac[2]"], [6, "dac[1]"], [5, "dac[0]"],
+        [4, "DACR"], [14, "VRRP"], [15, "VRRN"], [16, "CMPR"]]
+
+[[part]]   # V̄C̄K̄ の緩衝（CMOS の出力で 74S の入力を直に駆動しない）。残りの 5 個は入力を GND に
+ref = "U242"
+part = "HD14050B"
+pins = [[3, "VCKRAW"], [2, "vck"], [5, "GND"], [7, "GND"], [9, "GND"], [11, "GND"], [14, "GND"]]
+nc = [4, 6, 10, 12, 15]
+
+# ---------------------------------------------------------------- 引上げ（4.7 kΩ の集合抵抗。1 番が +5V）
+[[part]]   # MSM5205 の D3–D0、RESET、S1、S2（CMOS の入力に H を確かに渡す）と 4B/3B（H に固定）
+ref = "RN1"
+part = "RN8"
+value = "4.7k"
+pins = [[1, "+5V"], [2, "adn[0]"], [3, "adn[1]"], [4, "adn[2]"], [5, "adn[3]"], [6, "ares"], [7, "as1"], [8, "as2"],
+        [9, "MS4B"]]
+
+[[part]]   # DOC 子基板のヘッダ：子基板がないときの CSN・BWEN・BRCK・P2CK・E と /PRES（docboard.md §02）
+ref = "RN2"
+part = "RN8"
+value = "4.7k"
+pins = [[1, "+5V"], [2, "csn"], [3, "bwen"], [4, "brck"], [5, "p2ck"], [6, "e"], [7, "docpresn"], [8, "or10"]]
+nc = [9]
+
+[[part]]   # 拡張のモジュールがないときの /PRES と XRDY（ない口は準備ができている側にする [P]）
+ref = "RN3"
+part = "RN8"
+value = "4.7k"
+pins = [[1, "+5V"], [2, "pres8n"], [3, "presn[10]"], [4, "presn[11]"], [5, "presn[12]"], [6, "presn[13]"],
+        [7, "presn[14]"], [8, "presn[15]"], [9, "xrdy"]]
+
+[passive]
+r = [
+  ["R1", "1k", "u_win.as_h", "+5V"],          # 74S03 の AS の反転の引上げ（開放コレクタ。DR-173）
+  # HA17408 の基準：Iref ＝ 5 V ÷ 2.49 kΩ ≈ 2.0 mA（emulator.md の音声のアナログの段と同じ）[P]
+  ["R2", "2.49k", "+5V", "VRLP"], ["R3", "2.49k", "VRLN", "AGND"],
+  ["R4", "2.49k", "+5V", "VRRP"], ["R5", "2.49k", "VRRN", "AGND"],
+]
+c = [
+  ["C1", "220p", "XTR", "AGND"], ["C2", "220p", "XTN", "AGND"],   # 発振子の容量（台帳 MSM5205.md §2）
+  ["C3", "39p", "CMPL", "-12V"], ["C4", "39p", "CMPR", "-12V"],   # HA17408 の補償（MC1408 の 2.5 kΩ の値）[V]
+]
+cp = [
+  ["C10", "22u", "+5V", "GND"],
+  ["C11", "22u", "+5V", "GND"],
+  ["C12", "22u", "+5V", "GND"],
+  ["C13", "22u", "+5V", "GND"],
+  ["C14", "22u", "+5V", "GND"],
+  ["C15", "22u", "+5V", "GND"],
+  ["C16", "22u", "+5V", "GND"],
+  ["C17", "22u", "+5V", "GND"],
+  ["C18", "10u", "+12V", "AGND"], ["C19", "10u", "AGND", "-12V"],
+]
+
+[[decouple]]
+first = 20
+rails = ["+5V", "GND"]
+parts = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15", "U16",
+         "U17", "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U25", "U26", "U27", "U28", "U29", "U30", "U31",
+         "U32", "U33", "U34", "U35", "U36", "U38", "U39", "U40", "U41", "U42", "U43", "U44", "U45", "U46", "U47",
+         "U48", "U49", "U50", "U55", "U56", "U57", "U58", "U62", "U63", "U64", "U65", "U66", "U67", "U68", "U69",
+         "U70", "U71", "U72", "U101", "U102", "U103", "U104", "U105", "U106", "U107", "U108", "U109", "U110", "U111",
+         "U112", "U113", "U114", "U115", "U116", "U117", "U118", "U119", "U120", "U121", "U122", "U123", "U124",
+         "U125", "U126", "U127", "U128", "U129", "U130", "U131", "U132", "U133", "U134", "U135", "U136", "U137",
+         "U138", "U139", "U140", "U141", "U142", "U143", "U144", "U145", "U146", "U147", "U148", "U149", "U150",
+         "U151", "U152", "U153", "U154", "U155", "U156", "U157", "U158", "U159", "U160", "U161", "U162", "U163",
+         "U164", "U165", "U166", "U201", "U202", "U203", "U204", "U205", "U206", "U207", "U208", "U209", "U210",
+         "U211", "U212", "U213", "U214", "U215", "U216", "U217", "U218", "U219", "U220", "U221", "U222", "U223",
+         "U224", "U225", "U226", "U227", "U228", "U229", "U230", "U231", "U232", "U233", "U234", "U235", "U236",
+         "U237", "U238", "U242"]
+
+[[decouple]]   # MSM5205 と HA17408 は AGND に（デジタルの側と分ける。台帳 MSM5205.md §2）
+rails = ["+5V", "AGND"]
+parts = ["U239", "U240", "U241"]
+
+[[decouple]]
+rails = ["AGND", "-12V"]
+parts = ["U240", "U241"]
+
+# ---------------------------------------------------------------- 回路図のシート（A0 1 枚に入らないので、はたらきで 5 枚に分ける）
+# パスコンは相手の部品のシートへ。シートをまたぐ線はグローバルラベル
+[[sheet]]
+name = "ホストバスの口"
+file = "fc85_b_host.kicad_sch"
+refs = ["J1", "J2", "J5", "NT1", "U1-U44", "U62-U72", "U101-U105", "U136", "U152"]
+
+[[sheet]]
+name = "番地とデータの変換"
+file = "fc85_b_xform.kicad_sch"
+refs = ["U106-U135", "U156-U160"]
+
+[[sheet]]
+name = "転送の順序"
+file = "fc85_b_seq.kicad_sch"
+refs = ["U137-U151", "U153-U155"]
+
+[[sheet]]
+name = "ポートと子基板"
+file = "fc85_b_ports.kicad_sch"
+refs = ["U45-U50", "U56-U58", "U161-U166", "J3", "J4", "J6-J9", "RN2", "RN3"]
+
+[[sheet]]
+name = "B の窓と ADPCM"
+file = "fc85_b_audio.kicad_sch"
+refs = ["U55", "U201-U242", "J10-J12", "JP1", "JP2", "Y1", "RN1", "R1-R5", "C1-C4", "C10-C19"]

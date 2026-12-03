@@ -3,7 +3,112 @@
 	(generator "konnect")
 	(generator_version "10.0")
 	(uuid "924005cd-b8be-4dd0-8cc2-dc59694eafbc")
-	(paper "A4")
+	(paper "A3")
 	(lib_symbols
 	)
+	(sheet
+    (at 30.48 50.8)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "ff83b98c-56dd-4c2e-8707-496d93543b9a")
+    (property "Sheetname" "ホストバスの口"
+      (at 30.48 50.165 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_b_host.kicad_sch"
+      (at 30.48 86.995 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_b"
+        (path "/924005cd-b8be-4dd0-8cc2-dc59694eafbc" (page "2"))
+      )
+    )
+  )
+	(sheet
+    (at 119.38 50.8)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "0af189da-fdfe-4bf3-8bc4-dd3782f48d00")
+    (property "Sheetname" "番地とデータの変換"
+      (at 119.38 50.165 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_b_xform.kicad_sch"
+      (at 119.38 86.995 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_b"
+        (path "/924005cd-b8be-4dd0-8cc2-dc59694eafbc" (page "3"))
+      )
+    )
+  )
+	(sheet
+    (at 210.82 50.8)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "ee742e2b-1a24-4799-85a1-3473a16f1f24")
+    (property "Sheetname" "転送の順序"
+      (at 210.82 50.165 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_b_seq.kicad_sch"
+      (at 210.82 86.995 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_b"
+        (path "/924005cd-b8be-4dd0-8cc2-dc59694eafbc" (page "4"))
+      )
+    )
+  )
+	(sheet
+    (at 299.72 50.8)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "c1129c10-f9ab-42a2-9c5a-fbac80efc3bd")
+    (property "Sheetname" "ポートと子基板"
+      (at 299.72 50.165 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_b_ports.kicad_sch"
+      (at 299.72 86.995 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_b"
+        (path "/924005cd-b8be-4dd0-8cc2-dc59694eafbc" (page "5"))
+      )
+    )
+  )
+	(sheet
+    (at 30.48 109.22)
+    (size 71.12 35.56)
+    (fields_autoplaced yes)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0))
+    (uuid "f56c2a40-f6c0-4a4e-945b-cea42a5a687d")
+    (property "Sheetname" "B の窓と ADPCM"
+      (at 30.48 108.585 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "fc85_b_audio.kicad_sch"
+      (at 30.48 145.415 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (instances
+      (project "fc85_b"
+        (path "/924005cd-b8be-4dd0-8cc2-dc59694eafbc" (page "6"))
+      )
+    )
+  )
 )
