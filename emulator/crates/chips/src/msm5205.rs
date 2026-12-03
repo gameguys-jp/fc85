@@ -149,6 +149,11 @@ impl Msm5205 {
         self.data = nibble & 0x0F;
     }
 
+    /// D3〜D0 のピンの今の値（試験と HDL の突き合わせの記録が読む）。
+    pub fn data(&self) -> u8 {
+        self.data
+    }
+
     pub fn set_reset(&mut self, level: bool) {
         self.reset = level;
     }

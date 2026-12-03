@@ -1,13 +1,14 @@
-"""B 基板の Temporal RAM の部（Temporal の窓の解読と答え、Temporal 子基板）の HDL の模型（tests/bports_hdl）を、
-エミュレータの記録と突き合わせる（DR-173）。
+"""B 基板の HDL の模型（tests/bports_hdl）を、エミュレータの記録と突き合わせる。Temporal RAM の部（Temporal の窓の解読と
+答え、Temporal 子基板。DR-173）と、ADPCM・本体 DAC・音声クロックの部（ADPCM の窓。DR-174）。
 
-    py tests/bports_hdl/run.py            # 全部（乱数の筋書き×2、どれも 3 フレーム）
-    py tests/bports_hdl/run.py --quick    # 長さを 4 分の 1 にする
+    py tests/bports_hdl/run.py                  # 全部（部ごとに乱数の筋書き×2、どれも 3 フレーム）
+    py tests/bports_hdl/run.py --quick          # 長さを 4 分の 1 にする
+    py tests/bports_hdl/run.py --part audio     # 片方の部だけ（temporal か audio）
 
-1. エミュレータの試験 bports_trace を、環境変数 FC85_BPORTS_TRACE を付けて回し、Temporal の窓の 68000 のバスサイクル
-   と PORT_RESET・RESET 命令、Fabric の port 6・7 のアクセスと終わりの状態、VBLANK の変化、初めと終わりの
-   Temporal RAM を emulator/target/bports-hdl/ に書く（リポジトリには入れない）。
-2. Icarus Verilog で PAL（bports_pal.v）・../hostbus_hdl/ttl.v・temporal.v・tb_temporal.v を組み、記録ごとに vvp で
+1. エミュレータの試験（Temporal は bports_trace、音声は audio_trace）を、環境変数 FC85_BPORTS_TRACE を付けて回し、
+   窓の 68000 のバスサイクルと PORT_RESET・AUDIO_N・RESET 命令、Fabric のアクセス、VBLANK・V̄C̄K̄ の変化、状態を
+   emulator/target/bports-hdl/ に書く（リポジトリには入れない）。
+2. Icarus Verilog で PAL（bports_pal.v）・../hostbus_hdl/ttl.v・temporal.v（・audio.v）・試験台を組み、記録ごとに vvp で
    回す。
 3. 全部が RESULT PASS なら 0、食い違いがあれば 1、シミュレータがなければ 2 を返す。
 
@@ -28,8 +29,30 @@ ROOT = HERE.parents[1]
 EMU = ROOT / 'emulator'
 OUT = EMU / 'target' / 'bports-hdl'
 TTL = HERE.parent / 'hostbus_hdl' / 'ttl.v'
-SOURCES = ['temporal.v', 'tb_temporal.v']
 PAL = HERE / 'bports_pal.v'
+
+# 部ごとの記録の試験、試験台、記録の拡張子、vvp の引数、Yosys で組む最上位
+PARTS = {
+    'temporal': {
+        'test': 'bports_trace',
+        'top': 'tb_temporal',
+        'sources': ['temporal.v', 'tb_temporal.v'],
+        'key': 'bfab',
+        'files': ('*.bcpu', '*.bfab', '*.bvbl', '*.hex'),
+        'plus': '+cpu=@.bcpu +fab=@.bfab +vbl=@.bvbl +ram0=@.tram0.hex +ram=@.tram.hex',
+        'yosys': [('temporal.v', 'bwin'), ('temporal.v', 'tboard')],
+    },
+    'audio': {
+        'test': 'audio_trace',
+        'top': 'tb_audio',
+        'sources': ['temporal.v', 'audio.v', 'tb_audio.v'],
+        'key': 'afab',
+        'files': ('*.acpu', '*.afab', '*.avck', '*.ast'),
+        'plus': '+cpu=@.acpu +fab=@.afab +vck=@.avck +st=@.ast',
+        'yosys': [('audio.v', 'aboard')],
+    },
+}
+SOURCES = sorted({s for p in PARTS.values() for s in p['sources']})
 
 
 def _hostbus_run():
@@ -47,9 +70,9 @@ def find_sim():
     return hb.find_sim()
 
 
-def make_traces(quick):
-    """bports_trace を回して記録を書く（数秒）。"""
-    for pat in ('*.bcpu', '*.bfab', '*.bvbl', '*.hex'):
+def make_traces(part, quick):
+    """記録の試験を回して記録を書く（数秒）。"""
+    for pat in PARTS[part]['files']:
         for f in OUT.glob(pat):
             f.unlink()
     env = dict(os.environ, FC85_BPORTS_TRACE=str(OUT))
@@ -57,35 +80,22 @@ def make_traces(quick):
         env['FC85_BPORTS_QUICK'] = '1'
     else:
         env.pop('FC85_BPORTS_QUICK', None)
-    cmd = ['cargo', 'test', '--release', '-p', 'fc85-board', '--test', 'bports_trace']
+    cmd = ['cargo', 'test', '--release', '-p', 'fc85-board', '--test', PARTS[part]['test']]
     print('記録：' + ' '.join(cmd), flush=True)
     r = subprocess.run(cmd, cwd=EMU, env=env, stdout=subprocess.DEVNULL)
     if r.returncode != 0:
-        sys.exit('bports_trace が通らない')
+        sys.exit(f'{PARTS[part]["test"]} が通らない')
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('--quick', action='store_true', help='記録の長さを 4 分の 1 にする')
-    ap.add_argument('--no-cargo', action='store_true', help='記録を作り直さない（前の記録を使う）')
-    ap.add_argument('--pal', type=pathlib.Path, default=PAL, help='bports_pal.v の代わりに使うファイル')
-    ap.add_argument('--yosys', action='store_true', help='Yosys でも読む（PAL の検査と、つなぎ方の検査）')
-    ap.add_argument('--seed', type=int, default=1, help='68000 のストローブの遅れと OPP0 の乱数の種')
-    ap.add_argument('--jobs', type=int, default=os.cpu_count() or 2, help='同時に回す vvp の数')
-    ap.add_argument('names', nargs='*', help='回す記録の名前（既定は全部）')
-    a = ap.parse_args(argv)
-
-    OUT.mkdir(parents=True, exist_ok=True)
-    sim = find_sim()
-    if sim is None:
-        print('iverilog・vvp が見つからない（PATH にも WSL にもない）')
-        return 2
+def run_part(sim, part, a):
+    """1 つの部を組んで回す。(記録の数, Fabric のアクセスの数, 食い違い) を返す。記録がなければ None。"""
+    cfg = PARTS[part]
     if not a.no_cargo:
-        make_traces(a.quick)
-    names = a.names or sorted(p.stem for p in OUT.glob('*.bfab'))
+        make_traces(part, a.quick)
+    have = sorted(p.stem for p in OUT.glob(f'*.{cfg["key"]}'))
+    names = [n for n in a.names if n in have] if a.names else have
     if not names:
-        print('記録がない')
-        return 1
+        return None
     pal = a.pal.resolve()
     tag = 'mut' if pal != PAL else 'tb'
     for n in names:
@@ -93,34 +103,34 @@ def main(argv=None):
 
     p = shlex.quote(sim.path(pal))
     ttl = shlex.quote(sim.path(TTL))
-    src = ' '.join(shlex.quote(sim.path(HERE / s)) for s in SOURCES)
-    plus = '+cpu=@.bcpu +fab=@.bfab +vbl=@.bvbl +ram0=@.tram0.hex +ram=@.tram.hex'
+    src = ' '.join(shlex.quote(sim.path(HERE / s)) for s in cfg['sources'])
+    vvp = f'{tag}_{part}.vvp'
     lines = [
         'set -e',
         f'cd {shlex.quote(sim.path(OUT))}',
-        f'iverilog -g2005 -Wall -s tb_temporal -o {tag}.vvp {p} {ttl} {src}',
+        f'iverilog -g2005 -Wall -s {cfg["top"]} -o {vvp} {p} {ttl} {src}',
         'printf "%s\\n" ' + ' '.join(shlex.quote(n) for n in names)
         + f' | xargs -P {max(1, a.jobs)} -I @ sh -c'
-        f' "vvp -n {tag}.vvp {plus} +seed={a.seed} > @.{tag}.log 2>&1 || true"',
+        f' "vvp -n {vvp} {cfg["plus"]} +seed={a.seed} > @.{tag}.log 2>&1 || true"',
     ]
     if a.yosys:
-        f = shlex.quote(sim.path(HERE / 'temporal.v'))
         lines += [
             'echo "yosys: PAL"',
             f'yosys -q -p "read_verilog {p}; hierarchy -check; proc; check -assert" 2>&1 || true',
         ]
-        for top in ('bwin', 'tboard'):
+        for file, top in cfg['yosys']:
+            f = shlex.quote(sim.path(HERE / file))
             lines += [
                 f'echo "yosys: {top}"',
                 f'yosys -q -p "read_verilog -DSYNTHESIS {p} {ttl} {f}; hierarchy -check -top {top}" 2>&1'
                 ' | grep -v -e tri-state -e "Replacing memory" -e "floating point parameter" || true',
             ]
-    code, text = sim.run('\n'.join(lines) + '\n', name=f'{tag}.sh')
+    code, text = sim.run('\n'.join(lines) + '\n', name=f'{tag}_{part}.sh')
     warn = [ln for ln in text.splitlines() if ln.strip() and 'timescale' not in ln]
     if code != 0:
         print('\n'.join(warn))
-        print('組立てか実行に失敗した')
-        return 1
+        print(f'{part}：組立てか実行に失敗した')
+        return len(names), 0, len(names)
     if warn:
         print('\n'.join(warn))
 
@@ -140,7 +150,40 @@ def main(argv=None):
         failed += 1
         print(f'{n}：')
         print('  ' + '\n  '.join(ln for ln in text.splitlines() if ln.strip()) if text else '  出力がない')
-    print(f'突き合わせ：記録 {len(names)}、Fabric のアクセス {total}、食い違い {failed}')
+    return len(names), total, failed
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--quick', action='store_true', help='記録の長さを 4 分の 1 にする')
+    ap.add_argument('--no-cargo', action='store_true', help='記録を作り直さない（前の記録を使う）')
+    ap.add_argument('--part', choices=['all', *PARTS], default='all', help='回す部（既定は全部）')
+    ap.add_argument('--pal', type=pathlib.Path, default=PAL, help='bports_pal.v の代わりに使うファイル')
+    ap.add_argument('--yosys', action='store_true', help='Yosys でも読む（PAL の検査と、つなぎ方の検査）')
+    ap.add_argument('--seed', type=int, default=1, help='68000 のストローブの遅れなどの乱数の種')
+    ap.add_argument('--jobs', type=int, default=os.cpu_count() or 2, help='同時に回す vvp の数')
+    ap.add_argument('names', nargs='*', help='回す記録の名前（既定は全部）')
+    a = ap.parse_args(argv)
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    sim = find_sim()
+    if sim is None:
+        print('iverilog・vvp が見つからない（PATH にも WSL にもない）')
+        return 2
+    parts = list(PARTS) if a.part == 'all' else [a.part]
+    count = total = failed = 0
+    for part in parts:
+        r = run_part(sim, part, a)
+        if r is None:
+            if not a.names:
+                print(f'{part}：記録がない')
+                failed += 1
+            continue
+        count, total, failed = count + r[0], total + r[1], failed + r[2]
+    if count == 0:
+        print('記録がない')
+        return 1
+    print(f'突き合わせ：記録 {count}、Fabric のアクセス {total}、食い違い {failed}')
     return 1 if failed else 0
 
 

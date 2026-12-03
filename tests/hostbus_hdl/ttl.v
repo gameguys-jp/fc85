@@ -745,5 +745,102 @@ module ttl_74ls283 (
     assign {c4, s} = {1'b0, a} + {1'b0, b} + {4'b0, c0};
 endmodule
 
+// 74LS273：8 個の D FF（共通の CLK と /CLR。/CLR は非同期）。
+module ttl_74ls273 (
+    input  wire       clk,
+    input  wire       clrn,
+    input  wire [7:0] d,
+    output wire [7:0] q
+);
+    reg [7:0] r = 8'h00;
+    always @(posedge clk or negedge clrn)
+        if (~clrn) r <= 8'h00;
+        else r <= d;
+    assign q = r;
+endmodule
+
+// 74LS298：4 bit の 2 入力の選択器とラッチ。WS が L なら 1 語目（a）、H なら 2 語目（b）を CLK の立下りで取る。
+// 電源投入時の値は資料にないので INIT（既定 0）[V]。
+module ttl_74ls298 #(
+    parameter [3:0] INIT = 4'h0
+) (
+    input  wire       clk,
+    input  wire       ws,
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] q
+);
+    reg [3:0] r = INIT;
+    always @(negedge clk) r <= ws ? b : a;
+    assign q = r;
+endmodule
+
+// 74LS253：2 組の 4 入力の選択器（S1・S0 は共通、/G は組ごと、3 ステート）。c1[{S1,S0}] が 1Y、c2 が 2Y。
+module ttl_74ls253 (
+    input  wire       s1,
+    input  wire       s0,
+    input  wire [1:0] gn,
+    input  wire [3:0] c1,
+    input  wire [3:0] c2,
+    output wire [1:0] y
+);
+    assign y[0] = gn[0] ? 1'bz : c1[{s1, s0}];
+    assign y[1] = gn[1] ? 1'bz : c2[{s1, s0}];
+endmodule
+
+// 74LS21：2 個の 4 入力の AND。
+module ttl_74ls21 (
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire       y1,
+    output wire       y2
+);
+    assign y1 = &a;
+    assign y2 = &b;
+endmodule
+
+// MMI 67401：64 語 × 4 bit の FIFO（docs/parts/review-digital.md 付録 A.1）。Shift Out は資料の順で、SO の立上りで先頭の
+// 語を渡して OR を下げ、立下りで次の語を出す（tests/fabric_hdl/ttl.v の ttl_67401 は立上りで替える簡略）。
+// - SI の立上りで、満杯でなければ取り込む（満杯の SI は捨てる）。IR は満杯でないとき H。
+// - Q は先頭の語。空なら最後に出した語。空のときに上げた SO は、途中で語が来ても捨てる。
+// - MR（L）で空にする。リセットの後の Q は資料にないので 0 [V]。
+// - 通り抜けと OR の戻り（tORH）の時間は扱わない（書いた語はすぐ先頭に見える。エミュレータと同じ [V]）。
+module mmi_67401 (
+    input  wire       mrn,
+    input  wire       si,
+    input  wire       so,
+    input  wire [3:0] d,
+    output wire [3:0] q,
+    output wire       ir,
+    output wire       or_
+);
+    reg [3:0] mem [0:63];
+    reg [6:0] wp = 7'd0;     // 書いた語の数（128 で回る。差が中の語の数）
+    reg [6:0] rp = 7'd0;
+    reg [3:0] last = 4'h0;
+    reg take = 1'b0;         // SO の立上りで語があった
+    wire [6:0] count = wp - rp;
+    assign ir = count != 7'd64;
+    assign or_ = (count != 7'd0) & ~so;
+    assign q = (count != 7'd0) ? mem[rp[5:0]] : last;
+    always @(posedge si or negedge mrn)
+        if (~mrn) wp <= 7'd0;
+        else if (ir) begin
+            mem[wp[5:0]] <= d;
+            wp <= wp + 7'd1;
+        end
+    always @(posedge so or negedge mrn)
+        if (~mrn) take <= 1'b0;
+        else take <= count != 7'd0;
+    always @(negedge so or negedge mrn)
+        if (~mrn) begin
+            rp <= 7'd0;
+            last <= 4'h0;
+        end else if (take) begin
+            last <= mem[rp[5:0]];
+            rp <= rp + 7'd1;
+        end
+endmodule
+
 `undef HB_DLY
 `default_nettype wire

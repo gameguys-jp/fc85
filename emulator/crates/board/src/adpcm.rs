@@ -170,6 +170,17 @@ impl AdpcmPort {
         self.msm.vck() == (t >= self.vck_at)
     }
 
+    /// 次の取込みが byte の 2 つ目のニブルか（APS の SEC）と、もう片方のニブル（ANB の O3–O0）。読むだけ
+    /// （HDL の突き合わせの記録。DR-174）。
+    pub fn nibble_state(&self) -> (bool, u8) {
+        (self.second, self.other)
+    }
+
+    /// V̄C̄K̄ の最後の縁の時刻（読むだけ。DR-174）。
+    pub fn vck_edge_at(&self) -> Time {
+        self.vck_at
+    }
+
     /// 半分空きの割込み。
     pub fn irq(&self, fifo: &Fifo) -> bool {
         self.ctrl.half_irq && fifo.count() <= 32

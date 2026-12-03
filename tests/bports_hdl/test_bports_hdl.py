@@ -1,11 +1,17 @@
-"""B 基板の Temporal RAM の部の HDL の模型の突き合わせの試験（DR-173）。`py -m unittest discover -s tests/bports_hdl`。
+"""B 基板の HDL の模型の突き合わせの試験（Temporal RAM の部は DR-173、ADPCM・本体 DAC・音声クロックの部は DR-174）。
+`py -m unittest discover -s tests/bports_hdl`。
 
 - ファイルがそろっていて、bports_pal.v が今の式と同じこと。
-- iverilog・vvp と cargo があれば、run.py --quick を回して、エミュレータの記録と全部合うこと（1 分ほど）。続けて、
-  PAL の式をわざと変えた模型が食い違うこと（EQS を L で有効に戻す、WQ を落とさない、Temporal の解読を R/W で切らない、
-  消去で判定を取り消さない、W1C の bit を取り違える、CPU の CLEAR を保たない、VBlank の立上りを見ない、HOLD の bit を
-  取り違える、RESET で SYNC を消さない）。なければ飛ばす。PORT_RESET を覚えない（CPW）変更は、筋書きが PORT_RESET の
-  前後で port 6・7 を使わないので、ここでは見えない（tools/bports の試験が縁ごとに見る）。
+- iverilog・vvp と cargo があれば、run.py --quick を回して、エミュレータの記録と全部合うこと（2 分ほど）。続けて、
+  PAL の式をわざと変えた模型が食い違うこと。なければ飛ばす。
+  - Temporal：EQS を L で有効に戻す、WQ を落とさない、Temporal の解読を R/W で切らない、消去で判定を取り消さない、
+    W1C の bit を取り違える、CPU の CLEAR を保たない、VBlank の立上りを見ない、HOLD の bit を取り違える、RESET で SYNC
+    を消さない。PORT_RESET を覚えない（CPW）変更は、筋書きが PORT_RESET の前後で port 6・7 を使わないので、ここでは
+    見えない（tools/bports の試験が縁ごとに見る）。
+  - 音声：RESET の間も取り込む、UNDERRUN の W1C を 0 で消す、下位からのニブルの bit を取り違える、HIRQ の bit を
+    取り違える、「置換しない」を見ない、本体 DAC の UNDERRUN を BD0 で消す、BTG の片方の向きで取り込まない、分周器が
+    N＋1 で読み込む。PORT_RESET の bit 5 で SEC を消さない変更と、RESET で DIRECT を消さない変更は、筋書きが ADPCM の
+    RESET の間と DIRECT でない間にしか出さないので、ここでは見えない。
 """
 import shutil
 import sys
@@ -55,6 +61,22 @@ class BportsHdlTest(unittest.TestCase):
             with self.subTest(old):
                 pal = mutated_pal(old, new)
                 self.assertEqual(run.main(['--no-cargo', '--pal', str(pal), 'random_temporal']), 1)
+        # ADPCM・本体 DAC・音声クロックの部（DR-174）
+        for old, new in [
+            ('/FD := /PH1 + PH0 + /VS2 + VS3 + ARES', '/FD := /PH1 + PH0 + /VS2 + VS3'),
+            ('/UNDA*ORQ + /ASTN*BD8', '/UNDA*ORQ + /ASTN*/BD8'),
+            ('/N3 := FD*/SEC*REPL*/LOWF + FD*/SEC*/REPL*LOWF*/D3', '/N3 := FD*/SEC*REPL*/LOWF + FD*/SEC*/REPL*LOWF*/D2'),
+            ('/HIRQ := /RSTN + /ACTN*/BD5', '/HIRQ := /RSTN + /ACTN*/BD4'),
+            ('/REPL = ORQ + NOREP', '/REPL = ORQ'),
+            ('RESN*/UNDDN*/BD8', 'RESN*/UNDDN*/BD0'),
+            ('/LDDN := /WPHN*BS2*/BS3*/DIRECT*ORQD + /WPHN*/BS2*BS3*/DIRECT*ORQD + ',
+             '/LDDN := /WPHN*BS2*/BS3*/DIRECT*ORQD + '),
+            ('/LOADN = /Q11*/Q10*/Q9*/Q8*/Q7*/Q6*/Q5*/Q4*/Q3*/Q2*/Q1*Q0 + /RESN',
+             '/LOADN = /Q11*/Q10*/Q9*/Q8*/Q7*/Q6*/Q5*/Q4*/Q3*/Q2*/Q1*/Q0 + /RESN'),
+        ]:
+            with self.subTest(old):
+                pal = mutated_pal(old, new)
+                self.assertEqual(run.main(['--no-cargo', '--part', 'audio', '--pal', str(pal), 'random_audio']), 1)
 
 
 if __name__ == '__main__':

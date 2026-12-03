@@ -7,7 +7,7 @@ v0.2（2026-12-03）。DR-169、DR-170。PAL の式は `tools/bports/pal/bports.
 - board.md §02 の「Temporal RAM」と「ADPCM・本体 DAC・音声クロック」のブロックのうち、デジタルのつなぎの回路を、ピンまで決める。68000 から見た 2 つの窓（ADPCM の窓 0x230000、Temporal の窓 0x240000）の解読と答え（03）、Temporal RAM（04。DR-169）、ADPCM・本体 DAC・音声クロック（05。DR-170）。MSM5205 の DA OUT と HA17408 から先のアナログの段（I/V 変換、LPF）は、仕様書 §10 と board.md のまま。
 - 元にする決まり：仕様書 §05（アドレスマップ）・§06（port 2・5）・§07（Temporal RAM）、DR-017（ポートのアダプタ、空・満杯、半分空き）、DR-018（音声クロック、TRIGGER 3・5）、DR-019（本体 DAC）、DR-031（Temporal RAM の部品）、DR-035（外部クロックのジャンパ）、DR-053（窓のレジスタ）、DR-067（印、HOLD、W1C、繰返し）、DR-096（STATUS の V̄C̄K̄）、台帳 [MSM5205.md](../parts/MSM5205.md)、67401 は [review-digital.md](../parts/review-digital.md) 付録 A.1。Fabric の側は [fabric.md](fabric.md)（TIM の位相、port 6・7 の STB1、PRST、U56 と IL）、窓の選択（74LS138 の出力 3 と 4）と DTACK の集め（IODTKN、74S11）は [hostbus.md](hostbus.md) §04、B 基板へのホストバスの緩衝器は [input.md](input.md) §08。
 - 書き方は hostbus.md §01 と同じ（PALASM。`/X` はピン X が Low になる条件、`:=` は登録出力。信号の名前の N は Low が有効）。時刻は 16 MHz の縁（C16）で数え、スロットの縁を q0〜q3 とする（fabric.md §03。q0 と q2 が CLK8 の立上り）。TIM の位相 PH1・PH0 を PAL が縁で見る値は、q0 の縁で 3、q1 で 0、q2 で 1、q3 で 2（q0 の縁では WPHN が L）。68000 の S0 の縁を e0（＝2·at）、S0 を含むスロットを K とする。
-- PCB v1 の合格の条件（pcb.md §03）の 1（ピンまで決まった回路）と 3（時間の予算）にあたる。エミュレータは同じ規則に合わせた（DR-169、DR-170。07）。2（HDL の模型とエミュレータの一致）は後の段。
+- PCB v1 の合格の条件（pcb.md §03）の 1（ピンまで決まった回路）と 3（時間の予算）にあたる。エミュレータは同じ規則に合わせた（DR-169、DR-170。07）。2（HDL の模型とエミュレータの一致）は、03・04 が DR-173、05 が DR-174（07）。
 
 ## 02　構成
 
@@ -263,7 +263,12 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
   - 部品の表を Verilog に起こしたところで、TA の一致の向き（EQSN を反転しない 74LS244 に入れていた。`bports_logic.py` の模型は値を反転して読んでいたので通っていた）と、AS の反転の 74S03 の引上げの抜けが分かり、直した。
   - 直した後、乱数の筋書き 2 本（3 フレームずつ）で、68000 のサイクル 6,412（読出し 3,355、書込み 2,601、バスエラー 456。ほかに PORT_RESET 106、RESET 命令 12）、Fabric の port 6・7 のアクセス 175,514、VBlank の立上り 12 の全部で、DTACK の待ち、68000 と port 7 で読んだ値、終わりの W・R・印・SYNC・RSYNC・HOLD と SRAM の中身がエミュレータと同じ。Yosys でも PAL とつなぎ方を読める。
   - PAL の式をわざと変えると（EQS を L で有効に戻す、WQ を落とさない、CTRL の読出しを R/W で切らない、消去で判定を取り消さない、W1C の bit を取り違える、PCLR を保たない、VBlank の立上りを見ない、HOLD の bit を取り違える、RESET で SYNC を消さない）、どれも食い違う（`tests/bports_hdl/test_bports_hdl.py`）。
-  - 筋書きは、PORT_RESET を両方のチャネルが止まってから出す（09 の早い消去を避ける）。そのため TB の CPW・CPR の役目はこの模型では見えず、`bports_logic.py` の縁ごとの模型が見る。VBLANK の変化が SCLK の直前 1.5 ns に入ったものは SCLK の後にずらす（09 の [P]。今の 2 本では 0 回、筋書きを直す前の 1 本で 1 回）。ADPCM・本体 DAC・音声クロック（05）はまだつながない。
+  - 筋書きは、PORT_RESET を両方のチャネルが止まってから出す（09 の早い消去を避ける）。そのため TB の CPW・CPR の役目はこの模型では見えず、`bports_logic.py` の縁ごとの模型が見る。VBLANK の変化が SCLK の直前 1.5 ns に入ったものは SCLK の後にずらす（09 の [P]。今の 2 本では 0 回、筋書きを直す前の 1 本で 1 回）。ADPCM・本体 DAC・音声クロック（05）は次の項（DR-174）。
+- 05 の部品ごとの HDL の模型（DR-174）：ADPCM・本体 DAC・音声クロックを部品ごとの Verilog（`tests/bports_hdl/audio.v`。窓の解読と答えは `temporal.v` の bwin、67401 と 74LS273・74LS298・74LS253・74LS21 は `tests/hostbus_hdl/ttl.v`）でつなぎ、エミュレータの試験 `audio_trace` の記録（ADPCM の窓の 68000 のバスサイクル、PORT_RESET・AUDIO_N・RESET 命令、Fabric の port 5・2 の書込み、V̄C̄K̄ の縁、スロットごとの状態と拍）で回して突き合わせる（`py tests/bports_hdl/run.py --part audio`）[P]。
+  - MSM5205 と HA17408 はつながず、MSM5205 の D3–D0（ANB の N）と 74LS298 の語を比べる。V̄C̄K̄ は記録の時刻のピンのレベル、ACLK はエミュレータと同じ時刻の縁。2 本目の筋書きは外部のクロック（MSM5205 の発振約 1.54 MHz、ACLK 約 6.87 MHz）。67401 は資料の順（SO の立上りで先頭の語を渡し、立下りで次を出す）で書いた（`tests/fabric_hdl` の 67401 は立上りで替える簡略）。
+  - 乱数の筋書き 2 本（3 フレームずつ）で、68000 のサイクル 6,274（読出し 3,265、書込み 2,199、バスエラー 810。ほかに PORT_RESET 86、AUDIO_N 444、RESET 命令 20）、Fabric の port 5 の書込み 815・port 2 の書込み 18,731、V̄C̄K̄ の縁 3,005、拍 170,400 の全部で、DTACK の待ち、68000 が読んだ値、スロット 378,311 ごとの byte 数・語数・Q・UNDERRUN・SEC・もう片方のニブル・D・CTRL・割込み・DIRECT・DAC の語、拍の累計と TRIGGER 3、終わりの N と FIFO の中身がエミュレータと同じ（ADPCM の UNDERRUN 401）。回路の誤りは出なかった。最初の食い違いは試験台と筋書きの側で、UNDA（H で UNDERRUN）を L で有効と読んだことと、RESET 命令が q1 で見る直前のスロットの CTRL を変えることだった。Yosys でもつなぎ方を読める。
+  - PAL の式をわざと変えると（RESET の間も取り込む、UNDERRUN を 0 の書込みで消す、下位からのニブルの bit を取り違える、HIRQ の bit を取り違える、置換しないを見ない、本体 DAC の UNDERRUN を BD0 で消す、BTG の片方の向きで取り込まない、分周器が N＋1 で読み込む）、どれも食い違う。
+  - 筋書きの約束：PORT_RESET は、port 5 は ADPCM の RESET の間、port 2 は DIRECT の間に、両方のチャネルが止まってから出し、書込みの信号の間のスロット（PORT_RESET・RESET 命令とバスサイクルの中で 22,611）は比べない（09）。RESET 命令は ADPCM の RESET の間で DIRECT でないときだけ。AUDIO_N の書込みの信号の終わり（WAUDN↑）は、許される範囲（q1(c+1) の後から q0(c+2) の前。fabric.md）のいちばん後、q0(c+2) の 1.5 ns 前に置く（エミュレータは c+2 の頭から効かせる。09）。V̄C̄K̄ と ACLK の縁が PH0↑ の 0.5 ns 以内に入ったものは、エミュレータの規則の側（PH0↑ ちょうどは前）へずらす（外部のクロックの 1 本で 2,746 回）。
 - エミュレータの試験：tests/temporal.rs（`TemporalRam` をエミュレータの順に動かした値と、04 の規則を Rust で書いたものを、乱数の筋書き 20 本で突き合わせる。68000 の読出し、Fabric の読出しの値、最後の状態と SRAM）と、tests/console.rs の `bports_windows_wait_by_the_phase_of_s0`、`temporal_read_right_after_port_reset_sees_the_clear`。05 は tests/audio.rs の `adpcm_takes_a_byte_at_the_head_of_the_slot_after_tau3`、`main_dac_takes_a_word_when_the_beats_of_the_slot_are_odd`、`the_word_counter_counts_pulses_not_words`、`adpcm_no_replace_with_the_empty_pin_high_repeats_the_head_byte`、`adpcm_half_irq_follows_the_counter_when_the_empty_pin_is_low`（emulator.md §04）。
 
 ## 08　部品表
@@ -314,7 +319,7 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 - [P] VBlank の立上りがスロットの SCLK の前か後か（消去が q1(j+1) か q1(j+2) か）。
 - [V] 読出しのデータの保持：印と EQS は q0(K+3) の縁で替わりうるので、DS↑ より前に替わりうる。68000 は S6 の後の立下りでデータを取るので害はないと見る（input.md §12 と同じ）。
 - [V] tCO の最小と PAL の保持時間（0 ns）：IW・IR が T6WN・T7RN を q0 の縁で取るのは、TIM・STB1 の最小の遅れが PAL の保持時間より長いことに頼る（fabric.md と同じ）。
-- [V] HDL の模型（07）は遅れを 0 とし、PORT_RESET の早い消去と ADPCM・本体 DAC・音声クロック（05）を含まない。
+- [V] HDL の模型（07）は遅れを 0 とし、PORT_RESET の早い消去を含まない。05 の模型（DR-174）は、67401 の通り抜けと HD14050B の遅れを含まず、PH0↑ の 0.5 ns 以内の縁（準安定）と、AUDIO_N の書込みの信号の終わりを、エミュレータの規則の側に置いた。
 - [V] Temporal 子基板の大きさ（約 210×130 mm）、位置、コネクタの本数、下の B の部品の高さ（02）。06 ではヘッダと配線を片道 1.5 ns とみた。port 7 の読出しの SEL の道の余裕（1.5 ns）はこれに頼るので、配置で TIM・U56 とヘッダの距離を確かめ、足りなければ 06 の [O] の解読にする。
 - [V] 67401 の時間（05）：通り抜け（空の FIFO に書いた語が出力に出て OR が上がるまで。MMI の資料で µs の桁）を、模型とエミュレータは次のスロットから読めるとした。空に近い FIFO に書いた直後の取込みは、実機では UNDERRUN になりうる。次の語が OR↑ までに Q に出ていること（d_word）、本体 DAC の d_or の余裕 0 ns（06）、MR の幅と戻りの後の SI までの時間も確かめていない。
 - [V] 同期化と準安定（05）：V̄C̄K̄（384 kHz）と外部の ACLK は 16 MHz と非同期で、74S175 の取りの窓にかかる縁がどちらのスロットになるかは決まらない（エミュレータは時刻で決める）。2 段目までの 125 ns で落ち着くとみた。ORQ・ORQD が取る OR も、通り抜けで非同期に上がりうる。HD14050B の遅れ（エミュレータは V̄C̄K̄ のピンの時刻で規則を当てる）と、MSM5205 の V̄C̄K̄ の出力で HD14050B を駆動する条件も [V]。
