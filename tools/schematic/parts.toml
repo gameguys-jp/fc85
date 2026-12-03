@@ -128,6 +128,36 @@ symbol = "74xx:74LS08"
 footprint = "Package_DIP:DIP-14_W7.62mm"
 power = { 14 = "+5V", 7 = "GND" }
 
+[74LS03]
+symbol = "74xx:74LS03"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74LS04]
+symbol = "74xx:74LS04"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74LS08]
+symbol = "74xx:74LS08"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S10]
+symbol = "74xx:74LS10"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74LS27]
+symbol = "74xx:74LS27"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
+[74S86]
+symbol = "74xx:74LS86"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
 [74LS21]
 symbol = "74xx:74LS21"
 footprint = "Package_DIP:DIP-14_W7.62mm"

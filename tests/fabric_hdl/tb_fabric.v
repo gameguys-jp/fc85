@@ -64,7 +64,9 @@ module tb_fabric;
     reg         cpu_ldsn = 1'b1;
     reg  [15:0] cpu_d = 16'h0;
     wire [15:0] cpu_q;
-    wire        dtackn, irq;
+    wire        dtackn, irq3n;
+    pullup pu_irq (irq3n);          // レベル 3 の線の引上げ（開放コレクタ。DR-182）
+    wire        irq = ~irq3n;
     reg  [15:0] fd_drv = 16'h0;
     reg         fd_en = 1'b0;
     wire [15:0] fd;
@@ -79,7 +81,7 @@ module tb_fabric;
 
     fabric dut (
         .c16(c16), .resn(resn), .cpu_a(cpu_a), .cpu_rw(cpu_rw), .cpu_fcsn(cpu_fcsn), .cpu_udsn(cpu_udsn),
-        .cpu_ldsn(cpu_ldsn), .cpu_d(cpu_d), .cpu_q(cpu_q), .dtackn(dtackn), .irq(irq), .fd(fd), .pa(pa),
+        .cpu_ldsn(cpu_ldsn), .cpu_d(cpu_d), .cpu_q(cpu_q), .dtackn(dtackn), .irq3n(irq3n), .fd(fd), .pa(pa),
         .doc(doc), .presn(presn), .rdy1(rdy1), .rdy2(rdy2), .ir3(ir3), .or4(or4), .ir5(ir5), .or10(or10),
         .xrdy(xrdy), .trig(trig), .p1rn(p1rn), .p2rn(p2rn), .p1mn(p1mn), .abqn(abqn), .id(id), .waudn(waudn),
         .rstn(rstn)

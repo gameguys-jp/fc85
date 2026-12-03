@@ -1476,9 +1476,8 @@ TIMES = {
     'LS253': 25.0, 'LS253_EN': 28.0, 'LS253_SEL': 45.0,
     'LS298_CQ': 32.0, 'LS298_TSU': 15.0, 'LS298_WS': 25.0, 'LS21': 15.0,
     # 67401（商用の C67401。MMI85 p.7-19、付録 A.1）：SO↓ → OR↑（tORH）、SO↓ → 次の語（tODS）
-    # SI↓ → IR↑（tIRH）、SI↑ の前のデータ（tIDS）。74LS32（TI 1985 Vol 2、tPLH）。W のアクセスの FD は OP から 110
-    # （fabric.md §03）
-    'ORH': ORH, 'ODS': 55.0, 'IRH': 45.0, 'IDS': 0.0, 'LS32': 22.0, 'FD_W': 110.0,
+    # SI↓ → IR↑（tIRH）、SI↑ の前のデータ（tIDS）。W のアクセスの FD は OP から 110（fabric.md §03）
+    'ORH': ORH, 'ODS': 55.0, 'IRH': 45.0, 'IDS': 0.0, 'FD_W': 110.0,
 }
 
 
@@ -1561,8 +1560,9 @@ def budget():
          '（tIDS 0）', 3 * P, t['OPP'] + t['FD_W'] + t['IDS']),
         ('p_ir5', 'Fabric の Shift In の終わり：SI5↓（q0＋tCO＋STB）→ 67401 の IR↑（tIRH）→ HLF の IR5 → Fabric の RDY'
          '（次の MCLK ＝ q2＋tCO、tSU）', 2 * P, t['STB'] + t['IRH'] + t['PAL_TPD'] + t['PAL_TSU']),
-        ('p_ir2', 'SID↓（q0＋tCO＋STB）→ 67401 の IR↑（tIRH）→ U55（74LS21）→ U62–U63（74LS32、DOC ∨）→ Fabric の RDY'
-         '（次の MCLK、tSU）', 2 * P, t['STB'] + t['IRH'] + t['LS21'] + t['LS32'] + t['PAL_TSU']),
+        ('p_ir2', 'SID↓（q0＋tCO＋STB）→ 67401 の IR↑（tIRH）→ U55（74LS21）→ Fabric の RDY2（次の MCLK、tSU）。'
+         'DOC 子基板があると本体 DAC の FIFO は書かれず IR が 1 なので、DOC との OR（74LS32）は DR-182 で省いた',
+         2 * P, t['STB'] + t['IRH'] + t['LS21'] + t['PAL_TSU']),
         ('a_repl', 'ORQ（q2＋tCO）→ ACT の REPL → ANB（次の q0、tSU）',
          2 * P, t['PAL_TCO'] + t['PAL_TPD'] + t['PAL_TSU']),
         ('a_or', 'SO5↓（q1＋tCO）→ 67401 の OR（tORH）→ HLF → APS の ORQ（次の取込みの前の q2 ＝ 早くて次のスロットの q2、'

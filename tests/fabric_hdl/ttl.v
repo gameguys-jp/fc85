@@ -333,6 +333,77 @@ module ttl_74s32 (
     assign y = a | b;
 endmodule
 
+// つなぎの門（DR-182）。名前は回路図の道具の models.toml と ../hostbus_hdl/ttl.v にそろえる（74LS の品も同じ模型）。
+
+// 74S00・74LS00：4 個の 2 入力の NAND。
+module ttl_74s00 (
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] y
+);
+    assign y = ~(a & b);
+endmodule
+
+// 74S03・74LS03：4 個の 2 入力の NAND（開放コレクタ）。High は z（引上げは使う側）。
+module ttl_74s03 (
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] y
+);
+    genvar i;
+    generate
+        for (i = 0; i < 4; i = i + 1) begin : oc
+            assign y[i] = (a[i] & b[i]) ? 1'b0 : 1'bz;
+        end
+    endgenerate
+endmodule
+
+// 74S04・74LS04：6 個の反転。
+module ttl_74s04 (
+    input  wire [5:0] a,
+    output wire [5:0] y
+);
+    assign y = ~a;
+endmodule
+
+// 74S08・74LS08：4 個の 2 入力の AND。
+module ttl_74s08 (
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] y
+);
+    assign y = a & b;
+endmodule
+
+// 74S10・74LS10：3 個の 3 入力の NAND（bit i が i 個目の門）。
+module ttl_74s10 (
+    input  wire [2:0] a,
+    input  wire [2:0] b,
+    input  wire [2:0] c,
+    output wire [2:0] y
+);
+    assign y = ~(a & b & c);
+endmodule
+
+// 74LS27：3 個の 3 入力の NOR（bit i が i 個目の門）。
+module ttl_74ls27 (
+    input  wire [2:0] a,
+    input  wire [2:0] b,
+    input  wire [2:0] c,
+    output wire [2:0] y
+);
+    assign y = ~(a | b | c);
+endmodule
+
+// 74S86・74LS86：4 個の 2 入力の XOR。
+module ttl_74s86 (
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] y
+);
+    assign y = a ^ b;
+endmodule
+
 // MMI 67401：64 語 × 4 bit の FIFO（docs/parts/review-digital.md 付録 A.1、emulator の fifo.rs と同じ範囲）。
 // - SI の立上りで、IR が High なら取り込む（満杯の SI は捨てる）。
 // - Q は先頭の語。SO の立上りで、OR が High なら先頭を捨てる。空のときは前の語のまま（空の SO は捨てる）。

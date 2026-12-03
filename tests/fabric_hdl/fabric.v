@@ -8,10 +8,11 @@
 // クロック（fabric.md §03）：16 MHz（c16）の縁に、TIM の出すクロックの立上りを許可として与える。SCLK は q0 の縁
 // （q3 の間 WPHN が Low）、MCLK・LCLK は q2 の縁（q1 の間）。AFC1 の PSC・PDC・HRC でゲートするラッチも、
 // LCLK の許可にまとめた。CPU のストローブの終わりで変わる部品（設定のレジスタ、B ファイル、PORT_RESET、
-// AUDIO_N）は、解読した書込みの信号そのものをクロックにする。
+// AUDIO_N）は、解読した書込みの信号そのものをクロックにする。論理合成（-DSYNTHESIS。回路図の道具）では、
+// 許可の代わりに実物のクロックの線（U39 の分配と U72 の門）をクロックのピンにつなぐ（DR-182。下の `FCK_*`）。
 //
-// つなぎ（U40–U44、U62–U63：USEL、OKS、HOLD、LG、F4、BUSY、IMM、IRQ、チャネルの選択の反転など）は、どの包みに
-// どのゲートを入れるかが決まっていない [V] ので、式で書く。部品の割り当て（U22–U29 の MASK・XOR の順など）の
+// つなぎ（USEL、OKS、HOLD、LG、F4、BUSY、IMM、IRQ、チャネルの選択の反転など）は、DR-182 で門の包み（U40–U44、
+// U62–U63、U68、U69–U72）に割り当てた（末尾の「つなぎの門」）。部品の割り当て（U22–U29 の MASK・XOR の順など）の
 // うち fabric.md にないものは、この模型の仮の置き方。
 //
 // 電源投入時（資料にない [V]）：PAL の登録出力のピンは 1（PAL の電源投入のリセットでレジスタが 0、出力はその反転）。
@@ -38,7 +39,7 @@ module fabric (
     input  wire [15:0] cpu_d,     // 68000 の書込みデータ（U1–U2 へ）
     output wire [15:0] cpu_q,     // U3–U4 の出力（RDEN の間。ほかは z）
     output wire        dtackn,    // HACK の DTK（A 基板の DTACK の集めへ）
-    output wire        irq,       // IRQ_EN ∧ (DONE ∨ ERROR) の 2 チャネルの OR
+    output wire        irq3n,     // IRQ_EN ∧ (DONE ∨ ERROR) の 2 チャネル。開放コレクタ（U69）でレベル 3 の線へ（DR-182）
     // ポートの側
     inout  wire [15:0] fd,        // Fabric のデータ（W のスロットは ANX が、R のスロットはポートが出す）
     output wire [15:0] pa,        // ポートの番地（PS か PD）
@@ -60,16 +61,44 @@ module fabric (
     output wire        waudn,     // AUDIO_N の書込みの信号（HDEC1）
     output wire [15:0] rstn       // PORT_RESET（bit n が port n。2〜7、10 のほかは 1）
 );
-    // ------------------------------------------------------------------ 時刻（TIM、U68）
+    // ------------------------------------------------------------------ 時刻（TIM、U68）とクロックの分配（U39）
     wire PH1, PH0, SX, SCLK, MCLK, LCLK, WPHN, AWQN, AWN;
     pal_tim u_tim (.clk(c16), .ce(1'b1), .RESN(resn), .AWN(AWN), .PH1(PH1), .PH0(PH0), .SX(SX),
                    .SCLK(SCLK), .MCLK(MCLK), .LCLK(LCLK), .WPHN(WPHN), .AWQN(AWQN));
+
+    // クロック（DR-182）。模型は 16 MHz の縁と許可（ce）で数える：`FCK_*` は c16、`FCE_S` は SCLK が立つ縁、`FCE_L` は
+    // MCLK・LCLK が立つ縁。論理合成（回路図）では、TIM の SCLK・LCLK・MCLK を U39（74LS244）の 8 本に分けて部品の
+    // クロックのピンへ配り、許可は 1 にする。S1：NX・OP、S2：SEQ・OPA・AFC0–1、S3：IL、L1：CHS・STS、L2：ELS・OPB・
+    // REQ、L3：U38・U36・SL、L4：U72 の門（下の PS・PD・U7–U8）、M：RDY。U39 の遅れは、どの取込みにも同じだけ入る [V]。
+`ifdef SYNTHESIS
+    wire ck_s1, ck_s2, ck_s3, ck_l1, ck_l2, ck_l3, ck_l4, ck_m;
+    ttl_74ls244 u39 (.g1n(1'b0), .g2n(1'b0), .a({MCLK, LCLK, LCLK, LCLK, LCLK, SCLK, SCLK, SCLK}),
+                     .y({ck_m, ck_l4, ck_l3, ck_l2, ck_l1, ck_s3, ck_s2, ck_s1}));
+`define FCK_S1 ck_s1
+`define FCK_S2 ck_s2
+`define FCK_S3 ck_s3
+`define FCK_L1 ck_l1
+`define FCK_L2 ck_l2
+`define FCK_L3 ck_l3
+`define FCK_M ck_m
+`define FCE_S 1'b1
+`define FCE_L 1'b1
+`else
     wire sclk_ce = ~WPHN;           // この縁で SCLK が立つ
     wire lclk_ce = ~PH1 & PH0;      // この縁で MCLK・LCLK が立つ
+`define FCK_S1 c16
+`define FCK_S2 c16
+`define FCK_S3 c16
+`define FCK_L1 c16
+`define FCK_L2 c16
+`define FCK_L3 c16
+`define FCK_M c16
+`define FCE_S sclk_ce
+`define FCE_L lclk_ce
+`endif
 
     wire ABTN;
-    wire [3:0] u68_y;
-    ttl_74s32 u68 (.a({2'b11, AWQN, ABTN}), .b({2'b11, c16, WPHN}), .y(u68_y));
+    wire [3:0] u68_y;               // U68（74S32）は末尾のつなぎの門
     assign abqn = u68_y[0];         // ABQN ＝ ABTN ∨ WPHN
     wire awen = u68_y[1];           // /AWE ＝ AWQN ∨ C16（q3 の後半）
 
@@ -103,17 +132,18 @@ module fabric (
 
     // ------------------------------------------------------------------ 設定のレジスタ（U14–U31）と B ファイル
     wire DBCHN;
+    wire DBCH, CH6N;                         // U40：DBCHN と A6 の反転
     wire [3:0] db_src, db_dst, db_fmt4;      // 判断バス（DBCH のチャネルの SRC・DST・FORMAT）
     wire [2:0] db_fmt = db_fmt4[2:0];
-    ttl_74ls173 u14 (.clk(WSRCN), .ce(1'b1), .clr(1'b0), .g1n(cpu_a[6]), .g2n(1'b0), .m(~DBCHN), .n(1'b0),
+    ttl_74ls173 u14 (.clk(WSRCN), .ce(1'b1), .clr(1'b0), .g1n(cpu_a[6]), .g2n(1'b0), .m(DBCH), .n(1'b0),
                      .d(id[3:0]), .q(db_src));
-    ttl_74ls173 u15 (.clk(WSRCN), .ce(1'b1), .clr(1'b0), .g1n(~cpu_a[6]), .g2n(1'b0), .m(DBCHN), .n(1'b0),
+    ttl_74ls173 u15 (.clk(WSRCN), .ce(1'b1), .clr(1'b0), .g1n(CH6N), .g2n(1'b0), .m(DBCHN), .n(1'b0),
                      .d(id[3:0]), .q(db_src));
-    ttl_74ls173 u16 (.clk(WDSTN), .ce(1'b1), .clr(1'b0), .g1n(cpu_a[6]), .g2n(1'b0), .m(~DBCHN), .n(1'b0),
+    ttl_74ls173 u16 (.clk(WDSTN), .ce(1'b1), .clr(1'b0), .g1n(cpu_a[6]), .g2n(1'b0), .m(DBCH), .n(1'b0),
                      .d(id[3:0]), .q(db_dst));
-    ttl_74ls173 u17 (.clk(WDSTN), .ce(1'b1), .clr(1'b0), .g1n(~cpu_a[6]), .g2n(1'b0), .m(DBCHN), .n(1'b0),
+    ttl_74ls173 u17 (.clk(WDSTN), .ce(1'b1), .clr(1'b0), .g1n(CH6N), .g2n(1'b0), .m(DBCHN), .n(1'b0),
                      .d(id[3:0]), .q(db_dst));
-    ttl_74ls173 u18 (.clk(u5_yn[1]), .ce(1'b1), .clr(1'b0), .g1n(1'b0), .g2n(1'b0), .m(~DBCHN), .n(1'b0),
+    ttl_74ls173 u18 (.clk(u5_yn[1]), .ce(1'b1), .clr(1'b0), .g1n(1'b0), .g2n(1'b0), .m(DBCH), .n(1'b0),
                      .d({1'b0, id[2:0]}), .q(db_fmt4));
     ttl_74ls173 u19 (.clk(u6_yn[1]), .ce(1'b1), .clr(1'b0), .g1n(1'b0), .g2n(1'b0), .m(DBCHN), .n(1'b0),
                      .d({1'b0, id[2:0]}), .q(db_fmt4));
@@ -121,26 +151,26 @@ module fabric (
     // 変換の設定（OP の CH のチャネルが出す）：SHIFT（U20–U21）、MASK（U22–U25）、XOR（U26–U29）
     wire [15:0] op;
     wire op_ch = op[1];
+    wire OPCHN;                     // U40：OP の CH の反転（ch1 の設定を出す）
     wire [7:0] k_shift8;
     wire [15:0] k_mask, k_xor;
     ttl_74ls374 u20 (.clk(u5_yn[4]), .ce(1'b1), .ocn(op_ch), .d(id[7:0]), .q(k_shift8));
-    ttl_74ls374 u21 (.clk(u6_yn[4]), .ce(1'b1), .ocn(~op_ch), .d(id[7:0]), .q(k_shift8));
+    ttl_74ls374 u21 (.clk(u6_yn[4]), .ce(1'b1), .ocn(OPCHN), .d(id[7:0]), .q(k_shift8));
     ttl_74ls374 #(.INIT(8'hFF)) u22 (.clk(u5_yn[2]), .ce(1'b1), .ocn(op_ch), .d(id[7:0]), .q(k_mask[7:0]));
     ttl_74ls374 #(.INIT(8'hFF)) u23 (.clk(u5_yn[2]), .ce(1'b1), .ocn(op_ch), .d(id[15:8]), .q(k_mask[15:8]));
-    ttl_74ls374 #(.INIT(8'hFF)) u24 (.clk(u6_yn[2]), .ce(1'b1), .ocn(~op_ch), .d(id[7:0]), .q(k_mask[7:0]));
-    ttl_74ls374 #(.INIT(8'hFF)) u25 (.clk(u6_yn[2]), .ce(1'b1), .ocn(~op_ch), .d(id[15:8]), .q(k_mask[15:8]));
+    ttl_74ls374 #(.INIT(8'hFF)) u24 (.clk(u6_yn[2]), .ce(1'b1), .ocn(OPCHN), .d(id[7:0]), .q(k_mask[7:0]));
+    ttl_74ls374 #(.INIT(8'hFF)) u25 (.clk(u6_yn[2]), .ce(1'b1), .ocn(OPCHN), .d(id[15:8]), .q(k_mask[15:8]));
     ttl_74ls374 u26 (.clk(u5_yn[3]), .ce(1'b1), .ocn(op_ch), .d(id[7:0]), .q(k_xor[7:0]));
     ttl_74ls374 u27 (.clk(u5_yn[3]), .ce(1'b1), .ocn(op_ch), .d(id[15:8]), .q(k_xor[15:8]));
-    ttl_74ls374 u28 (.clk(u6_yn[3]), .ce(1'b1), .ocn(~op_ch), .d(id[7:0]), .q(k_xor[7:0]));
-    ttl_74ls374 u29 (.clk(u6_yn[3]), .ce(1'b1), .ocn(~op_ch), .d(id[15:8]), .q(k_xor[15:8]));
+    ttl_74ls374 u28 (.clk(u6_yn[3]), .ce(1'b1), .ocn(OPCHN), .d(id[7:0]), .q(k_xor[7:0]));
+    ttl_74ls374 u29 (.clk(u6_yn[3]), .ce(1'b1), .ocn(OPCHN), .d(id[15:8]), .q(k_xor[15:8]));
     wire [4:0] k_shift = k_shift8[4:0];
 
     // TRIGGER（U30–U31）：bit 2–0 発生源、3 EACH、4 LOOP、5 IRQ_EN
     wire [5:0] trg0, trg1;
     ttl_74ls174 u30 (.clk(u5_yn[5]), .ce(1'b1), .clrn(1'b1), .d(id[5:0]), .q(trg0));
     ttl_74ls174 u31 (.clk(u6_yn[5]), .ce(1'b1), .clrn(1'b1), .d(id[5:0]), .q(trg1));
-    wire imm0 = trg0[2:0] == 3'd0;   // 即時のトリガ
-    wire imm1 = trg1[2:0] == 3'd0;
+    wire imm0, imm1;                // 即時のトリガ（発生源 0）：U43
 
     // B ファイル（BF0–BF3、74LS670）：書込みの番地は A6（チャネル）と A4（DST の STEP）、読出しは AFC1 の BA1・BA0。
     // 出さないときは引上げで 0xFFFF。74LS670 の語は /GW が Low の間に入力に従い、書込みの信号の始まりから新しい
@@ -194,39 +224,39 @@ module fabric (
     wire DNR, DNW, ERRKN, ODN, TOR, DNRQN;
     wire CY;
 
-    // つなぎ：BUSY（段階が 000 でない）。U9–U10 と REQ へ
-    wire busyn0 = P2N0 & P1N0;
-    wire busyn1 = P2N1 & P1N1;
+    // つなぎ：BUSY（段階が 000 でない）。U9–U10 へ BUSYN（U41）、REQ へ BUSY（U63）
+    wire busyn0, busyn1, BUSY0, BUSY1;
 
-    // 判断バスの次のポート（U32、74LS157）：要素が動いているか再設定の 2 段目なら書込み先（USEL）
-    wire usel = ~INFN | (~CRLDN & ~CK0N);
+    // 判断バスの次のポート（U32、74S157）：要素が動いているか再設定の 2 段目なら書込み先（USEL ＝ ¬INF ∨ (CRLD ∧ CK0)。
+    // U68・U70）。U32 は DR-182 で 74LS157 から（下の NX と START の検査の時間）
+    wire usel;
     wire [3:0] nxport;
-    ttl_74ls157 u32 (.s(usel), .gn(1'b0), .a(db_src), .b(db_dst), .y(nxport));
+    ttl_74s157 u32 (.s(usel), .gn(1'b0), .a(db_src), .b(db_dst), .y(nxport));
 
-    // ATR（63S281A）：bit 0 SONLY、1 ADDR、2 FLAG、3 OKD、4 OKN、5 W16、6 F4、7 TWO
+    // ATR（63S281A）：bit 0 SONLY、1 ADDR、2 FLAG、3 OKD、4 OKN、5 W16、6 F4（使わない）、7 TWO
     wire [7:0] atr;
     prom_atr u_atr (.A({db_fmt, usel, nxport}), .E1N(1'b0), .E2N(1'b0), .Q(atr));
 
-    // U33（74LS151）：port 8〜15 の /PRES（port 9 は常にある。port 0〜7 は /G で「ある」）
-    wire u33_y, u33_w;
-    ttl_74ls151 u33 (.d({presn[15:10], 1'b0, presn[8]}), .sel(nxport[2:0]), .gn(~nxport[3]), .y(u33_y), .w(u33_w));
-    wire oks = (doc ? atr[3] : atr[4]) & ~u33_y;      // START の検査（OKS）
+    // U33（74LS151）：port 8〜15 の /PRES（port 9 は常にある。port 0〜7 は /G で「ある」。/G は U40 の反転）
+    wire u33_y, u33_w, NX3N;
+    ttl_74ls151 u33 (.d({presn[15:10], 1'b0, presn[8]}), .sel(nxport[2:0]), .gn(NX3N), .y(u33_y), .w(u33_w));
+    // START の検査（OKS ＝ (DOC ? OKD : OKN) ∧ W。U71・U70。DOCN は U40 の反転）
+    wire oks, DOCN;
 
-    // つなぎ：LG（延びたアクセス：port 1、DOC 子基板の port 2）、HOLD（S のスロットの port 0 の候補）、NX の有効
-    wire lg = ~nxport[3] & ~nxport[2] & ((~nxport[1] & nxport[0]) | (nxport[1] & ~nxport[0] & doc));
-    wire hold = ~SX & ~CRUNN & (db_src == 4'h0);
-    wire nxv = ~(GRN & GWN);
+    // つなぎ：LG（延びたアクセス：port 1、DOC 子基板の port 2。U44・U68・U70・U42）、HOLD（S のスロットの port 0 の
+    // 候補。U42・U41）、NX の有効（U70）
+    wire lg, hold, nxv;
 
     // NX（74LS374×2、SCLK）：bit 0 有効、1 CH、5–2 ポート、6 向き（1 で書込み）、9–7 FORMAT、10 W16、11 LG、
     // 12 FLAG、13 TWO、14 STVN、15 STLN
     wire [15:0] nx;
-    wire [15:0] nx_d = {STLN, STVN, atr[7], atr[2], lg, atr[5], db_fmt, usel, nxport, ~DBCHN, nxv};
-    ttl_74ls374 nx0 (.clk(c16), .ce(sclk_ce), .ocn(1'b0), .d(nx_d[7:0]), .q(nx[7:0]));
-    ttl_74ls374 #(.INIT(8'hC0)) nx1 (.clk(c16), .ce(sclk_ce), .ocn(1'b0), .d(nx_d[15:8]), .q(nx[15:8]));
+    wire [15:0] nx_d = {STLN, STVN, atr[7], atr[2], lg, atr[5], db_fmt, usel, nxport, DBCH, nxv};
+    ttl_74ls374 nx0 (.clk(`FCK_S1), .ce(`FCE_S), .ocn(1'b0), .d(nx_d[7:0]), .q(nx[7:0]));
+    ttl_74ls374 #(.INIT(8'hC0)) nx1 (.clk(`FCK_S1), .ce(`FCE_S), .ocn(1'b0), .d(nx_d[15:8]), .q(nx[15:8]));
 
     // OP（74LS377×2、SCLK、/G ＝ OPLDN）：NX と同じ並び（有効は OPA の OPVD）
-    ttl_74ls377 op0 (.clk(c16), .ce(sclk_ce), .gn(OPLDN), .d({nx[7:1], OPVD}), .q(op[7:0]));
-    ttl_74ls377 op1 (.clk(c16), .ce(sclk_ce), .gn(OPLDN), .d({2'b00, nx[13:8]}), .q(op[15:8]));
+    ttl_74ls377 op0 (.clk(`FCK_S1), .ce(`FCE_S), .gn(OPLDN), .d({nx[7:1], OPVD}), .q(op[7:0]));
+    ttl_74ls377 op1 (.clk(`FCK_S1), .ce(`FCE_S), .gn(OPLDN), .d({2'b00, nx[13:8]}), .q(op[15:8]));
     wire op_v = op[0];
     wire [3:0] op_port = op[5:2];
     wire op_w = op[6];
@@ -243,7 +273,7 @@ module fabric (
     pal_dpa u_dpa (.S0(db_src[0]), .S1(db_src[1]), .S2(db_src[2]), .S3(db_src[3]), .D0(db_dst[0]), .D1(db_dst[1]),
                    .D2(db_dst[2]), .D3(db_dst[3]), .X(SX), .OPV(op_v), .GOKS(GOKS), .OPFL(op_flag), .OPVD(OPVD),
                    .NXFL(nx[12]), .ADDRS(ADDRS), .SOKD(SOKD), .ADDRD(ADDRD));
-    pal_rdy u_rdy (.clk(c16), .ce(lclk_ce), .S0(db_src[0]), .S1(db_src[1]), .S2(db_src[2]), .S3(db_src[3]),
+    pal_rdy u_rdy (.clk(`FCK_M), .ce(`FCE_L), .S0(db_src[0]), .S1(db_src[1]), .S2(db_src[2]), .S3(db_src[3]),
                    .D0(db_dst[0]), .D1(db_dst[1]), .D2(db_dst[2]), .D3(db_dst[3]), .RDY1(rdy1), .RDY2(rdy2),
                    .OR4(or4), .OR10(or10), .IR3(ir3), .SRDY(SRDY), .DRDY(DRDY), .IR5(ir5), .READY(READY),
                    .XRDY(xrdy));
@@ -251,25 +281,25 @@ module fabric (
                    .READY(READY), .GOKS(GOKS), .ADDRS(ADDRS), .SOKD(SOKD), .CD(CD), .HREQN(HREQN), .GRN(GRN),
                    .AC2N(AC2N), .AC1N(AC1N), .AC0N(AC0N), .GWN(GWN), .KEEPN(KEEPN), .STVN(STVN), .STLN(STLN),
                    .ADDRD(ADDRD));
-    pal_seq u_seq (.clk(c16), .ce(sclk_ce), .AC2N(AC2N), .AC1N(AC1N), .AC0N(AC0N), .GRN(GRN), .GWN(GWN),
+    pal_seq u_seq (.clk(`FCK_S2), .ce(`FCE_S), .AC2N(AC2N), .AC1N(AC1N), .AC0N(AC0N), .GRN(GRN), .GWN(GWN),
                    .KEEPN(KEEPN), .CK1N(CK1N), .CK0N(CK0N), .CRLDN(CRLDN), .ORLDN(ORLDN), .ORUNN(ORUNN),
                    .DBCHN(DBCHN), .ACHN(ACHN), .AOP2N(AOP2N), .AOP1N(AOP1N), .AOP0N(AOP0N), .ACCRN(ACCRN),
                    .ACCWN(ACCWN), .HOLD(hold));
-    pal_opa u_opa (.clk(c16), .ce(sclk_ce), .NXV(nx[0]), .NXCH(nx[1]), .NXTW(nx[13]), .NXLG(nx[11]), .OPV(op_v),
+    pal_opa u_opa (.clk(`FCK_S2), .ce(`FCE_S), .NXV(nx[0]), .NXCH(nx[1]), .NXTW(nx[13]), .NXLG(nx[11]), .OPV(op_v),
                    .OPCH(op_ch), .OPTW(op_two), .OPLG(op_lg), .ODN(ODN), .STPQ0(STPQ0), .STPQ1(STPQ1),
                    .OPLDN(OPLDN), .OPVD(OPVD), .SDN(SDN), .LAN(LAN), .CD(CD), .ABTN(ABTN), .TOR(TOR));
 
-    // U38（74LS163、LCLK、/CLR ＝ LA）：延びたアクセスの間の LCLK を数え、16 スロット目に TOUT（RCO）
+    // U38（74LS163、LCLK、/CLR ＝ LA。LA は U40 の反転）：延びたアクセスの間の LCLK を数え、16 スロット目に TOUT（RCO）
     wire [3:0] u38_q;
-    wire TOUT;
-    ttl_74ls163 u38 (.clk(c16), .ce(lclk_ce), .clrn(~LAN), .loadn(1'b1), .enp(1'b1), .ent(1'b1), .d(4'h0),
+    wire TOUT, LA;
+    ttl_74ls163 u38 (.clk(`FCK_L3), .ce(`FCE_L), .clrn(LA), .loadn(1'b1), .enp(1'b1), .ent(1'b1), .d(4'h0),
                      .q(u38_q), .rco(TOUT));
     pal_opb u_opb (
-                   .clk(c16), .ce(lclk_ce), .SDN(SDN), .LAN(LAN), .OPW(op_w), .P1RN(p1rn), .P2RN(p2rn),
+                   .clk(`FCK_L2), .ce(`FCE_L), .SDN(SDN), .LAN(LAN), .OPW(op_w), .P1RN(p1rn), .P2RN(p2rn),
                    .P1MN(p1mn), .TOUT(TOUT), .INFN(INFN), .Q1N(Q1N), .EPCN(EPCN), .ELASTN(ELASTN), .TLN(TLN),
                    .DNR(DNR), .ODN(ODN), .TOR(TOR), .DNRQN(DNRQN), .DNW(DNW), .ERRKN(ERRKN), .TLASTN(TLASTN));
 
-    pal_els u_els (.clk(c16), .ce(lclk_ce), .ACCRN(ACCRN), .ACCWN(ACCWN), .AOP2N(AOP2N), .AOP1N(AOP1N), .CY(CY),
+    pal_els u_els (.clk(`FCK_L2), .ce(`FCE_L), .ACCRN(ACCRN), .ACCWN(ACCWN), .AOP2N(AOP2N), .AOP1N(AOP1N), .CY(CY),
                    .DNR(DNR), .DNW(DNW), .ACHN(ACHN), .KEN(KEN), .KTN(KTN), .INFN(INFN), .Q1N(Q1N), .Q0N(Q0N),
                    .EPCN(EPCN), .ELASTN(ELASTN), .TLN(TLN), .TCHN(TCHN), .TLASTN(TLASTN));
     pal_evt u_evt (.STPQ0(STPQ0), .STPQ1(STPQ1), .ERRKN(ERRKN), .OPCH(op_ch), .TLN(TLN), .TCHN(TCHN),
@@ -280,11 +310,11 @@ module fabric (
                    .EACH0(trg0[3]), .EACH1(trg1[3]), .IMM0(imm0), .IMM1(imm1), .RLDN0(RLDN0), .RLDN1(RLDN1),
                    .CNTN0(CNTN0), .CNTN1(CNTN1), .STEN0(STEN0), .STEN1(STEN1), .SVN0(SVN0), .SVN1(SVN1));
 
-    pal_chs u_chs0 (.clk(c16), .ce(lclk_ce), .RLDN(RLDN0), .CNTN(CNTN0), .CY(CY), .OKS(oks), .BLKN(BLKN0),
+    pal_chs u_chs0 (.clk(`FCK_L1), .ce(`FCE_L), .RLDN(RLDN0), .CNTN(CNTN0), .CY(CY), .OKS(oks), .BLKN(BLKN0),
                     .KILN(KILN0), .ERN(ERN0), .STRQ(STRQ0), .LOOP(trg0[4]), .WDQ(WDQ0), .WEQ(WEQ0),
                     .NBSYXN(NBSYXN0), .P2N(P2N0), .P1N(P1N0), .P0N(P0N0), .OKN(OKN0), .DONEN(DONEN0), .ERRN(ERRN0),
                     .NRUN0N(NRUN0N0));
-    pal_chs u_chs1 (.clk(c16), .ce(lclk_ce), .RLDN(RLDN1), .CNTN(CNTN1), .CY(CY), .OKS(oks), .BLKN(BLKN1),
+    pal_chs u_chs1 (.clk(`FCK_L1), .ce(`FCE_L), .RLDN(RLDN1), .CNTN(CNTN1), .CY(CY), .OKS(oks), .BLKN(BLKN1),
                     .KILN(KILN1), .ERN(ERN1), .STRQ(STRQ1), .LOOP(trg1[4]), .WDQ(WDQ1), .WEQ(WEQ1),
                     .NBSYXN(NBSYXN1), .P2N(P2N1), .P1N(P1N1), .P0N(P0N1), .OKN(OKN1), .DONEN(DONEN1), .ERRN(ERRN1),
                     .NRUN0N(NRUN0N1));
@@ -294,40 +324,43 @@ module fabric (
     wire [1:0] s1q, s1qn;
     ttl_74ls151 u34 (.d({2'b00, trig, 1'b0}), .sel(trg0[2:0]), .gn(1'b0), .y(u34_y), .w(u34_w));
     ttl_74ls151 u35 (.d({2'b00, trig, 1'b0}), .sel(trg1[2:0]), .gn(1'b0), .y(u35_y), .w(u35_w));
-    ttl_74ls74 u36 (.clk(c16), .ce(lclk_ce), .prn(2'b11), .clrn(2'b11), .d({u35_y, u34_y}), .q(s1q), .qn(s1qn));
+    ttl_74ls74 u36 (.clk(`FCK_L3), .ce(`FCE_L), .prn(2'b11), .clrn(2'b11), .d({u35_y, u34_y}), .q(s1q), .qn(s1qn));
 
-    pal_sts u_sts0 (.clk(c16), .ce(lclk_ce), .S1Q(s1q[0]), .NBSYXN(NBSYXN0), .NRUN0N(NRUN0N0), .STRQ(STRQ0),
+    pal_sts u_sts0 (.clk(`FCK_L1), .ce(`FCE_L), .S1Q(s1q[0]), .NBSYXN(NBSYXN0), .NRUN0N(NRUN0N0), .STRQ(STRQ0),
                     .STEN(STEN0), .WMQ(WMQ0), .IMM(imm0), .SVN(SVN0), .STLN(nx[15]), .P1N(P1N0), .P0N(P0N0),
                     .ARMXN(ARMXN0), .SYN2N(SYN2N0), .RISEN(RISEN0), .ARMN(ARMN0), .PENDN(PENDN0),
                     .MISSN(MISSN0), .STALN(STALN0), .WAITN(WAITN0), .BLKN(BLKN0));
-    pal_sts u_sts1 (.clk(c16), .ce(lclk_ce), .S1Q(s1q[1]), .NBSYXN(NBSYXN1), .NRUN0N(NRUN0N1), .STRQ(STRQ1),
+    pal_sts u_sts1 (.clk(`FCK_L1), .ce(`FCE_L), .S1Q(s1q[1]), .NBSYXN(NBSYXN1), .NRUN0N(NRUN0N1), .STRQ(STRQ1),
                     .STEN(STEN1), .WMQ(WMQ1), .IMM(imm1), .SVN(SVN1), .STLN(nx[15]), .P1N(P1N1), .P0N(P0N1),
                     .ARMXN(ARMXN1), .SYN2N(SYN2N1), .RISEN(RISEN1), .ARMN(ARMN1), .PENDN(PENDN1),
                     .MISSN(MISSN1), .STALN(STALN1), .WAITN(WAITN1), .BLKN(BLKN1));
 
     // REQ0–1（PAL16R6A-2、LCLK）
     pal_req u_req0 (
-                    .clk(c16), .ce(lclk_ce), .CAPN(CAPN), .CTRLN(u5_yn[6]), .STATN(u5_yn[7]), .D0(id[0]), .D1(id[1]),
-                    .D3(id[3]), .D4(id[4]), .BUSY(~busyn0), .STRQ(STRQ0), .STPQ(STPQ0), .WDQ(WDQ0), .WEQ(WEQ0),
+                    .clk(`FCK_L2), .ce(`FCE_L), .CAPN(CAPN), .CTRLN(u5_yn[6]), .STATN(u5_yn[7]), .D0(id[0]), .D1(id[1]),
+                    .D3(id[3]), .D4(id[4]), .BUSY(BUSY0), .STRQ(STRQ0), .STPQ(STPQ0), .WDQ(WDQ0), .WEQ(WEQ0),
                     .WMQ(WMQ0));
     pal_req u_req1 (
-                    .clk(c16), .ce(lclk_ce), .CAPN(CAPN), .CTRLN(u6_yn[6]), .STATN(u6_yn[7]), .D0(id[0]), .D1(id[1]),
-                    .D3(id[3]), .D4(id[4]), .BUSY(~busyn1), .STRQ(STRQ1), .STPQ(STPQ1), .WDQ(WDQ1), .WEQ(WEQ1),
+                    .clk(`FCK_L2), .ce(`FCE_L), .CAPN(CAPN), .CTRLN(u6_yn[6]), .STATN(u6_yn[7]), .D0(id[0]), .D1(id[1]),
+                    .D3(id[3]), .D4(id[4]), .BUSY(BUSY1), .STRQ(STRQ1), .STPQ(STPQ1), .WDQ(WDQ1), .WEQ(WEQ1),
                     .WMQ(WMQ1));
 
     // ------------------------------------------------------------------ 番地と COUNT（fabric.md §05）
     wire AA3N, AA2N, AA1N, AR0N, AW0N, CIN;
-    pal_afc0 u_afc0 (.clk(c16), .ce(sclk_ce), .AC2N(AC2N), .AC1N(AC1N), .AC0N(AC0N), .CK1N(CK1N), .CK0N(CK0N),
+    pal_afc0 u_afc0 (.clk(`FCK_S2), .ce(`FCE_S), .AC2N(AC2N), .AC1N(AC1N), .AC0N(AC0N), .CK1N(CK1N), .CK0N(CK0N),
                      .DBCHN(DBCHN), .HCH(cpu_a[6]), .HA3(cpu_a[3]), .HA2(cpu_a[2]), .HRW(cpu_rw), .AA3N(AA3N),
                      .AA2N(AA2N), .AA1N(AA1N), .AR0N(AR0N), .AW0N(AW0N), .AWN(AWN), .CIN(CIN));
-    pal_afc1 u_afc1 (.clk(c16), .ce(sclk_ce), .AC2N(AC2N), .AC1N(AC1N), .AC0N(AC0N), .DBCHN(DBCHN), .HRW(cpu_rw),
+    pal_afc1 u_afc1 (.clk(`FCK_S2), .ce(`FCE_S), .AC2N(AC2N), .AC1N(AC1N), .AC0N(AC0N), .DBCHN(DBCHN), .HRW(cpu_rw),
                      .BENN(BENN), .BA1(BA1), .BA0(BA0), .SLOEN(SLOEN), .HWOEN(HWOEN), .PSCN(PSCN), .PDCN(PDCN),
                      .HRCN(HRCN));
 
-    // U64（74S157）：語の bit 0。q0〜q1（PH1 ＝ 0）は読み（AR0N）、q2〜q3 は書き（AW0N）
-    wire [3:0] u64_y;
-    ttl_74s157 u64 (.s(PH1), .gn(1'b0), .a({3'b000, AR0N}), .b({3'b000, AW0N}), .y(u64_y));
-    wire [3:0] aan = {AA3N, AA2N, AA1N, u64_y[0]};   // 74S189 の番地（負の論理のまま）
+    // U64（74S10、DR-182）：語の bit 0。q3（PH1 ∧ PH0）は書き（AW0N）、q0〜q2 は読み（AR0N）。NAND の 2 段の選択
+    // （1 個目 ¬(AR0N ∧ WPHN)、2 個目 ¬(AW0N ∧ PH1 ∧ PH0)、3 個目がその NAND。使わない入力は同じ線を重ねる）。DR-091 の
+    // 74S157（PH1 で q2〜q3 を書き）は、q2 の縁で A バスが変わり、同じ縁の LCLK の取込み（SL、PS・PD、U7–U8）の保持が
+    // 最小の遅れ頼みだった。
+    wire [2:0] u64_y;
+    ttl_74s10 u64 (.a({u64_y[0], AW0N, AR0N}), .b({u64_y[1], PH1, WPHN}), .c({u64_y[1], PH0, AR0N}), .y(u64_y));
+    wire [3:0] aan = {AA3N, AA2N, AA1N, u64_y[2]};   // 74S189 の番地（負の論理のまま）
 
     // A ファイル（AF0–AF3、74S189）。反転して出すので、反転した値を書く（SL と U12–U13）。中身は門の模型と同じく 0。
     wire [15:0] abus;     // A バス（値そのもの）
@@ -344,8 +377,8 @@ module fabric (
     ttl_74s283 ad1 (.a(abus[7:4]), .b(bbus[7:4]), .c0(c4), .s(sum[7:4]), .c4(c8));
     ttl_74s283 ad2 (.a(abus[11:8]), .b(bbus[11:8]), .c0(c8), .s(sum[11:8]), .c4(c12));
     ttl_74s283 ad3 (.a(abus[15:12]), .b(bbus[15:12]), .c0(c12), .s(sum[15:12]), .c4(c16_out));
-    ttl_74als534 sl0 (.clk(c16), .ce(lclk_ce), .ocn(SLOEN), .d(sum[7:0]), .qn(adin[7:0]));
-    ttl_74als534 sl1 (.clk(c16), .ce(lclk_ce), .ocn(SLOEN), .d(sum[15:8]), .qn(adin[15:8]));
+    ttl_74als534 sl0 (.clk(`FCK_L3), .ce(`FCE_L), .ocn(SLOEN), .d(sum[7:0]), .qn(adin[7:0]));
+    ttl_74als534 sl1 (.clk(`FCK_L3), .ce(`FCE_L), .ocn(SLOEN), .d(sum[15:8]), .qn(adin[15:8]));
     // U12–U13（74LS240）：CPU の書込み → A ファイル
     ttl_74ls240 u12 (.g1n(HWOEN), .g2n(HWOEN), .a(id[7:0]), .y(adin[7:0]));
     ttl_74ls240 u13 (.g1n(HWOEN), .g2n(HWOEN), .a(id[15:8]), .y(adin[15:8]));
@@ -357,41 +390,59 @@ module fabric (
                    .y(u66_y));
     ttl_74s30 u67 (.a({u66_y, u65_y}), .y(CY));
 
-    // PS0–PS1・PD0–PD1（74LS374、LCLK ∧ PSC・PDC）→ PA（R のアクセスは PS、W は PD）
-    ttl_74ls374 ps0 (.clk(c16), .ce(lclk_ce & ~PSCN), .ocn(op_w), .d(abus[7:0]), .q(pa[7:0]));
-    ttl_74ls374 ps1 (.clk(c16), .ce(lclk_ce & ~PSCN), .ocn(op_w), .d(abus[15:8]), .q(pa[15:8]));
-    ttl_74ls374 pd0 (.clk(c16), .ce(lclk_ce & ~PDCN), .ocn(~op_w), .d(abus[7:0]), .q(pa[7:0]));
-    ttl_74ls374 pd1 (.clk(c16), .ce(lclk_ce & ~PDCN), .ocn(~op_w), .d(abus[15:8]), .q(pa[15:8]));
+    // ゲートしたクロック（DR-182）：PS・PD・U7–U8 は LCLK ∧ PSC・PDC・HRC（U72、74S08）の縁で取り込む。PSC・PDC・HRC は
+    // AFC1 の出力（負の論理）を U62 で反転したもの。AFC1 は SCLK（q0 の縁）で変わり、LCLK は q2 の間だけ High なので、
+    // 門の出力には LCLK の縁だけが出る。門の遅れ（74S08 の 7.5 ns）は、U39 の後のほかの LCLK の取込みより遅い側に入る。
+    wire PSC, PDC, HRC, OPWN;
+`ifdef SYNTHESIS
+    wire [3:0] u72_y;
+    ttl_74s08 u72 (.a({1'b0, ck_l4, ck_l4, ck_l4}), .b({1'b0, HRC, PDC, PSC}), .y(u72_y));
+`define FCK_PS u72_y[0]
+`define FCK_PD u72_y[1]
+`define FCK_HR u72_y[2]
+`define FCE_PS 1'b1
+`define FCE_PD 1'b1
+`define FCE_HR 1'b1
+`else
+`define FCK_PS c16
+`define FCK_PD c16
+`define FCK_HR c16
+`define FCE_PS (lclk_ce & PSC)
+`define FCE_PD (lclk_ce & PDC)
+`define FCE_HR (lclk_ce & HRC)
+`endif
+
+    // PS0–PS1・PD0–PD1（74LS374）→ PA（R のアクセスは PS、W は PD。PD の /OE は U62 の反転）
+    ttl_74ls374 ps0 (.clk(`FCK_PS), .ce(`FCE_PS), .ocn(op_w), .d(abus[7:0]), .q(pa[7:0]));
+    ttl_74ls374 ps1 (.clk(`FCK_PS), .ce(`FCE_PS), .ocn(op_w), .d(abus[15:8]), .q(pa[15:8]));
+    ttl_74ls374 pd0 (.clk(`FCK_PD), .ce(`FCE_PD), .ocn(OPWN), .d(abus[7:0]), .q(pa[7:0]));
+    ttl_74ls374 pd1 (.clk(`FCK_PD), .ce(`FCE_PD), .ocn(OPWN), .d(abus[15:8]), .q(pa[15:8]));
 
     // ------------------------------------------------------------------ 読出しの経路（RD は反転で、引上げ）
     wire [15:0] rd;
 `ifndef SYNTHESIS
     pullup pu_rd [15:0] (rd);
 `endif
-    ttl_74ls534 u7 (.clk(c16), .ce(lclk_ce & ~HRCN), .ocn(RAFN), .d(abus[7:0]), .qn(rd[7:0]));
-    ttl_74ls534 u8 (.clk(c16), .ce(lclk_ce & ~HRCN), .ocn(RAFN), .d(abus[15:8]), .qn(rd[15:8]));
+    ttl_74ls534 u7 (.clk(`FCK_HR), .ce(`FCE_HR), .ocn(RAFN), .d(abus[7:0]), .qn(rd[7:0]));
+    ttl_74ls534 u8 (.clk(`FCK_HR), .ce(`FCE_HR), .ocn(RAFN), .d(abus[15:8]), .qn(rd[15:8]));
     // STATUS：bit 0 BUSY、1 DONE、2 STALL、3 ERROR、4 MISS、5 WAIT。PAL のピンは負の論理なので、RD（反転のバス）へは
     // 反転しない緩衝器で出す（fabric.md §09 は 74LS240 と書く。下の注）。
     wire [5:0] status0n = {WAITN0, MISSN0, ERRN0, STALN0, DONEN0, busyn0};
     wire [5:0] status1n = {WAITN1, MISSN1, ERRN1, STALN1, DONEN1, busyn1};
     ttl_74ls244 u9 (.g1n(RDST0N), .g2n(RDST0N), .a({2'b11, status0n}), .y(rd[7:0]));
     ttl_74ls244 u10 (.g1n(RDST1N), .g2n(RDST1N), .a({2'b11, status1n}), .y(rd[7:0]));
-    // MODULES（U11、74LS244）：bit 2 DOC 子基板、8・10〜15 のモジュール（/PRES）
-    wire docn = ~doc;
-    ttl_74ls244 u11 (.g1n(RMODN), .g2n(RMODN), .a({presn[15:10], presn[8], docn}), .y({rd[15:10], rd[8], rd[2]}));
+    // MODULES（U11、74LS244）：bit 2 DOC 子基板（DOCN は U40 の反転）、8・10〜15 のモジュール（/PRES）
+    ttl_74ls244 u11 (.g1n(RMODN), .g2n(RMODN), .a({presn[15:10], presn[8], DOCN}), .y({rd[15:10], rd[8], rd[2]}));
     // U3–U4（74LS240）：RD → CPU
     ttl_74ls240 u3 (.g1n(RDENN), .g2n(RDENN), .a(rd[7:0]), .y(cpu_q[7:0]));
     ttl_74ls240 u4 (.g1n(RDENN), .g2n(RDENN), .a(rd[15:8]), .y(cpu_q[15:8]));
 
-    // 割込み（つなぎ）
-    assign irq = (trg0[5] & (~DONEN0 | ~ERRN0)) | (trg1[5] & (~DONEN1 | ~ERRN1));
-
     // ------------------------------------------------------------------ 変換部（fabric.md §04）と STB
     wire [15:0] il;
-    ttl_74ls377 il0 (.clk(c16), .ce(sclk_ce), .gn(DNRQN), .d(fd[7:0]), .q(il[7:0]));
-    ttl_74ls377 il1 (.clk(c16), .ce(sclk_ce), .gn(DNRQN), .d(fd[15:8]), .q(il[15:8]));
-    wire f4 = op_fmt == 3'd4;                         // つなぎ（F4）
-    wire [3:0] t = {k_shift[3] ^ f4, k_shift[2:0]};   // T3 ＝ S3 ⊕ F4（74LS86）
+    ttl_74ls377 il0 (.clk(`FCK_S3), .ce(`FCE_S), .gn(DNRQN), .d(fd[7:0]), .q(il[7:0]));
+    ttl_74ls377 il1 (.clk(`FCK_S3), .ce(`FCE_S), .gn(DNRQN), .d(fd[15:8]), .q(il[15:8]));
+    wire f4, T3;                                      // F4 ＝ FORMAT が 4（U43・U41）、T3 ＝ S3 ⊕ F4（U44）
+    wire [3:0] t = {T3, k_shift[2:0]};
     wire [15:0] fr, rr, msk;
     pal_rot0 u_rot0 (.D0(il[0]), .D1(il[1]), .D2(il[2]), .D3(il[3]), .D4(il[4]), .D5(il[5]), .D6(il[6]),
                      .D7(il[7]), .D13(il[13]), .D14(il[14]), .D15(il[15]), .T0(t[0]), .T1(t[1]), .F0(fr[0]),
@@ -434,6 +485,55 @@ module fabric (
                      .M14(msk[14]), .M15(msk[15]), .K12(k_mask[12]), .K13(k_mask[13]), .K14(k_mask[14]),
                      .K15(k_mask[15]), .X12(k_xor[12]), .X13(k_xor[13]), .X14(k_xor[14]), .X15(k_xor[15]),
                      .WEN(WEN), .Q12(fd[12]), .Q13(fd[13]), .Q14(fd[14]), .Q15(fd[15]));
+
+    // ------------------------------------------------------------------ つなぎの門（DR-182）
+    // 速さの要る経路（START の検査、NX の取込み、頭の判断）は 74S、ほかは 74LS。使わない門の入力は Low。
+    wire usel_or = u68_y[2];        // CRLDN ∨ CK0N
+    wire lg_or = u68_y[3];          // NXP0 ∨ DOC
+    wire lg_x, lg_n, oks_a, oks_b, h0, h1, f4a, irqs0, irqs1;
+    wire [1:0] u62_nc, u69_nc, u44_nc;
+    wire u71_nc;
+    // U68（74S32）：ABQN、/AWE、USEL の OR、LG の OR
+    ttl_74s32 u68 (.a({nxport[0], CRLDN, AWQN, ABTN}), .b({doc, CK0N, c16, WPHN}), .y(u68_y));
+    // U40（74LS04）：DBCH、A6 の反転（ch1 の SRC・DST の取込み）、OP の CH の反転、LA、NXP3 の反転（U33 の /G）、DOCN
+    ttl_74s04 u40 (.a({doc, nxport[3], LAN, op_ch, cpu_a[6], DBCHN}), .y({DOCN, NX3N, LA, OPCHN, CH6N, DBCH}));
+    // U62（74LS04）：OP の向きの反転（PD の /OE）、PSC・PDC・HRC（U72 の門）
+    ttl_74s04 u62 (.a({2'b00, HRCN, PDCN, PSCN, op_w}), .y({u62_nc, HRC, PDC, PSC, OPWN}));
+    // U41（74LS08）：BUSYN ＝ P2N ∧ P1N（U9–U10 へ）、HOLD、F4
+    ttl_74s08 u41 (.a({op_fmt[2], h0, P2N1, P2N0}), .b({f4a, h1, P1N1, P1N0}), .y({f4, hold, busyn1, busyn0}));
+    // U42（74LS27）：LG ＝ ¬(NXP3 ∨ NXP2 ∨ ¬((NXP1 ⊕ NXP0) ∧ (NXP0 ∨ DOC)))、HOLD の 2 個の NOR
+    // （HOLD ＝ ¬SX ∧ ¬CRUNN ∧ SRC ＝ 0）
+    ttl_74ls27 u42 (.a({db_src[1], SX, nxport[3]}), .b({db_src[2], CRUNN, nxport[2]}), .c({db_src[3], db_src[0], lg_n}),
+                    .y({h1, h0, lg}));
+    // U43（74LS27）：IMM0・IMM1（発生源 0）、F4 の NOR（FORMAT の bit 1・0）
+    ttl_74ls27 u43 (.a({op_fmt[1], trg1[0], trg0[0]}), .b({op_fmt[0], trg1[1], trg0[1]}), .c({1'b0, trg1[2], trg0[2]}),
+                    .y({f4a, imm1, imm0}));
+    // U63（74LS00）：BUSY（REQ へ）、DONE ∨ ERROR
+    ttl_74s00 u63 (.a({DONEN1, DONEN0, P2N1, P2N0}), .b({ERRN1, ERRN0, P1N1, P1N0}), .y({irqs1, irqs0, BUSY1, BUSY0}));
+    // U69（74LS03）：IRQ ＝ IRQ_EN ∧ (DONE ∨ ERROR) を開放コレクタで（引上げはレベル 3 の線の側）
+    ttl_74s03 u69 (.a({2'b00, trg1[5], trg0[5]}), .b({2'b00, irqs1, irqs0}), .y({u69_nc, irq3n, irq3n}));
+    // U44（74S86）：T3 ＝ S3 ⊕ F4、LG の XOR
+    ttl_74s86 u44 (.a({2'b00, nxport[1], k_shift[3]}), .b({2'b00, nxport[0], f4}), .y({u44_nc, lg_x, T3}));
+    // U70（74S00）：USEL、OKS、NX の有効（NXV ＝ GR ∨ GW）、LG の NAND
+    ttl_74s00 u70 (.a({lg_x, GRN, oks_a, INFN}), .b({lg_or, GWN, oks_b, usel_or}), .y({lg_n, nxv, oks, usel}));
+    // U71（74S10）：OKS の 2 個の NAND（DOC で OKD か OKN、W ＝ U33 の /Y）
+    ttl_74s10 u71 (.a({1'b0, DOCN, doc}), .b({1'b0, atr[4], atr[3]}), .c({1'b0, u33_w, u33_w}), .y({u71_nc, oks_b, oks_a}));
+
+`undef FCK_S1
+`undef FCK_S2
+`undef FCK_S3
+`undef FCK_L1
+`undef FCK_L2
+`undef FCK_L3
+`undef FCK_M
+`undef FCK_PS
+`undef FCK_PD
+`undef FCK_HR
+`undef FCE_S
+`undef FCE_L
+`undef FCE_PS
+`undef FCE_PD
+`undef FCE_HR
 endmodule
 
 `default_nettype wire

@@ -212,7 +212,7 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 | s_si | Fabric の Shift In（STB1：q3＋tCO＋STB）→ APS の SI5・DSQ の SID（次の q0、tSU） | 62.5 | 55.0 | 7.5 |
 | p_ids | Fabric の書込み：FD（OP ＝ q0＋42 から ANX まで 110）が SI5・SID↑（q3＋tCO＋STB の最小 0）より前（tIDS 0） | 187.5 | 152.0 | 35.5 |
 | p_ir5 | Fabric の Shift In の終わり：SI5↓（q0＋tCO＋STB）→ 67401 の IR↑（tIRH）→ HLF の IR5 → Fabric の RDY（次の MCLK ＝ q2＋tCO、tSU） | 125.0 | 110.0 | 15.0 |
-| p_ir2 | SID↓（q0＋tCO＋STB）→ 67401 の IR↑（tIRH）→ U55（74LS21）→ U62–U63（74LS32、DOC ∨）→ Fabric の RDY（次の MCLK、tSU） | 125.0 | 122.0 | 3.0 |
+| p_ir2 | SID↓（q0＋tCO＋STB）→ 67401 の IR↑（tIRH）→ U55（74LS21）→ Fabric の RDY2（次の MCLK、tSU）。DOC 子基板があると本体 DAC の FIFO は書かれず IR が 1 なので、DOC との OR（74LS32）は DR-182 で省いた | 125.0 | 100.0 | 25.0 |
 | a_repl | ORQ（q2＋tCO）→ ACT の REPL → ANB（次の q0、tSU） | 125.0 | 65.0 | 60.0 |
 | a_or | SO5↓（q1＋tCO）→ 67401 の OR（tORH）→ HLF → APS の ORQ（次の取込みの前の q2 ＝ 早くて次のスロットの q2、tSU） | 312.5 | 125.0 | 187.5 |
 | d_or | SO2↓（q1＋tCO）→ 67401 の OR（tORH）→ U55（74LS21）→ DSQ の ORQD（q3、tSU）。毎スロットの取込みに要る | 125.0 | 115.0 | 10.0 |
@@ -234,7 +234,7 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 
 - 余裕の薄いところは、port 7 の読出しの SEL の道（1.5 ns。子基板のヘッダを 2 度渡る前は 4.5）、書込みの番地の保持（6.0）、R の進めの道（6.0）、WC（9.5）、DTACK（9.5）。port 7 の読出しは HM6264P-12（tACS 120）では間に合わない（−18.5）ので、Temporal RAM を HM6264P-10 にした（DR-155 の Staging RAM と同じ品。LOG-29）。
 - SEL の道が足りなくなったら、W と R の上位 3 bit を別の 74S138 で解読し、74S157×2 で /CS を選ぶ（SEL から /CS が 74S157 の 1 段になる）。部品は 2 個増え（74S138、74S157×2、74S00 が要らなくなる）、SEL の道は約 12 ns 速くなる [O]。
-- 05 の余裕の薄いところは、Fabric の port 2 の書込みの後の IR（p_ir2、3 ns）、BS2 の道（5.5）、SI を APS・DSQ が見る道（s_si、7.5）、カウンタの許可（8.5）、本体 DAC の d_or（10。DR-174 までは tORH を軍用の 70 で数えて 0）。p_ir2 が足りなければ、Fabric は port 2 の準備を 1 スロット遅れて見る（書込みの速さが落ちるだけで、語は失わない）。RDY2 の 74LS32（DOC ∨）は、DOC 子基板があると本体 DAC の FIFO は書かれず空で IR が 1 なので省けて、約 22 ns あく [O]。d_or は続くスロットで取り込むとき（8 MHz の入力で N＝2・3。標本化が 2.7〜4 MHz の Bend の領域）だけ要り、N≧4 では 1 スロット余分にあく。足りなければ ORQD が 0 になり、その取込みは UNDERRUN で前の語を保つ。ORQ を q3 の縁で取ると a_repl が 1 周期になって 2.5 ns 足りないので、q2 の縁で取る（LOG-30）。
+- 05 の余裕の薄いところは、BS2 の道（5.5）、SI を APS・DSQ が見る道（s_si、7.5）、カウンタの許可（8.5）、本体 DAC の d_or（10。DR-174 までは tORH を軍用の 70 で数えて 0）。Fabric の port 2 の書込みの後の IR（p_ir2）は 3 ns だったが、RDY2 の 74LS32（DOC ∨）を DR-182 で省いて 25 ns になった（DOC 子基板があると本体 DAC の FIFO は書かれず空で IR が 1 なので、IR をそのまま RDY2 にする）[P]。p_ir2 が足りなければ、Fabric は port 2 の準備を 1 スロット遅れて見る（書込みの速さが落ちるだけで、語は失わない）。d_or は続くスロットで取り込むとき（8 MHz の入力で N＝2・3。標本化が 2.7〜4 MHz の Bend の領域）だけ要り、N≧4 では 1 スロット余分にあく。足りなければ ORQD が 0 になり、その取込みは UNDERRUN で前の語を保つ。ORQ を q3 の縁で取ると a_repl が 1 周期になって 2.5 ns 足りないので、q2 の縁で取る（LOG-30）。
 - ACK の道は ACLK の 1 周期に入る必要がある。いちばん長い k_rco2（95 ns）から、外部クロックの上限は約 10.5 MHz [P][V]（DR-035 のジャンパで、これより速いクロックでは分周が狂う）。
 
 ## 07　エミュレータとの関係と確かめ方
