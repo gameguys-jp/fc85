@@ -1,0 +1,91 @@
+"""盤を Freerouting で配線する（pcb.md §05 の 7）。
+
+  py tools/schematic/route.py <基板> <作業のフォルダ> [--passes n] [--optimize]
+
+1. 保存した盤の写しから DSN を書き出す（kicad_dsn.py を KiCad 同梱の Python で。盤は読むだけ）。
+   内側の層の面（電源の層の zone）は DSN の plane になり、Freerouting は面につながるピンを結ばれたものとして扱う。
+2. Freerouting の CLI で SES を作る。統計の送信は切る。
+3. 盤に入れるのは ses.py（KiCad で盤を開いて）。
+
+Konnect の export_specctra_dsn・route_specctra_dsn は使わない：前者は 2 層・表面の部品・丸と四角のパッドに限り
+（DIP の 1 番ピンの角丸で断る）、後者は PATH の Java で jar を起動する（Freerouting 2.4 以降は Java 25 が要る）。
+
+環境変数：KICAD_PYTHON（既定は C:/Program Files/KiCad/10.0/bin/python.exe）、FREEROUTING（freerouting-cli の実行ファイル）。
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+EDGE_INSET_UM = 350     # KiCad の縁の間隔 0.5 mm に収めるため、DSN の外形を内へ寄せる（Freerouting は外形から 0.2 mm 弱しか離さない）
+
+
+def inset_boundary(dsn, d=EDGE_INSET_UM):
+    """DSN の外形（軸に沿った長方形）を d µm 内へ寄せる。DSN は配線のための中間のファイル。"""
+    t = dsn.read_text(encoding='utf-8')
+    m = re.search(r'\(boundary\s*\(path pcb 0\s+([-\d.\s]+)\)', t)
+    v = [float(x) for x in m.group(1).split()]
+    xs, ys = v[0::2], v[1::2]
+    if len(set(xs)) != 2 or len(set(ys)) != 2:
+        print('外形が長方形でないので寄せない')
+        return
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    nx = [x0 + d if x == x0 else x1 - d for x in xs]
+    ny = [y0 + d if y == y0 else y1 - d for y in ys]
+    pts = '  '.join(f'{x:g} {y:g}' for x, y in zip(nx, ny))
+    dsn.write_text(t[:m.start(1)] + pts + t[m.end(1):], encoding='utf-8')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('board')
+    ap.add_argument('work')
+    ap.add_argument('--passes', type=int, default=30)
+    ap.add_argument('--optimize', action='store_true', help='配線のあとの最適化も回す（時間がかかる）')
+    ap.add_argument('--tag', default='')
+    a = ap.parse_args()
+    py = os.environ.get('KICAD_PYTHON', 'C:/Program Files/KiCad/10.0/bin/python.exe')
+    fr = os.environ.get('FREEROUTING')
+    if not fr:
+        print('FREEROUTING に freerouting-cli の場所を入れる')
+        return 1
+    work = Path(a.work)
+    work.mkdir(parents=True, exist_ok=True)
+    pcb = ROOT / 'hardware' / 'pcb' / a.board / f'fc85_{a.board}.kicad_pcb'
+    stem = f'{a.board}{a.tag}'
+    dsn, ses, log = work / f'{stem}.dsn', work / f'{stem}.ses', work / f'{stem}.log'
+    for f in (dsn, ses):
+        if f.exists():
+            f.unlink()
+    r = subprocess.run([py, str(HERE / 'kicad_dsn.py'), str(pcb), str(dsn)], capture_output=True, text=True)
+    print(r.stdout.strip() or r.stderr.strip()[-500:])
+    if r.returncode:
+        return 1
+    inset_boundary(dsn)
+    args = [fr, '-de', str(dsn), '-do', str(ses),
+            f'--router.autorouter.max_passes={a.passes}',
+            '--router.automatic_neckdown=false',     # ピンの手前で 0.15 mm に細くしない（最小の線幅 0.2 mm）
+            '--router.job_timeout=04:00:00',
+            '--gui.enabled=false',
+            '--usage_and_diagnostic_data.disable_analytics=true',
+            '--profile.allow_telemetry=false']
+    if not a.optimize:
+        args += ['--router.optimizer.enabled=false', '--router.optimizer.max_passes=0']
+    t0 = time.time()
+    with open(log, 'w', encoding='utf-8') as lf:
+        p = subprocess.run(args, stdout=lf, stderr=subprocess.STDOUT)
+    tail = [l for l in log.read_text(encoding='utf-8', errors='replace').splitlines()
+            if 'pass #' in l or 'completed' in l or 'ERROR' in l or 'WARN' in l]
+    for l in tail[-6:]:
+        print(l[24:260])
+    print(f'Freerouting 終了 {p.returncode}、{time.time() - t0:.0f} 秒、SES', 'あり' if ses.exists() else 'なし')
+    return 0 if ses.exists() else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

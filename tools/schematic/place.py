@@ -239,7 +239,10 @@ def main(argv=None):
             draw(a.png, W, H, boxes, holes, getattr(L, 'REGIONS', {}))
         if bad or not a.apply:
             return 1 if bad else 0
-        pls = [{'reference': r, 'x': round(OX + x, 4), 'y': round(OY + y, 4), 'rotation': rr} for r, (x, y, rr) in P.items()]
+        # 下面に返した部品（flip は閉じた盤でしかできない）は、定義の BACK の位置と角度に置く。重なりの確かめは上面の箱のまま
+        back = getattr(L, 'BACK', {})
+        pls = [{'reference': r, 'x': round(OX + x, 4), 'y': round(OY + y, 4), 'rotation': rr}
+               for r, (x, y, rr) in ((r, back.get(r, v)) for r, v in P.items())]
         res = k.call('set_component_placements', board=pcb, placements=pls)
         print('置いた', res.get('count'))
         for r, (x, y) in holes.items():
