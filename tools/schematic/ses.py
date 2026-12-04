@@ -93,7 +93,7 @@ def main():
     if a.dry:
         return
     with Konnect() as k:
-        k.load('pcb_routing', 'pcb_board', 'project')
+        k.load('pcb_routing', 'pcb_board', 'pcb_components', 'project')
         if a.missing:
             segs, vias = missing(k, pcb, segs, vias)
         # 描く → 保存 → 保存した盤と突き合わせて欠けを入れ直す（KiCad は、描いた直後に面の塗り直しなどが
@@ -111,11 +111,20 @@ def main():
 def draw(k, pcb, segs, vias):
     t0, bad = time.time(), []
     for i, (n, l, w, p, q) in enumerate(segs):
-        try:
-            k.call('route_trace', board=pcb, net_name=n, layer=l, width=w, x1=p[0], y1=p[1], x2=q[0], y2=q[1])
-        except KonnectError as e:
-            bad.append((n, l, p, q, str(e)[:200]))
+        for tries in range(6):
+            try:
+                k.call('route_trace', board=pcb, net_name=n, layer=l, width=w, x1=p[0], y1=p[1], x2=q[0], y2=q[1])
+                break
+            except KonnectError as e:
+                if 'AS_NOT_READY' not in str(e) and 'AS_BUSY' not in str(e):
+                    bad.append((n, l, p, q, str(e)[:200]))
+                    break
+                if tries == 5:
+                    raise SystemExit(f'KiCad が答えない（線分 {i}）。盤を開き直し、--missing で続ける')
+                time.sleep(5)
         if i % 500 == 499:
+            # 途中で保存する（KiCad は数千本を続けて描くと落ちることがあり、保存した分から --missing で続ける）
+            save(k, pcb)
             print(f'  線分 {i + 1}/{len(segs)}  {time.time() - t0:.0f} 秒', flush=True)
     for n, x, y, d, h in vias:
         try:
@@ -143,15 +152,23 @@ def saved(pcb):
     return seg, via
 
 
-def missing(k, pcb, segs, vias):
-    """盤を保存し、保存した盤にない線分とビアを返す。網の違うビア（KiCad が面の網に付け替えたもの）は消す。"""
+def save(k, pcb):
+    """KiCad が答えるようになるのを待って保存する。"""
     for _ in range(30):
         try:
             k.call('get_component_list', board=pcb)
-            break
-        except KonnectError:
+            k.call('save_project')
+            return
+        except KonnectError as e:
+            if not any(s in str(e) for s in ('AS_NOT_READY', 'AS_BUSY', 'AS_UNHANDLED', 'not running')):
+                raise
             time.sleep(5)
-    k.call('save_project')
+    raise SystemExit('KiCad が答えない（落ちたら盤を開き直し、--missing で続ける）')
+
+
+def missing(k, pcb, segs, vias):
+    """盤を保存し、保存した盤にない線分とビアを返す。網の違うビア（KiCad が面の網に付け替えたもの）は消す。"""
+    save(k, pcb)
     have, hv = saved(pcb)
     r = lambda v: round(v, 3)
     ms = [s for s in segs if (s[1], s[0], min((r(s[3][0]), r(s[3][1])), (r(s[4][0]), r(s[4][1]))),
