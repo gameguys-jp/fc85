@@ -5,9 +5,10 @@ Konnect の export_specctra_dsn と apply_specctra_ses は、2 層・表面の�
 （tools/schematic/route.py）、配線の結果はこの道具で 1 本ずつ route_trace・add_via で入れる。盤のファイルは
 文字で書き換えない。
 
-  py tools/schematic/ses.py <基板> <in.ses> [--dry] [--clear]
+  py tools/schematic/ses.py <基板> <in.ses> [--dry] [--missing]
 
---dry は数えるだけ。--clear は先に盤の配線とビアを消す（やり直し用）。
+描いたあと盤を保存し、保存した盤のファイル（読むだけ）と SES を突き合わせて、欠けた線とビアを入れ直す。
+--dry は数えるだけ。--missing は、前に描いた盤に欠けた分だけを入れる。
 """
 import argparse
 import re
@@ -81,7 +82,8 @@ def main():
     ap.add_argument('board')
     ap.add_argument('ses')
     ap.add_argument('--dry', action='store_true')
-    ap.add_argument('--clear', action='store_true')
+    ap.add_argument('--missing', action='store_true',
+                    help='保存した盤と突き合わせ、欠けた線とビアだけ入れる（網の違うビアは消す）')
     a = ap.parse_args()
     pcb = str(ROOT / 'hardware' / 'pcb' / a.board / f'fc85_{a.board}.kicad_pcb')
     wires, vias = read(a.ses)
@@ -91,29 +93,80 @@ def main():
     if a.dry:
         return
     with Konnect() as k:
-        k.load('pcb_routing', 'pcb_board')
-        if a.clear:
-            old = k.call('query_traces', board=pcb)
-            for t in old.get('traces', old.get('tracks', [])):
-                k.call('delete_trace', board=pcb, uuid=t['uuid'])
-        t0, bad = time.time(), []
-        for i, (n, l, w, p, q) in enumerate(segs):
-            try:
-                k.call('route_trace', board=pcb, net_name=n, layer=l, width=w,
-                       x1=p[0], y1=p[1], x2=q[0], y2=q[1])
-            except KonnectError as e:
-                bad.append((n, l, p, q, str(e)[:200]))
-            if i % 500 == 499:
-                print(f'  線分 {i + 1}/{len(segs)}  {time.time() - t0:.0f} 秒', flush=True)
-        for n, x, y, d, h in vias:
-            try:
-                k.call('add_via', board=pcb, net_name=n, x=x, y=y, pad_size=d, drill=h)
-            except KonnectError as e:
-                bad.append((n, 'via', (x, y), None, str(e)[:200]))
-        print(f'入れた 線分 {len(segs) - sum(1 for b in bad if b[1] != "via")}、'
-              f'ビア {len(vias) - sum(1 for b in bad if b[1] == "via")}、失敗 {len(bad)}、{time.time() - t0:.0f} 秒')
-        for b in bad[:10]:
-            print('  失敗', b)
+        k.load('pcb_routing', 'pcb_board', 'project')
+        if a.missing:
+            segs, vias = missing(k, pcb, segs, vias)
+        # 描く → 保存 → 保存した盤と突き合わせて欠けを入れ直す（KiCad は、描いた直後に面の塗り直しなどが
+        # 重なると、受け付けた変更を落とすことがある。LOG-48）
+        for rnd in range(4):
+            draw(k, pcb, segs, vias)
+            segs, vias = missing(k, pcb, segs, vias)
+            if not segs and not vias:
+                print('保存した盤に全部ある')
+                return 0
+        print('欠けが残った', len(segs), len(vias))
+        return 1
+
+
+def draw(k, pcb, segs, vias):
+    t0, bad = time.time(), []
+    for i, (n, l, w, p, q) in enumerate(segs):
+        try:
+            k.call('route_trace', board=pcb, net_name=n, layer=l, width=w, x1=p[0], y1=p[1], x2=q[0], y2=q[1])
+        except KonnectError as e:
+            bad.append((n, l, p, q, str(e)[:200]))
+        if i % 500 == 499:
+            print(f'  線分 {i + 1}/{len(segs)}  {time.time() - t0:.0f} 秒', flush=True)
+    for n, x, y, d, h in vias:
+        try:
+            k.call('add_via', board=pcb, net_name=n, x=x, y=y, pad_size=d, drill=h)
+        except KonnectError as e:
+            bad.append((n, 'via', (x, y), None, str(e)[:200]))
+    print(f'描いた 線分 {len(segs)}、ビア {len(vias)}、失敗 {len(bad)}、{time.time() - t0:.0f} 秒')
+    for b in bad[:10]:
+        print('  失敗', b)
+
+
+def saved(pcb):
+    """保存した盤のファイルを読むだけで、線分 {(層, 網, 端, 端)} とビア {位置: (網, uuid)} を出す。"""
+    t = Path(pcb).read_text(encoding='utf-8')
+    r = lambda v: round(float(v), 3)
+    seg = set()
+    for m in re.finditer(r'\(segment\s*\(start ([-\d.]+) ([-\d.]+)\)\s*\(end ([-\d.]+) ([-\d.]+)\)'
+                         r'.*?\(layer "([^"]+)"\)\s*\(net "([^"]*)"\)', t, re.S):
+        p, q = (r(m.group(1)), r(m.group(2))), (r(m.group(3)), r(m.group(4)))
+        seg.add((m.group(5), m.group(6), min(p, q), max(p, q)))
+    via = {}
+    for m in re.finditer(r'\(via\s*(?:\(\w+[^()]*\)\s*)*?\(at ([-\d.]+) ([-\d.]+)\).*?\(net "([^"]*)"\)\s*'
+                         r'\(uuid "([^"]+)"\)', t, re.S):
+        via[(r(m.group(1)), r(m.group(2)))] = (m.group(3), m.group(4))
+    return seg, via
+
+
+def missing(k, pcb, segs, vias):
+    """盤を保存し、保存した盤にない線分とビアを返す。網の違うビア（KiCad が面の網に付け替えたもの）は消す。"""
+    for _ in range(30):
+        try:
+            k.call('get_component_list', board=pcb)
+            break
+        except KonnectError:
+            time.sleep(5)
+    k.call('save_project')
+    have, hv = saved(pcb)
+    r = lambda v: round(v, 3)
+    ms = [s for s in segs if (s[1], s[0], min((r(s[3][0]), r(s[3][1])), (r(s[4][0]), r(s[4][1]))),
+                              max((r(s[3][0]), r(s[3][1])), (r(s[4][0]), r(s[4][1])))) not in have]
+    mv = []
+    for v in vias:
+        got = hv.get((r(v[1]), r(v[2])))
+        if got and got[0] == v[0]:
+            continue
+        if got:
+            print('  網の違うビアを消す', v[0], got)
+            k.call('delete_via', board=pcb, uuid=got[1])
+        mv.append(v)
+    print(f'保存した盤との突き合わせ：欠けた線分 {len(ms)}、ビア {len(mv)}')
+    return ms, mv
 
 
 if __name__ == '__main__':
