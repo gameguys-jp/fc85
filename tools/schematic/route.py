@@ -41,6 +41,23 @@ def inset_boundary(dsn, d=EDGE_INSET_UM):
     dsn.write_text(t[:m.start(1)] + pts + t[m.end(1):], encoding='utf-8')
 
 
+def strip_wiring(dsn):
+    """DSN の (wiring …) を空にする（盤に描いた配線を、引き直しの前提にしない）。"""
+    t = dsn.read_text(encoding='utf-8')
+    i = t.find('(wiring')
+    if i < 0:
+        return
+    d, q = 0, False
+    for j in range(i, len(t)):
+        if t[j] == '"':
+            q = not q            # 網の名前（Net-(U1-Pad3) など）の中の括弧は数えない
+        elif not q:
+            d += {'(': 1, ')': -1}.get(t[j], 0)
+            if d == 0:
+                break
+    dsn.write_text(t[:i] + '(wiring\n    )' + t[j + 1:], encoding='utf-8')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('board')
@@ -48,6 +65,9 @@ def main():
     ap.add_argument('--passes', type=int, default=30)
     ap.add_argument('--optimize', action='store_true', help='配線のあとの最適化も回す（時間がかかる）')
     ap.add_argument('--tag', default='')
+    ap.add_argument('--fresh', action='store_true', help='盤にある配線を DSN から外し、はじめから引く')
+    ap.add_argument('--fr', action='append', default=[], metavar='KEY=VALUE',
+                    help='Freerouting の設定を足す（例 router.scoring.via_costs=20）')
     a = ap.parse_args()
     py = os.environ.get('KICAD_PYTHON', 'C:/Program Files/KiCad/10.0/bin/python.exe')
     fr = os.environ.get('FREEROUTING')
@@ -67,6 +87,8 @@ def main():
     if r.returncode:
         return 1
     inset_boundary(dsn)
+    if a.fresh:
+        strip_wiring(dsn)
     args = [fr, '-de', str(dsn), '-do', str(ses),
             f'--router.autorouter.max_passes={a.passes}',
             '--router.automatic_neckdown=false',     # ピンの手前で 0.15 mm に細くしない（最小の線幅 0.2 mm）
@@ -76,6 +98,7 @@ def main():
             '--profile.allow_telemetry=false']
     if not a.optimize:
         args += ['--router.optimizer.enabled=false', '--router.optimizer.max_passes=0']
+    args += [f'--{kv}' for kv in a.fr]
     t0 = time.time()
     with open(log, 'w', encoding='utf-8') as lf:
         p = subprocess.run(args, stdout=lf, stderr=subprocess.STDOUT)
