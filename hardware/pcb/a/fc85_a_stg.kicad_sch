@@ -15994,7 +15994,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 53.34 53.34 0)
 			(hide yes)
 			(effects
@@ -16056,7 +16056,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 109.22 53.34 0)
 			(hide yes)
 			(effects
@@ -16116,7 +16116,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-16_W7.62mm"
+		(property "Footprint" "fc85:DIP-16_W7.62mm_Pad1.5mm"
 			(at 167.64 58.42 0)
 			(hide yes)
 			(effects
@@ -16176,7 +16176,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-16_W7.62mm"
+		(property "Footprint" "fc85:DIP-16_W7.62mm_Pad1.5mm"
 			(at 228.6 58.42 0)
 			(hide yes)
 			(effects
@@ -16236,7 +16236,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-16_W7.62mm"
+		(property "Footprint" "fc85:DIP-16_W7.62mm_Pad1.5mm"
 			(at 289.56 58.42 0)
 			(hide yes)
 			(effects
@@ -16296,7 +16296,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-16_W7.62mm"
+		(property "Footprint" "fc85:DIP-16_W7.62mm_Pad1.5mm"
 			(at 350.52 58.42 0)
 			(hide yes)
 			(effects
@@ -16356,7 +16356,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-16_W7.62mm"
+		(property "Footprint" "fc85:DIP-16_W7.62mm_Pad1.5mm"
 			(at 411.48 58.42 0)
 			(hide yes)
 			(effects
@@ -16416,7 +16416,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-16_W7.62mm"
+		(property "Footprint" "fc85:DIP-16_W7.62mm_Pad1.5mm"
 			(at 472.44 58.42 0)
 			(hide yes)
 			(effects
@@ -16476,7 +16476,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-16_W7.62mm"
+		(property "Footprint" "fc85:DIP-16_W7.62mm_Pad1.5mm"
 			(at 533.4 58.42 0)
 			(hide yes)
 			(effects
@@ -16536,7 +16536,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-16_W7.62mm"
+		(property "Footprint" "fc85:DIP-16_W7.62mm_Pad1.5mm"
 			(at 594.36 58.42 0)
 			(hide yes)
 			(effects
@@ -16596,7 +16596,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 655.32 55.88 0)
 			(hide yes)
 			(effects
@@ -16656,7 +16656,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 716.28 55.88 0)
 			(hide yes)
 			(effects
@@ -16716,7 +16716,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 777.24 55.88 0)
 			(hide yes)
 			(effects
@@ -16776,7 +16776,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 55.88 124.46 0)
 			(hide yes)
 			(effects
@@ -16836,7 +16836,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 116.84 124.46 0)
 			(hide yes)
 			(effects
@@ -16896,7 +16896,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 177.8 124.46 0)
 			(hide yes)
 			(effects
@@ -16956,7 +16956,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 238.76 124.46 0)
 			(hide yes)
 			(effects
@@ -17016,7 +17016,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 299.72 124.46 0)
 			(hide yes)
 			(effects
@@ -17076,7 +17076,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 360.68 124.46 0)
 			(hide yes)
 			(effects
@@ -17136,7 +17136,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 421.64 124.46 0)
 			(hide yes)
 			(effects
@@ -17196,7 +17196,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 477.52 111.76 0)
 			(hide yes)
 			(effects
@@ -17256,7 +17256,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 528.32 111.76 0)
 			(hide yes)
 			(effects
@@ -17316,7 +17316,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 571.5 114.3 0)
 			(hide yes)
 			(effects
@@ -17376,7 +17376,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 614.68 111.76 0)
 			(hide yes)
 			(effects
@@ -17436,7 +17436,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 665.48 111.76 0)
 			(hide yes)
 			(effects
@@ -17496,7 +17496,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 708.66 114.3 0)
 			(hide yes)
 			(effects
@@ -17556,7 +17556,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 751.84 104.14 0)
 			(hide yes)
 			(effects
@@ -17616,7 +17616,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 50.8 165.1 0)
 			(hide yes)
 			(effects
@@ -17676,7 +17676,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 101.6 165.1 0)
 			(hide yes)
 			(effects
@@ -17736,7 +17736,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 152.4 165.1 0)
 			(hide yes)
 			(effects
@@ -17796,7 +17796,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 203.2 165.1 0)
 			(hide yes)
 			(effects
@@ -17856,7 +17856,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 254 165.1 0)
 			(hide yes)
 			(effects
@@ -17916,7 +17916,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 297.18 177.8 0)
 			(hide yes)
 			(effects
@@ -17976,7 +17976,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 340.36 167.64 0)
 			(hide yes)
 			(effects
@@ -18036,7 +18036,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 391.16 167.64 0)
 			(hide yes)
 			(effects
@@ -18096,7 +18096,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 441.96 167.64 0)
 			(hide yes)
 			(effects
@@ -18156,7 +18156,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 492.76 167.64 0)
 			(hide yes)
 			(effects
@@ -18216,7 +18216,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 535.94 177.8 0)
 			(hide yes)
 			(effects
@@ -18276,7 +18276,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 579.12 167.64 0)
 			(hide yes)
 			(effects
@@ -18336,7 +18336,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 629.92 167.64 0)
 			(hide yes)
 			(effects
@@ -18396,7 +18396,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 680.72 167.64 0)
 			(hide yes)
 			(effects
@@ -18456,7 +18456,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 723.9 177.8 0)
 			(hide yes)
 			(effects
@@ -18518,7 +18518,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-28_W15.24mm"
+		(property "Footprint" "fc85:DIP-28_W15.24mm_Pad1.5mm"
 			(at 772.16 187.96 0)
 			(hide yes)
 			(effects
@@ -18580,7 +18580,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-28_W15.24mm"
+		(property "Footprint" "fc85:DIP-28_W15.24mm_Pad1.5mm"
 			(at 55.88 254 0)
 			(hide yes)
 			(effects
@@ -18642,7 +18642,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-28_W15.24mm"
+		(property "Footprint" "fc85:DIP-28_W15.24mm_Pad1.5mm"
 			(at 116.84 254 0)
 			(hide yes)
 			(effects
@@ -18704,7 +18704,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-28_W15.24mm"
+		(property "Footprint" "fc85:DIP-28_W15.24mm_Pad1.5mm"
 			(at 177.8 254 0)
 			(hide yes)
 			(effects
@@ -18766,7 +18766,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-28_W15.24mm"
+		(property "Footprint" "fc85:DIP-28_W15.24mm_Pad1.5mm"
 			(at 238.76 254 0)
 			(hide yes)
 			(effects
@@ -18828,7 +18828,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-28_W15.24mm"
+		(property "Footprint" "fc85:DIP-28_W15.24mm_Pad1.5mm"
 			(at 299.72 254 0)
 			(hide yes)
 			(effects
@@ -18890,7 +18890,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-28_W15.24mm"
+		(property "Footprint" "fc85:DIP-28_W15.24mm_Pad1.5mm"
 			(at 360.68 254 0)
 			(hide yes)
 			(effects
@@ -18952,7 +18952,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-28_W15.24mm"
+		(property "Footprint" "fc85:DIP-28_W15.24mm_Pad1.5mm"
 			(at 421.64 254 0)
 			(hide yes)
 			(effects
@@ -19013,7 +19013,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-28_W15.24mm_Socket"
+		(property "Footprint" "fc85:DIP-28_W15.24mm_Socket_Pad1.5mm"
 			(at 480.06 259.08 0)
 			(hide yes)
 			(effects

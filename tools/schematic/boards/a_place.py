@@ -18,7 +18,7 @@ IC は回路図のシートごとに Packer で詰める（11.43 mm の列、パ
 - Main RAM・Staging RAM と文字 ROM → 後ろの左。
 - ACRTC とブリッジ・VRAM → 中ほどの右。表示とエンコーダ → 後ろの右（映像 OUT の近く）。あふれは入力基板の下。
 """
-from placegrid import Packer, decaps, hole_box, layout_of
+from placegrid import Packer, decaps, hole_box, improve, layout_of
 
 W, H = 400.0, 270.0
 OX, OY = 25.4, 25.4
@@ -55,7 +55,7 @@ FRONT_L = (8.0, 117.0, 200.0, 269.5)       # カートリッジの所は予約�
 FRONT_R = (200.0, 117.0, 384.5, 269.5)     # 入力基板の下を含む
 
 
-def layout(court):
+def layout(court, pads=None, fp=None):
     pk = Packer(court, decaps('a'))
     for hx, hy in HOLES.values():
         pk.reserve(hole_box(hx, hy), '穴')
@@ -110,6 +110,9 @@ def layout(court):
         left = pk.pack(left, area)
     if left:
         print(f'入らない IC {len(left)}：{left}')
+    # 列ごとに IC を縦へ広げ、IC の間を横の線の通り道にする（b_place.py と同じ。LOG-53）
+    for area in (FRONT_L, BACK_L, BACK_R, FRONT_R):
+        pk.spread(area)
 
     # CPU のまわりの部品（電源投入のリセット、引上げ）
     rest += ['C22', 'D1', 'R21', 'R22', 'R23', 'RN1', 'RN2', 'RN3', 'RN4']
@@ -117,4 +120,11 @@ def layout(court):
         rest = pk.flow(rest, area)
     if rest:
         print(f'入らない部品 {len(rest)}：{rest}')
-    return pk.P
+    if not (pads and fp):
+        return pk.P
+    # 詰めたあと、同じ形の IC どうしを入れ替えて、組の中のバスが横に長く走らないようにする（b_place.py と同じ。LOG-53）。
+    # 端子のそばの IC、発振器、遅延線は動かさない
+    caps = decaps('a')
+    keep = {'X1', 'X2', 'DL1'}
+    movable = [r for r in CPU + MAIN + STAGING + ACRTC + VRAM + DISP if r not in keep]
+    return improve(pk.P, 'a', pads, movable, caps, key=lambda r: (fp(r), tuple(fp(c) for c in caps.get(r, []))))

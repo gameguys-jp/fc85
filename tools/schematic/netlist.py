@@ -121,8 +121,10 @@ class Netlist:
         if part not in self.lib:
             raise BoardError(f'{ref}：parts.toml に {part} がない')
         e = self.lib[part]
+        # 基板ごとの足の置き換え（boards/<基板>.toml の [footprints]。主基板のパッドを 1.5 mm にした足など。DR-190）
+        fp = self.board.get('footprints', {}).get(e['footprint'], e['footprint'])
         self.parts[ref] = {'part': part, 'value': value or part, 'symbol': e['symbol'],
-                           'footprint': e['footprint'], 'near': near}
+                           'footprint': fp, 'near': near}
         for pin, net in e.get('power', {}).items():
             self.connect(ref, str(pin), net)
         for pin in e.get('nc', []):

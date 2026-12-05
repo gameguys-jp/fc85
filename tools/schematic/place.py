@@ -11,6 +11,7 @@ import argparse
 import inspect
 import json
 import math
+import os
 import pathlib
 import re
 import sys
@@ -113,6 +114,149 @@ def wire(P, fpid, pd, nets, layers):
     return total, count, per
 
 
+def crossing(P, fpid, pd, nets, W, H, layers, pad_r=0.8, step=20.0):
+    """縦・横の線で盤を切り、線をまたぐ最短の木の辺（需要）と、線の上のパッドの弦を除いて通せる本数（容量、信号の層 2 枚）を比べる。
+    帯（step mm）ごとに比のいちばん高い所を返す。子基板の配線が収まった盤は 25% 以下、Temporal は 38%（LOG-53）。"""
+    pins = []          # (x, y)
+    for ref, (x, y, r) in P.items():
+        if ref in fpid:
+            for off in pd(fpid[ref]).values():
+                dx, dy = turn(off[0], off[1], r)
+                pins.append((x + dx, y + dy))
+    edges = []
+    for name, ps in nets.items():
+        if layers >= 4 and name in PLANES:
+            continue
+        pts = []
+        for ref, num in ps:
+            off = pd(fpid[ref]).get(str(num)) if ref in P and ref in fpid else None
+            if off is not None:
+                x, y, r = P[ref]
+                dx, dy = turn(off[0], off[1], r)
+                pts.append((x + dx, y + dy))
+        if len(pts) < 2:
+            continue
+        inn, out = [pts[0]], pts[1:]
+        while out:
+            d, a, z = min(((abs(a[0] - z[0]) + abs(a[1] - z[1]), a, z) for a in inn for z in out), key=lambda v: v[0])
+            edges.append((a, z))
+            inn.append(z)
+            out.remove(z)
+
+    def cap(i, c, other):
+        cuts = []
+        for p in pins:
+            d = abs(p[i] - c)
+            if d < pad_r:
+                h = (pad_r * pad_r - d * d) ** 0.5
+                cuts.append((p[1 - i] - h, p[1 - i] + h))
+        cuts.sort()
+        n, pos = 0, 0.0
+        for a, z in cuts + [(other, other)]:
+            if a > pos:
+                n += max(0, int((a - pos - 0.2) / TRACK_PITCH))
+            pos = max(pos, z)
+        return 2 * n
+
+    res = {}
+    for i, span, other in ((0, W, H), (1, H, W)):
+        rows, lo = [], 0.0
+        while lo < span:
+            worst, c = None, lo + 0.25
+            while c < min(lo + step, span):
+                dem = sum(1 for a, z in edges if (a[i] - c) * (z[i] - c) < 0)
+                r = dem / max(cap(i, c, other), 1)
+                if worst is None or r > worst[0]:
+                    worst = (r, c, dem)
+                c += 0.5
+            rows.append((lo,) + worst)
+            lo += step
+        res['xy'[i]] = rows
+    return res
+
+
+def congestion(P, fpid, pd, nets, W, H, layers, pad_r=0.8, cell=5.0, png=None):
+    """混み具合の地図（RUDY）：最短の木の辺ごとに、線の長さを外接の箱に一様に配り、cell mm の升ごとに
+    横・縦の需要（線の長さ）と、升を横・縦に抜けられる本数 × 升の幅（パッドの弦を除く、信号の層 2 枚）を比べる。
+    線で切る比（crossing）は盤の幅で均すので、コネクタの列のような局所の壁が見えない。こちらは見える。"""
+    import numpy as np
+    nx, ny = int(math.ceil(W / cell)), int(math.ceil(H / cell))
+    dem_h, dem_v = np.zeros((ny, nx)), np.zeros((ny, nx))
+    pins = []
+    skip = set(filter(None, os.environ.get('FC85_NOBLOCK', '').split(',')))     # 試し：道をふさがないとみなす部品
+    for ref, (x, y, r) in P.items():
+        if ref in fpid and ref not in skip:
+            for off in pd(fpid[ref]).values():
+                dx, dy = turn(off[0], off[1], r)
+                pins.append((x + dx, y + dy))
+    for name, ps in nets.items():
+        if layers >= 4 and name in PLANES:
+            continue
+        pts = []
+        for ref, num in ps:
+            off = pd(fpid[ref]).get(str(num)) if ref in P and ref in fpid else None
+            if off is not None:
+                x, y, r = P[ref]
+                dx, dy = turn(off[0], off[1], r)
+                pts.append((x + dx, y + dy))
+        inn, out = pts[:1], pts[1:]
+        while out:
+            d, a, z = min(((abs(a[0] - z[0]) + abs(a[1] - z[1]), a, z) for a in inn for z in out), key=lambda v: v[0])
+            inn.append(z)
+            out.remove(z)
+            x0, x1 = sorted((a[0], z[0]))
+            y0, y1 = sorted((a[1], z[1]))
+            w, h = max(x1 - x0, 1.0), max(y1 - y0, 1.0)
+            # 箱に重なる升ごとに、重なりの面積 × 密度（横の線は 1/h、縦の線は 1/w）
+            cx0, cx1 = int(x0 // cell), min(nx - 1, int(min(x0 + w, W - 1e-6) // cell))
+            cy0, cy1 = int(y0 // cell), min(ny - 1, int(min(y0 + h, H - 1e-6) // cell))
+            xs = np.clip(np.minimum((np.arange(cx0, cx1 + 1) + 1) * cell, x0 + w) - np.maximum(np.arange(cx0, cx1 + 1) * cell, x0), 0, None)
+            ys = np.clip(np.minimum((np.arange(cy0, cy1 + 1) + 1) * cell, y0 + h) - np.maximum(np.arange(cy0, cy1 + 1) * cell, y0), 0, None)
+            area = np.outer(ys, xs)
+            dem_h[cy0:cy1 + 1, cx0:cx1 + 1] += area / h
+            dem_v[cy0:cy1 + 1, cx0:cx1 + 1] += area / w
+    # 升を横に抜ける本数：升の中の縦の線のうち、いちばん少ないもの（升の高さの中で、パッドの弦を除いた隙間）
+    buckets = {}
+    for p in pins:
+        buckets.setdefault((int(p[0] // cell), int(p[1] // cell)), []).append(p)
+
+    def near(ix, iy):
+        return [p for dx in (-1, 0, 1) for dy in (-1, 0, 1) for p in buckets.get((ix + dx, iy + dy), [])]
+
+    def tracks(lo, hi, cuts):
+        cuts.sort()
+        n, pos = 0, lo
+        for a, z in cuts + [(hi, hi)]:
+            if a > pos:
+                n += max(0, int((min(a, hi) - pos - 0.2) / TRACK_PITCH))
+            pos = max(pos, z)
+        return 2 * n
+
+    ratio_h, ratio_v = np.zeros((ny, nx)), np.zeros((ny, nx))
+    for iy in range(ny):
+        for ix in range(nx):
+            ps = near(ix, iy)
+            xa, ya = ix * cell, iy * cell
+            ch = min(tracks(ya, ya + cell, [(p[1] - (pad_r ** 2 - (p[0] - c) ** 2) ** 0.5, p[1] + (pad_r ** 2 - (p[0] - c) ** 2) ** 0.5)
+                                             for p in ps if abs(p[0] - c) < pad_r]) for c in np.arange(xa + 0.25, xa + cell, 0.5))
+            cv = min(tracks(xa, xa + cell, [(p[0] - (pad_r ** 2 - (p[1] - c) ** 2) ** 0.5, p[0] + (pad_r ** 2 - (p[1] - c) ** 2) ** 0.5)
+                                             for p in ps if abs(p[1] - c) < pad_r]) for c in np.arange(ya + 0.25, ya + cell, 0.5))
+            ratio_h[iy, ix] = dem_h[iy, ix] / max(ch * cell, 1e-6)
+            ratio_v[iy, ix] = dem_v[iy, ix] / max(cv * cell, 1e-6)
+    if png:
+        import matplotlib
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+        fig, axs = plt.subplots(1, 2, figsize=(16, 16 * H / W / 2 + 0.6), dpi=90)
+        for ax, m, t in ((axs[0], ratio_h, 'horizontal'), (axs[1], ratio_v, 'vertical')):
+            im = ax.imshow(np.minimum(m, 1.5), extent=(0, W, H, 0), vmin=0, vmax=1.0, cmap='inferno')
+            ax.set_title(f'{t} demand / capacity (max {m.max():.2f})', fontsize=9)
+            ax.tick_params(labelsize=6)
+        fig.colorbar(im, ax=axs, shrink=0.7)
+        fig.savefig(png)
+    return ratio_h, ratio_v
+
+
 def load_layout(name):
     return layout_of(name)
 
@@ -150,6 +294,9 @@ def main(argv=None):
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--png', help='コートヤードの箱の図を書き出す（確かめる用）')
     ap.add_argument('--long', type=int, default=0, help='最短の木の長いネットを n 本示す')
+    ap.add_argument('--cut', action='store_true', help='縦・横の線をまたぐ配線の、需要と容量の比を示す（数十秒かかる）')
+    ap.add_argument('--pad', type=float, default=1.6, help='--cut・--heat で数える丸いパッドの径（mm）')
+    ap.add_argument('--heat', metavar='PNG', help='5 mm の升ごとの混み具合（RUDY）を数え、図を書き出す')
     a = ap.parse_args(argv)
     data = tomllib.loads((HERE / 'boards' / f'{a.board}.toml').read_text(encoding='utf-8'))
     pcb = str((ROOT / data['schematic']).with_suffix('.kicad_pcb'))
@@ -195,11 +342,17 @@ def main(argv=None):
                 pdc[f] = pads(fp_path(f))
             return pdc[f]
 
-        # 定義が court を受けるなら、部品のコートヤード（足の原点から、回転 0）を渡す（placegrid.Packer が使う）
-        if 'court' in inspect.signature(L.layout).parameters:
-            P = L.layout(court=lambda ref: cy(fpid[ref]))
-        else:
-            P = L.layout()
+        # 定義が court を受けるなら、部品のコートヤード（足の原点から、回転 0）を渡す（placegrid.Packer が使う）。
+        # pads（パッドの位置）と fp（フットプリントの名前）は、入れ替えの焼きなまし（placegrid.improve）が使う
+        params = inspect.signature(L.layout).parameters
+        kw = {}
+        if 'court' in params:
+            kw['court'] = lambda ref: cy(fpid[ref])
+        if 'pads' in params:
+            kw['pads'] = lambda ref: pd(fpid[ref])
+        if 'fp' in params:
+            kw['fp'] = lambda ref: fpid[ref]
+        P = L.layout(**kw)
 
         missing = sorted(set(fpid) - set(P) - set(holes))
         extra = sorted(set(P) - set(fpid))
@@ -235,6 +388,19 @@ def main(argv=None):
         if a.long:
             top = sorted(per.items(), key=lambda x: -x[1])[:a.long]
             print('長いネット', ', '.join(f'{k} {v:.0f}' for k, v in top))
+        if a.heat:
+            rh, rv = congestion(P, fpid, pd, net['nets'], W, H, layers, pad_r=a.pad / 2, png=a.heat)
+            for name, m in (('横', rh), ('縦', rv)):
+                v = sorted(m.ravel(), reverse=True)
+                iy, ix = divmod(int(m.argmax()), m.shape[1])
+                print(f'{name}に走る配線の混み具合（5 mm の升）：最大 {v[0]:.2f}（x {ix * 5}–{ix * 5 + 5}、y {iy * 5}–{iy * 5 + 5}）、'
+                      f'上から 1% {v[len(v) // 100]:.2f}、5% {v[len(v) // 20]:.2f}、0.6 を超える升 {sum(1 for x in v if x > 0.6)}')
+        if a.cut:
+            res = crossing(P, fpid, pd, net['nets'], W, H, layers, pad_r=a.pad / 2)
+            for axis, rows in res.items():
+                worst = max(rows, key=lambda v: v[1])
+                print(f'{"横" if axis == "x" else "縦"}に走る配線（{axis} = c の線をまたぐ）：いちばん混む所 {axis}={worst[2]:.1f} '
+                      f'{100 * worst[1]:.1f}%（帯ごと ' + ' '.join(f'{100 * r[1]:.0f}' for r in rows) + '）')
         if a.png:
             draw(a.png, W, H, boxes, holes, getattr(L, 'REGIONS', {}))
         if bad or not a.apply:

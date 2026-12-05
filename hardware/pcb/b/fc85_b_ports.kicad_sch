@@ -19653,7 +19653,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 55.88 55.88 0)
 			(hide yes)
 			(effects
@@ -19713,7 +19713,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 116.84 55.88 0)
 			(hide yes)
 			(effects
@@ -19773,7 +19773,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 177.8 55.88 0)
 			(hide yes)
 			(effects
@@ -19833,7 +19833,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 238.76 55.88 0)
 			(hide yes)
 			(effects
@@ -19893,7 +19893,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 299.72 55.88 0)
 			(hide yes)
 			(effects
@@ -19953,7 +19953,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 360.68 55.88 0)
 			(hide yes)
 			(effects
@@ -20013,7 +20013,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 421.64 55.88 0)
 			(hide yes)
 			(effects
@@ -20073,7 +20073,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 482.6 55.88 0)
 			(hide yes)
 			(effects
@@ -20133,7 +20133,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 55.88 116.84 0)
 			(hide yes)
 			(effects
@@ -20193,7 +20193,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 116.84 114.3 0)
 			(hide yes)
 			(effects
@@ -20255,7 +20255,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 175.26 114.3 0)
 			(hide yes)
 			(effects
@@ -20315,7 +20315,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 228.6 104.14 0)
 			(hide yes)
 			(effects
@@ -20375,7 +20375,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 279.4 104.14 0)
 			(hide yes)
 			(effects
@@ -20435,7 +20435,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-14_W7.62mm"
+		(property "Footprint" "fc85:DIP-14_W7.62mm_Pad1.5mm"
 			(at 322.58 106.68 0)
 			(hide yes)
 			(effects
@@ -20495,7 +20495,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 370.84 116.84 0)
 			(hide yes)
 			(effects
@@ -20555,7 +20555,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 431.8 116.84 0)
 			(hide yes)
 			(effects
@@ -20615,7 +20615,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_DIP:DIP-20_W7.62mm"
+		(property "Footprint" "fc85:DIP-20_W7.62mm_Pad1.5mm"
 			(at 492.76 116.84 0)
 			(hide yes)
 			(effects
@@ -20675,7 +20675,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_IDC:IDC-Header_2x25_P2.54mm_Vertical"
+		(property "Footprint" "fc85:IDC-Header_2x25_P2.54mm_Vertical_Pad1.5mm"
 			(at 48.26 187.96 0)
 			(hide yes)
 			(effects
@@ -20735,7 +20735,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_IDC:IDC-Header_2x25_P2.54mm_Vertical"
+		(property "Footprint" "fc85:IDC-Header_2x25_P2.54mm_Vertical_Pad1.5mm"
 			(at 96.52 187.96 0)
 			(hide yes)
 			(effects
@@ -20795,7 +20795,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x25_P2.54mm_Vertical"
+		(property "Footprint" "fc85:PinHeader_2x25_P2.54mm_Vertical_Pad1.5mm"
 			(at 144.78 187.96 0)
 			(hide yes)
 			(effects
@@ -20855,7 +20855,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x25_P2.54mm_Vertical"
+		(property "Footprint" "fc85:PinHeader_2x25_P2.54mm_Vertical_Pad1.5mm"
 			(at 193.04 187.96 0)
 			(hide yes)
 			(effects
@@ -20915,7 +20915,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x30_P2.54mm_Vertical"
+		(property "Footprint" "fc85:PinHeader_2x30_P2.54mm_Vertical_Pad1.5mm"
 			(at 241.3 193.04 0)
 			(hide yes)
 			(effects
@@ -20975,7 +20975,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x40_P2.54mm_Vertical"
+		(property "Footprint" "fc85:PinHeader_2x40_P2.54mm_Vertical_Pad1.5mm"
 			(at 289.56 205.74 0)
 			(hide yes)
 			(effects

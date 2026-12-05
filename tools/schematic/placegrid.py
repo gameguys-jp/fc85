@@ -93,12 +93,88 @@ def hole_box(x, y, r=3.5):
     return (x - r, y - r, x + r, y + r)
 
 
+def improve(P, board, pads, movable, caps, key, wx=1.5, wy=1.0, iters=300000, seed=1985):
+    """同じ形の IC どうしを入れ替えて、ネットの外接の箱の周長の和（横を wx、縦を wy 倍）を小さくする（焼きなまし）。
+    Packer は組を領域の幅いっぱいに行で並べるので、組の中のバスが横に長く走る。B では横に走る配線が
+    IC のピンの列を越える所で混み、Freerouting が収まらなかった（LOG-53）。
+    P：ref → (x, y, r)。pads(ref)：パッドの番号 → 足の原点からの位置（回転 0）。movable：入れ替えてよい IC。
+    caps：IC → パスコン（IC と一緒に動く）。key(ref)：入れ替えられる組の鍵（足とパスコンが同じもの）。
+    種を決めてあるので、毎回同じ結果になる。P を書き換えて返す。"""
+    import json
+    import random
+    rng = random.Random(seed)
+    d = json.loads((HERE.parents[1] / 'emulator' / 'target' / 'schematic' / f'{board}.json').read_text(encoding='utf-8'))
+    netpins, refnets = [], {}
+    for name, pins in d['nets'].items():
+        if name in POWER:
+            continue
+        ps = []
+        for ref, num in pins:
+            if ref in P:
+                off = pads(ref).get(str(num))
+                if off is not None:
+                    ps.append((ref, off[0], off[1]))
+        if len({p[0] for p in ps}) < 2:
+            continue
+        k = len(netpins)
+        netpins.append(ps)
+        for ref, _, _ in ps:
+            refnets.setdefault(ref, set()).add(k)
+    pos = dict(P)
+
+    def cost(k):
+        xs, ys = [], []
+        for ref, dx, dy in netpins[k]:
+            x, y, r = pos[ref]
+            ox, oy = turn(dx, dy, r)
+            xs.append(x + ox)
+            ys.append(y + oy)
+        return wx * (max(xs) - min(xs)) + wy * (max(ys) - min(ys))
+
+    cur = [cost(k) for k in range(len(netpins))]
+    groups = {}
+    for ref in movable:
+        if ref in P and ref in refnets:
+            groups.setdefault(key(ref), []).append(ref)
+    groups = [g for g in groups.values() if len(g) > 1]
+    if not groups:
+        return P
+    pool = [g for g in groups for _ in range(len(g))]     # 大きい組ほどよく選ぶ
+    total0 = sum(cur)
+    slot = {r: r for g in groups for r in g}               # ref → いま居る場所の元の持ち主
+    t0, t1 = 20.0, 0.05
+    for i in range(iters):
+        g = rng.choice(pool)
+        a, b = rng.sample(g, 2)
+        ks = refnets[a] | refnets[b]
+        old = sum(cur[k] for k in ks)
+        pos[a], pos[b] = pos[b], pos[a]
+        new = {k: cost(k) for k in ks}
+        delta = sum(new.values()) - old
+        t = t0 * (t1 / t0) ** (i / iters)
+        if delta <= 0 or rng.random() < math.exp(-delta / t):
+            for k, v in new.items():
+                cur[k] = v
+            slot[a], slot[b] = slot[b], slot[a]
+        else:
+            pos[a], pos[b] = pos[b], pos[a]
+    out = dict(P)
+    for ref, s in slot.items():
+        out[ref] = P[s]
+        for c, cs in zip(caps.get(ref, []), caps.get(s, [])):
+            out[c] = P[cs]
+    print(f'入れ替えの焼きなまし：外接の箱の周長（横 {wx}、縦 {wy} 倍）{total0 / 1000:.1f} → {sum(cur) / 1000:.1f} m、'
+          f'動いた IC {sum(1 for r, s in slot.items() if r != s)}')
+    return out
+
+
 class Packer:
     def __init__(self, court, caps=None):
         self.court = court
         self.caps = caps or {}
         self.P = {}
         self.taken = []          # (箱, 名前)
+        self.packed = set()      # pack が列に積んだ IC（spread が動かす）
 
     def reserve(self, b, name='予約'):
         self.taken.append((b, name))
@@ -170,6 +246,50 @@ class Packer:
                 return py, ic, spots, whole
             py = up(max(t[3] for t in hits) + GAP - cy[1] + 0.01)
 
+    def spread(self, area):
+        """area の中で pack が列に積んだ IC（とその下のパスコン）を、列ごとに縦へ均等に広げる。
+        詰めたままだと列が上から下までピンの並びになり、横に走る線はピンの間を 1 本ずつしか越えられない。
+        IC の間を空けると、そこを横の線がまとめて通る（LOG-53）。列の下の端は、下にある別の部品か area の下の縁。"""
+        x0, y0, x1, y1 = area
+        units = {}        # 列の x → [(IC, 箱の全体, パスコン)]
+        boxes = dict((n, b) for b, n in self.taken)
+        for ref in self.packed:
+            px, py, r = self.P[ref]
+            b = boxes[ref]
+            if not (x0 <= b[0] and b[2] <= x1 and y0 <= b[1] and b[3] <= y1):
+                continue
+            cs = [c for c in self.caps.get(ref, []) if c in boxes]
+            whole = (min([b[0]] + [boxes[c][0] for c in cs]), b[1], max([b[2]] + [boxes[c][2] for c in cs]),
+                     max([b[3]] + [boxes[c][3] for c in cs]))
+            units.setdefault(px, []).append((ref, whole, cs))
+        for px in sorted(units):
+            us = sorted(units[px], key=lambda u: u[1][1])
+            own = {n for u in us for n in [u[0]] + u[2]}
+            cx0, cx1 = min(u[1][0] for u in us), max(u[1][2] for u in us)
+            top = us[0][1][1]
+            # 列の下の端：この列の幅にかかる、ほかの部品（隣の列の幅の広い IC、コネクタ、穴など）のうち、いちばん上のもの
+            below = [b[1] for b, n in self.taken if n not in own and b[0] < cx1 + GAP and cx0 < b[2] + GAP and b[1] >= top]
+            bottom = min([y1] + [v - GAP for v in below])
+            free = bottom - top - sum(u[1][3] - u[1][1] for u in us)
+            if free <= GRID:
+                continue
+            g = free / len(us)          # 列の下の端にも隙間を残す（下の部品やコネクタとの間を線が通る）
+            moves, y = {}, top
+            for ref, whole, cs in us:
+                dy = max(0.0, math.floor((y - whole[1]) / GRID + 1e-6) * GRID)
+                for n in [ref] + cs:
+                    moves[n] = dy
+                y += (whole[3] - whole[1]) + g
+            new = [((b[0], b[1] + moves[n], b[2], b[3] + moves[n]), n) if n in moves else (b, n) for b, n in self.taken]
+            moved = [(b, n) for b, n in new if n in moves and moves[n] > 0]
+            others = [(b, n) for b, n in new if n not in own]
+            if any(hit(b, o) for b, n in moved for o, _ in others):
+                continue                # ほかの部品に当たる列は詰めたままにする
+            self.taken = new
+            for n, dy in moves.items():
+                x, yy, r = self.P[n]
+                self.P[n] = (x, round(yy + dy, 4), r)
+
     def pack(self, refs, area, x_pitch=PITCH):
         """refs を area（x0, y0, x1, y1）の格子の列に、順に、いちばん上の空き（同じなら左）へ詰める。
         予約やほかの部品で欠けた所も下へずらして使う。入らなかった部品の並びを返す。"""
@@ -194,6 +314,7 @@ class Packer:
             py, ic, spots, whole, px = best
             self.P[ref] = (round(px, 4), round(py, 4), 0)
             self.taken.append((ic, ref))
+            self.packed.add(ref)
             for c, cx, cyy, cb in spots:
                 self.P[c] = (round(cx, 4), round(cyy, 4), 0)
                 self.taken.append((cb, c))

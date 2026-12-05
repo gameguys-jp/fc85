@@ -1891,3 +1891,13 @@
 | 理由 | Konnect の export_specctra_dsn は 2 層・表面の部品・丸と四角のパッドに限り、KiCad 10 の DIP の 1 番ピン（角丸）で断る。apply_specctra_ses はその書出しの対の記録が要る。route_specctra_dsn は PATH の Java で jar を起動し、Freerouting 2.4 以降は Java 25 が要る。KiCad の Python は盤の写しを読むだけなので、KiCad のファイルを Konnect の外で書き換えない決まりに合い、描くのは Konnect の API。THT の部品は電源のピンが内側の層を貫くので、面を置けば電源の配線が要らず、配線するネットが減る（電源も込めて 2 層で回した試しは 5 回で未配線 33。面を置くと 552 から 20 回で 0）。DOC の面を分けるのは、AGND と GND を NT1 の 1 点で結ぶため（docboard.md §02） |
 | 却下した案 | Konnect の書出しが通るように DIP の足を作り直す（ライブラリとの不一致が増え、下面のソケットと 4 層はやはり断られる）。KiCad の画面で DSN を書き出し SES を取り込む（盤ごとにユーザーの操作が要る）。KiCad の Python で SES を取り込んで保存する（KiCad のファイルを Konnect の外で書くことになる）。−12 V にも面を割く（層が足りない。演算増幅器は両方の電源を使う） |
 | 影響 | tools/schematic（route.py、ses.py、kicad_dsn.py、place.py、boards/*_place.py）、hardware/pcb の各プロジェクト（層と規則）と DSP・DOC の盤、docs/impl/pcb.md §05 の 7、OI-113 |
+
+## DR-190　主基板（A・B）の DIP と 2.54 mm の 2 列のヘッダは、パッドを 1.5 mm にした本機の足にする
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-05 |
+| 決定 | エージェントが決めた（ユーザーが判断を任せた。要見直し）[P]。(1) A・B の DIP（6〜64 ピン）と 2.54 mm の 2 列のヘッダ（IDC の 2×25、ピンヘッダの 2×10〜2×40）は、KiCad の標準の足のパッドを 1.6 mm（ヘッダは 1.7 mm）から 1.5 mm に替えた足 `fc85:<元の名前>_Pad1.5mm` にする。穴（DIP 0.8 mm、ヘッダ 1.0 mm）、パッドの位置と形（1 番の角丸）、外形の図、3D の形は元のまま。穴のまわりの銅の輪は 0.35 mm（ヘッダは 0.25 mm）。(2) 2.54 mm のピンの間の隙間は 1.04 mm になり、0.2 mm の線が 2 本通る（線 2 本 0.4 mm と間隔 3 つ 0.6 mm で 1.0 mm）。1.6 mm のパッドでは隙間 0.94 mm で 1 本。(3) 置き換えは基板ごとに `tools/schematic/boards/<基板>.toml` の `[footprints]` に書き、netlist.py が結線表を作るときに替える。部品の表（parts.toml）は子基板と共通なので変えない。足は `tools/schematic/narrow_fp.py` が作り、回路図の足の欄は `tools/schematic/set_footprints.py` が直す。(4) 配線の通った子基板（DSP・DOC・Temporal・入力・音声）は標準の足のまま |
+| 理由 | B と A は 400×270 mm に約 2,050 の接続があり、Freerouting は 10 時間回しても数百本を残した（LOG-53）。5 mm の升ごとの混み具合を見ると、詰めて並べた DIP のピンの列が横に走る線をせき止めていた。B でパッドを 1.5 mm にすると、横の混み具合の上位 1% は 3.67 から 1.91、5% は 2.12 から 1.22 に下がり、配線の通った DSP 子基板（2.60・1.57）より低くなる。線幅と間隔 0.2 mm は DR-189 のまま。ピンの間に 2 本は pcb.md §05 の 7 の規則（1983 年の特許の設計規則。sources.md §07、BUR83）そのもので、標準の 1.6 mm のパッドではこの規則が満たせていなかった |
+| 却下した案 | 線幅と間隔を 0.15 mm にする（DR-189 の最小を割り、ピンの手前で細くする設定も切ってある）。6 層にする（費用が重く、OI-129 の向きとも逆）。parts.toml の足を替える（通った子基板の盤も作り直しになる）。盤を広げる（外形の寸法はエージェントが決めない） |
+| 影響 | tools/schematic（narrow_fp.py、set_footprints.py、netlist.py、boards/a.toml・b.toml）、hardware/lib/fc85.pretty（15 種）、hardware/pcb/a・b（回路図の足の欄、fp-lib-table、盤）、docs/impl/pcb.md §05 の 7、OI-113 |

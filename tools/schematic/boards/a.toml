@@ -10,6 +10,25 @@ title = "A 基板"
 project = "hardware/pcb/a/fc85_a.kicad_pro"
 schematic = "hardware/pcb/a/fc85_a.kicad_sch"
 
+# 主基板は DIP と 2.54 mm の 2 列のヘッダの足を、パッドを 1.5 mm にしたものに替え、ピンの間に 0.2 mm の線を 2 本通す
+# （DR-190。足は tools/schematic/narrow_fp.py が hardware/lib/fc85.pretty に作る）
+[footprints]
+"Package_DIP:DIP-6_W7.62mm" = "fc85:DIP-6_W7.62mm_Pad1.5mm"
+"Package_DIP:DIP-8_W7.62mm" = "fc85:DIP-8_W7.62mm_Pad1.5mm"
+"Package_DIP:DIP-14_W7.62mm" = "fc85:DIP-14_W7.62mm_Pad1.5mm"
+"Package_DIP:DIP-16_W7.62mm" = "fc85:DIP-16_W7.62mm_Pad1.5mm"
+"Package_DIP:DIP-18_W7.62mm" = "fc85:DIP-18_W7.62mm_Pad1.5mm"
+"Package_DIP:DIP-20_W7.62mm" = "fc85:DIP-20_W7.62mm_Pad1.5mm"
+"Package_DIP:DIP-24_W7.62mm" = "fc85:DIP-24_W7.62mm_Pad1.5mm"
+"Package_DIP:DIP-28_W15.24mm" = "fc85:DIP-28_W15.24mm_Pad1.5mm"
+"Package_DIP:DIP-28_W15.24mm_Socket" = "fc85:DIP-28_W15.24mm_Socket_Pad1.5mm"
+"Package_DIP:DIP-64_W22.86mm" = "fc85:DIP-64_W22.86mm_Pad1.5mm"
+"Connector_IDC:IDC-Header_2x25_P2.54mm_Vertical" = "fc85:IDC-Header_2x25_P2.54mm_Vertical_Pad1.5mm"
+"Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical" = "fc85:PinHeader_2x10_P2.54mm_Vertical_Pad1.5mm"
+"Connector_PinHeader_2.54mm:PinHeader_2x25_P2.54mm_Vertical" = "fc85:PinHeader_2x25_P2.54mm_Vertical_Pad1.5mm"
+"Connector_PinHeader_2.54mm:PinHeader_2x30_P2.54mm_Vertical" = "fc85:PinHeader_2x30_P2.54mm_Vertical_Pad1.5mm"
+"Connector_PinHeader_2.54mm:PinHeader_2x40_P2.54mm_Vertical" = "fc85:PinHeader_2x40_P2.54mm_Vertical_Pad1.5mm"
+
 [hdl]
 top = "amain"
 files = ["tests/hostbus_hdl/ttl.v", "tests/hostbus_hdl/hostbus_pal.v", "tests/hostbus_hdl/staging_pal.v",

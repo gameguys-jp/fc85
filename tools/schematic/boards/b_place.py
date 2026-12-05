@@ -17,13 +17,16 @@ IC は回路図のシートごとに Packer で詰める（11.43 mm の列、パ
 - MSM5205・HA17408・HD14050B は隙間に、J10 の近く。
 A とのケーブル J1–J4（50 芯）は B の下面に返す前提で、中ほどの横の列に置く。A の同じ位置にも置く [V]。
 """
-from placegrid import Packer, adjacency, chain, decaps, hole_box, layout_of
+from placegrid import Packer, adjacency, chain, decaps, hole_box, improve, layout_of
 
 W, H = 400.0, 270.0
 OX, OY = 25.4, 25.4
 
 SUB = {'temporal': (0.0, 0.0), 'audio': (270.0, 0.0), 'dsp': (0.0, 130.0), 'doc': (250.0, 130.0)}
 MATE = {'J6': ('dsp', 'J1'), 'J7': ('dsp', 'J2'), 'J8': ('temporal', 'J1'), 'J9': ('doc', 'J1'), 'J10': ('audio', 'J1')}
+# 下面に返した A とのケーブル（IDC_2x25）。返したあと回転 270 で置くと、1 番は元の位置で、番号は元と同じ +x へ進み、
+# 偶数の列が 2.54 mm 下に来る（ケーブルなので列の段差は構わない）
+BACK = {'J1': (12.7, 110.49, 270), 'J2': (86.36, 110.49, 270), 'J3': (160.02, 110.49, 270), 'J4': (299.72, 110.49, 270)}
 
 
 def _holes():
@@ -63,7 +66,7 @@ GAP_BACK = (210.5, 0.5, 269.5, 103.0)
 REGIONS = {'Temporal': (0, 0, 210, 128), '音声': (270, 0, 400, 100), 'DSP': (0, 130, 240, 270), 'DOC': (250, 130, 400, 270)}
 
 
-def layout(court):
+def layout(court, pads=None, fp=None):
     pk = Packer(court, decaps('b'))
     for hx, hy in HOLES.values():
         pk.reserve(hole_box(hx, hy), '穴')
@@ -103,6 +106,8 @@ def layout(court):
     pk.put('RN2', 247.65, 165.1, 90)
     pk.put('RN3', 243.84, 194.31, 90)
 
+    # 混む所の列を広げ、あふれを DOC の下へ回す案も試したが、配線の残りは変わらなかった（LOG-53）。
+    # 接続の 4 分の 3 は場所をまたぐので、局所の密度は効かない
     adj = adjacency('b')
     rest = pk.pack(chain(HOST, adj), UNDER_DSP)
     rest = pk.pack(rest + chain(XFORM + SEQ, adj), UNDER_TEMPORAL)
@@ -113,4 +118,12 @@ def layout(court):
     rest = pk.pack(rest, GAP_BACK)
     if rest:
         raise ValueError(f'入らない IC {len(rest)}：{rest}')
-    return pk.P
+    # 列ごとに IC を縦へ広げ、IC の間を横の線の通り道にする（LOG-53）
+    for area in (UNDER_DSP, UNDER_TEMPORAL, UNDER_DOC, UNDER_AUDIO):
+        pk.spread(area)
+    if not (pads and fp):
+        return pk.P
+    # 詰めたあと、同じ形の IC どうしを入れ替えて、組の中のバスが横に長く走らないようにする（LOG-53）
+    caps = decaps('b')
+    return improve(pk.P, 'b', pads, HOST + XFORM + SEQ + PORTS + WIN + ADPCM, caps,
+                   key=lambda r: (fp(r), tuple(fp(c) for c in caps.get(r, []))))

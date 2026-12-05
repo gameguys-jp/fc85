@@ -58,6 +58,34 @@ def strip_wiring(dsn):
     dsn.write_text(t[:i] + '(wiring\n    )' + t[j + 1:], encoding='utf-8')
 
 
+def add_wiring(dsn, ses_path):
+    """SES（network_out）の線とビアを、DSN の (wiring …) に入れる。SES の座標は DSN の 10 倍の細かさ。"""
+    sys.path.insert(0, str(HERE))
+    import ses as S
+    t = ses_path.read_text(encoding='utf-8')
+    tree = S.sexp(t)
+    q = lambda s: '"' + s.replace('"', '') + '"'
+    f = lambda v: f'{float(v) / 10:g}'
+    out = []
+    for node in tree:
+        if isinstance(node, list) and node and node[0] == 'routes':
+            for sub in node:
+                if isinstance(sub, list) and sub and sub[0] == 'network_out':
+                    for net in sub[1:]:
+                        name = net[1]
+                        for it in net[2:]:
+                            if it[0] == 'wire':
+                                path = next(x for x in it if isinstance(x, list) and x[0] == 'path')
+                                lay, w, pts = path[1], path[2], path[3:]
+                                out.append(f'    (wire (path {lay} {f(w)} {" ".join(f(p) for p in pts)}) (net {q(name)}) (type route))')
+                            elif it[0] == 'via':
+                                out.append(f'    (via {q(it[1])} {f(it[2])} {f(it[3])} (net {q(name)}) (type route))')
+    d = dsn.read_text(encoding='utf-8')
+    d = d.replace('(wiring\n    )', '(wiring\n' + '\n'.join(out) + '\n    )', 1)
+    dsn.write_text(d, encoding='utf-8')
+    print('続きから：線とビア', len(out))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('board')
@@ -66,6 +94,10 @@ def main():
     ap.add_argument('--optimize', action='store_true', help='配線のあとの最適化も回す（時間がかかる）')
     ap.add_argument('--tag', default='')
     ap.add_argument('--fresh', action='store_true', help='盤にある配線を DSN から外し、はじめから引く')
+    ap.add_argument('--timeout', default='04:00:00', help='Freerouting の打切り（時:分:秒）')
+    ap.add_argument('--resume', metavar='SES', help='前の SES の線とビアを DSN の配線に入れ、続きから引く（--fresh のあと）')
+    ap.add_argument('--signal', action='append', default=[], metavar='LAYER',
+                    help='電源の層にも信号を通す（DSN の層の種類を signal にする。面は plane のまま残る）')
     ap.add_argument('--fr', action='append', default=[], metavar='KEY=VALUE',
                     help='Freerouting の設定を足す（例 router.scoring.via_costs=20）')
     a = ap.parse_args()
@@ -87,12 +119,20 @@ def main():
     if r.returncode:
         return 1
     inset_boundary(dsn)
-    if a.fresh:
+    if a.fresh or a.resume:
         strip_wiring(dsn)
+    if a.resume:
+        add_wiring(dsn, Path(a.resume))
+    if a.signal:
+        t = dsn.read_text(encoding='utf-8')
+        for lay in a.signal:
+            t, n = re.subn(rf'(\(layer {re.escape(lay)}\s*\(type )power\)', r'\1signal)', t)
+            print(lay, '信号も通す' if n else 'の層が DSN にない')
+        dsn.write_text(t, encoding='utf-8')
     args = [fr, '-de', str(dsn), '-do', str(ses),
             f'--router.autorouter.max_passes={a.passes}',
             '--router.automatic_neckdown=false',     # ピンの手前で 0.15 mm に細くしない（最小の線幅 0.2 mm）
-            '--router.job_timeout=04:00:00',
+            f'--router.job_timeout={a.timeout}',
             '--gui.enabled=false',
             '--usage_and_diagnostic_data.disable_analytics=true',
             '--profile.allow_telemetry=false']
