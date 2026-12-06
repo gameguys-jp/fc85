@@ -288,6 +288,28 @@ def draw(path, W, H, boxes, holes, regions):
     print('図', path)
 
 
+def write_dsn(base, out, P, back, OX, OY):
+    """DSN（route.py が盤の写しから書いたもの。配線なし）の上面の部品の位置と角度を P に置き換えて書く。
+    DSN は um で y が上向き、角度は KiCad と同じ。下面に返した部品（BACK）と、P にない部品はそのまま。
+    DSN の部品の位置は足の原点なので、配置の定義の位置（足の原点）をそのまま写す。"""
+    text = pathlib.Path(base).read_text(encoding='utf-8')
+    if '(wiring' in text and re.search(r'\(wiring\s*\(wire', text):
+        raise SystemExit('BASE に配線がある（--fresh で書いた DSN を使う）')
+    n = 0
+
+    def sub(m):
+        nonlocal n
+        ref = m.group(1)
+        if ref not in P or ref in back or m.group(4) != 'front':
+            return m.group(0)
+        x, y, r = P[ref]
+        n += 1
+        return f'(place {ref} {round((OX + x) * 1000, 3):g} {round(-(OY + y) * 1000, 3):g} front {r:g}'
+    text = re.sub(r'\(place (\S+) (-?[\d.]+) (-?[\d.]+) (front|back) (-?[\d.]+)', sub, text)
+    pathlib.Path(out).write_text(text, encoding='utf-8')
+    print('DSN', out, '置き換えた部品', n)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('board')
@@ -297,10 +319,19 @@ def main(argv=None):
     ap.add_argument('--cut', action='store_true', help='縦・横の線をまたぐ配線の、需要と容量の比を示す（数十秒かかる）')
     ap.add_argument('--pad', type=float, default=1.6, help='--cut・--heat で数える丸いパッドの径（mm）')
     ap.add_argument('--heat', metavar='PNG', help='5 mm の升ごとの混み具合（RUDY）を数え、図を書き出す')
+    ap.add_argument('--layout', metavar='PY', help='配置の定義を boards/<基板>_place.py の代わりにこのファイルから読む（案を試す）')
+    ap.add_argument('--dsn', nargs=2, metavar=('BASE', 'OUT'),
+                    help='盤を変えずに、route.py の DSN（BASE）の上面の部品をこの配置に置き換えて OUT に書く（Freerouting で案を試す）')
     a = ap.parse_args(argv)
     data = tomllib.loads((HERE / 'boards' / f'{a.board}.toml').read_text(encoding='utf-8'))
     pcb = str((ROOT / data['schematic']).with_suffix('.kicad_pcb'))
-    L = load_layout(a.board)
+    if a.layout:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(f'{a.board}_place_trial', a.layout)
+        L = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(L)
+    else:
+        L = load_layout(a.board)
     W, H, OX, OY = L.W, L.H, L.OX, L.OY
     holes = getattr(L, 'HOLES', {})
     with Konnect() as k:
@@ -403,6 +434,8 @@ def main(argv=None):
                       f'{100 * worst[1]:.1f}%（帯ごと ' + ' '.join(f'{100 * r[1]:.0f}' for r in rows) + '）')
         if a.png:
             draw(a.png, W, H, boxes, holes, getattr(L, 'REGIONS', {}))
+        if a.dsn and not bad:
+            write_dsn(a.dsn[0], a.dsn[1], P, getattr(L, 'BACK', {}), OX, OY)
         if bad or not a.apply:
             return 1 if bad else 0
         # 下面に返した部品（flip は閉じた盤でしかできない）は、定義の BACK の位置と角度に置く。重なりの確かめは上面の箱のまま

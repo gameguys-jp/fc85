@@ -93,12 +93,75 @@ def hole_box(x, y, r=3.5):
     return (x - r, y - r, x + r, y + r)
 
 
-def improve(P, board, pads, movable, caps, key, wx=1.5, wy=1.0, iters=300000, seed=1985):
+def nets_of(board):
+    """結線表のネット名 → 部品の集合（電源を除く）。"""
+    import json
+    d = json.loads((HERE.parents[1] / 'emulator' / 'target' / 'schematic' / f'{board}.json').read_text(encoding='utf-8'))
+    return {name: {r for r, _ in pins} for name, pins in d['nets'].items() if name not in POWER}
+
+
+def partition(board, side0, fixed, size, seed=1985, tries=6, iters=200000, tol=0.05):
+    """IC を 2 つの場所（0 と 1）に分け直し、両方にまたがるネットの数を減らす（焼きなまし。0 と 1 の IC を入れ替えるので、
+    数は変わらない）。B では回路図のシートごとに Temporal の下と DSP の下に分けたので、そのあいだの壁（A とのケーブルと
+    Temporal 子基板のヘッダの列）を数百のネットがまたいだ（LOG-56）。
+    side0：IC → 0/1 の初め。fixed：ほかの部品 → 0/1（ネットの側を決める。ない部品は数えない）。
+    size(ref)：面積の目安。1 の側の合計を初めの ±tol に保つ。種を決めてあるので、毎回同じ結果。新しい side を返す。"""
+    nets = nets_of(board)
+    hn, refnets = [], {}
+    for refs in nets.values():
+        mv = [r for r in refs if r in side0]
+        if not mv or len(refs) < 2:
+            continue
+        k = len(hn)
+        hn.append((mv, {fixed[r] for r in refs if r in fixed}))
+        for r in mv:
+            refnets.setdefault(r, []).append(k)
+    refs = sorted(side0)
+    up0 = sum(size(r) for r in refs if side0[r] == 1)
+
+    def run(rng):
+        side = dict(side0)
+
+        def cut(k):
+            mv, fx = hn[k]
+            return 1 if len({side[r] for r in mv} | fx) == 2 else 0
+        cur = sum(cut(k) for k in range(len(hn)))
+        up = up0
+        t0, t1 = 3.0, 0.02
+        over = lambda u: max(0.0, abs(u - up0) - tol * up0)    # noqa: E731
+        for i in range(iters):
+            a, b = rng.choice(refs), rng.choice(refs)
+            if side[a] == side[b]:
+                continue
+            ks = set(refnets.get(a, [])) | set(refnets.get(b, []))
+            old = sum(cut(k) for k in ks)
+            side[a], side[b] = side[b], side[a]
+            nu = up + (size(b) - size(a) if side[b] == 1 else size(a) - size(b))
+            new = sum(cut(k) for k in ks)
+            d = new - old + (over(nu) - over(up)) / 50
+            t = t0 * (t1 / t0) ** (i / iters)
+            if d <= 0 or rng.random() < math.exp(-d / t):
+                cur += new - old
+                up = nu
+            else:
+                side[a], side[b] = side[b], side[a]
+        return cur, side
+
+    import random
+    first = sum(1 for mv, fx in hn if len({side0[r] for r in mv} | fx) == 2)
+    best = min((run(random.Random(seed + s)) for s in range(tries)), key=lambda v: v[0])
+    print(f'分け直し：両方にまたがるネット {first} → {best[0]}、動いた IC {sum(1 for r in refs if best[1][r] != side0[r])}')
+    return best[1]
+
+
+def improve(P, board, pads, movable, caps, key, wx=1.5, wy=1.0, iters=300000, seed=1985, walls=()):
     """同じ形の IC どうしを入れ替えて、ネットの外接の箱の周長の和（横を wx、縦を wy 倍）を小さくする（焼きなまし）。
     Packer は組を領域の幅いっぱいに行で並べるので、組の中のバスが横に長く走る。B では横に走る配線が
     IC のピンの列を越える所で混み、Freerouting が収まらなかった（LOG-53）。
     P：ref → (x, y, r)。pads(ref)：パッドの番号 → 足の原点からの位置（回転 0）。movable：入れ替えてよい IC。
     caps：IC → パスコン（IC と一緒に動く）。key(ref)：入れ替えられる組の鍵（足とパスコンが同じもの）。
+    walls：(x0, x1, y0, y1, w) の並び。ネットのピンが y0 より上と y1 より下の両方にあり、外接の箱が x0–x1 にかかれば、
+    w（mm）を足す（コネクタの列のような、縦に越えにくい帯。LOG-56）。
     種を決めてあるので、毎回同じ結果になる。P を書き換えて返す。"""
     import json
     import random
@@ -129,7 +192,11 @@ def improve(P, board, pads, movable, caps, key, wx=1.5, wy=1.0, iters=300000, se
             ox, oy = turn(dx, dy, r)
             xs.append(x + ox)
             ys.append(y + oy)
-        return wx * (max(xs) - min(xs)) + wy * (max(ys) - min(ys))
+        c = wx * (max(xs) - min(xs)) + wy * (max(ys) - min(ys))
+        for x0, x1, y0, y1, w in walls:
+            if min(ys) < y0 and max(ys) > y1 and min(xs) < x1 and max(xs) > x0:
+                c += w
+        return c
 
     cur = [cost(k) for k in range(len(netpins))]
     groups = {}

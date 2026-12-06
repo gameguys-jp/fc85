@@ -117,6 +117,7 @@ def main():
                     help='その層の線の費用（DSN の autoroute_settings。既定は 1 前後。--signal の層を最後の手段にするなど）')
     ap.add_argument('--fr', action='append', default=[], metavar='KEY=VALUE',
                     help='Freerouting の設定を足す（例 router.scoring.via_costs=20）')
+    ap.add_argument('--dsn', metavar='DSN', help='盤から書かず、この DSN を使う（place.py --dsn で配置の案を入れたもの。外形は寄せてある）')
     a = ap.parse_args()
     py = os.environ.get('KICAD_PYTHON', 'C:/Program Files/KiCad/10.0/bin/python.exe')
     fr = os.environ.get('FREEROUTING')
@@ -131,12 +132,15 @@ def main():
     for f in (dsn, ses):
         if f.exists():
             f.unlink()
-    r = subprocess.run([py, str(HERE / 'kicad_dsn.py'), str(pcb), str(dsn)], capture_output=True,
-                       encoding='utf-8', errors='replace', env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
-    print(r.stdout.strip() or r.stderr.strip()[-500:])
-    if r.returncode:
-        return 1
-    inset_boundary(dsn)
+    if a.dsn:
+        dsn.write_text(Path(a.dsn).read_text(encoding='utf-8'), encoding='utf-8')
+    else:
+        r = subprocess.run([py, str(HERE / 'kicad_dsn.py'), str(pcb), str(dsn)], capture_output=True,
+                           encoding='utf-8', errors='replace', env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+        print(r.stdout.strip() or r.stderr.strip()[-500:])
+        if r.returncode:
+            return 1
+        inset_boundary(dsn)
     if a.fresh or a.resume:
         strip_wiring(dsn)
     if a.resume:
