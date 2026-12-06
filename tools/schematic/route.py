@@ -86,6 +86,21 @@ def add_wiring(dsn, ses_path):
     print('続きから：線とビア', len(out))
 
 
+def layer_costs(dsn, specs):
+    """DSN の structure に Freerouting の autoroute_settings を足し、層の線の費用（向きによらず）を決める。"""
+    t = dsn.read_text(encoding='utf-8')
+    rules = ''
+    for s in specs:
+        lay, cost = s.split('=')
+        rules += (f'      (layer_rule {lay}\n        (active on)\n'
+                  f'        (preferred_direction_trace_costs {float(cost)})\n'
+                  f'        (against_preferred_direction_trace_costs {float(cost)})\n      )\n')
+        print(lay, '線の費用', cost)
+    k = t.index('(boundary')
+    k = t.rindex('\n', 0, k) + 1
+    dsn.write_text(t[:k] + '    (autoroute_settings\n' + rules + '    )\n' + t[k:], encoding='utf-8')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('board')
@@ -98,6 +113,8 @@ def main():
     ap.add_argument('--resume', metavar='SES', help='前の SES の線とビアを DSN の配線に入れ、続きから引く（--fresh のあと）')
     ap.add_argument('--signal', action='append', default=[], metavar='LAYER',
                     help='電源の層にも信号を通す（DSN の層の種類を signal にする。面は plane のまま残る）')
+    ap.add_argument('--layer-cost', action='append', default=[], metavar='LAYER=COST',
+                    help='その層の線の費用（DSN の autoroute_settings。既定は 1 前後。--signal の層を最後の手段にするなど）')
     ap.add_argument('--fr', action='append', default=[], metavar='KEY=VALUE',
                     help='Freerouting の設定を足す（例 router.scoring.via_costs=20）')
     a = ap.parse_args()
@@ -114,7 +131,8 @@ def main():
     for f in (dsn, ses):
         if f.exists():
             f.unlink()
-    r = subprocess.run([py, str(HERE / 'kicad_dsn.py'), str(pcb), str(dsn)], capture_output=True, text=True)
+    r = subprocess.run([py, str(HERE / 'kicad_dsn.py'), str(pcb), str(dsn)], capture_output=True,
+                       encoding='utf-8', errors='replace', env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
     print(r.stdout.strip() or r.stderr.strip()[-500:])
     if r.returncode:
         return 1
@@ -129,6 +147,8 @@ def main():
             t, n = re.subn(rf'(\(layer {re.escape(lay)}\s*\(type )power\)', r'\1signal)', t)
             print(lay, '信号も通す' if n else 'の層が DSN にない')
         dsn.write_text(t, encoding='utf-8')
+    if a.layer_cost:
+        layer_costs(dsn, a.layer_cost)
     args = [fr, '-de', str(dsn), '-do', str(ses),
             f'--router.autorouter.max_passes={a.passes}',
             '--router.automatic_neckdown=false',     # ピンの手前で 0.15 mm に細くしない（最小の線幅 0.2 mm）
