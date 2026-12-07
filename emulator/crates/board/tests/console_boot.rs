@@ -257,6 +257,71 @@ fn deferring_the_doc_board_matches_running_it_every_slot() {
 }
 
 #[test]
+fn running_a_frame_in_parts_matches_run_frame() {
+    // DR-196：窓のあるホストは、フレームを約 1/4 ずつ（`run_frame_part`）進めて MIDI を受け、音を渡す。
+    // 分けても仮想機の流れは同じで、同じクロックまで進めた状態全体（音と LINE OUT の標本を含む）が同じ。
+    // フレームの終わりで止まるクロックは分け方で 64 クロックほどずれるので、入力はクロックで決めて先に置き、
+    // 最後に同じクロックまで進めて比べる
+    let cases: [(&str, Option<&str>); 5] = [
+        ("bios", None),
+        ("game", Some("sdk/samples/game/build/game.bin")),
+        ("dsp", Some("sdk/samples/dsp/build/dsp.bin")),
+        ("midi", Some("sdk/samples/midi/build/midi.bin")),
+        ("sampler", Some("sdk/samples/sampler/build/sampler.bin")),
+    ];
+    for (name, cart) in cases {
+        let Some(mut a) = boot(true) else {
+            eprintln!("firmware/boot/build/boot.bin がないので飛ばす");
+            return;
+        };
+        if let Some(p) = cart {
+            let Some(rom) = rom(p) else {
+                eprintln!("{p} がないので飛ばす");
+                continue;
+            };
+            a.sys.cart = Some(rom);
+            a.power_on();
+        }
+        for k in 0..8u64 {
+            let at = 1_500_000 + k * 250_000;
+            a.sys.midi_receive(at, &[0x90, 60 + k as u8, 100]);
+            a.sys.midi_receive(at + 120_000, &[0x80, 60 + k as u8, 0]);
+        }
+        let s: Vec<(i16, i16)> = (0..24_000)
+            .map(|i| {
+                let v = ((i % 97) as i16 - 48) * 300;
+                (v, -v)
+            })
+            .collect();
+        a.sys.audio_in(&s);
+        let mut b = a.clone();
+        for _ in 0..25 {
+            a.run_frame();
+        }
+        let mut k = 0u64;
+        for _ in 0..25 {
+            let start = b.cpu.clock;
+            loop {
+                k += 1;
+                let until = b.cpu.clock + 20_000 + (k * 7_919) % 20_000;
+                if b.run_frame_part(start, until) {
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            a.sys.ports.acrtc.video.frames, b.sys.ports.acrtc.video.frames,
+            "{name}"
+        );
+        let t = a.cpu.clock.max(b.cpu.clock) + 1_000;
+        a.run_until(t);
+        b.run_until(t);
+        assert!(!a.sys.line_out.is_empty());
+        assert!(a == b, "{name}：分けて進めた状態が違う");
+    }
+}
+
+#[test]
 fn the_sample_cartridge_starts_and_plays_adpcm() {
     // sdk/samples/game の SAMPLE 1：BIOS がカートリッジの見出しを見て入り、START で始まりの音を
     // Data Fabric から ADPCM へ送る（sdk/samples/game/README.md）

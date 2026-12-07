@@ -14,8 +14,13 @@
 //! [--pad-script FILE] [--doc-clock HZ] [--dsp-clock HZ] [--adpcm-clock HZ]
 //! [--audio-clock HZ] [--video-clock HZ] [--midi-list] [--midi-in N|NAME] [--midi-out N|NAME] [--char-bend SPEC]
 //! [--bend CMD] [--bend-script FILE] [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav]
-//! [--audio-in-device N|NAME|default] [--audio-out-device N|NAME|default] [--audio-list] [--no-gamepad]
-//! [--composite DIR]`
+//! [--audio-in-device N|NAME|default] [--audio-out-device N|NAME|default] [--latency MS] [--audio-list]
+//! [--no-gamepad] [--composite DIR]`
+//!
+//! 窓のあるときは、窓（画面とキー）と仮想機（音と MIDI）を別のスレッドで回す。仮想機はフレームの約 1/4
+//! （`SLICE`）ずつ進め、区切りの頭で MIDI IN と Audio IN を入れ、区切りの音をすぐ渡す。速さは実時間に
+//! 合わせ、ためた音を `--latency`（既定 20 ms。装置が 1 回に取る量の半分と区切り 2 つ分より少なくはしない）
+//! に寄せる。MIDI OUT は同じ時刻の音が鳴るときに合わせて送る。途切れたら標準エラーに出す（DR-196）。
 //!
 //! MIDI と音声の装置は、一覧（`--midi-list`・`--audio-list`）の番号か、名前の一部（大文字と小文字を区別しない。
 //! select.rs）で選ぶ。`--audio-out-device` は音を出す装置（既定は OS の既定の装置）。`--pad-script` の台本は、
@@ -51,6 +56,7 @@ mod midi;
 mod select;
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fc85_board::bend::Mode;
@@ -107,6 +113,8 @@ struct Args {
     audio_in_device: Option<String>,
     /// 音を出す装置（`default`、`--audio-list` の番号か名前の一部）。なければ OS の既定。
     audio_out_device: Option<String>,
+    /// 音をためる量（ms。`--latency`。DR-196）。
+    latency_ms: f64,
     /// ゲームパッドを読む（DR-132）。
     gamepad: bool,
     /// コンポジットの鎖のバンドルのフォルダ（DR-141。機能 composite）。
@@ -135,6 +143,7 @@ fn parse_args() -> Args {
         audio_in: None,
         audio_in_device: None,
         audio_out_device: None,
+        latency_ms: DEFAULT_LATENCY_MS,
         gamepad: true,
         composite: None,
     };
@@ -164,6 +173,16 @@ fn parse_args() -> Args {
             "--audio-in" => a.audio_in = it.next(),
             "--audio-in-device" => a.audio_in_device = it.next(),
             "--audio-out-device" => a.audio_out_device = it.next(),
+            "--latency" => {
+                a.latency_ms = it
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|v: &f64| (1.0..=500.0).contains(v))
+                    .unwrap_or_else(|| {
+                        eprintln!("--latency は 1〜500 の ms");
+                        std::process::exit(2);
+                    })
+            }
             "--audio-list" => {
                 audio_in::list();
                 std::process::exit(0);
@@ -202,8 +221,9 @@ fn parse_args() -> Args {
                      [--scale N] [--frames N] [--headless] [--dump out.ppm] [--dump-at F,F..] [--wav out.wav] [--trace N] \
                      [--pad-script FILE] [--doc-clock HZ] \
                      [--dsp-clock HZ] [--adpcm-clock HZ] [--audio-clock HZ] [--video-clock HZ] [--midi-list] [--midi-in N|NAME] [--midi-out N|NAME] [--char-bend SPEC] [--bend CMD] [--bend-script FILE] \
-                     [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav] [--audio-in-device N|NAME|default] [--audio-out-device N|NAME|default] [--audio-list] [--no-gamepad] [--composite DIR]\n\
+                     [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav] [--audio-in-device N|NAME|default] [--audio-out-device N|NAME|default] [--latency MS] [--audio-list] [--no-gamepad] [--composite DIR]\n\
                      MIDI と音声の装置は一覧の番号か名前の一部で選ぶ。--pad-script は窓のあるときも使う\n\
+                     --latency MS：音をためる量（既定 {DEFAULT_LATENCY_MS} ms）。途切れたら上げる\n\
                      --bend CMD：mode normal|bend|toggle、char A1=A2,D6=0,D2=Z、clock doc|dsp|adpcm|audio HZ|off、\
                      clock video HZ|0|off（映像系の 21.47727 MHz、0 で止める）、\
                      fifo dac|dsp_in|dsp_out|adpcm empty=0|1|open full=0|1|open、sig both|one、dram unit N|temp C|refresh hsync|auto、\
@@ -600,8 +620,108 @@ fn write_wav(path: &str, pcm: &[(i16, i16)]) {
 
 type Ring = Arc<Mutex<VecDeque<(i16, i16)>>>;
 
+/// 窓のあるときに仮想機を進める区切り（CPU クロック。約 1/4 フレーム、4.2 ms。DR-196）。
+const SLICE: u64 = 8_000_000 / 60 / 4;
+
+/// 区切りの音の標本の組の数（約 200）。
+const SLICE_SAMPLES: usize = AUDIO_RATE as usize / 60 / 4;
+
+/// 音をためる量の既定（ms。`--latency`。DR-196）。
+const DEFAULT_LATENCY_MS: f64 = 20.0;
+
+/// 開いた音の出口。
+struct AudioOut {
+    _stream: cpal::Stream,
+    /// 装置の遅れ（呼出しから、その呼出しの頭の標本が鳴るまで。µs。cpal の時刻から）。
+    lat_us: Arc<AtomicU64>,
+    /// 最後の呼出しの時刻と、そこから、その呼出しで渡した標本の終わりが鳴るまでの時間。
+    last: Arc<Mutex<Option<(std::time::Instant, std::time::Duration)>>>,
+    /// 鳴らしてからリングが尽きた回数（途切れ）。
+    under: Arc<AtomicU64>,
+    /// 装置が 1 回の呼出しで持っていった最大の量（48 kHz の標本の組）。
+    chunk: Arc<AtomicU64>,
+    /// ためる量の目安（標本の組。仮想機のスレッドが決める）。
+    want: Arc<AtomicU64>,
+}
+
+impl AudioOut {
+    fn chunk(&self) -> usize {
+        self.chunk.load(Ordering::Relaxed) as usize
+    }
+
+    /// リングに `queued` 組たまっているとき、次に入れる標本が鳴るまでの時間（装置がもう持っている分と、
+    /// リングの分の和。装置は一度にまとめて取るが、この和はなめらかに減る）。
+    fn ahead(&self, queued: usize) -> std::time::Duration {
+        let held = self
+            .last
+            .lock()
+            .unwrap()
+            .map_or(std::time::Duration::ZERO, |(t, d)| {
+                d.saturating_sub(t.elapsed())
+            });
+        std::time::Duration::from_secs_f64(queued as f64 / f64::from(AUDIO_RATE)) + held
+    }
+}
+
+/// 出力の呼出しの中身（装置の形式によらない）。リングの 48 kHz の標本を装置の周波数で拾う。
+struct Player {
+    ring: Ring,
+    channels: usize,
+    rate: u32,
+    step: f64,
+    pos: f64,
+    cur: (i16, i16),
+    started: bool,
+    lat_us: Arc<AtomicU64>,
+    last: Arc<Mutex<Option<(std::time::Instant, std::time::Duration)>>>,
+    under: Arc<AtomicU64>,
+    chunk: Arc<AtomicU64>,
+    want: Arc<AtomicU64>,
+}
+
+impl Player {
+    fn fill<T>(&mut self, data: &mut [T], info: &cpal::OutputCallbackInfo, conv: fn(i16) -> T) {
+        let frames = data.len() / self.channels;
+        let ts = info.timestamp();
+        let lat = ts.playback.duration_since(&ts.callback).unwrap_or_default();
+        self.lat_us.store(lat.as_micros() as u64, Ordering::Relaxed);
+        let span = std::time::Duration::from_secs_f64(frames as f64 / f64::from(self.rate));
+        *self.last.lock().unwrap() = Some((std::time::Instant::now(), lat + span));
+        let took = (frames as f64 * self.step).ceil() as u64;
+        self.chunk.fetch_max(took, Ordering::Relaxed);
+        let mut q = self.ring.lock().unwrap();
+        // 鳴らし始めと途切れの後は、この呼出しの分と目安の半分がたまるまで無音で待つ（取った後に
+        // 目安の底ほど残す。少ないまま始めると次の呼出しで尽きる）
+        if !self.started && (q.len() as u64) < took + self.want.load(Ordering::Relaxed) / 2 {
+            data.iter_mut().for_each(|o| *o = conv(0));
+            return;
+        }
+        let mut short = false;
+        for frame in data.chunks_mut(self.channels) {
+            self.pos += self.step;
+            while self.pos >= 1.0 {
+                self.pos -= 1.0;
+                match q.pop_front() {
+                    Some(s) => {
+                        self.cur = s;
+                        self.started = true;
+                    }
+                    None => short = true,
+                }
+            }
+            for (i, o) in frame.iter_mut().enumerate() {
+                *o = conv(if i % 2 == 0 { self.cur.0 } else { self.cur.1 });
+            }
+        }
+        if short && self.started {
+            self.under.fetch_add(1, Ordering::Relaxed);
+            self.started = false;
+        }
+    }
+}
+
 /// オーディオ装置を開く。`sel` は `--audio-out-device`（なければ OS の既定）。装置がなければ `None`（音なしで動く）。
-fn open_audio(ring: Ring, sel: Option<&str>) -> Option<cpal::Stream> {
+fn open_audio(ring: Ring, sel: Option<&str>) -> Option<AudioOut> {
     use cpal::traits::{DeviceTrait, StreamTrait};
     let Some(dev) = audio_in::pick(false, sel.unwrap_or("default")) else {
         eprintln!(
@@ -616,50 +736,37 @@ fn open_audio(ring: Ring, sel: Option<&str>) -> Option<cpal::Stream> {
     let cfg = dev.default_output_config().ok()?;
     let rate = cfg.sample_rate().0;
     let channels = usize::from(cfg.channels());
-    let step = f64::from(AUDIO_RATE) / f64::from(rate);
-    let mut pos = 0.0f64;
-    let mut cur = (0i16, 0i16);
+    let lat_us = Arc::new(AtomicU64::new(0));
+    let last = Arc::new(Mutex::new(None));
+    let under = Arc::new(AtomicU64::new(0));
+    let chunk = Arc::new(AtomicU64::new(0));
+    let want = Arc::new(AtomicU64::new(0));
+    let mut p = Player {
+        ring,
+        channels,
+        rate,
+        step: f64::from(AUDIO_RATE) / f64::from(rate),
+        pos: 0.0,
+        cur: (0, 0),
+        started: false,
+        lat_us: lat_us.clone(),
+        last: last.clone(),
+        under: under.clone(),
+        chunk: chunk.clone(),
+        want: want.clone(),
+    };
     let config: cpal::StreamConfig = cfg.clone().into();
     let err = |e| eprintln!("音声: {e}");
     let stream = match cfg.sample_format() {
         cpal::SampleFormat::F32 => dev.build_output_stream(
             &config,
-            move |data: &mut [f32], _| {
-                let mut q = ring.lock().unwrap();
-                for frame in data.chunks_mut(channels) {
-                    pos += step;
-                    while pos >= 1.0 {
-                        pos -= 1.0;
-                        if let Some(s) = q.pop_front() {
-                            cur = s;
-                        }
-                    }
-                    for (i, o) in frame.iter_mut().enumerate() {
-                        let v = if i % 2 == 0 { cur.0 } else { cur.1 };
-                        *o = f32::from(v) / 32768.0;
-                    }
-                }
-            },
+            move |data: &mut [f32], info| p.fill(data, info, |v| f32::from(v) / 32768.0),
             err,
             None,
         ),
         cpal::SampleFormat::I16 => dev.build_output_stream(
             &config,
-            move |data: &mut [i16], _| {
-                let mut q = ring.lock().unwrap();
-                for frame in data.chunks_mut(channels) {
-                    pos += step;
-                    while pos >= 1.0 {
-                        pos -= 1.0;
-                        if let Some(s) = q.pop_front() {
-                            cur = s;
-                        }
-                    }
-                    for (i, o) in frame.iter_mut().enumerate() {
-                        *o = if i % 2 == 0 { cur.0 } else { cur.1 };
-                    }
-                }
-            },
+            move |data: &mut [i16], info| p.fill(data, info, |v| v),
             err,
             None,
         ),
@@ -667,27 +774,36 @@ fn open_audio(ring: Ring, sel: Option<&str>) -> Option<cpal::Stream> {
     }
     .ok()?;
     stream.play().ok()?;
-    Some(stream)
+    Some(AudioOut {
+        _stream: stream,
+        lat_us,
+        last,
+        under,
+        chunk,
+        want,
+    })
 }
 
-/// 実時間に合わせて待つ。音声の装置があれば、リングに残る標本が 3 フレーム分を切るまで待つ
-/// （仮想機の音声の速さに合わせるので、リングがあふれも尽きもしない）。なければ 1/59.92 秒ごと。
-fn pace(audio: bool, ring: &Ring, next: &mut std::time::Instant) {
+/// リングのためた量を目安に寄せる帰還の強さ（1/s）。ずれを約 1/4 秒で戻す。
+const PACE_GAIN: f64 = 4.0;
+
+/// 実時間に合わせて待つ。仮想機が `clocks`（CPU クロック）進んだら、その分の実時間だけ進める。音声の装置
+/// があれば、リングにたまった量が `target` より多ければ少し遅く、少なければ少し速く進めて、目安に寄せる。
+/// 装置は一度に 10〜20 ms ずつ取るが、仮想機は一定の速さで進むので、MIDI IN と Audio IN を受ける時刻が
+/// 揺れない（DR-196）。大きく遅れたら（窓の操作で止まったなど）追いつこうとせず、今から数え直す。
+fn pace(audio: bool, ring: &Ring, next: &mut std::time::Instant, clocks: u64, target: usize) {
     use std::time::{Duration, Instant};
+    let mut d = clocks as f64 / 8e6;
     if audio {
-        let target = 3 * AUDIO_RATE as usize / 60;
-        let start = Instant::now();
-        while ring.lock().unwrap().len() > target && start.elapsed() < Duration::from_millis(100) {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    } else {
-        *next += Duration::from_secs_f64(1.0 / 59.92);
-        let now = Instant::now();
-        if *next > now {
-            std::thread::sleep(*next - now);
-        } else {
-            *next = now;
-        }
+        let err = (ring.lock().unwrap().len() as f64 - target as f64) / f64::from(AUDIO_RATE);
+        d *= (1.0 + PACE_GAIN * err).clamp(0.5, 2.0);
+    }
+    *next += Duration::from_secs_f64(d);
+    let now = Instant::now();
+    if *next > now {
+        std::thread::sleep(*next - now);
+    } else if now - *next > Duration::from_millis(100) {
+        *next = now;
     }
 }
 
@@ -865,63 +981,102 @@ fn report(c: &Console, seen: &mut Seen, frame: u64) {
 fn main() {
     let a = parse_args();
     let mut c = build_console(&a);
-    let mut seen = Seen::default();
     if a.trace > 0 {
         trace(&mut c, a.trace);
     }
+    if a.headless {
+        headless(&a, c);
+    } else {
+        windowed(a, c);
+    }
+}
+
+/// 窓なしで `--frames` だけ進め、画面と音を書き出す。
+fn headless(a: &Args, mut c: Console) {
+    let mut seen = Seen::default();
     let mut screen = Screen::new(a.composite.as_deref());
     // 最初の状態（表示が動き出す前の「同期なし」）は出さない
     let mut tv_seen = (screen.tv.status(&c.sys).summary(), false);
-    let mut line_in = match (&a.audio_in, &a.audio_in_device) {
+    let mut line_in = open_line_in(a);
+    let n = a.frames.unwrap_or(60);
+    let mut pcm = Vec::new();
+    for i in 0..n {
+        run_bend_script(&mut c, a, i);
+        if let Some(&(_, v)) = a.pad_script.iter().rev().find(|e| e.0 <= i) {
+            c.sys.set_ports(v, 0);
+        }
+        if let Some(s) = &mut line_in {
+            s.feed(&mut c, 4 * SLICE_SAMPLES);
+        }
+        c.run_frame();
+        report(&c, &mut seen, i);
+        report_tv(&c, &screen.tv, &mut tv_seen);
+        // 鎖は前のフレームの続きで受像機が動くので、毎フレーム渡す
+        screen.update(&c);
+        if a.dump_at.contains(&(i + 1))
+            && let Some(p) = &a.dump
+        {
+            screen.dump(&numbered(p, i + 1));
+        }
+        let mut s = take_audio(&mut c, a.line);
+        if a.wav.is_some() {
+            pcm.append(&mut s);
+        }
+    }
+    if let Some(p) = &a.dump {
+        screen.dump(p);
+    }
+    if let Some(p) = &a.wav {
+        write_wav(p, &pcm);
+    }
+    println!(
+        "{} フレーム、CPU {} クロック、バスエラー {}、ブリッジの時間切れ {}",
+        c.sys.ports.acrtc.video.frames,
+        c.cpu.clock,
+        c.sys.log.bus_errors,
+        c.sys.log.bridge_timeouts
+    );
+}
+
+/// Audio IN の源（DR-129）：WAV か録音の装置。
+fn open_line_in(a: &Args) -> Option<audio_in::Source> {
+    match (&a.audio_in, &a.audio_in_device) {
         (Some(p), _) => audio_in::Source::file(p),
         (None, Some(d)) => audio_in::Source::device(d),
         (None, None) => None,
-    };
-
-    if a.headless {
-        let n = a.frames.unwrap_or(60);
-        let mut pcm = Vec::new();
-        for i in 0..n {
-            run_bend_script(&mut c, &a, i);
-            if let Some(&(_, v)) = a.pad_script.iter().rev().find(|e| e.0 <= i) {
-                c.sys.set_ports(v, 0);
-            }
-            if let Some(s) = &mut line_in {
-                s.feed(&mut c);
-            }
-            c.run_frame();
-            report(&c, &mut seen, i);
-            report_tv(&c, &screen.tv, &mut tv_seen);
-            // 鎖は前のフレームの続きで受像機が動くので、毎フレーム渡す
-            screen.update(&c);
-            if a.dump_at.contains(&(i + 1))
-                && let Some(p) = &a.dump
-            {
-                screen.dump(&numbered(p, i + 1));
-            }
-            let mut s = take_audio(&mut c, a.line);
-            if a.wav.is_some() {
-                pcm.append(&mut s);
-            }
-        }
-        if let Some(p) = &a.dump {
-            screen.dump(p);
-        }
-        if let Some(p) = &a.wav {
-            write_wav(p, &pcm);
-        }
-        println!(
-            "{} フレーム、CPU {} クロック、バスエラー {}、ブリッジの時間切れ {}",
-            c.sys.ports.acrtc.video.frames,
-            c.cpu.clock,
-            c.sys.log.bus_errors,
-            c.sys.log.bridge_timeouts
-        );
-        return;
     }
+}
 
-    let ring: Ring = Arc::new(Mutex::new(VecDeque::new()));
-    let audio = open_audio(ring.clone(), a.audio_out_device.as_deref());
+/// ms を 48 kHz の標本の組の数にする。
+fn latency_samples(ms: f64) -> usize {
+    (ms * f64::from(AUDIO_RATE) / 1000.0).round() as usize
+}
+
+/// 窓のスレッドから仮想機のスレッドへ渡すキーの操作。
+enum Cmd {
+    Save,
+    Load,
+    ToggleMode,
+    NextKnob,
+    /// つまみを回す（半音。`None` は基板の発振器に戻す）。
+    Turn(Option<f64>),
+}
+
+/// 窓のスレッドと仮想機のスレッドが分け合うもの（DR-196）。
+#[derive(Default)]
+struct Shared {
+    /// キーボードの釦（PORT_A のビット）。
+    keys: AtomicU16,
+    cmds: Mutex<Vec<Cmd>>,
+    /// 仮想機の側が描いた最新の画面（0RGB、幅、高さ）。窓の側が取る。
+    picture: Mutex<Option<(Vec<u32>, usize, usize)>>,
+    /// 窓が閉じた（仮想機を止める）。
+    stop: AtomicBool,
+}
+
+/// 窓のあるとき。窓（画面を出し、キーを読む）をこのスレッドで、仮想機と音・MIDI を別のスレッドで回す。
+/// 窓を動かす間や描き直しが遅れる間も、音と MIDI は止まらない（DR-196）。
+fn windowed(a: Args, c: Console) {
     let scale = match a.scale {
         1 => minifb::Scale::X1,
         2 => minifb::Scale::X2,
@@ -942,32 +1097,32 @@ fn main() {
         eprintln!("窓を開けない: {e}");
         std::process::exit(1);
     });
-    // 速さはホストが合わせる（pace）。minifb の 60 fps の制限は仮想機の約 59.92 Hz とずれる。
+    // 速さは仮想機のスレッドが合わせる（pace）。窓は新しい画面が来たら出す
     w.set_target_fps(0);
-    let mut next = std::time::Instant::now();
-    let mut midi = midi::Midi::open(a.midi_in.as_deref(), a.midi_out.as_deref());
-    let mut pads = gamepad::Pads::open(a.gamepad);
-    let mut frames = 0u64;
-    let mut knob = 0usize;
-    let mut knob_pos = [0.0f64; KNOBS.len()];
+    let sh = Arc::new(Shared::default());
+    let emu = {
+        let sh = sh.clone();
+        std::thread::Builder::new()
+            .name("fc85".into())
+            .spawn(move || run_machine(&a, c, &sh))
+            .expect("仮想機のスレッド")
+    };
     eprintln!("{KEY_HELP}");
-    while w.is_open() && !w.is_key_down(minifb::Key::Escape) {
-        if w.is_key_pressed(minifb::Key::F5, minifb::KeyRepeat::No) {
-            save_state(&c);
+    // 仮想機のスレッドが終われば（`--frames` まで進んだ）窓も閉じる
+    while w.is_open() && !w.is_key_down(minifb::Key::Escape) && !emu.is_finished() {
+        let mut cmds = Vec::new();
+        let once = |k| w.is_key_pressed(k, minifb::KeyRepeat::No);
+        if once(minifb::Key::F5) {
+            cmds.push(Cmd::Save);
         }
-        if w.is_key_pressed(minifb::Key::F9, minifb::KeyRepeat::No) {
-            load_state(&mut c);
+        if once(minifb::Key::F9) {
+            cmds.push(Cmd::Load);
         }
-        if w.is_key_pressed(minifb::Key::F2, minifb::KeyRepeat::No) {
-            bend(&mut c, "mode toggle");
+        if once(minifb::Key::F2) {
+            cmds.push(Cmd::ToggleMode);
         }
-        if w.is_key_pressed(minifb::Key::F3, minifb::KeyRepeat::No) {
-            knob = (knob + 1) % KNOBS.len();
-            eprintln!(
-                "つまみ：{}（今 {}）。{KNOB_HELP}",
-                KNOBS[knob].1,
-                fmt_hz(knob_hz(&c, knob))
-            );
+        if once(minifb::Key::F3) {
+            cmds.push(Cmd::NextKnob);
         }
         let fine = w.is_key_down(minifb::Key::LeftShift) || w.is_key_down(minifb::Key::RightShift);
         let step = if fine { 0.125 } else { 1.0 };
@@ -976,21 +1131,79 @@ fn main() {
             &[minifb::Key::PageUp, minifb::Key::RightBracket],
             minifb::KeyRepeat::Yes,
         ) {
-            turn_knob(&mut c, knob, &mut knob_pos[knob], Some(step));
+            cmds.push(Cmd::Turn(Some(step)));
         }
         if pressed(
             &[minifb::Key::PageDown, minifb::Key::LeftBracket],
             minifb::KeyRepeat::Yes,
         ) {
-            turn_knob(&mut c, knob, &mut knob_pos[knob], Some(-step));
+            cmds.push(Cmd::Turn(Some(-step)));
         }
         if pressed(
             &[minifb::Key::Home, minifb::Key::Backslash],
             minifb::KeyRepeat::No,
         ) {
-            turn_knob(&mut c, knob, &mut knob_pos[knob], None);
+            cmds.push(Cmd::Turn(None));
         }
-        run_bend_script(&mut c, &a, frames);
+        if !cmds.is_empty() {
+            sh.cmds.lock().unwrap().extend(cmds);
+        }
+        sh.keys.store(pad(&w), Ordering::Relaxed);
+        let pic = sh.picture.lock().unwrap().take();
+        match pic {
+            Some((buf, pw, ph)) => {
+                if w.update_with_buffer(&buf, pw, ph).is_err() {
+                    break;
+                }
+            }
+            None => {
+                w.update();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
+    sh.stop.store(true, Ordering::Relaxed);
+    let _ = emu.join();
+}
+
+/// 仮想機のスレッド。フレームを約 1/4（`SLICE`）ずつ進め、区切りの頭で MIDI IN と Audio IN を入れ、区切りの
+/// 音をリングに入れて、ためた量が `--latency`（装置の 1 回の呼出しより少なくはしない）を切るまで待つ。MIDI OUT
+/// は仮想機の時刻の間隔のまま、同じ時刻の音が鳴るときに合わせて送る（DR-126、DR-196）。
+fn run_machine(a: &Args, mut c: Console, sh: &Shared) {
+    let mut seen = Seen::default();
+    let mut screen = Screen::new(a.composite.as_deref());
+    let mut tv_seen = (screen.tv.status(&c.sys).summary(), false);
+    let mut line_in = open_line_in(a);
+    let ring: Ring = Arc::new(Mutex::new(VecDeque::new()));
+    let audio = open_audio(ring.clone(), a.audio_out_device.as_deref());
+    let asked = latency_samples(a.latency_ms);
+    let mut under_seen = (0u64, std::time::Instant::now());
+    let mut told = false;
+    let mut next = std::time::Instant::now();
+    let mut midi = midi::Midi::open(a.midi_in.as_deref(), a.midi_out.as_deref());
+    let mut pads = gamepad::Pads::open(a.gamepad);
+    let mut frames = 0u64;
+    let mut knob = 0usize;
+    let mut knob_pos = [0.0f64; KNOBS.len()];
+    while !sh.stop.load(Ordering::Relaxed) {
+        let cmds: Vec<Cmd> = sh.cmds.lock().unwrap().drain(..).collect();
+        for cmd in cmds {
+            match cmd {
+                Cmd::Save => save_state(&c),
+                Cmd::Load => load_state(&mut c),
+                Cmd::ToggleMode => bend(&mut c, "mode toggle"),
+                Cmd::NextKnob => {
+                    knob = (knob + 1) % KNOBS.len();
+                    eprintln!(
+                        "つまみ：{}（今 {}）。{KNOB_HELP}",
+                        KNOBS[knob].1,
+                        fmt_hz(knob_hz(&c, knob))
+                    );
+                }
+                Cmd::Turn(s) => turn_knob(&mut c, knob, &mut knob_pos[knob], s),
+            }
+        }
+        run_bend_script(&mut c, a, frames);
         let gp = pads.read();
         let script = a
             .pad_script
@@ -998,24 +1211,70 @@ fn main() {
             .rev()
             .find(|e| e.0 <= frames)
             .map_or(0, |e| e.1);
-        c.sys.set_ports(pad(&w) | gp[0] | script, gp[1]);
-        // MIDI IN はフレームの頭に線に来たとする。MIDI OUT は仮想機の時刻の間隔のまま送る（DR-126）
-        let start = c.cpu.clock;
-        c.sys.midi_receive(start, &midi.take_received());
-        if let Some(s) = &mut line_in {
-            s.feed(&mut c);
+        c.sys
+            .set_ports(sh.keys.load(Ordering::Relaxed) | gp[0] | script, gp[1]);
+        // リングは装置の呼出しのたびに 1 回分減り、一定の速さで戻る。目安が呼出しの半分と区切り 2 つ分
+        // （入れる粒と揺れ）より少ないと、底で尽きる
+        let target = audio
+            .as_ref()
+            .map_or(asked, |o| asked.max(o.chunk() / 2 + 2 * SLICE_SAMPLES));
+        if let Some(o) = &audio {
+            o.want.store(target as u64, Ordering::Relaxed);
         }
-        c.run_frame();
-        let sent: Vec<(u64, u8)> = c.sys.midi_out.drain(..).collect();
-        midi.send(&sent, start, std::time::Instant::now());
-        push_audio(&mut c, &ring, a.line);
-        pace(audio.is_some(), &ring, &mut next);
+        let frame_start = c.cpu.clock;
+        loop {
+            let start = c.cpu.clock;
+            c.sys.midi_receive(start, &midi.take_received());
+            if let Some(s) = &mut line_in {
+                s.feed(&mut c, SLICE_SAMPLES);
+            }
+            let done = c.run_frame_part(frame_start, start + SLICE);
+            let sent: Vec<(u64, u8)> = c.sys.midi_out.drain(..).collect();
+            let ahead = audio.as_ref().map_or(std::time::Duration::ZERO, |o| {
+                o.ahead(ring.lock().unwrap().len())
+            });
+            midi.send(&sent, start, std::time::Instant::now() + ahead);
+            push_audio(&mut c, &ring, a.line);
+            pace(
+                audio.is_some(),
+                &ring,
+                &mut next,
+                c.cpu.clock - start,
+                target,
+            );
+            if done || sh.stop.load(Ordering::Relaxed) {
+                break;
+            }
+        }
+        if let Some(o) = &audio {
+            if !told && frames == 60 {
+                let ms = |n: usize| n as f64 * 1000.0 / f64::from(AUDIO_RATE);
+                let cap = line_in
+                    .as_ref()
+                    .and_then(|s| s.chunk())
+                    .map_or(String::new(), |n| {
+                        format!("、録音の 1 回の呼出し {:.1} ms", ms(n))
+                    });
+                eprintln!(
+                    "音をためる量 {:.1} ms（--latency {} ms、装置の 1 回の呼出し {:.1} ms、装置の遅れ {:.1} ms{cap}）",
+                    ms(target),
+                    a.latency_ms,
+                    ms(o.chunk()),
+                    o.lat_us.load(Ordering::Relaxed) as f64 / 1000.0
+                );
+                told = true;
+            }
+            let n = o.under.load(Ordering::Relaxed);
+            if n > under_seen.0 && under_seen.1.elapsed() >= std::time::Duration::from_secs(2) {
+                eprintln!(
+                    "音が途切れた（累計 {n} 回）。--latency（今 {} ms）を上げると減る",
+                    a.latency_ms
+                );
+                under_seen = (n, std::time::Instant::now());
+            }
+        }
         screen.update(&c);
-        if w.update_with_buffer(&screen.buf, screen.w, screen.h)
-            .is_err()
-        {
-            break;
-        }
+        *sh.picture.lock().unwrap() = Some((screen.buf.clone(), screen.w, screen.h));
         report(&c, &mut seen, frames);
         report_tv(&c, &screen.tv, &mut tv_seen);
         frames += 1;

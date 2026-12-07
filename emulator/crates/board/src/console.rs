@@ -1731,11 +1731,21 @@ impl Console {
     /// 表示が止まっているか、映像のクロックを基板の半分より遅くした（止めた）ときは約 1/60 秒
     /// （ホストが仮想機の時刻で進め、フレームを待って固まらない）。
     pub fn run_frame(&mut self) {
+        let start = self.cpu.clock;
+        self.run_frame_part(start, u64::MAX);
+    }
+
+    /// `run_frame` を途中の CPU クロック `until` で切れるようにしたもの。`start` はそのフレームを始めた
+    /// クロック（上限の 2 フレーム分・約 1/60 秒はそこから数える）。フレームが終わった（か上限に来た）
+    /// ら true、`until` で切ったら false を返し、続きは同じ `start` でまた呼ぶ。ホストがフレームを細かく
+    /// 分けて MIDI を受け、音を早く渡すため（DR-196）。分けても仮想機の結果は同じ（試験
+    /// `running_a_frame_in_parts_matches_run_frame`）。
+    pub fn run_frame_part(&mut self, start: u64, until: u64) -> bool {
         const FRAME: u64 = 8_000_000 / 60;
         let f = self.sys.ports.acrtc.video.frames;
-        let start = self.cpu.clock;
         let p21 = self.sys.ports.acrtc.video_period();
         let slow = p21 == 0 || p21 > 2 * PERIOD_21M;
+        let mut done = false;
         self.sys.ports.defer(true);
         while self.sys.ports.acrtc.video.frames == f {
             let limit = if self.sys.ports.acrtc.acrtc.display_running() && !slow {
@@ -1744,10 +1754,15 @@ impl Console {
                 start + FRAME
             };
             if self.cpu.clock >= limit {
+                done = true;
                 break;
             }
-            self.run_to((self.cpu.clock + 64).min(limit));
+            if self.cpu.clock >= until {
+                break;
+            }
+            self.run_to((self.cpu.clock + 64).min(limit).min(until));
         }
         self.sys.ports.defer(false);
+        done || self.sys.ports.acrtc.video.frames != f
     }
 }

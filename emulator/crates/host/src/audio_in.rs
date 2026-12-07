@@ -2,17 +2,20 @@
 //!
 //! 音の源は WAV（`--audio-in FILE`）か、ホストの録音の装置（`--audio-in-device N|default|名前の一部`。番号は
 //! `--audio-list`）。どちらも 48 kHz の L・R にして、フレームごとに仮想機の Audio IN の列に足す。
-//! 仮想機は LINE OUT の標本と同じ刻みで 1 つずつ使う。録音の装置と仮想機の速さはずれるので、列が
-//! `MAX_LAG` を超えたら古いものを捨てる（ホストの安全層。仮想機は変えない）。足りなければ無音になる。
+//! 仮想機は LINE OUT の標本と同じ刻みで 1 つずつ使う。仮想機の列は、録音の装置の呼出し 1 回分と次に足す
+//! までの分があれば尽きない。録音の装置と仮想機の速さはずれるので、それに呼出し 1 回分を足した量を超えたら
+//! 古いものを捨てて詰め、尽きたらその量がたまるまで待つ（ホストの安全層。仮想機は変えない。DR-196）。
+//! 尽きている間は無音になる。
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use fc85_board::console::Console;
 use fc85_board::wav::RATE;
 
-/// 仮想機の列に溜める上限（約 4 フレーム）。これより遅れたら古いものを捨てる。
+/// 録音の装置の側に溜める上限（約 4 フレーム）。これより遅れたら古いものを捨てる。
 const MAX_LAG: usize = RATE as usize / 15;
 /// WAV は、列がこれを切ったら足す（約 2 フレーム）。
 const FILE_AHEAD: usize = RATE as usize / 30;
@@ -106,10 +109,12 @@ impl Resampler {
 pub enum Source {
     /// WAV（48 kHz の L・R）と、次に渡す位置。終わったら止まる。
     File { pcm: Vec<(i16, i16)>, pos: usize },
-    /// 録音の装置。`ring` は録った音（48 kHz）。
+    /// 録音の装置。`ring` は録った音（48 kHz）、`chunk` は装置が 1 回の呼出しで渡した最大の量（48 kHz の
+    /// 標本の組）。
     Device {
         _stream: cpal::Stream,
         ring: Arc<Mutex<VecDeque<(i16, i16)>>>,
+        chunk: Arc<AtomicUsize>,
     },
 }
 
@@ -153,12 +158,16 @@ impl Source {
         let ring = Arc::new(Mutex::new(VecDeque::new()));
         let err = |e| eprintln!("録音: {e}");
         let q = ring.clone();
+        let chunk = Arc::new(AtomicUsize::new(0));
+        let ch = chunk.clone();
         let mut rs = Resampler::new(rate);
         let mut take = move |frames: &mut dyn Iterator<Item = (f32, f32)>| {
             let mut q = q.lock().unwrap();
+            let before = q.len();
             for s in frames {
                 rs.push(s, &mut q);
             }
+            ch.fetch_max(q.len() - before, Ordering::Relaxed);
             let over = q.len().saturating_sub(MAX_LAG);
             q.drain(..over);
         };
@@ -204,11 +213,21 @@ impl Source {
         Some(Self::Device {
             _stream: stream,
             ring,
+            chunk,
         })
     }
 
-    /// フレームの頭に、仮想機の Audio IN の列に足す。
-    pub fn feed(&mut self, c: &mut Console) {
+    /// 録音の装置が 1 回の呼出しで渡した最大の量（48 kHz の標本の組）。WAV なら `None`。
+    pub fn chunk(&self) -> Option<usize> {
+        match self {
+            Self::File { .. } => None,
+            Self::Device { chunk, .. } => Some(chunk.load(Ordering::Relaxed)),
+        }
+    }
+
+    /// 区切り（headless ではフレーム）の頭に、仮想機の Audio IN の列に足す。`step` は次に足すまでに仮想機が
+    /// 使う標本の組の数（区切りなら約 200、フレームなら約 800）。
+    pub fn feed(&mut self, c: &mut Console, step: usize) {
         match self {
             Self::File { pcm, pos } => {
                 let have = c.sys.audio_in_pending();
@@ -218,14 +237,24 @@ impl Source {
                     *pos = end;
                 }
             }
-            Self::Device { ring, .. } => {
-                let got: Vec<_> = ring.lock().unwrap().drain(..).collect();
+            Self::Device { ring, chunk, .. } => {
+                // 仮想機の列は、録音の呼出し 1 回分と、次に足すまでの分と揺れの分（区切り 2 つ分）の和（lo）
+                // あれば尽きない。lo に呼出し 1 回分を足した量（hi）より溜まったら詰める（DR-196）
+                let chunk = chunk.load(Ordering::Relaxed).max(1);
+                let lo = chunk + 2 * step;
+                let hi = lo + chunk;
+                let mut q = ring.lock().unwrap();
+                // 尽きたら（始めも）、lo だけたまるまで渡さない（足りないまま渡すとすぐまた尽きる）
+                if c.sys.audio_in_pending() == 0 && q.len() < lo {
+                    return;
+                }
+                let got: Vec<_> = q.drain(..).collect();
+                drop(q);
                 c.sys.audio_in(&got);
-                let over = c.sys.audio_in_pending().saturating_sub(MAX_LAG);
-                if over > 0 {
-                    // 仮想機の列は先頭からしか捨てられないので、溜まりすぎたら一度空にする
+                if c.sys.audio_in_pending() > hi {
+                    // 仮想機の列は先頭からしか捨てられないので、一度空にし、新しい方を lo だけ残す
                     c.sys.audio_in_clear();
-                    let keep = got.len().min(MAX_LAG / 2);
+                    let keep = got.len().min(lo);
                     c.sys.audio_in(&got[got.len() - keep..]);
                 }
             }
