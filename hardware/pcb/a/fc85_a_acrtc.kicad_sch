@@ -6941,13 +6941,6 @@
 	)
 	(wire
 		(pts
-			(xy 43.18 106.68)
-			(xy 40.64 106.68)
-		)
-		(uuid "821ba49a-64c7-420d-9e26-cd2cb3dab0b4")
-	)
-	(wire
-		(pts
 			(xy 104.14 180.34)
 			(xy 101.6 180.34)
 		)
@@ -7487,13 +7480,6 @@
 	)
 	(wire
 		(pts
-			(xy 205.74 40.64)
-			(xy 203.2 40.64)
-		)
-		(uuid "46959b00-2694-4e8a-ac71-314233c70365")
-	)
-	(wire
-		(pts
 			(xy 119.38 45.72)
 			(xy 121.92 45.72)
 		)
@@ -7750,6 +7736,20 @@
 			(xy 91.44 304.8)
 		)
 		(uuid "bea8001f-d8f3-4944-8018-2f6c4e7a6b85")
+	)
+	(wire
+		(pts
+			(xy 205.74 40.64)
+			(xy 203.2 40.64)
+		)
+		(uuid "c3147c27-a291-4626-bae2-854997e76b8b")
+	)
+	(wire
+		(pts
+			(xy 43.18 106.68)
+			(xy 40.64 106.68)
+		)
+		(uuid "e24ad49f-7177-4ce1-9af6-2b93523f935a")
 	)
 	(label "+5V"
 		(at 251.46 156.21 0)
@@ -9751,17 +9751,6 @@
 		)
 		(uuid "09f637c2-027c-4200-b05d-ef9fa895042c")
 	)
-	(global_label "A1"
-		(shape input)
-		(at 40.64 106.68 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "4ba4fef2-a1f8-4748-a02e-141770ba6759")
-	)
 	(global_label "ACDTN"
 		(shape input)
 		(at 101.6 180.34 180)
@@ -10609,17 +10598,6 @@
 		)
 		(uuid "912bbdd5-a01b-4cec-9526-3059eb40f900")
 	)
-	(global_label "HSYNC"
-		(shape input)
-		(at 203.2 40.64 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "aa3c0c1b-dd93-4f0a-8e2d-81925ec88212")
-	)
 	(global_label "IODTKN"
 		(shape input)
 		(at 121.92 45.72 0)
@@ -11005,6 +10983,28 @@
 		)
 		(uuid "5032d2a5-2778-4413-b66c-e9ddee8b0984")
 	)
+	(global_label "HSB"
+		(shape input)
+		(at 203.2 40.64 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "85fbb8f3-55a1-4fe2-88eb-b55cc3430dad")
+	)
+	(global_label "LA1"
+		(shape input)
+		(at 40.64 106.68 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "f7e5b07e-9fa2-40a8-9a38-7a2534d80164")
+	)
 	(symbol
 		(lib_id "Logic_Programmable:PAL16R8")
 		(at 53.34 53.34 0)
@@ -11325,7 +11325,7 @@
 				)
 			)
 		)
-		(property "Value" "74S32"
+		(property "Value" "74ALS32"
 			(at 299.72 39.37 0)
 			(effects
 				(font
@@ -11385,7 +11385,7 @@
 				)
 			)
 		)
-		(property "Value" "74S32"
+		(property "Value" "74ALS32"
 			(at 350.52 39.37 0)
 			(effects
 				(font
@@ -11445,7 +11445,7 @@
 				)
 			)
 		)
-		(property "Value" "74S32"
+		(property "Value" "74ALS32"
 			(at 401.32 39.37 0)
 			(effects
 				(font
@@ -11505,7 +11505,7 @@
 				)
 			)
 		)
-		(property "Value" "74S32"
+		(property "Value" "74ALS32"
 			(at 452.12 39.37 0)
 			(effects
 				(font
@@ -11565,7 +11565,7 @@
 				)
 			)
 		)
-		(property "Value" "74S32"
+		(property "Value" "74ALS32"
 			(at 495.3 49.53 0)
 			(effects
 				(font
