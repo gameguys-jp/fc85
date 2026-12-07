@@ -43,8 +43,8 @@ flatten = ["fabric", "docb_b", "bwin", "aboard"]
 "u_fab.u4" = { ref = "U4", part = "74LS240" }
 "u_fab.u5" = { ref = "U5", part = "74LS138" }
 "u_fab.u6" = { ref = "U6", part = "74LS138" }
-"u_fab.u7" = { ref = "U7", part = "74LS534" }
-"u_fab.u8" = { ref = "U8", part = "74LS534" }
+"u_fab.u7" = { ref = "U7", part = "74ALS534" }    # DR-201（74LS534 から）
+"u_fab.u8" = { ref = "U8", part = "74ALS534" }
 "u_fab.u9" = { ref = "U9", part = "74LS244" }
 "u_fab.u10" = { ref = "U10", part = "74LS244" }
 "u_fab.u11" = { ref = "U11", part = "74LS244" }

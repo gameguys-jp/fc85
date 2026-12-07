@@ -63,6 +63,7 @@
 | 74S04、74S11、74S74、74S158、74S244、74S373、74LS245、74LS373（2026-12-01 追記） | 74S04 4.5（tPLH）・5（tPHL）。74S11 7・7.5。74S74 CLK→Q 9、tSU 3、tH 2。74S158 データ→Y 6、選択→Y 12。74S244 データ→Y 9、tPZL 15・tPZH 12、tPLZ 15・tPHZ 9。74S373 D→Q 12、LE→Q 18、tPZL 18、tPLZ 12、tSU 0、tH 10。74LS245 データ 12、許可 40、禁止 25。74LS373 D→Q 18、許可 30、tSU 5、tH 20。遅れは VCC 5 V、25 °C の最大値、tSU・tH は最小値 | [D TITTL85V2 p.3-35, 3-69, 3-303, 3-595, 3-821, 3-826〜3-828, 3-1021〜3-1028] |
 | 74LS377、74LS194A、74LS169A、74LS163A、74LS374、74LS157、74S74、74S00、Am27LS03（2026-12-02 追記） | 74LS377 tSU 20、/G の tSU 25、tH 5。74LS194A CLK→Q 26、tSU 20、S0・S1 の tSU 30。74LS169A CLK→Q 23、CLK→RCO 35、/LOAD の tSU 25。74LS163A CLK→Q 27、CLK→RCO 35、ENT→RCO 14、tSU 20。74LS374 tPZL 28。74LS157 データ→Y 18。74S74 PRE→Q 6。74S00 5。Am27LS03 は 16 語×4 bit の 3 ステート出力で、74LS189 と同じ足（1984年の AMD の本の選択の表に Am27LS02・03 として載る）。C 品は番地→出力 55、WE↑→出力 30、データの tSU 45・tH 0、WE の幅 45、番地の tSU・tH 0。WE が Low の間は出力が浮き、書込みの後は入力の反転が出る（書込みの後のひげなし） | [D TITTL81 p.7-185, 7-198, 7-199, 7-231, 7-232, 7-321, 7-474, 7-483]、[D AMDMEM84 p.3-23, p.3-27] |
 | IDT72401〜72404（2026-12-01 追記） | CMOS の 64×4・64×5 の FIFO。IDT72401・72402 は MMI 67401・67402 と足も動作も同じとする。最大のシフトの速さは 72401・72402 が 15 MHz、72403・72404 が 25 MHz。資料は 1986年 7月付けの 2 頁で、注文の表は「Consult Factory」 | [D IDTCMOS86 p.4-75, p.4-76, PDF418]（C） |
+| v1 の部品表の TTL（2026-12-07 追記） | 部品表の点検（[pcb.md](../impl/pcb.md) §05 の 9）で、v1 の 7 枚の TTL の型番ごとに、TI の 1985年の第 2 巻で、型番が見出しに出るデータシートの最初の頁を確かめた。型番と頁は `tools/schematic/era.toml`。7407、74LS 系 33 種、74S 系 22 種の 56 種が載る（文字の読み取りで 0 が O になる頁がある。74LS00 は「LSOO」）。74S189 は載らない（上の National の 1983年の本）。74ALS534・74ALS74 は 1984年の第 1 巻の製品の案内に載る。74HCT04 は National の 1984年の本の MM74HCT04（PRELIMINARY）。74LS534 はやはりない | [D TITTL85V2]、[D TITTL84V1 p.3-28, p.3-131]、[D NSLOG84V1 p.4-7] |
 
 ## 資料
 
@@ -73,13 +74,13 @@
 | MMIPAL83 | A | MMI PAL Handbook, 3rd ed.；3-3、3-7、3-10、3-12、3-13、3-15〜3-18 | 1983 | …/mmi/_dataBooks/1983_MMI_PAL_Handbook_3ed.pdf |
 | MMI85 | B | MMI LSI Databook, 6th ed.；3-17〜3-19、5-20、5-28〜5-34、7-17〜7-19、15-2、15-7 | 1985 | …/mmi/_dataBooks/1985_MMI_LSI_Databook_6ed.pdf |
 | MMIPAL86 | C | MMI PAL/PLE Handbook, 5th ed.；2-26〜2-28、2-75、PDF99 | 1986 | …/mmi/_dataBooks/1986_MMI_PAL_PLE_Handbook_5ed.pdf |
-| TITTL84V1 | A | TI The TTL Data Book Vol. 1；索引、3-131（2026-11-27） | 1984 | …/ti/_dataBooks/1984_TI_The_TTL_Data_Book_Vol_1.pdf |
-| TITTL85V2 | B | TI The TTL Data Book Vol. 2；上の表の頁 | 1985 | …/ti/_dataBooks/1985_TI_The_TTL_Data_Book_Vol_2.pdf |
+| TITTL84V1 | A | TI The TTL Data Book Vol. 1；索引、3-131（2026-11-27）、3-28（2026-12-07） | 1984 | …/ti/_dataBooks/1984_TI_The_TTL_Data_Book_Vol_1.pdf |
+| TITTL85V2 | B | TI The TTL Data Book Vol. 2；上の表の頁、v1 の TTL のデータシートの最初の頁（`tools/schematic/era.toml`。2026-12-07） | 1985 | …/ti/_dataBooks/1985_TI_The_TTL_Data_Book_Vol_2.pdf |
 | TITTL85V4 | B | TI The TTL Data Book Vol. 4（SDZD001）；索引、3-3、3-17、3-35、3-37、3-46、3-47 | 1985 | https://archive.org/details/texas-instruments-the-ttl-data-book-volume-4-bipolar-programmable-logic-and-memory-1985 |
 | TITTL86V4 | C | TI The TTL Data Book Vol. 4（SDZD001B）；PDF57–58、71–72、85–86、114–117 | 1986 | …/ti/_dataBooks/1986_TI_The_TTL_Data_Book_Vol_4.pdf |
 | NS83IBL | A | National Interface/Bipolar LSI/Bipolar Memory/Programmable Logic Data Book；22-4、22-5、22-7 | 1983 | …/national/_dataBooks/1983_National_Interface-Bipolar_LSI-Bipolar_Memory_Programmable_Logic_Data_Book.pdf |
 | NSPLDG85 | B | National Programmable Logic Design Guide；42–43、282–283 | 1985 | …/national/_dataBooks/1985_National_Programmable_Logic_Design_Guide.pdf |
-| NSLOG84V1 | A | National Logic Databook Vol. 1；74LS534 がないことの確認 | 1984 | …/national/_dataBooks/1984_National_Logic_Databook_Volume_1.pdf |
+| NSLOG84V1 | A | National Logic Databook Vol. 1；74LS534 がないことの確認、4-7（MM74HCT04。2026-12-07） | 1984 | …/national/_dataBooks/1984_National_Logic_Databook_Volume_1.pdf |
 | AMDBMLI85 | B | AMD Bipolar Microprocessor Logic and Interface；12-7、12-8、11-32（2026-12-01） | 1985 | …/amd/_dataBooks/1985_AMD_Bipolar_Microprocessor_Logic_and_Interface.pdf |
 | MOTSTTL83 | A | Motorola Schottky TTL Data；索引、PDF628 | 1983 | …/motorola/_dataBooks/1983_Motorola_Schottky_TTL_Data.pdf |
 | AMDPAL83 | A | AMD Programmable Array Logic Handbook；iii、vii、2-35〜2-40（2026-12-01） | 1983 | …/amd/programmable_logic/1983_AMD_Programmable_Array_Logic_Handbook.pdf |

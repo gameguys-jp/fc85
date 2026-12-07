@@ -12498,7 +12498,7 @@
 				)
 			)
 		)
-		(property "Value" "74LS534"
+		(property "Value" "74ALS534"
 			(at 0 1 0)
 			(unlocked yes)
 			(layer "F.SilkS")
@@ -78146,7 +78146,7 @@
 				)
 			)
 		)
-		(property "Value" "74LS534"
+		(property "Value" "74ALS534"
 			(at 0 1 0)
 			(unlocked yes)
 			(layer "F.SilkS")

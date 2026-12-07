@@ -1,0 +1,541 @@
+# 部品の型番 → 1985年までにあったことの出典（pcb.md §03 の 8。bom.py が読む）。
+# src は 1984年以前（A）か 1985年（B）の資料の ID と頁。ID の中身は doc に書いた文書の資料の表にある。
+# src が空の行は、出典が見つかっていない [V]。note に分かっていることを書く。
+# 型番で引き、なければ部品の名前（parts.toml の名前。OSC_DIP14 など）で引く。
+# TTL の頁は、TI の 1985年の TTL の本（第 2 巻）で、その型番が見出しに出るデータシートの最初の頁（2026-12-07 に確かめた）。
+
+# ---------------------------------------------------------------- 大きな IC
+[HD68000]
+src = ["HIT82 p.81", "QRG84 p.16", "DB85 p.585", "DB85 p.588"]
+doc = "parts/HD68000.md §1"
+note = "1982年は PRELIMINARY。-8 は DB85 p.588"
+
+[HD63484]
+src = ["U85 p.314", "DB85 p.712"]
+doc = "parts/HD63484.md §1.1"
+note = "1985年のデータブックでは Under development（DR-001・DR-004）"
+
+[ES5503]
+src = ["E5", "E6"]
+doc = "parts/ES5503.md §1"
+note = "1985年の誌面は Mirage の Q-chip。DOC との同定は後年の資料"
+
+[TMS32010]
+src = ["T1 p.1-2", "T2 p.A-3"]
+doc = "parts/TMS32010.md §1"
+note = "T2（1985-10）に PRODUCTION DATA"
+
+[MSM5205]
+src = ["M3"]
+doc = "parts/MSM5205.md §1"
+note = "1982〜84年の目録だけで本文は見ていない。値は 1987年の資料"
+
+[HD6850]
+src = ["QRG84 PDF p.16", "DB85 p.506"]
+doc = "parts/review-digital.md §2"
+note = ""
+
+[BA7230LS]
+src = ["EL8409", "DK8409", "AS8409", "EL8410", "DG8412"]
+doc = "parts/BA7230LS.md §1"
+note = "1984年の誌面。国会図書館の抜粋（文字の読み取り）だけで誌面は見ていない"
+
+[ADC0809]
+src = ["N82 p.8-60〜8-62"]
+doc = "spec/input.md §06"
+note = "National の 1982年のリニアの本。input.md は ID なしで書く"
+
+[HA17408]
+src = ["H85L p.144–145"]
+doc = "parts/baseline-1985.md 追補"
+note = ""
+
+[67401]
+src = ["MMI85 p.7-16"]
+doc = "parts/review-digital.md §4.3"
+note = "p.7-4 に「数年前から出ている」"
+
+[63S281A]
+src = ["MMI85 p.3-17", "MMI85 p.3-18"]
+doc = "parts/PAL.md §3"
+note = "日立の品は [V]"
+
+[Am27LS03]
+src = ["AMDMEM84 p.3-23", "AMDMEM84 p.3-27"]
+doc = "parts/PAL.md §3"
+note = ""
+
+# ---------------------------------------------------------------- メモリ
+[HM4864A-12]
+src = ["MEM8505 p.9", "MEM8505 p.192"]
+doc = "parts/review-digital.md §5.1"
+note = ""
+
+[HM4864A-15]
+src = ["MEM8505 p.9", "MEM8505 p.192"]
+doc = "parts/review-digital.md §5.1"
+note = ""
+
+[HM6168H-55]
+src = ["MEM8505 p.8", "MEM8505 p.112"]
+doc = "parts/review-digital.md §5.4"
+note = ""
+
+[HM6264P-10]
+src = ["MEM8403 PDF p.170", "MEM8505 p.9"]
+doc = "spec/staging.md §06"
+note = ""
+
+[HN27256G-30]
+src = ["MEM8505 p.10"]
+doc = "parts/review-digital.md §5.5"
+note = ""
+
+[MBM27256-20]
+src = ["FUJ84 PDF p.234"]
+doc = "spec/staging.md §06"
+note = ""
+
+# ---------------------------------------------------------------- PAL
+[PAL16L8A]
+src = ["MMIPAL83 p.3-12", "MMI85 p.5-30"]
+doc = "parts/PAL.md §2"
+note = ""
+
+[PAL16L8A-2]
+src = ["MMIPAL83 p.3-17", "MMI85 p.5-33"]
+doc = "parts/PAL.md §2"
+note = "半電力の A-2"
+
+[PAL16R6A]
+src = ["MMIPAL83 p.3-12", "MMI85 p.5-30"]
+doc = "parts/PAL.md §2"
+note = ""
+
+[PAL16R6A-2]
+src = ["MMIPAL83 p.3-17", "MMI85 p.5-33"]
+doc = "parts/PAL.md §2"
+note = "半電力の A-2"
+
+[PAL16R8A]
+src = ["MMIPAL83 p.3-12", "MMI85 p.5-30"]
+doc = "parts/PAL.md §2"
+note = ""
+
+[PAL20L8A]
+src = ["MMIPAL83 p.3-13", "MMI85 p.5-31"]
+doc = "parts/PAL.md §2"
+note = ""
+
+[PAL20R4A]
+src = ["MMIPAL83 p.3-13", "MMI85 p.5-31"]
+doc = "parts/PAL.md §2"
+note = ""
+
+[PAL20R6A]
+src = ["MMIPAL83 p.3-13", "MMI85 p.5-31"]
+doc = "parts/PAL.md §2"
+note = ""
+
+[PAL20R8A]
+src = ["MMIPAL83 p.3-13", "MMI85 p.5-31"]
+doc = "parts/PAL.md §2"
+note = ""
+
+[TIBPAL16L8-15C]
+src = ["TITTL85V4 p.3-37", "TITTL85V4 p.3-46"]
+doc = "parts/PAL.md §2"
+note = "予告の印なし。値は 1986年の版"
+
+[TIBPAL16R8-15C]
+src = ["TITTL85V4 p.3-37", "TITTL85V4 p.3-46"]
+doc = "parts/PAL.md §2"
+note = "予告の印なし。値は 1986年の版"
+
+# ---------------------------------------------------------------- TTL
+["7407"]
+src = ["TITTL85V2 p.3-45"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74ALS534"]
+src = ["TITTL84V1 p.3-131"]
+doc = "parts/PAL.md §3"
+note = "1984年の第 1 巻の製品の案内。日立の HD74ALS に入るかは [V]"
+
+["74ALS74"]
+src = ["TITTL84V1 p.3-28"]
+doc = "parts/PAL.md §3"
+note = "1984年の第 1 巻の製品の案内"
+
+["74HCT04"]
+src = ["NSLOG84V1 p.4-7"]
+doc = "parts/PAL.md §3"
+note = "National の MM74HCT04（PRELIMINARY）"
+
+["74LS00"]
+src = ["TITTL85V2 p.3-3"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS03"]
+src = ["TITTL85V2 p.3-23"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS04"]
+src = ["TITTL85V2 p.3-29"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS08"]
+src = ["TITTL85V2 p.3-47"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS138"]
+src = ["TITTL85V2 p.3-527"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS14"]
+src = ["TITTL85V2 p.3-86"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS148"]
+src = ["TITTL85V2 p.3-555"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS151"]
+src = ["TITTL85V2 p.3-561"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS153"]
+src = ["TITTL85V2 p.3-569"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS157"]
+src = ["TITTL85V2 p.3-589"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS163A"]
+src = ["TITTL85V2 p.3-599"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS169"]
+src = ["TITTL85V2 p.3-651"]
+doc = "parts/PAL.md §3"
+note = "TI の 1985年の本は LS169B"
+
+["74LS173"]
+src = ["TITTL85V2 p.3-685"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS174"]
+src = ["TITTL85V2 p.3-689"]
+doc = "parts/PAL.md §3"
+note = "LS175 と同じデータシート"
+
+["74LS175"]
+src = ["TITTL85V2 p.3-689"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS194"]
+src = ["TITTL85V2 p.3-769"]
+doc = "parts/PAL.md §3"
+note = "LS194A"
+
+["74LS21"]
+src = ["TITTL85V2 p.3-113"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS240"]
+src = ["TITTL85V2 p.3-817"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS244"]
+src = ["TITTL85V2 p.3-817"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS245"]
+src = ["TITTL85V2 p.3-826"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS253"]
+src = ["TITTL85V2 p.3-851"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS27"]
+src = ["TITTL85V2 p.3-130"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS273"]
+src = ["TITTL85V2 p.3-888"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS283"]
+src = ["TITTL85V2 p.3-918"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS298"]
+src = ["TITTL85V2 p.3-951"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS30"]
+src = ["TITTL85V2 p.3-139"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS373"]
+src = ["TITTL85V2 p.3-1021"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS374"]
+src = ["TITTL85V2 p.3-1021"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS377"]
+src = ["TITTL85V2 p.3-1033"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS393"]
+src = ["TITTL85V2 p.3-1055"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS670"]
+src = ["TITTL85V2 p.3-1269"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS688"]
+src = ["TITTL85V2 p.3-1300"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74LS74"]
+src = ["TITTL85V2 p.3-295"]
+doc = "parts/PAL.md §3"
+note = "LS74A"
+
+["74S00"]
+src = ["TITTL85V2 p.3-3"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S02"]
+src = ["TITTL85V2 p.3-17"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S03"]
+src = ["TITTL85V2 p.3-23"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S04"]
+src = ["TITTL85V2 p.3-29"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S08"]
+src = ["TITTL85V2 p.3-47"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S10"]
+src = ["TITTL85V2 p.3-57"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S11"]
+src = ["TITTL85V2 p.3-65"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S138"]
+src = ["TITTL85V2 p.3-527"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S153"]
+src = ["TITTL85V2 p.3-569"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S157"]
+src = ["TITTL85V2 p.3-589"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S158"]
+src = ["TITTL85V2 p.3-589"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S169"]
+src = ["TITTL85V2 p.3-651"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S175"]
+src = ["TITTL85V2 p.3-689"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S189"]
+src = ["NS83IBL p.22-4"]
+doc = "parts/PAL.md §3"
+note = "TI の 1985年の第 2 巻にはない（メモリの本）。日立の品は [V]"
+
+["74S244"]
+src = ["TITTL85V2 p.3-817"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S258"]
+src = ["TITTL85V2 p.3-857"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S260"]
+src = ["TITTL85V2 p.3-867"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S283"]
+src = ["TITTL85V2 p.3-918"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S30"]
+src = ["TITTL85V2 p.3-139"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S32"]
+src = ["TITTL85V2 p.3-151"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S373"]
+src = ["TITTL85V2 p.3-1021"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S74"]
+src = ["TITTL85V2 p.3-295"]
+doc = "parts/PAL.md §3"
+note = ""
+
+["74S86"]
+src = ["TITTL85V2 p.3-353"]
+doc = "parts/PAL.md §3"
+note = ""
+
+# ---------------------------------------------------------------- CMOS とアナログ
+["4066"]
+src = ["R83 PDF p.10", "T85C PDF p.227"]
+doc = "parts/review-signal.md §5"
+note = "RCA CD4066B（索引）と東芝 TC4066BP"
+
+[CD4051]
+src = ["R83 PDF p.10", "T85C PDF p.210"]
+doc = "parts/review-signal.md §5"
+note = "RCA CD4051B（索引）と東芝 TC4051BP"
+
+[HD14050B]
+src = []
+doc = ""
+note = "日立の 4050。出典が見つかっていない"
+
+["4558"]
+src = ["N81L PDF p.8", "H85L p.51"]
+doc = "parts/review-signal.md §6"
+note = "NEC µPC4558（索引）と日立 HA17558"
+
+[TL082]
+src = ["H85L p.22", "N81L PDF p.8"]
+doc = "parts/review-signal.md §6"
+note = "同じ足の HA17082（TL080 系とピン互換）と µPC4082 の頁。TL082 そのものの頁は見ていない"
+
+[LM318]
+src = ["N81L PDF p.51"]
+doc = "parts/review-signal.md §6"
+note = "NEC µPC159（LM318 の直接の置換えと書く）の頁"
+
+["7805"]
+src = []
+doc = ""
+note = "出典が見つかっていない"
+
+["79L05"]
+src = []
+doc = "parts/baseline-1985.md 追補"
+note = "NEC µPC7900H 系（1 A）だけ。79L05 は見つかっていない"
+
+# ---------------------------------------------------------------- 個別の半導体、発振、遅延線
+["1N4148"]
+src = []
+doc = ""
+note = "出典が見つかっていない"
+
+["1N914"]
+src = []
+doc = ""
+note = "出典が見つかっていない"
+
+[2SC1815]
+src = []
+doc = ""
+note = "出典が見つかっていない"
+
+[2SC2021]
+src = []
+doc = "parts/BA7230LS.md §2.2"
+note = "後年の BA7230LS の資料の応用例だけ"
+
+[PC900]
+src = []
+doc = "spec/input.md §07"
+note = "MIDI IN のフォトカプラ。1985年の資料は [V]（input.md §12）"
+
+[CSB384D]
+src = []
+doc = "parts/MSM5205.md §2"
+note = "1987年の MSM5205 の資料の外付けの回路（相当品）だけ"
+
+[OSC_DIP14]
+src = []
+doc = ""
+note = "16・20・21.47727 MHz の金属ケースの発振器。出典が見つかっていない"
+
+[DELAY_5TAP]
+src = []
+doc = "spec/docboard.md"
+note = "5 タップの遅延線。型番を決めていない（OI-123）"
+
+[DL_LUMA]
+src = []
+doc = ""
+note = "輝度の遅延線。型番を決めていない（OI-127）"

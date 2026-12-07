@@ -37091,7 +37091,7 @@
 				)
 			)
 		)
-		(property "Value" "74LS534"
+		(property "Value" "74ALS534"
 			(at 419.1 71.12 0)
 			(effects
 				(font
@@ -37151,7 +37151,7 @@
 				)
 			)
 		)
-		(property "Value" "74LS534"
+		(property "Value" "74ALS534"
 			(at 474.98 71.12 0)
 			(effects
 				(font

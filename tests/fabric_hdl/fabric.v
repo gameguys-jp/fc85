@@ -478,8 +478,9 @@ module fabric (
 `ifndef SYNTHESIS
     pullup pu_rd [15:0] (rd);
 `endif
-    ttl_74ls534 u7 (.clk(`FCK_HR), .ce(`FCE_HR), .ocn(RAFN), .d(abus[7:0]), .qn(rd[7:0]));
-    ttl_74ls534 u8 (.clk(`FCK_HR), .ce(`FCE_HR), .ocn(RAFN), .d(abus[15:8]), .qn(rd[15:8]));
+    // U7–U8 は 74ALS534（DR-201。74LS534 は 1985年の資料にない）
+    ttl_74als534 u7 (.clk(`FCK_HR), .ce(`FCE_HR), .ocn(RAFN), .d(abus[7:0]), .qn(rd[7:0]));
+    ttl_74als534 u8 (.clk(`FCK_HR), .ce(`FCE_HR), .ocn(RAFN), .d(abus[15:8]), .qn(rd[15:8]));
     // STATUS：bit 0 BUSY、1 DONE、2 STALL、3 ERROR、4 MISS、5 WAIT。PAL のピンは負の論理なので、RD（反転のバス）へは
     // 反転しない緩衝器で出す（fabric.md §09 は 74LS240 と書く。下の注）。
     wire [5:0] status0n = {WAITN0, MISSN0, ERRN0, STALN0, DONEN0, busyn0};
