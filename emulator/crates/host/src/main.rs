@@ -19,8 +19,8 @@
 //!
 //! 窓のあるときは、窓（画面とキー）と仮想機（音と MIDI）を別のスレッドで回す。仮想機はフレームの約 1/4
 //! （`SLICE`）ずつ進め、区切りの頭で MIDI IN と Audio IN を入れ、区切りの音をすぐ渡す。速さは実時間に
-//! 合わせ、ためた音を `--latency`（既定 20 ms。装置が 1 回に取る量の半分と区切り 2 つ分より少なくはしない）
-//! に寄せる。MIDI OUT は同じ時刻の音が鳴るときに合わせて送る。途切れたら標準エラーに出す（DR-196）。
+//! 合わせ、ためた音を、装置が 1 回に取る量の半分と区切りの半分と眠りの寝過ごしの見込み（7 ms）の和に寄せる
+//! （`--latency MS` があればそれより少なくはしない）。MIDI OUT は同じ時刻の音が鳴るときに合わせて送る。途切れたら標準エラーに出す（DR-196）。
 //!
 //! MIDI と音声の装置は、一覧（`--midi-list`・`--audio-list`）の番号か、名前の一部（大文字と小文字を区別しない。
 //! select.rs）で選ぶ。`--audio-out-device` は音を出す装置（既定は OS の既定の装置）。`--pad-script` の台本は、
@@ -113,8 +113,8 @@ struct Args {
     audio_in_device: Option<String>,
     /// 音を出す装置（`default`、`--audio-list` の番号か名前の一部）。なければ OS の既定。
     audio_out_device: Option<String>,
-    /// 音をためる量（ms。`--latency`。DR-196）。
-    latency_ms: f64,
+    /// 音をためる量の下限（ms。`--latency`。なければ装置から決める。DR-196）。
+    latency_ms: Option<f64>,
     /// ゲームパッドを読む（DR-132）。
     gamepad: bool,
     /// コンポジットの鎖のバンドルのフォルダ（DR-141。機能 composite）。
@@ -143,7 +143,7 @@ fn parse_args() -> Args {
         audio_in: None,
         audio_in_device: None,
         audio_out_device: None,
-        latency_ms: DEFAULT_LATENCY_MS,
+        latency_ms: None,
         gamepad: true,
         composite: None,
     };
@@ -174,14 +174,15 @@ fn parse_args() -> Args {
             "--audio-in-device" => a.audio_in_device = it.next(),
             "--audio-out-device" => a.audio_out_device = it.next(),
             "--latency" => {
-                a.latency_ms = it
-                    .next()
-                    .and_then(|v| v.parse().ok())
-                    .filter(|v: &f64| (1.0..=500.0).contains(v))
-                    .unwrap_or_else(|| {
-                        eprintln!("--latency は 1〜500 の ms");
-                        std::process::exit(2);
-                    })
+                a.latency_ms = Some(
+                    it.next()
+                        .and_then(|v| v.parse().ok())
+                        .filter(|v: &f64| (1.0..=500.0).contains(v))
+                        .unwrap_or_else(|| {
+                            eprintln!("--latency は 1〜500 の ms");
+                            std::process::exit(2);
+                        }),
+                )
             }
             "--audio-list" => {
                 audio_in::list();
@@ -223,7 +224,7 @@ fn parse_args() -> Args {
                      [--dsp-clock HZ] [--adpcm-clock HZ] [--audio-clock HZ] [--video-clock HZ] [--midi-list] [--midi-in N|NAME] [--midi-out N|NAME] [--char-bend SPEC] [--bend CMD] [--bend-script FILE] \
                      [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav] [--audio-in-device N|NAME|default] [--audio-out-device N|NAME|default] [--latency MS] [--audio-list] [--no-gamepad] [--composite DIR]\n\
                      MIDI と音声の装置は一覧の番号か名前の一部で選ぶ。--pad-script は窓のあるときも使う\n\
-                     --latency MS：音をためる量（既定 {DEFAULT_LATENCY_MS} ms）。途切れたら上げる\n\
+                     --latency MS：音をためる量の下限（既定は装置から決める）。途切れたら上げる\n\
                      --bend CMD：mode normal|bend|toggle、char A1=A2,D6=0,D2=Z、clock doc|dsp|adpcm|audio HZ|off、\
                      clock video HZ|0|off（映像系の 21.47727 MHz、0 で止める）、\
                      fifo dac|dsp_in|dsp_out|adpcm empty=0|1|open full=0|1|open、sig both|one、dram unit N|temp C|refresh hsync|auto、\
@@ -626,8 +627,17 @@ const SLICE: u64 = 8_000_000 / 60 / 4;
 /// 区切りの音の標本の組の数（約 200）。
 const SLICE_SAMPLES: usize = AUDIO_RATE as usize / 60 / 4;
 
-/// 音をためる量の既定（ms。`--latency`。DR-196）。
-const DEFAULT_LATENCY_MS: f64 = 20.0;
+/// 仮想機のスレッドの眠り（`thread::sleep`）が寝過ごす量の見込み（標本の組。7 ms。Windows で時々 4〜7 ms。
+/// DR-196）。音をためる量の底にこれだけ残す。
+const JITTER_SAMPLES: usize = AUDIO_RATE as usize * 7 / 1000;
+
+/// 音をためる量（標本の組）。リングは装置の呼出しのたびに 1 回分（`chunk`）減り、一定の速さで区切りずつ
+/// 戻るので、平均がその半分ずつと寝過ごしの分より少ないと底で尽きる。`--latency` があれば、それより
+/// 少なくはしない（DR-196）。
+fn latency_target(chunk: usize, asked_ms: Option<f64>) -> usize {
+    let floor = chunk / 2 + SLICE_SAMPLES / 2 + JITTER_SAMPLES;
+    asked_ms.map_or(floor, |ms| floor.max(latency_samples(ms)))
+}
 
 /// 開いた音の出口。
 struct AudioOut {
@@ -1167,8 +1177,8 @@ fn windowed(a: Args, c: Console) {
 }
 
 /// 仮想機のスレッド。フレームを約 1/4（`SLICE`）ずつ進め、区切りの頭で MIDI IN と Audio IN を入れ、区切りの
-/// 音をリングに入れて、ためた量が `--latency`（装置の 1 回の呼出しより少なくはしない）を切るまで待つ。MIDI OUT
-/// は仮想機の時刻の間隔のまま、同じ時刻の音が鳴るときに合わせて送る（DR-126、DR-196）。
+/// 音をリングに入れ、実時間に合わせて、ためた量を `latency_target` に寄せる。MIDI OUT は仮想機の時刻の間隔の
+/// まま、同じ時刻の音が鳴るときに合わせて送る（DR-126、DR-196）。
 fn run_machine(a: &Args, mut c: Console, sh: &Shared) {
     let mut seen = Seen::default();
     let mut screen = Screen::new(a.composite.as_deref());
@@ -1176,7 +1186,6 @@ fn run_machine(a: &Args, mut c: Console, sh: &Shared) {
     let mut line_in = open_line_in(a);
     let ring: Ring = Arc::new(Mutex::new(VecDeque::new()));
     let audio = open_audio(ring.clone(), a.audio_out_device.as_deref());
-    let asked = latency_samples(a.latency_ms);
     let mut under_seen = (0u64, std::time::Instant::now());
     let mut told = false;
     let mut next = std::time::Instant::now();
@@ -1213,11 +1222,9 @@ fn run_machine(a: &Args, mut c: Console, sh: &Shared) {
             .map_or(0, |e| e.1);
         c.sys
             .set_ports(sh.keys.load(Ordering::Relaxed) | gp[0] | script, gp[1]);
-        // リングは装置の呼出しのたびに 1 回分減り、一定の速さで戻る。目安が呼出しの半分と区切り 2 つ分
-        // （入れる粒と揺れ）より少ないと、底で尽きる
         let target = audio
             .as_ref()
-            .map_or(asked, |o| asked.max(o.chunk() / 2 + 2 * SLICE_SAMPLES));
+            .map_or(0, |o| latency_target(o.chunk(), a.latency_ms));
         if let Some(o) = &audio {
             o.want.store(target as u64, Ordering::Relaxed);
         }
@@ -1255,10 +1262,12 @@ fn run_machine(a: &Args, mut c: Console, sh: &Shared) {
                     .map_or(String::new(), |n| {
                         format!("、録音の 1 回の呼出し {:.1} ms", ms(n))
                     });
+                let asked = a
+                    .latency_ms
+                    .map_or("なし".to_string(), |v| format!("{v} ms"));
                 eprintln!(
-                    "音をためる量 {:.1} ms（--latency {} ms、装置の 1 回の呼出し {:.1} ms、装置の遅れ {:.1} ms{cap}）",
+                    "音をためる量 {:.1} ms（--latency {asked}、装置の 1 回の呼出し {:.1} ms、装置の遅れ {:.1} ms{cap}）",
                     ms(target),
-                    a.latency_ms,
                     ms(o.chunk()),
                     o.lat_us.load(Ordering::Relaxed) as f64 / 1000.0
                 );
@@ -1267,8 +1276,8 @@ fn run_machine(a: &Args, mut c: Console, sh: &Shared) {
             let n = o.under.load(Ordering::Relaxed);
             if n > under_seen.0 && under_seen.1.elapsed() >= std::time::Duration::from_secs(2) {
                 eprintln!(
-                    "音が途切れた（累計 {n} 回）。--latency（今 {} ms）を上げると減る",
-                    a.latency_ms
+                    "音が途切れた（累計 {n} 回）。--latency（今ためる量は {:.0} ms）を上げると減る",
+                    target as f64 * 1000.0 / f64::from(AUDIO_RATE)
                 );
                 under_seen = (n, std::time::Instant::now());
             }
@@ -1290,6 +1299,16 @@ fn run_machine(a: &Args, mut c: Console, sh: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_latency_follows_the_device_unless_asked_for_more() {
+        // 装置が 1 回に 22 ms 取る（この開発機の仮想のスピーカー）なら約 20 ms、10 ms なら約 14 ms
+        assert_eq!(latency_target(1056, None), 528 + 100 + 336);
+        assert_eq!(latency_target(480, None), 240 + 100 + 336);
+        // --latency は下限。装置の下限より少なくはしない
+        assert_eq!(latency_target(480, Some(30.0)), 1440);
+        assert_eq!(latency_target(1056, Some(1.0)), 964);
+    }
 
     #[test]
     fn the_knob_returns_to_the_board_clock_without_drift() {
