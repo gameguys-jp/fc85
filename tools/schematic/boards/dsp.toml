@@ -22,7 +22,7 @@ probe = ["prgn", "pg", "or3", "ir4", "cmd", "rsp", "und", "ovr", "tick", "ps1", 
 "u_dbc" = { ref = "U6", part = "PAL16L8A", pal = "tools/dspboard/pal/dspboard.pal:DBC" }
 "u_dbq" = { ref = "U7", part = "PAL20R8A", pal = "tools/dspboard/pal/dspboard.pal:DBQ" }
 "u_drd" = { ref = "U8", part = "PAL20L8A", pal = "tools/dspboard/pal/dspboard.pal:DRD" }
-"u_dia" = { ref = "U9", part = "PAL16L8A", pal = "tools/dspboard/pal/dspboard.pal:DIA" }
+"u_dia" = { ref = "U9", part = "TIBPAL16L8-15C", pal = "tools/dspboard/pal/dspboard.pal:DIA" }   # DR-205
 "u_dib" = { ref = "U10", part = "PAL16L8A", pal = "tools/dspboard/pal/dspboard.pal:DIB" }
 "u_dsy" = { ref = "U11", part = "PAL20R8A", pal = "tools/dspboard/pal/dspboard.pal:DSY" }
 "u_drs" = { ref = "U12", part = "PAL16R6A", pal = "tools/dspboard/pal/dspboard.pal:DRS" }
@@ -52,6 +52,8 @@ probe = ["prgn", "pg", "or3", "ir4", "cmd", "rsp", "und", "ovr", "tick", "ps1", 
 "ust1" = { ref = "U36", part = "74LS244" }
 "uin0" = { ref = "U37", part = "74LS244" }
 "uin1" = { ref = "U38", part = "74LS244" }
+"u_ab0" = { ref = "U39", part = "74S244" }    # TMS32010 の A7–A0 の緩衝（DR-205）
+"u_ab1" = { ref = "U40", part = "74S244" }    # A11–A8 と CLKOUT の緩衝（DR-205）
 "p3[0].f" = { ref = "U41", part = "67401" }
 "p3[1].f" = { ref = "U42", part = "67401" }
 "p3[2].f" = { ref = "U43", part = "67401" }
@@ -124,3 +126,9 @@ parts = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U1
          "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U25", "U26", "U27", "U28", "U29", "U30", "U31", "U32", "U33",
          "U34", "U35", "U36", "U37", "U38", "U41", "U42", "U43", "U44", "U45", "U46", "U47", "U48", "U51", "U52", "U53",
          "U54", "X1"]
+
+# DR-205 で足した 74S244×2 のパスコン（前の番号をずらさないよう、別の組で C61 から）
+[[decouple]]
+first = 61
+rails = ["+5V", "GND"]
+parts = ["U39", "U40"]

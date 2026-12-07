@@ -1,8 +1,10 @@
 """DSP 子基板（docs/spec/dspboard.md、DR-171）の PAL の式と時間を確かめる。
 
 PAL の式は `pal/dspboard.pal`（DBC、DBQ、DRD、DIA、DIB、DSY、DRS）。ほかの部品（74S138×2、74LS175、74LS374×6、
-74LS244×5、74S03、74LS245×2、74S260、74S04、74S08、74LS74×3、74LS157×3、HM6168H-55×4、67401×8）は、確かめに
-要るところだけ、ここで振る舞いの模型にする。
+74LS244×5、74S03、74LS245×2、74S260、74S04、74S08、74LS74×3、74LS157×3、HM6168H-55×4、67401×8、74S244×2）は、
+確かめに要るところだけ、ここで振る舞いの模型にする。DR-205：TMS32010 の A11–A0 と CLKOUT を 74S244×2 で受けて
+74S260・OUT の 74S138 の選択・74S04 に配り、DIA と OUT の 74S138 の WE は RAM の /WE の 74S08 の出力（RAMWEN）
+から取る（DSP の WE のピンには 74S08 だけ）。DIA は TIBPAL16L8-15C。
 
 - DBC・DRD・DIA（組合せ）：入力の全部の組合せで、意図した論理と同じか。DBQ の SC2–SC0 も番地の全部で。
 - DSP のポート（`check_ports`）：DIB と OUT の 74S138 を、DSP のサイクル（IN・OUT・TBLW・RS）の入力の全部で回し、
@@ -668,7 +670,7 @@ def check_cross(pals, rng, runs=300):
     """CTRL.RESET を 1 にしてから 0 に戻す。DSP のクロックの周期（160〜400 ns）と位相、書込みの時刻は乱数。
     返す値：（最悪の遅れ、誤り）。遅れの上限は dspboard.md §04 の表。"""
     drs, dbq = pals['DRS'], pals['DBQ']
-    d_out = 5.0 + 15.0          # CLKOUT↓ → 74S04 → DRS（tCO）
+    d_out = 9.0 + 5.0 + 15.0    # CLKOUT↓ → 74S244 → 74S04 → DRS（tCO）。DR-205
     errors = []
     worst = {}
 
@@ -727,7 +729,7 @@ def check_cross(pals, rng, runs=300):
             errors.append(f'{tag}：RS が動かない')
             continue
         note('reset→RS↓', rs_dn - w1)
-        if rs_dn - w1 > 2 * tc + 45.0:
+        if rs_dn - w1 > 2 * tc + 54.0:      # DR-205 で CLKOUT の 74S244 の 9 ns を足した（前は 45）
             errors.append(f'{tag}：RESET から RS↓ まで {rs_dn - w1:.0f} ns')
         if rs_up - rs_dn < 5 * tc - 1:
             errors.append(f'{tag}：RS の Low が {rs_up - rs_dn:.0f} ns（5 サイクルに足りない）')
@@ -741,7 +743,7 @@ def check_cross(pals, rng, runs=300):
             note('PRGBUS↓→PG↓', pg_off - prg_off)
             if pg_on - prg_on > 2 * P + P + 25.0 + 15.0:
                 errors.append(f'{tag}：PRGBUS から PG まで {pg_on - prg_on:.0f} ns')
-            if prg_off - w2 > 2 * tc + 45.0:
+            if prg_off - w2 > 2 * tc + 54.0:
                 errors.append(f'{tag}：RESET の 0 から PRGBUS↓ まで {prg_off - w2:.0f} ns')
             if abs(rs_up - prg_off - tc) > 1:
                 errors.append(f'{tag}：PRGBUS↓ から RS↑ まで {rs_up - prg_off:.0f} ns')
@@ -761,8 +763,8 @@ def check_cross(pals, rng, runs=300):
 TIMES = {
     # 68000（HD68000-8。hostbus.md §09）、CLK8 の遅れ t_div
     'T_DIV': 9.0, 'CHSL': 60.0, 'CLDO': 70.0, 'ASI': 20.0, 'DICL': 15.0, 'SHDAH': 245.0,
-    # PAL の A 品（fabric.md §03）
-    'PAL_TPD': 25.0, 'PAL_TCO': 15.0, 'PAL_TSU': 25.0,
+    # PAL の A 品（fabric.md §03）。DIA は TIBPAL16L8-15C（tPD 15。fabric.md §09。DR-205）
+    'PAL_TPD': 25.0, 'PAL_TCO': 15.0, 'PAL_TSU': 25.0, 'PAL15_TPD': 15.0,
     # A 基板の解読（hostbus.md §09）と B 基板への 74LS244・74LS245（input.md §08）、DSP 子基板の 74LS244・74LS245
     'ADEC': 25.0, 'LS138_G': 38.0, 'LS244': 18.0, 'LS244_EN': 30.0, 'LS244_DIS': 25.0, 'LS245': 12.0,
     'LS245_EN': 40.0, 'SKEW': 3.0,
@@ -770,6 +772,8 @@ TIMES = {
     'HDR': 1.5,
     # TI 1985 Vol 2：74S03、74S04、74S08、74S11、74S138、74S260
     'S03': 7.5, 'S04': 5.0, 'S08': 7.5, 'S11': 7.5, 'S138_SEL': 12.0, 'S138_EN': 11.0, 'S260': 6.0,
+    # 74S244（データ→Y、p.3-821。DR-205 の番地と CLKOUT の緩衝）
+    'S244': 9.0,
     # 74LS157（データ→Y）、74LS374（CLK→Q、tSU、保持、/OE→Q、/OE→Z）、74LS74A（CLK→Q、tSU、保持、/CLR→Q）、74LS21
     'LS157': 14.0, 'LS374_CQ': 28.0, 'LS374_TSU': 20.0, 'LS374_TH': 0.0, 'LS374_PZ': 28.0, 'LS374_DIS': 25.0,
     'LS74_CQ': 25.0, 'LS74_TSU': 20.0, 'LS74_TH': 5.0, 'LS74_CLR': 40.0, 'LS21': 15.0,
@@ -823,9 +827,10 @@ def budget():
          y_at_b + h + t['PAL_TPD'] + max(t['PAL_TPD'], t['LS374_PZ'], t['LS244_EN']) + h + t['LS245'] + sk, False),
         ('r_prog_cs', 'プログラム RAM の読出し：PRGSN → DBC（PSEN）→ DIA（RCS2N）→ 74S08 → HM6168H（tACS）→ 74LS245'
          ' → ヘッダ → 74LS245 → 68000（S2 から 7 縁、tDICL）', 7 * P - t['DICL'],
-         p_at_b + h + 2 * t['PAL_TPD'] + t['S08'] + t['RAM_TACS'] + t['LS245'] + h + t['LS245'] + sk, False),
+         p_at_b + h + t['PAL_TPD'] + t['PAL15_TPD'] + t['S08'] + t['RAM_TACS'] + t['LS245'] + h + t['LS245'] + sk,
+         False),
         ('r_prog_g', 'プログラム RAM の読出し：PRGSN → DBC → DIA（BGN）→ 74LS245 の /G → ヘッダ → 74LS245 → 68000',
-         7 * P - t['DICL'], p_at_b + h + 2 * t['PAL_TPD'] + t['LS245_EN'] + h + t['LS245'] + sk, False),
+         7 * P - t['DICL'], p_at_b + h + t['PAL_TPD'] + t['PAL15_TPD'] + t['LS245_EN'] + h + t['LS245'] + sk, False),
         ('r_prog_a', 'プログラム RAM の読出し：番地（AS より前）→ 74LS244 → ヘッダ → 74LS157 → HM6168H（tAA）→ 74LS245'
          ' → ヘッダ → 74LS245 → 68000', 7 * P - t['DICL'],
          a_at_b + h + t['LS157'] + t['RAM_TAA'] + t['LS245'] + h + t['LS245'] + sk, False),
@@ -850,24 +855,28 @@ def budget():
         ('o_release', 'OUT・TBLW の後のバスの明け渡し：DSP がデータバスを離す（td10、特性値）のが、次のフェッチの'
          ' MEN↓（最小）→ 74S08 → HM6168H の tLZ より前（台帳 §3.2 の「バス衝突の目安」）',
          TC + t['STB_DN_MIN'] + t['RAM_TLZ'], TC + t['TD10'], True),
-        ('o_sel', 'OUT・TBLW：番地（td1）→ 74S260 → DIB の WSELN が WE↓（最小）より前', t['WE_DN_MIN'],
-         t['TD1'] + t['S260'] + t['PAL_TPD'], False),
+        ('o_sel', 'OUT・TBLW：番地（td1）→ 74S244 → 74S260 → DIB の WSELN が WE↓（最小）より前', t['WE_DN_MIN'],
+         t['TD1'] + t['S244'] + t['S260'] + t['PAL_TPD'], False),
+        ('o_dec', 'OUT：番地（td1）→ 74S244 → 74S138 の C・B・A が、/G2A（WE↓ の最小＋74S08 の最小 0）より前',
+         t['WE_DN_MIN'], t['TD1'] + t['S244'] + t['S138_SEL'], False),
         ('o_su', 'OUT 1・2：データ（td8）→ 74LS374（W1N・W2N↑ ＝ WE↑ の最小＋0、tSU）', TC + t['STB_UP_MIN'],
          t['TD8'] + t['LS374_TSU'], False),
-        ('o_hold', 'OUT 1・2：WE↑（最大）→ 74S138 → 74LS374 の CLK が、データの保持（CLKOUT↓＋tv）より前',
-         TC + t['TV'], TC + t['STB_UP_MAX'] + t['S138_EN'] + t['LS374_TH'], False),
-        ('o_ps1', 'OUT 1：W1N↑（WE↑ の最大＋74S138）→ 74LS74 の PS1 → DSY（次の CLKOUT↑ の最小、tSU）',
-         TC + TC / 2 - t['MID'], TC + t['STB_UP_MAX'] + t['S138_EN'] + t['LS74_CQ'] + t['PAL_TSU'], False),
+        ('o_hold', 'OUT 1・2：WE↑（最大）→ 74S08（RAMWEN）→ 74S138 → 74LS374 の CLK が、データの保持（CLKOUT↓＋tv）'
+         'より前', TC + t['TV'], TC + t['STB_UP_MAX'] + t['S08'] + t['S138_EN'] + t['LS374_TH'], False),
+        ('o_ps1', 'OUT 1：W1N↑（WE↑ の最大＋74S08＋74S138）→ 74LS74 の PS1 → DSY（次の CLKOUT↑ の最小、tSU）',
+         TC + TC / 2 - t['MID'],
+         TC + t['STB_UP_MAX'] + t['S08'] + t['S138_EN'] + t['LS74_CQ'] + t['PAL_TSU'], False),
         ('o_si_su', 'OUT 1：74LS374 の Q（W1N↑＋CLK→Q）が SI4↑（次の CLKOUT↑ の最小）より前',
-         TC + TC / 2 - t['MID'], TC + t['STB_UP_MAX'] + t['S138_EN'] + t['LS374_CQ'], False),
+         TC + TC / 2 - t['MID'], TC + t['STB_UP_MAX'] + t['S08'] + t['S138_EN'] + t['LS374_CQ'], False),
         ('o_si_h', 'OUT 1：SI4↓（2 つ後の CLKOUT↑＋tCO）が次の OUT 1 の W1N↑（2 サイクル後の WE↑ の最小）より前',
          3 * TC + t['STB_UP_MIN'], 2 * TC + mid_max + t['PAL_TCO'], False),
         ('o_clr', 'OUT 1：SI4↑ → 74S04 → 74S08 → PS1 の /CLR → Q が、次の CLKOUT↑（tSU）より前',
          TC - 2 * t['MID'], t['PAL_TCO'] + t['S04'] + t['S08'] + t['LS74_CLR'] + t['PAL_TSU'], False),
-        ('t_dec', 'TBLW：番地（td1）→ 74S260 → DIA の入力が WE↓（最小）より前（DIA は WE と番地の AND なので、'
-         'ひげを出さない）', t['WE_DN_MIN'], t['TD1'] + t['S260'], False),
-        ('t_cw', 'TBLW の書込みの幅：/CS↓（WE↓ の最大＋DIA＋74S08）から /WE↑（WE↑ の最小＋0）まで ≧ tCW',
-         TC + t['STB_UP_MIN'] - (t['WE_DN_MAX'] + t['PAL_TPD'] + t['S08']), t['RAM_TCW'], True),
+        ('t_dec', 'TBLW：番地（td1）→ 74S244 → 74S260 → DIA の入力が WE↓（最小）より前（DIA は WE と番地の AND なので、'
+         'ひげを出さない）', t['WE_DN_MIN'], t['TD1'] + t['S244'] + t['S260'], False),
+        ('t_cw', 'TBLW の書込みの幅：/CS↓（WE↓ の最大＋74S08（RAMWEN）＋DIA（-15）＋74S08）から /WE↑（WE↑ の最小＋0）'
+         'まで ≧ tCW', TC + t['STB_UP_MIN'] - (t['WE_DN_MAX'] + t['S08'] + t['PAL15_TPD'] + t['S08']),
+         t['RAM_TCW'], True),
         ('t_dw', 'TBLW：データ（td8）→ HM6168H（/WE↑ ＝ WE↑ の最小＋0、tDW）', TC + t['STB_UP_MIN'],
          t['TD8'] + t['RAM_TDW'], False),
         ('t_dh', 'TBLW：/WE↑（WE↑ の最大＋74S08）→ HM6168H の保持が、データの保持（CLKOUT↓＋tv）より前',
@@ -876,8 +885,8 @@ def budget():
          '最小がないので典型 9）が 74S08 の最大より大きいこと（tWR 0）', 9.0, t['S08'], True),
         ('s_bio', 'BIO・INT：CLKOUT↑（最大）＋tCO → DSP（次の CLKOUT↓、tsu）', TC,
          mid_max + t['PAL_TCO'] + t['DSP_TSU'], False),
-        ('s_rs', 'RS：CLKOUT↓ → 74S04 → DRS（tCO）→ DSP（次の CLKOUT↑、tsu(R)）', TC / 2 - t['MID'],
-         t['S04'] + t['PAL_TCO'] + t['DSP_TSU'], False),
+        ('s_rs', 'RS：CLKOUT↓ → 74S244 → 74S04 → DRS（tCO）→ DSP（次の CLKOUT↑、tsu(R)）', TC / 2 - t['MID'],
+         t['S244'] + t['S04'] + t['PAL_TCO'] + t['DSP_TSU'], False),
         ('s_or', 'IN 0 の後の古い「語あり」：SO3↑（DEN↓ の最大＋DIB）→ 67401 の OR↓ → 74LS21 が、次の CLKOUT↑'
          '（最小、tSU）より前', TC + TC / 2 - t['MID'],
          t['STB_DN_MAX'] + t['PAL_TPD'] + t['ORL'] + t['LS21'] + t['PAL_TSU'], False),

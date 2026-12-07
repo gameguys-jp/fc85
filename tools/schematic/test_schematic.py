@@ -212,7 +212,11 @@ class Boards(unittest.TestCase):
     def test_dsp(self):
         n = netlist.build('dsp')
         self.assertEqual(n.errors, [])
-        self.assertEqual(len(n.parts), 110)
+        self.assertEqual(len(n.parts), 114)
+        # DSP の WE のピンは RAM の /WE の 74S08 だけ。DIA と OUT の 74S138 は RAMWEN（DR-205）
+        self.assertEqual(sorted(n.nets['WE']), [('U1', '31'), ('U18', '4')])
+        self.assertIn(('U9', '4'), n.nets['RAMWEN'])
+        self.assertIn(('U15', '4'), n.nets['RAMWEN'])
         # ヘッダの A1 は J1 の 21 番（[12:1] の bit の番号のずれがない）
         self.assertIn(('J1', '21'), n.nets['A1'])
         self.assertIn(('U20', '2'), n.nets['A1'])

@@ -2,7 +2,8 @@
 // の部品（67401×8、U51–U54。fabric.md §08、DR-099）も子基板に載るので、ここに含める。TTL とメモリは
 // ../hostbus_hdl/ttl.v、PAL は dspboard_pal.v。
 //
-// - 遅れは 0（時間の予算は dspboard.md §06）。B 基板とのヘッダ（board.md §03）は module の口にした。
+// - 遅れは 0（時間の予算は dspboard.md §06）。B 基板とのヘッダ（board.md §03）は module の口にした。74S244 は
+//   74LS244 の module（DR-205）。
 // - TMS32010 は試験台が代わりをする（CLKOUT、MEN・DEN・WE、A11–A0、データバスの出し入れ。RS・INT・BIO を見る）。
 // - 68000 の側の口：A 基板の 74LS138 の出力 2（Y2N）、ADEC0 の PRGSN、B 基板の 74S260 の Z1・Z2、ホストバス。
 
@@ -66,11 +67,21 @@ module dboard (
     output wire [1:0]  bsel,      // BIOSEL
     output wire        ie         // IRQ_EN
 );
+    // ---------------------------------------------------------------- TMS32010 の出力の緩衝（DR-205）
+    // TMS32010 の出力（IOL 2 mA）に 74S の入力（L 2 mA）を 2 つ以上つながない。74S244×2 で A11–A0 と CLKOUT を受け、
+    // 74S260・OUT の 74S138 の選択・74S04 に配る。74LS157・PAL・DSY の CLKOUT はピンのまま（RAM の番地の道と
+    // DSY の時計を延ばさない）。3 個余る。
+    wire [11:0] dab;
+    wire clkoutb;
+    wire [2:0] nc_ab;
+    ttl_74ls244 u_ab0 (.gn(2'b00), .a(da[7:0]), .y(dab[7:0]));
+    ttl_74ls244 u_ab1 (.gn(2'b00), .a({3'b000, clkout, da[11:8]}), .y({nc_ab, clkoutb, dab[11:8]}));
+
     // ---------------------------------------------------------------- 68000 の側（dspboard.md §03）
-    // 74S04：AS、CLKOUTN、SI4N、BD0 の反転（2 個余る）
+    // 74S04：AS、CLKOUTN（74S244 の後の CLKOUT から）、SI4N、BD0 の反転（2 個余る）
     wire as_h, clkoutn, si4n, bd0n;
     wire [1:0] nc_04;
-    ttl_74s04 u04 (.a({1'b0, 1'b0, bd[0], si4, clkout, asn}), .y({nc_04, bd0n, si4n, clkoutn, as_h}));
+    ttl_74s04 u04 (.a({1'b0, 1'b0, bd[0], si4, clkoutb, asn}), .y({nc_04, bd0n, si4n, clkoutn, as_h}));
 
     wire vseln, rln, rrn, psen;
     dsp_dbc u_dbc (.Y2N(y2n), .PRGSN(prgsn), .Z1(z1), .Z2(z2), .A4(a[4]), .A2(a[2]), .A1(a[1]), .RW(rw), .PG(pg),
@@ -103,7 +114,9 @@ module dboard (
     wire und_qn, ovr_qn;
     ttl_74s03 u03 (.a({ir4, or3, ie, wq}), .b({ovr_qn, und_qn, rsp, as_h}), .y({ovr_d, und_d, irq2n, iodtkn}));
 
-    // 74S08：RAM の /CS（RCS2N と MEN）、RAM の /WE（WE と XWN）、PS1 の /CLR（SI4N と RESN）、RESPONSE の /CLR
+    // 74S08：RAM の /CS（RCS2N と MEN）、RAM の /WE（WE と XWN）、PS1 の /CLR（SI4N と RESN）、RESPONSE の /CLR。
+    // DSP の WE のピンにはこの門だけをつなぎ、DIA と OUT の 74S138 は RAMWEN を WE とする（DR-205。XWN は PRGN が L の
+    // 間だけ L で、そのとき DIA の WE の項と WSELN は効かないので、論理は WE と同じ）
     wire rcs2n, xwn, ramcsn, ramwen, ps1clrn, rspclrn;
     ttl_74s08 u08 (.a({rrcn, si4n, we, rcs2n}), .b({resn, resn, xwn, men}), .y({rspclrn, ps1clrn, ramwen, ramcsn}));
 
@@ -135,12 +148,13 @@ module dboard (
     assign ps1 = f3q[0];
 
     // ---------------------------------------------------------------- プログラム RAM（§03・§04）
-    // 74S260：ZA ＝ A11–A7 が 0、ZB ＝ A6–A3 が 0（DSP の番地）
+    // 74S260：ZA ＝ A11–A7 が 0、ZB ＝ A6–A3 が 0（DSP の番地。74S244 の後）
     wire za, zb;
-    ttl_74s260 u260 (.a(da[11:7]), .b({da[6:3], 1'b0}), .y1(za), .y2(zb));
+    ttl_74s260 u260 (.a(dab[11:7]), .b({dab[6:3], 1'b0}), .y1(za), .y2(zb));
 
+    // DIA は TIBPAL16L8-15C（DR-205）
     wire bgn;
-    dsp_dia u_dia (.ZA(za), .ZB(zb), .PRGN(prgn), .WE(we), .PSEN(psen), .RESN(resn), .RW(rw), .WSN(wsn), .BD5(bd[5]),
+    dsp_dia u_dia (.ZA(za), .ZB(zb), .PRGN(prgn), .WE(ramwen), .PSEN(psen), .RESN(resn), .RW(rw), .WSN(wsn), .BD5(bd[5]),
                    .BD6(bd[6]), .RCS2N(rcs2n), .WPRN(wprn), .UCLN(ucln), .OCLN(ocln), .BGN(bgn), .XWN(xwn));
 
     // 74LS157×3：PRGN が L なら 68000 の A12–A1、H なら DSP の A11–A0
@@ -165,9 +179,10 @@ module dboard (
     dsp_dib u_dib (.DEN(den), .ZA(za), .ZB(zb), .A2(da[2]), .A1(da[1]), .A0(da[0]), .RSN(rsn), .RESN(resn),
                    .R0N(r0n), .SO3(so3), .R2N(r2n), .R3N(r3n), .WSELN(wseln), .CMCN(cmcn));
 
-    // 74S138（DSP の OUT）：/G2A ＝ WE、/G2B ＝ WSELN、C・B・A ＝ A2–A0。Y1 ＝ W1N（OUT 1）、Y2 ＝ W2N（OUT 2）
+    // 74S138（DSP の OUT）：/G2A ＝ WE（RAMWEN。DR-205）、/G2B ＝ WSELN、C・B・A ＝ A2–A0（74S244 の後）。
+    // Y1 ＝ W1N（OUT 1）、Y2 ＝ W2N（OUT 2）
     wire [7:0] yo;
-    ttl_74s138 u138b (.sel(da[2:0]), .g1(1'b1), .g2an(we), .g2bn(wseln), .yn(yo));
+    ttl_74s138 u138b (.sel(dab[2:0]), .g1(1'b1), .g2an(ramwen), .g2bn(wseln), .yn(yo));
     assign w1n = yo[1];
     assign w2n = yo[2];
 

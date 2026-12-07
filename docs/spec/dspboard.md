@@ -18,14 +18,15 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 | 窓の答え | DBQ（PAL20R8A）、74S03、74S04、74S138 | DTACK（1 か 2 ウェイト）、書込みと読出しのストローブ 5 本、PRGBUS の同期化（03） |
 | CTRL と読出し | 74LS175、DRD（PAL20L8A）、74LS244 | RESET・BIOSEL・IRQ_EN、CTRL・STATUS の下位 8 bit、上位 8 bit の 0（03） |
 | メールボックスと応答 | 74LS374×4、74LS74（COMMAND・RESPONSE） | 68000 から DSP への語と着信、DSP から 68000 への語と応答の割込み（03・04） |
-| プログラム RAM | HM6168H-55×4、74LS157×3、74LS245×2、DIA（PAL16L8A）、74S08、74S260 | 番地の切替（DSP か 68000）、/CS・/WE、68000 とのデータの緩衝器、印の消去（03・04） |
+| プログラム RAM | HM6168H-55×4、74LS157×3、74LS245×2、DIA（TIBPAL16L8-15C。DR-205）、74S08、74S260 | 番地の切替（DSP か 68000）、/CS・/WE、68000 とのデータの緩衝器、印の消去（03・04） |
+| TMS32010 の出力の緩衝 | 74S244×2 | TMS32010 の出力（IOL 2 mA [V]）を 74S の入力から分ける（DR-205）：A11–A0 を 74S260 と OUT の 74S138 の選択へ、CLKOUT を 74S04（CLKOUTN）へ。3 個余る（04） |
 | RS と PRGBUS | DRS（PAL16R6A） | CTRL.RESET を CLKOUT で取り、RS の Low を 5 サイクル以上、8 つ目で PRGBUS（04） |
 | DSP のポート | DIB（PAL16L8A）、74S138、74LS244×4、74LS374×2 | IN 0（port 3 の 67401）、IN 2（状態）、IN 3（メールボックス）、OUT 1（port 4 の 67401）、OUT 2（応答）（04） |
 | 拍・BIO・INT・印 | DSY（PAL20R8A）、74LS74×2（PS1・UNDERRUN・OVERRUN。1 個余る） | 拍のラッチ、BIO、INT、OUT 1 の SI、UNDERRUN・OVERRUN（04） |
 
-- 部品は 33 個（PAL 7、TTL 26）。ほかに TMS32010、HM6168H-55×4、20 MHz の発振器とクロックのジャンパ、引上げ（1 kΩ）2 本。port 3・4 の 67401×8 と U51–U54 は Data Fabric の部品表（fabric.md §09）に数える。
+- 部品は 35 個（PAL 7、TTL 28。DR-205 の 74S244×2 を含む）。ほかに TMS32010、HM6168H-55×4、20 MHz の発振器とクロックのジャンパ、引上げ（1 kΩ）2 本。port 3・4 の 67401×8 と U51–U54 は Data Fabric の部品表（fabric.md §09）に数える。
 - board.md §02 の見積り（分離回路・BIO・ブリッジ TTL・PAL 約 18）より 15 個多い。見積りになかったのは、68000 の DTACK とストローブの答え（DBQ、74S138）、読出しの緩衝器（DRD、74LS244×1）、OUT 1 のデータを 67401 に渡すラッチと SI の保留（74LS374×2、PS1）、RS の最小の幅と PRGBUS の数（DRS）、IN 2 の状態の緩衝器（74LS244×2）。
-- PAL は 7 個。DBQ は 16 MHz の縁ごと、DRS は CLKOUT↓（74S04 で反転した CLKOUTN の立上り）ごと、DSY は CLKOUT↑ ごとに動き、DBC・DRD・DIA・DIB は組合せ。
+- PAL は 7 個。DBQ は 16 MHz の縁ごと、DRS は CLKOUT↓（74S244 の後で 74S04 で反転した CLKOUTN の立上り。DR-205）ごと、DSY は CLKOUT↑ ごとに動き、DBC・DRD・DIA・DIB は組合せ。
 - 4 層で約 +84 cm²（1 個あたり約 5.6 cm²。DR-169 と同じ）になり、約 180×140 mm（約 252 cm²）の DSP 子基板には収まらない（DR-099 の中身 約 232 cm² に足して約 316 cm²）。子基板を左へ広げて約 240×140 mm（約 336 cm²、約 94%）にする [P][V]。B の上面の前側で DOC 子基板（120 mm）と並べて約 360 mm で、B の幅（400 mm）に入る。右端のジャンパは上面の点検蓋の下のまま。配置と大きさは pcb.md §05 の 7 で確かめる（OI-113、OI-093）。
 - B と DSP 子基板のヘッダ（50 ピン級×2。board.md §03）は、ホストバスの側が約 42 本になる [P][V]：D15–D0、A12–A1、Y2N・PRGSN、Z1・Z2（B の 74S260）、AS・R/W・UDS・LDS、C16・PH1・PH0、IODTKN、IRQ2N、RESN、RSTN（68000 の RESET。DR-176 で足した。03）。PRGBUS は子基板の中で使い、B へは出さない。CPU のクロックの代わりに C16 と位相を渡す。ホストバスの側が約 43 本、全体で約 88 本。
 - ピンの並び（DR-179 [P]。子基板の下面の 2×25 のソケット 2 本。正は `tools/schematic/boards/dsp.toml`）：J1 はホストバスの側で、3 が C16（向かいの 4 と 1・2 は GND）、5–18 が PH1・PH0・AS・R/W・UDS・LDS・Y2N・PRGSN・Z1・Z2・IODTKN・IRQ2N・RESN・RSTN、21–32 が A1–A12、35–50 が D0–D15、19・20・33 が GND、34 が +5 V。J2 は Fabric の側と電源で、7–16 が SI3・SO4・OE4N・RST3N・RST4N・TRG3・IR3・OR4（SI3・SO4 の隣は GND）、19–34 が FD0–FD15、+5 V 12 本、GND 14 本。信号は 67 本、電源と GND は 33 本。
@@ -59,7 +60,7 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 
 - 番地：74LS157×3 で、PRGN が L（PRGBUS）なら 68000 の A12–A1、H なら DSP の A11–A0 を HM6168H-55×4 に渡す。
 - データ：74LS245×2 で 68000 の BD15–BD0 と DSP のデータバス（RAM と DSP のポートの緩衝器）をつなぐ。/G は DIA の BGN（PSEN と PRGBUS）、DIR は R/W。
-- /CS と /WE：HM6168H には /OE がなく、/CS が L で /WE が H なら出力するので、68000 の書込みでは /CS をストローブ（WPRN）の間だけ下げる（ストローブの前から下げると、RAM と 74LS245 がぶつかる）。読出しでは PSEN の間。RAM の /CS は 74S08 で DIA の RCS2N と DSP の MEN の AND、/WE は 74S08 で DSP の WE と DIA の XWN の AND（RS の間、DSP の MEN・WE は H）。
+- /CS と /WE：HM6168H には /OE がなく、/CS が L で /WE が H なら出力するので、68000 の書込みでは /CS をストローブ（WPRN）の間だけ下げる（ストローブの前から下げると、RAM と 74LS245 がぶつかる）。読出しでは PSEN の間。RAM の /CS は 74S08 で DIA の RCS2N と DSP の MEN の AND、/WE は 74S08 で DSP の WE と DIA の XWN の AND（RS の間、DSP の MEN・WE は H）。DSP の WE と MEN のピンには、この 74S08 の門だけをつなぐ（TMS32010 の IOL 2 mA [V] は 74S の入力 1 つで尽きる。DR-205）。
 - BGN と XWN は DSP の側の PRGN で直接切る。68000 が STATUS の PRGBUS を見ずに触れても、DSP の動く間の RAM とデータバスは乱れない。CTRL.RESET を 0 に書いてから PG が下がるまで（05）の窓のアクセスは、読むと値が決まらず、書いても RAM に届かない [P]。ソフトの規約で、RESET を 0 に書いたら窓を触らない。
 
 ## 04　DSP の側
@@ -73,14 +74,14 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 
 ### プログラム RAM
 
-- /CS（RCS2N と MEN の AND）：フェッチ（MEN が L）と、TBLW の WE が L の間の 8〜4095 番地（74S260 の ZA・ZB で A11–A3 が 0 でない）。DSP は OUT・TBLW でデータバスを WE↓ より前の tc/4−5 から出す（台帳 §3.2 の td9）ので、番地だけで選ぶと、WE↓ まで RAM の出力とぶつかる。WE で選ぶので、TBLW の書込みは /CS↓（WE↓＋DIA＋74S08）から /WE↑ までになる（t_cw）。
+- /CS（RCS2N と MEN の AND）：フェッチ（MEN が L）と、TBLW の WE が L の間の 8〜4095 番地（74S260 の ZA・ZB で A11–A3 が 0 でない）。DSP は OUT・TBLW でデータバスを WE↓ より前の tc/4−5 から出す（台帳 §3.2 の td9）ので、番地だけで選ぶと、WE↓ まで RAM の出力とぶつかる。WE で選ぶので、TBLW の書込みは /CS↓（WE↓＋DIA＋74S08）から /WE↑ までになる（t_cw）。DIA の WE は、RAM の /WE の 74S08 の出力（RAMWEN ＝ WE ∧ XWN）から取る（DR-205）。XWN が L になるのは PRGN が L の間だけで、そのとき RCS2N の WE の項は PRGN で切れているので、論理は DSP の WE と同じ。74S08 の 7.5 ns が /CS↓ の道に足されるので、DIA を TIBPAL16L8-15C（tPD 15）にして t_cw を保つ。74S260 の入力の A11–A3 は 74S244 の後（t_dec）。RAM の番地の 74LS157 は DSP のピンのまま（番地の道 f_addr と、/WE↑ の後の番地の変わり t_wr を延ばさない）。
 - TBLW で 0〜7 番地に書くと、/CS が出ず RAM は変わらない。74S138 が OUT と同じストローブを出す（DR-029 (2)）。
 - IN・OUT の間は A11–A3 が 0 なので RAM は選ばれない。RS の間も選ばれない（MEN・WE が H）。
 
 ### ポート（DIB と 74S138）
 
 - IN（DEN が L）：A11–A3 はいつも 0 なので、PA（A2–A0）だけで選ぶ。R0N は IN 0（port 3 の 67401×4 の Q を 74LS244×2 で通す）、SO3 は同じ間の正のパルスで 67401×4 の SO と UNDERRUN の FF のクロック、R2N は IN 2（状態の 74LS244×2）、R3N は IN 3（メールボックスの 74LS374×2 の /OE）。IN 3 は COMMAND も消す（CMCN。電源投入でも消す）。
-- OUT と TBLW（WE が L）：A11–A3 が 0（ZA・ZB）の番地をポートとし、DIB の WSELN を 74S138 の /G2B、WE を /G2A、A2–A0 を C・B・A にする。Y1 の W1N は OUT 1（データの 74LS374×2 と PS1 のクロック）、Y2 の W2N は OUT 2（応答の 74LS374×2 と RESPONSE の FF のクロック）。WE↑ から PAL を通らずに戻るので、データの保持（tv）に間に合う（o_hold）。
+- OUT と TBLW（WE が L）：A11–A3 が 0（ZA・ZB）の番地をポートとし、DIB の WSELN を 74S138 の /G2B、WE を /G2A、A2–A0 を C・B・A にする。Y1 の W1N は OUT 1（データの 74LS374×2 と PS1 のクロック）、Y2 の W2N は OUT 2（応答の 74LS374×2 と RESPONSE の FF のクロック）。WE↑ から PAL を通らずに戻るので、データの保持（tv）に間に合う（o_hold）。/G2A の WE は RAMWEN（74S08 の後）、C・B・A は 74S244 の後の A2–A0（DR-205。WSELN は RS の間 H で、PRGN が L の間は RS も L なので、XWN では開かない）。DIB と DSY の A2–A0 は DSP のピンのまま。
 - IN 1・4〜7 は何も駆動しないので、データバスに残っている前の値を読む [P][V]。OUT 0・3〜7 は捨てる。RS の間はどのストローブも出さない。
 
 ### OUT 1 から port 4 へ（PS1 と SI4）
@@ -107,9 +108,9 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 
 | 道 | 回路 | 確かめたこと |
 |---|---|---|
-| CTRL.RESET → RS | 74LS175（WCN↑）→ DRS の RS1（CLKOUT↓）→ RSN | 書込みから RS↓ まで 2·tc＋45 ns 以内（tc 160〜400 ns で最悪 約 835 ns）。RS の L は 5 サイクル以上 |
+| CTRL.RESET → RS | 74LS175（WCN↑）→ DRS の RS1（CLKOUT↓）→ RSN | 書込みから RS↓ まで 2·tc＋54 ns 以内（tc 160〜400 ns で最悪 約 851 ns。DR-205 の CLKOUT の 74S244 の 9 ns の前は 2·tc＋45、約 835 ns）。RS の L は 5 サイクル以上 |
 | PRGBUS → 68000 | DRS の PRGN（CLKOUT↓）→ DBQ の PG1・PG（C16 の 2 段） | RS↓ から PRGBUS まで 7·tc。PRGBUS から PG↑ まで約 140 ns 以内 |
-| RESET を 0 に | RS1 → PRGBUS↓ → RS↑ | 書込みから PRGBUS↓ まで 2·tc＋45 ns 以内、PRGBUS↓ から RS↑ まで 1·tc、PG↓ は PRGBUS↓ から約 140 ns 以内 |
+| RESET を 0 に | RS1 → PRGBUS↓ → RS↑ | 書込みから PRGBUS↓ まで 2·tc＋54 ns 以内、PRGBUS↓ から RS↑ まで 1·tc、PG↓ は PRGBUS↓ から約 140 ns 以内 |
 | 68000 → RAM | 74LS245 の /G、RAM の /WE | PRGN で直接切る（03）。DSP の動く間は届かない |
 | MAILBOX・COMMAND | WMN↑ で 74LS374 と COMMAND。DSP は IN 3 で読んで消す | 規約：68000 は COMMAND＝0 のときだけ書く（IN 3 と書込みが重なると、DSP が書きかけの語を読みうる） |
 | RESPONSE | W2N↑ で 74LS374 と RESPONSE。68000 は 0x06 で読んで消す | 規約：DSP は IN 2 の RESPONSE＝0 のときだけ OUT 2 を書く |
@@ -122,7 +123,7 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 
 ## 06　時間の予算
 
-時刻は、68000 の側は S2 か S4 の縁から、DSP の側は命令サイクルの頭の CLKOUT↓ から（ns）。68000 と A・B 基板の部品は bports.md §06 と同じ（t_div 9、tCHSL 60、tCLDO 70、tASI 20、tDICL 15、tSHDAH 245、ADEC0 25、74LS138 の /G2A→Y 38、74LS244 18、74LS245 12、ずれ 3）。PAL の A 品は tPD 25、tCO 15、tSU 25。B と DSP 子基板の間のヘッダと配線は片道 1.5 [P]。TTL は TI の 1985 年の本の最大値（74S03 7.5、74S04 5、74S08 7.5、74S11 7.5、74S138 12・許可 11、74S260 6、74LS157 14、74LS374 CLK→Q 28・tSU 20・/OE 28・切り 25、74LS74 CLK→Q 25・tSU 20・保持 5・/CLR 40、74LS244 許可 30・切り 25、74LS245 許可 40、74LS21 15 [D TITTL85V2]）。HM6168H-55 は tAA・tACS 55 [D MEM8505 p.112]。tWP・tCW 40、tDW 25、tDH 0、tLZ 5 は資料から拾っていない [V]。TMS32010 は台帳 §3.2・§3.3・§3.6（td1 50、MEN↓・DEN↓ tc/4−5〜tc/4+15、MEN↑・DEN↑・WE↑ −10〜15、WE↓ tc/2−5〜tc/2+15、td8 tc/4+65、tv tc/4−10、td10 tc/4+30（特性値）、tsu(D) 50、INT・BIO・RS の tsu 50）。67401 は商用の C67401 の値で、SO↓ → OR↑（tORH）60、SO↑ → OR↓（tORL）55、SI↑ → IR↓（tIRL）45、SI↓ → IR↑（tIRH）45 [D MMI85 p.7-19]（DR-175 の前は、tORH を軍用の欄の 70 とし、ほかは仮の値だった）。Fabric の STB1 は TIBPAL16L8-15C（tPD 15。DR-175）、Fabric の RDY は MCLK（q2＋tCO）で取る（fabric.md §03）。引上げの立上りは 1 kΩ で 35 [P]。`py tools/dspboard/dspboard_logic.py --budget` で同じ値を出す。[V] の行は表に出すが、誤りにはしない。
+時刻は、68000 の側は S2 か S4 の縁から、DSP の側は命令サイクルの頭の CLKOUT↓ から（ns）。68000 と A・B 基板の部品は bports.md §06 と同じ（t_div 9、tCHSL 60、tCLDO 70、tASI 20、tDICL 15、tSHDAH 245、ADEC0 25、74LS138 の /G2A→Y 38、74LS244 18、74LS245 12、ずれ 3）。PAL の A 品は tPD 25、tCO 15、tSU 25。DIA は TIBPAL16L8-15C で tPD 15（DR-205）。B と DSP 子基板の間のヘッダと配線は片道 1.5 [P]。TTL は TI の 1985 年の本の最大値（74S03 7.5、74S04 5、74S08 7.5、74S11 7.5、74S138 12・許可 11、74S260 6、74S244 9（DR-205）、74LS157 14、74LS374 CLK→Q 28・tSU 20・/OE 28・切り 25、74LS74 CLK→Q 25・tSU 20・保持 5・/CLR 40、74LS244 許可 30・切り 25、74LS245 許可 40、74LS21 15 [D TITTL85V2]）。HM6168H-55 は tAA・tACS 55 [D MEM8505 p.112]。tWP・tCW 40、tDW 25、tDH 0、tLZ 5 は資料から拾っていない [V]。TMS32010 は台帳 §3.2・§3.3・§3.6（td1 50、MEN↓・DEN↓ tc/4−5〜tc/4+15、MEN↑・DEN↑・WE↑ −10〜15、WE↓ tc/2−5〜tc/2+15、td8 tc/4+65、tv tc/4−10、td10 tc/4+30（特性値）、tsu(D) 50、INT・BIO・RS の tsu 50）。67401 は商用の C67401 の値で、SO↓ → OR↑（tORH）60、SO↑ → OR↓（tORL）55、SI↑ → IR↓（tIRL）45、SI↓ → IR↑（tIRH）45 [D MMI85 p.7-19]（DR-175 の前は、tORH を軍用の欄の 70 とし、ほかは仮の値だった）。Fabric の STB1 は TIBPAL16L8-15C（tPD 15。DR-175）、Fabric の RDY は MCLK（q2＋tCO）で取る（fabric.md §03）。引上げの立上りは 1 kΩ で 35 [P]。`py tools/dspboard/dspboard_logic.py --budget` で同じ値を出す。[V] の行は表に出すが、誤りにはしない。
 
 | 記号 | 経路 | 使える時間 | 遅れ | 余裕 |
 |---|---|---|---|---|
@@ -134,8 +135,8 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 | w_release | DTACK の戻り：AS↑ → ヘッダ → 74S04 → 74S03 → 引上げ（tSHDAH） | 245.0 | 52.0 | 193.0 |
 | w_data | 書込みのデータ：D（S3 の立下り＋t_div＋tCLDO）→ 74LS245 → ヘッダ → 74LS175・74LS374・74LS74（ストローブの立上り ≧ q1、tSU） | 250.0 | 115.5 | 134.5 |
 | r_oe | CPU の読出し：Y2N → DBC（RLN・RRN）→ DRD・74LS374 の /OE・74LS244 の /G → ヘッダ → 74LS245 → 68000（S2 から 7 縁、tDICL） | 422.5 | 226.0 | 196.5 |
-| r_prog_cs | プログラム RAM の読出し：PRGSN → DBC（PSEN）→ DIA（RCS2N）→ 74S08 → HM6168H（tACS）→ 74LS245 → ヘッダ → 74LS245 → 68000（S2 から 7 縁、tDICL） | 422.5 | 257.5 | 165.0 |
-| r_prog_g | プログラム RAM の読出し：PRGSN → DBC → DIA（BGN）→ 74LS245 の /G → ヘッダ → 74LS245 → 68000 | 422.5 | 223.0 | 199.5 |
+| r_prog_cs | プログラム RAM の読出し：PRGSN → DBC（PSEN）→ DIA（RCS2N）→ 74S08 → HM6168H（tACS）→ 74LS245 → ヘッダ → 74LS245 → 68000（S2 から 7 縁、tDICL） | 422.5 | 247.5 | 175.0 |
+| r_prog_g | プログラム RAM の読出し：PRGSN → DBC → DIA（BGN）→ 74LS245 の /G → ヘッダ → 74LS245 → 68000 | 422.5 | 213.0 | 209.5 |
 | r_prog_a | プログラム RAM の読出し：番地（AS より前）→ 74LS244 → ヘッダ → 74LS157 → HM6168H（tAA）→ 74LS245 → ヘッダ → 74LS245 → 68000 | 422.5 | 189.0 | 233.5 |
 | p_as | プログラム RAM の書込み：番地（AS より前）→ 74LS244 → ヘッダ → 74LS157 が、/CS・/WE↓（ストローブ ＝ S2 から 4 縁＋最小 0。どちらも WPRN から DIA と 74S08 を通る）より前 | 250.0 | 105.5 | 144.5 |
 | p_dw | プログラム RAM の書込み：D（S3 の立下り＋t_div＋tCLDO）→ 74LS245 → ヘッダ → 74LS245 → /WE↑（q1 ＋ 0、tDW） | 250.0 | 132.5 | 117.5 |
@@ -146,20 +147,21 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 | i_tick | IN 2：拍のラッチ（CLKOUT↑＋tCO）→ 74LS244 → DSP（tsu(D)） | 200.0 | 193.0 | 7.0 |
 | i_release | IN の後のバスの明け渡し：DEN↑ → DIB → 74LS244・74LS374 の切り（最大）が、次のフェッチの MEN↓（最小 tc/4−5。特性値）→ HM6168H の tLZ より前 [V] | 250.0 | 265.0 | -15.0 |
 | o_release | OUT・TBLW の後のバスの明け渡し：DSP がデータバスを離す（td10、特性値）のが、次のフェッチの MEN↓（最小）→ 74S08 → HM6168H の tLZ より前（台帳 §3.2 の「バス衝突の目安」） [V] | 250.0 | 280.0 | -30.0 |
-| o_sel | OUT・TBLW：番地（td1）→ 74S260 → DIB の WSELN が WE↓（最小）より前 | 95.0 | 81.0 | 14.0 |
+| o_sel | OUT・TBLW：番地（td1）→ 74S244 → 74S260 → DIB の WSELN が WE↓（最小）より前 | 95.0 | 90.0 | 5.0 |
+| o_dec | OUT：番地（td1）→ 74S244 → 74S138 の C・B・A が、/G2A（WE↓ の最小＋74S08 の最小 0）より前 | 95.0 | 71.0 | 24.0 |
 | o_su | OUT 1・2：データ（td8）→ 74LS374（W1N・W2N↑ ＝ WE↑ の最小＋0、tSU） | 190.0 | 135.0 | 55.0 |
-| o_hold | OUT 1・2：WE↑（最大）→ 74S138 → 74LS374 の CLK が、データの保持（CLKOUT↓＋tv）より前 | 240.0 | 226.0 | 14.0 |
-| o_ps1 | OUT 1：W1N↑（WE↑ の最大＋74S138）→ 74LS74 の PS1 → DSY（次の CLKOUT↑ の最小、tSU） | 290.0 | 276.0 | 14.0 |
-| o_si_su | OUT 1：74LS374 の Q（W1N↑＋CLK→Q）が SI4↑（次の CLKOUT↑ の最小）より前 | 290.0 | 254.0 | 36.0 |
+| o_hold | OUT 1・2：WE↑（最大）→ 74S08（RAMWEN）→ 74S138 → 74LS374 の CLK が、データの保持（CLKOUT↓＋tv）より前 | 240.0 | 233.5 | 6.5 |
+| o_ps1 | OUT 1：W1N↑（WE↑ の最大＋74S08＋74S138）→ 74LS74 の PS1 → DSY（次の CLKOUT↑ の最小、tSU） | 290.0 | 283.5 | 6.5 |
+| o_si_su | OUT 1：74LS374 の Q（W1N↑＋CLK→Q）が SI4↑（次の CLKOUT↑ の最小）より前 | 290.0 | 261.5 | 28.5 |
 | o_si_h | OUT 1：SI4↓（2 つ後の CLKOUT↑＋tCO）が次の OUT 1 の W1N↑（2 サイクル後の WE↑ の最小）より前 | 590.0 | 525.0 | 65.0 |
 | o_clr | OUT 1：SI4↑ → 74S04 → 74S08 → PS1 の /CLR → Q が、次の CLKOUT↑（tSU）より前 | 180.0 | 92.5 | 87.5 |
-| t_dec | TBLW：番地（td1）→ 74S260 → DIA の入力が WE↓（最小）より前（DIA は WE と番地の AND なので、ひげを出さない） | 95.0 | 56.0 | 39.0 |
-| t_cw | TBLW の書込みの幅：/CS↓（WE↓ の最大＋DIA＋74S08）から /WE↑（WE↑ の最小＋0）まで ≧ tCW [V] | 42.5 | 40.0 | 2.5 |
+| t_dec | TBLW：番地（td1）→ 74S244 → 74S260 → DIA の入力が WE↓（最小）より前（DIA は WE と番地の AND なので、ひげを出さない） | 95.0 | 65.0 | 30.0 |
+| t_cw | TBLW の書込みの幅：/CS↓（WE↓ の最大＋74S08（RAMWEN）＋DIA（-15）＋74S08）から /WE↑（WE↑ の最小＋0）まで ≧ tCW [V] | 45.0 | 40.0 | 5.0 |
 | t_dw | TBLW：データ（td8）→ HM6168H（/WE↑ ＝ WE↑ の最小＋0、tDW） | 190.0 | 140.0 | 50.0 |
 | t_dh | TBLW：/WE↑（WE↑ の最大＋74S08）→ HM6168H の保持が、データの保持（CLKOUT↓＋tv）より前 | 240.0 | 222.5 | 17.5 |
 | t_wr | TBLW：番地の変わり（WE↑ の後。注4）は 74LS157 を通り、/WE↑ は 74S08 を通る。74LS157 の遅れ（資料に最小がないので典型 9）が 74S08 の最大より大きいこと（tWR 0） [V] | 9.0 | 7.5 | 1.5 |
 | s_bio | BIO・INT：CLKOUT↑（最大）＋tCO → DSP（次の CLKOUT↓、tsu） | 200.0 | 175.0 | 25.0 |
-| s_rs | RS：CLKOUT↓ → 74S04 → DRS（tCO）→ DSP（次の CLKOUT↑、tsu(R)） | 90.0 | 70.0 | 20.0 |
+| s_rs | RS：CLKOUT↓ → 74S244 → 74S04 → DRS（tCO）→ DSP（次の CLKOUT↑、tsu(R)） | 90.0 | 79.0 | 11.0 |
 | s_or | IN 0 の後の古い「語あり」：SO3↑（DEN↓ の最大＋DIB）→ 67401 の OR↓ → 74LS21 が、次の CLKOUT↑（最小、tSU）より前 | 290.0 | 185.0 | 105.0 |
 | s_und | 続けての IN 0：SO3↓（DEN↑ の最大＋DIB）→ 67401 の OR↑（tORH）→ 74LS21 → 74S03 → 引上げ → UNDERRUN の FF（次の SO3↑ ＝ 2 サイクル後の DEN↓ の最小、tSU） | 445.0 | 377.5 | 67.5 |
 | s_ovr | 続けての OUT 1：SI4↓ → 67401 の IR↑ → 74LS21 → 74S03 → 引上げ → OVERRUN の FF（次の SI4↑、tSU） | 380.0 | 137.5 | 242.5 |
@@ -167,8 +169,9 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 | p_ir3 | Fabric の Shift In の終わり：SI3↓（q0＋tCO＋STB）→ ヘッダ → 67401 の IR↑（tIRH）→ U53（74LS21）→ ヘッダ → Fabric の RDY（次の MCLK ＝ q2＋tCO、tSU） | 125.0 | 103.0 | 22.0 |
 | p_or4 | Fabric の Shift Out の終わり：SO4↓（q0＋tCO＋STB）→ ヘッダ → 67401 の OR↑（tORH）→ U54（74LS21）→ ヘッダ → Fabric の RDY（次の MCLK、tSU） | 125.0 | 118.0 | 7.0 |
 
-- 余裕の薄いところは、TBLW の書込みの幅 t_cw（2.5 ns。tCW を 40 とみた [V]）、TBLW の番地の保持 t_wr（1.5 ns [V]）、拍のラッチの読出し i_tick（7.0）、DTACK（8.0）、ASQ・DS（8.5）。CLKIN を 20.5 MHz（DR-035 の上限）にすると、DSP の側の行は tc の差（約 5 ns）だけ減る。
-- t_cw が足りなければ、TBLW の選択を PAL を通さずに作る（74S04 で WE を反転し、74S00 で ZA・ZB の NAND と合わせ、74S08 で MEN と AND する）。74S00 が 1 個増え、/CS↓ は約 7.5 ns 早くなる [O]。
+- 余裕の薄いところは、TBLW の番地の保持 t_wr（1.5 ns [V]）、OUT・TBLW のポートの選択 o_sel（5.0）、TBLW の書込みの幅 t_cw（5.0 ns。tCW を 40 とみた [V]）、OUT の保持 o_hold・o_ps1（6.5）、拍のラッチの読出し i_tick（7.0）、DTACK（8.0）、ASQ・DS（8.5）。CLKIN を 20.5 MHz（DR-035 の上限）にすると、DSP の側の行は tc の差（約 5 ns）だけ減る。
+- DR-205 で、番地の 74S244 が o_sel（14 → 5）と t_dec（39 → 30）に、RAMWEN の 74S08 が o_hold・o_ps1（14 → 6.5）に、CLKOUT の 74S244 が s_rs（20 → 11）に足された。t_cw は RAMWEN の 74S08 が足され、DIA を 15 ns の品にした分と合わせて 2.5 から 5.0 になった。o_dec（OUT の 74S138 の選択が /G2A より前）を足した。
+- t_cw が足りなければ、TBLW の選択を PAL を通さずに作る（74S04 で WE を反転し、74S00 で ZA・ZB の NAND と合わせ、74S08 で MEN と AND する）。74S00 が 1 個増え、/CS↓ は約 7.5 ns 早くなる [O]。ただし WE のピンに 74S の入力が増えるので、反転は 74S244 の後か RAMWEN から取る（DR-205）。
 - i_release と o_release は、TMS32010 のバスの明け渡しの特性値（試験していない値）の最悪で負になる。TMS32010 に /OE のない RAM をつなぐかぎり残る重なりで、台帳 §3.2 の「バス衝突の目安」と同じ。実回路で確かめる [V]（OI-119）。
 
 ## 07　エミュレータとの関係と確かめ方
@@ -197,7 +200,7 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
   - RS と PRGBUS：DRS を CLKOUT ごとに 600 回ずつ 40 本（RESET は乱数）、エミュレータの規則（`EmuReset`）と縁ごとに同じ。電源投入の 64 通りと RESET の幅 1〜12 CLKOUT で、04 の決まり。
   - 拍のラッチ：DSY を CLKOUT↑ ごとに 3,000 回ずつ 4 本回し、非同期の TRIGGER 3（H と L は tc＋30 ns 以上）の拍 1,956、IN 2 の読出し 1,758、RS を混ぜて、TICK と BIO（BIOSEL＝3）がエミュレータの規則（`EmuTick`）と同じ。H が tc より短い TRIGGER 3 では、回路は 467 拍のうち 233 拍だけ取った（差として数えるだけ）。
   - 時計をまたぐ道：05 の表（300 回、最悪は RESET から RS↓ が 787 ns、PRGBUS から PG↑ が 140 ns）。
-  - seed 2〜6 も誤り 0。時間の予算（06）の 38 の経路のうち、[V] でない行に負の余裕がない。
+  - seed 2〜6 も誤り 0。時間の予算（06）の 41 の経路（DR-205 で o_dec を足した）のうち、[V] でない行に負の余裕がない。
 - 式をわざと変えると（プログラムの窓を PRGBUS で切らない、STATUS の bit を取り違える、TBLW で RAM を番地だけで選ぶ、68000 の書込みの間ずっと RAM を選ぶ、74LS245 を PRGBUS で切らない、RS の間もポートのストローブを出す、IN 3 の間も INT を出す、SI の保留を BIO で隠さない、拍のラッチを IN 2 の縁ですぐ消す・消さない、WQ を落とさない、応答の読出しにストローブを出さない、SC の符号を取り違える、RS を 5 サイクルより短くする、PRGBUS を早く出す、74LS157 を遅くする）食い違いが出る（`test_dspboard.py` の 28 件のうち 16 件）。
 - エミュレータの試験：tests/dsp.rs の `prgbus_follows_reset_and_gates_the_program_window`（RS1 の分の 1 CLKOUT）、`status_port_and_mailbox`（bit 15–7 は 0）、`a_short_reset_holds_rs_for_five_cycles`、`in_from_an_undriven_port_reads_the_bus`（emulator.md §04）。
 - 部品ごとの HDL の模型（DR-176）：02〜04 の回路と Fabric の port 3・4 の部品を、部品ごとの Verilog（`tests/dspboard_hdl/dspboard.v`。PAL は `dspboard_logic.py --verilog` で作る `dspboard_pal.v`、TTL・メモリ・67401 は `tests/hostbus_hdl/ttl.v`）でつなぎ、エミュレータの試験 `dsp_trace` の記録（bridge とプログラムの窓の 68000 のバスサイクルと RESET 命令、Fabric の port 3・4 のアクセス、DSP の命令サイクルごとのピンとバスの動き、音声クロックの拍、終わりの状態とプログラム RAM）で回して突き合わせる（`py tests/dspboard_hdl/run.py`。手順は `tests/dspboard_hdl/README.md`）[P]。TMS32010 は試験台が台帳 §3.2 の時刻でピンを動かす。エミュレータには、試験のときだけ命令サイクルごとの記録を取る口（`DspPort::trace`）を足した。
@@ -206,11 +209,14 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
   - 直した後、乱数の筋書き 2 本（約 8 ms ずつ）で、68000 のサイクル 3,002（読出し 2,135、書込み 774、バスエラー 93。ほかに RESET 命令 7）、DSP の命令サイクル 81,656（フェッチ 66,712、IN 3,748、OUT 2,458、TBLW 1,619）、Fabric の port 3 の書込み 909・port 4 の読出し 2,189、拍 11,120 の全部で、DTACK の待ち、68000 と DSP が読んだ値、RS・PRGBUS、BIO・INT、拍のラッチ、Fabric が port 4 から読んだ語、終わりの CTRL・印・プログラム RAM がエミュレータと同じ（印の窓の中の違いは STATUS 163、IN 2 13、BIO 2,747、INT 100）。port 4 の語は回路で約 1.5 サイクル遅れて入るので、Fabric の読出しは 823 回で 1〜2 スロット遅れた。Yosys でも PAL とつなぎ方を読める。
   - PAL の式をわざと変えると（プログラムの窓を PRGBUS で切らない、STATUS の bit を取り違える、TBLW で RAM を番地だけで選ぶ、68000 の書込みの間ずっと RAM を選ぶ、IN 0 の番地を取り違える、BIOSEL 0 で出力を見る、拍のラッチをすぐ消す・消さない、WQ を落とさない、応答の読出しにストローブを出さない、SC の符号を取り違える、RS を 5 サイクルより短くする、PRGBUS を早く出す）、どれも食い違う（`tests/dspboard_hdl/test_dspboard_hdl.py`）。74LS245 を PRGBUS で切らない、IN 3 の間も INT を出す、BIO で SI の保留を隠さない、RS の間もポートのストローブを出す、は筋書きと印の窓のため見えない（`dspboard_logic.py` の縁ごとの模型が見る）。初めは TBLW で RAM を番地だけで選ぶ変更などが見えず、試験台が浮いたデータバス（z）を誤りにせず、OUT・TBLW のデータを WE↓ の後に出していたためと分かって直した。
 
+- DR-205（TMS32010 の出力の緩衝）の後：`dspboard_logic.py` の確かめは全部誤り 0（時計をまたぐ道の最悪は RESET から RS↓ が約 851 ns で、05 の上限の内）。HDL の模型は記録 2 本（DSP の命令サイクル 81,656）でエミュレータと食い違い 0。DIA と OUT の 74S138 の WE を RAMWEN にしても論理は同じ（03・04）で、緩衝は時間だけを変えるので、エミュレータは変えていない。
+
 ## 08　部品表
 
 | 部品 | 数 | 役目 |
 |---|---|---|
-| PAL16L8A | 3 | DBC、DIA、DIB |
+| PAL16L8A | 2 | DBC、DIB |
+| TIBPAL16L8-15C | 1 | DIA（DR-205 で PAL16L8A から。t_cw のため） |
 | PAL20R8A | 2 | DBQ、DSY |
 | PAL20L8A | 1 | DRD |
 | PAL16R6A | 1 | DRS |
@@ -225,15 +231,17 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 | 74S04 | 1 | AS、CLKOUTN、SI4N、BD0 の反転（2 個余る） |
 | 74S08 | 1 | RAM の /CS・/WE、PS1 の /CLR、RESPONSE の /CLR |
 | 74S260 | 1 | ZA（A11–A7 が 0）、ZB（A6–A3 が 0） |
+| 74S244 | 2 | TMS32010 の A11–A0 と CLKOUT の緩衝（DR-205。3 個余る） |
 
 - HM6168H-55×4、TMS32010、20 MHz の発振器とジャンパは board.md の DSP の行。UNDERRUN・OVERRUN の D の引上げ（1 kΩ）2 本は子基板。
-- 回路図（DR-179。`hardware/pcb/dsp/`、定義は `tools/schematic/boards/dsp.toml`）では、ほかに CLKIN の引上げ 1.0 kΩ、2×25 のソケット 2 本、電解 22 µF×2、パスコン 0.1 µF×51。部品は Fabric の port 3・4 の分を含めて 110 個。IODTKN の引上げは A 基板（input.md §08）、IRQ2N はレベル 2 の線の引上げ（A 基板。hostbus.md §04）。
+- 回路図（DR-179。`hardware/pcb/dsp/`、定義は `tools/schematic/boards/dsp.toml`）では、ほかに CLKIN の引上げ 1.0 kΩ、2×25 のソケット 2 本、電解 22 µF×2、パスコン 0.1 µF×53（DR-205 の 2 個を含む）。部品は Fabric の port 3・4 の分を含めて 114 個。IODTKN の引上げは A 基板（input.md §08）、IRQ2N はレベル 2 の線の引上げ（A 基板。hostbus.md §04）。
 
 ## 09　未確定の点
 
 課題台帳は OI-119、OI-123。DSP 子基板の大きさは OI-113、OI-093。
 
-- [V] HM6168H-55 の書込みの時間（tWP・tCW・tDW・tLZ）。TBLW の書込みの幅 t_cw の余裕 2.5 ns は tCW を 40 とみた値で、足りなければ 06 の [O]。
+- [V] HM6168H-55 の書込みの時間（tWP・tCW・tDW・tLZ）。TBLW の書込みの幅 t_cw の余裕 5.0 ns（DR-205 の後）は tCW を 40 とみた値で、足りなければ 06 の [O]。
+- [V] TMS32010 の出力の電流（IOL 2 mA、IOH 0.3 mA）は台帳に直流の値がなく、仮の値（`tools/schematic/io.toml`）。DR-205 の後、点検（`tools/schematic/review.py`）で超えるものは 0。WE と MEN は 74S08 の入力 1 つでちょうど 1.00 倍。
 - [V] TMS32010 のバスの明け渡し（特性値）の最悪で、IN・OUT・TBLW の次のフェッチと 15〜30 ns 重なる（06）。TBLW の番地の保持（t_wr）も、74LS157 の最小の遅れに頼る。
 - [V] 67401 の時間：2026-12-03 に資料の値（MMI85 p.7-19）で s_or・s_ir・s_ovr と port 3・4 の Fabric の側（p_ir3・p_or4）を閉じた（DR-175）。残るのは、H のままの SI・SO が空きや語が着いたときに効くこと（資料の図 4・図 9）：満杯の FIFO に OUT 1 したとき、SI4 の H の間に Fabric の Shift Out の空きが入口に着くと、その語は入る（OVERRUN の印は SI4↑ の IR で立つ）。空の FIFO の IN 0 で、SO3 の H の間に Fabric の書いた語が着くと、その語を読んで取り出す（UNDERRUN の印は SO3↑ の OR で立つ）。着くまでの時間は通り抜け（tPT、最大 3 µs、最小は資料にない）で決まり、エミュレータ（OUT 1・IN 0 のときの中身で決める）と違いうる。
 - [V] RS1 の FF（74LS175 の Q を CLKOUT↓ で取る）と、FIFO の印を取る DSY の 1 段の準安定。次の段までの 1 サイクル近くで落ち着くとみた。
