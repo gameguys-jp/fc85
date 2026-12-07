@@ -1,0 +1,83 @@
+# v1 の盤を重ねたときの形の決まり（pcb.md §05 の 8。DR-206）。長さは mm。
+# 盤の座標は外形の左上を原点にする（y は前へ増える。y＝0 が後ろの縁）。高さは A の上面を 0 とする。
+# 子基板の場所は配置の定義（boards/b_place.py の SUB・MATE、boards/a_place.py の INPUT・CART）から読む。
+
+[stack]
+ab = 35.0        # A の上面から B の下面まで（board.md §05「A の約 35 mm 上」）[P]
+mate = 11.04     # 2.54 mm のピンヘッダとソケットを差したときの盤の間：ソケットの胴 8.5 ＋ ヘッダの台 2.54（KiCad の 3D の形）[P]
+lead = 1.5       # 下面に出るリードの長さ（切りそろえた後）[P]
+clear = 0.5      # 部品と、上の盤のリードの先との隙間の最小 [P]
+floor = 10.0     # A の下の空き（board.md §05）
+inner = 80.0     # 中の高さ（board.md §05。床から蓋の裏まで）[P]
+sub_top = 25.0   # B の上面から子基板の部品の上まで（board.md §05「部品込みで約 25 mm」）
+socket = 3.5     # DIP の IC をソケットに挿すと浮く高さ [P]（IC はすべてソケットに挿す。DR-146）
+edge = 2.0       # 筐体の穴に出す端子の、外形の縁からの離れの最大 [P]
+hole = 0.05      # 重ねの穴と、対のヘッダのピンの位置の食い違いの最大
+
+# 高さの出どころ：フットプリントの 3D の形（KiCad の STEP）の z の最大。形がないか、ファイルがないものは
+# [[model]] で標準の形に読み替え、それもないものは [[height]] の値 [V] にする。
+# pattern はフットプリントの名前（ライブラリ:名前）の正規表現。file は 3dmodels からの道で、\1 などで写す。
+
+[[model]]
+pattern = '^fc85:(DIP-\d+_W[\d.]+mm)(?:_Socket)?_Pad1\.5mm$'
+file = 'Package_DIP.3dshapes/\1.step'
+
+[[model]]
+pattern = '^fc85:(PinHeader_\dx\d+_P2\.54mm_Vertical)_Pad1\.5mm$'
+file = 'Connector_PinHeader_2.54mm.3dshapes/\1.step'
+
+[[model]]
+pattern = '^fc85:(IDC-Header_\dx\d+_P2\.54mm_Vertical)_Pad1\.5mm$'
+file = 'Connector_IDC.3dshapes/\1.step'
+
+[[model]]
+pattern = '^(Package_DIP|Capacitor_THT|Connector_PinHeader_2\.54mm|Connector_PinSocket_2\.54mm|Oscillator|Package_TO_SOT_THT|Resistor_THT|Crystal|Diode_THT):(.+)$'
+file = '\1.3dshapes/\2.step'
+
+[[model]]
+pattern = '^Capacitor_THT:(C_Rect_L7\.2mm_W2\.5mm_P5\.00mm)$'
+file = 'Capacitor_THT.3dshapes/\1_FKS2_FKP2_MKS2_MKP2.step'
+
+[[height]]
+pattern = '^fc85:DIN-5_Jack$'
+h = 20.5                     # 基板に付ける直角の 5 ピン DIN のジャック [V]
+[[height]]
+pattern = '^fc85:RCA_Jack$'
+h = 15.0                     # 基板に付ける直角の RCA ジャック [V]
+[[height]]
+pattern = '^Connector_Molex:Molex_KK-396_.*_Vertical$'
+h = 14.0                     # KK 396 のヘッダ（相手のハウジングは [mated]）[V]
+[[height]]
+pattern = '^fc85:DelayLine_Luma$'
+h = 10.0                     # 輝度の遅延線（型番を決めていない。OI-127）[V]
+[[height]]
+pattern = '^fc85:SZIP-24$'
+h = 12.0                     # SZIP-24 の縦の胴 [V]
+[[height]]
+pattern = '^(MountingHole|NetTie):'
+h = 0.0
+
+# 差すとケーブルの側が高くなる端子（相手のハウジングと線の曲がりを含む）[V]
+[[mated]]
+pattern = '^fc85:IDC-Header_2x25_'
+h = 13.0
+[[mated]]
+pattern = '^Connector_Molex:Molex_KK-396_'
+h = 25.0
+
+# DIP の IC（番号が U）はソケットの分を足す
+[socket_rule]
+ref = '^U\d+$'
+footprint = 'DIP-\d+'
+
+# 筐体の面に出す端子：盤 → 縁（back・front・left・right）→ 番号
+[edges.a]
+back = ["J9", "J10", "J11", "J12", "J13", "J14", "J15"]
+front = ["J7"]
+[edges.input]
+front = ["J2", "J3"]
+
+# 縁からの離れを個別に許すもの（形を決めていない代わりの端子）
+[edge_allow]
+"input:J2" = 5.0   # コントローラ A。形は保留（仕様書 §09）で、代わりの 2×8 のピンヘッダ。形を決めたら縁に出す [V]
+"input:J3" = 5.0   # コントローラ B。同じ
