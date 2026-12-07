@@ -1,0 +1,416 @@
+# 型番ごとの入出力の直流の電流と入力の容量。設計の点検（review.py）で、ネットの負荷を数えるのに使う（pcb.md §05 の 9）。
+#
+# 値は 74 の品（0〜70 °C、VCC 4.75〜5.25 V）の保証の値。電流は mA で、向きは書かず大きさだけ書く。
+#   iil・iih：入力が L・H のときの入力の電流。双方向のピンは入力として数える
+#   iol・ioh：出力が L・H で流せる電流（推奨の動作条件の IOL・IOH）
+#   ioz：3 ステートの出力を切ったときの漏れ（IOZL・IOZH の大きい方）
+#   cin：入力の容量（pF）。負荷の容量の目安にだけ使う [V]
+#   pins：シンボルのピンの名前（正規表現）ごとの上書き。iil などをピンの組ごとに変える
+#   like：ほかの行を土台にして、書いた値だけを変える
+#   class："analog"（ディジタルの負荷として数えない）、"cmos"（入力を浮かせてはいけない）
+#   oc：true なら、シンボルの種類が output でも開放コレクタとして数える
+#   src：資料の ID と頁（sources.md・台帳の ID）。note：注。値が資料にないものは note に [V]
+# 型番の行がなければ [match] の正規表現で行を選ぶ（上から順）。型番は結線表の値で引き、なければ部品の名前で引く。
+
+[match]
+"^74LS" = "LS"
+"^74S" = "S"
+"^74ALS" = "ALS"
+"^PAL\\d+[LR]\\d+A-2$" = "PAL"
+"^PAL\\d+[LR]\\d+A$" = "PAL"
+"^TIBPAL" = "TIBPAL"
+"^HM4864" = "HM4864"
+"(MHz|kHz)$" = "OSC_DIP14"
+"^(4558|TL082|LM318|7805|79L05|2SC\\d+|DL_LUMA|CSB384D|1N\\d+)$" = "ANALOG"
+
+# ---------------------------------------------------------------- TTL の家族（門の値）
+
+[LS]
+iil = 0.4
+iih = 0.02
+iol = 8
+ioh = 0.4
+ioz = 0.02
+cin = 5
+src = ["TITTL85V2 p.3-8"]
+note = "74LS00。3 ステートの出力は型番の行で IOL・IOH を書く"
+
+[S]
+iil = 2
+iih = 0.05
+iol = 20
+ioh = 1
+ioz = 0.05
+cin = 5
+src = ["TITTL85V2 p.3-9"]
+note = "74S00"
+
+[ALS]
+iil = 0.2
+iih = 0.02
+iol = 8
+ioh = 0.4
+ioz = 0.02
+cin = 5
+note = "74ALS の門の値は TI の 1984年の本で確かめていない [V]。iil は ALS の入力で大きい方の 0.2 mA をとった"
+
+# ---------------------------------------------------------------- 74LS で門と違う型番
+
+["74LS74"]
+like = "LS"
+pins = { "^~\\{[RS]\\}$" = { iil = 0.8, iih = 0.04 } }
+src = ["TITTL85V2 p.3-302"]
+note = "74LS74A。出力は門と同じ（IOL 8、IOH 0.4）。PRE・CLR の 0.8 mA は資料の読み取りで確かめていない [V]"
+
+["74LS138"]
+like = "LS"
+pins = { "^A[0-2]$" = { iil = 0.2 } }
+src = ["TITTL85V2 p.3-530"]
+
+["74LS157"]
+like = "LS"
+pins = { "^(S|E)$" = { iil = 0.8, iih = 0.04 } }
+src = ["TITTL85V2 p.3-594"]
+
+["74LS169"]
+like = "LS"
+pins = { "^Q\\d$" = { iol = 24, ioh = 1.2 } }
+src = ["TITTL85V2 p.3-658"]
+note = "74LS169B。Q は IOL 24・IOH 1.2、RCO（~TC）は門と同じ"
+
+["74LS173"]
+like = "LS"
+iol = 24
+ioh = 2.6
+src = ["TITTL85V2 p.3-688"]
+note = "74LS173A"
+
+["74LS240"]
+like = "LS"
+iil = 0.2
+iol = 24
+ioh = 15
+src = ["TITTL85V2 p.3-819"]
+
+["74LS244"]
+like = "74LS240"
+
+["74LS245"]
+like = "LS"
+iil = 0.2
+iol = 24
+ioh = 15
+src = ["TITTL85V2 p.3-828"]
+note = "A・B は双方向で、入力として 0.2 mA と数える"
+
+["74LS253"]
+like = "LS"
+ioh = 2.6
+pins = { "^OE[ab]$" = { iil = 0.2 } }
+src = ["TITTL85V2 p.3-854"]
+
+["74LS283"]
+like = "LS"
+pins = { "^[AB]\\d$" = { iil = 0.8, iih = 0.04 } }
+src = ["TITTL85V2 p.3-920"]
+
+["74LS373"]
+like = "LS"
+iol = 24
+ioh = 2.6
+src = ["TITTL85V2 p.3-1024"]
+
+["74LS374"]
+like = "74LS373"
+
+["74LS670"]
+like = "LS"
+ioh = 2.6
+note = "3 ステートの出力の IOH 2.6 は TI の 1985年の本の頁で確かめていない [V]"
+
+# ---------------------------------------------------------------- 74S で門と違う型番
+
+["74S74"]
+like = "S"
+pins = { "^(C|~\\{S\\})$" = { iil = 4, iih = 0.1 }, "^~\\{R\\}$" = { iil = 6, iih = 0.15 } }
+src = ["TITTL85V2 p.3-303"]
+note = "CLK・PRE は 4 mA。CLR の 6 mA は読み取りに出ない [V]（大きい方にとった）"
+
+["74S157"]
+like = "S"
+pins = { "^(S|E)$" = { iil = 4, iih = 0.1 } }
+note = "選択と許可の 4 mA は TI の 1985年の本の頁で確かめていない [V]"
+
+["74S158"]
+like = "74S157"
+
+["74S258"]
+like = "74S157"
+iol = 20
+ioh = 6.5
+note = "3 ステートの出力の IOH 6.5 と選択・許可の 4 mA は確かめていない [V]"
+
+["74S175"]
+like = "S"
+src = ["TITTL85V2 p.3-694"]
+
+["74S244"]
+like = "S"
+iil = 0.4
+iol = 64
+ioh = 15
+pins = { "^OE[ab]$" = { iil = 2 } }
+src = ["TITTL85V2 p.3-820"]
+note = "データの入力 0.4 mA、許可 2 mA。IOL 64・IOH 15 は 74S244 の値で、読み取りは 54 の欄（48・12）しか出ない [V]"
+
+["74S260"]
+like = "S"
+src = ["TITTL85V2 p.3-869"]
+
+["74S283"]
+like = "S"
+src = ["TITTL85V2 p.3-921"]
+note = "A・B の入力の電流が C0 と同じか、読み取りでは分からない [V]"
+
+["74S373"]
+like = "S"
+iol = 20
+ioh = 6.5
+note = "IOH 6.5 は確かめていない [V]"
+
+["74S189"]
+like = "S"
+iil = 0.25
+iih = 0.04
+iol = 16
+ioh = 2
+src = ["NS83IBL p.22-4"]
+note = "直流の値は National の頁で確かめていない [V]"
+
+["74S03"]
+like = "S"
+src = ["TITTL85V2 p.3-28"]
+
+# ---------------------------------------------------------------- そのほかの TTL・バイポーラ
+
+["7407"]
+iil = 1.6
+iih = 0.04
+iol = 40
+ioh = 0
+ioz = 0.25
+cin = 5
+src = ["TITTL85V2 p.3-46"]
+note = "開放コレクタ。ioz は出力が H のときの漏れ"
+
+["74ALS534"]
+like = "ALS"
+iil = 0.1
+iol = 24
+ioh = 2.6
+note = "TITTL84V1 p.3-131 の型番の頁で、直流の値は確かめていない [V]"
+
+["74HCT04"]
+iil = 0.001
+iih = 0.001
+iol = 4
+ioh = 4
+cin = 10
+class = "cmos"
+src = ["NSLOG84V1 p.4-7"]
+note = "PRELIMINARY の資料。直流の値は確かめていない [V]"
+
+[PAL]
+iil = 0.25
+iih = 0.025
+iol = 24
+ioh = 3.2
+ioz = 0.1
+cin = 5
+src = ["MMI85 p.5-28"]
+note = "MMI の 20 ピンの標準の PAL の 74 の品（COM）。A 品・-2 品と 24 ピンの品も同じとみた [V]"
+
+[TIBPAL]
+like = "PAL"
+iil = 0.2
+iih = 0.02
+note = "TI の IMPACT の PAL。確かめていない [V]"
+
+["67401"]
+iil = 0.8
+iih = 0.05
+iol = 8
+ioh = 0.9
+cin = 5
+pins = { "^(SI|SO)$" = { iil = 1.6 } }
+src = ["MMI85（67401/2 Cascadable の Electrical Characteristics）"]
+note = "D0–D3・MR は 0.8 mA、SI・SO は 1.6 mA。VOL 0.5 V（IOL 8 mA）、VOH 2.4 V（IOH 0.9 mA）"
+
+["63S281A"]
+iil = 0.25
+iih = 0.04
+iol = 16
+ioh = 2
+ioz = 0.05
+cin = 5
+note = "バイポーラ PROM。確かめていない [V]"
+
+["Am27LS03"]
+iil = 0.25
+iih = 0.02
+iol = 8
+ioh = 2
+ioz = 0.05
+cin = 5
+note = "AMD の低電力ショットキーの RAM。確かめていない [V]"
+
+[DELAY_5TAP]
+iil = 2
+iih = 0.05
+iol = 20
+ioh = 1
+cin = 5
+note = "遅延線（型番が未定）。74S の門と同じ入出力とみた [V]"
+
+[OSC_DIP14]
+iil = 0
+iih = 0
+iol = 16
+ioh = 0.4
+cin = 0
+pins = { "^EN$" = { iil = 0, iih = 0 } }
+note = "金属ケースの水晶発振器。出力は TTL 10 個分とみた [V]。1 番は空き"
+
+["PC900"]
+iil = 0
+iih = 0
+iol = 16
+ioh = 0
+ioz = 0.1
+oc = true
+note = "フォトカプラ。出力は開放コレクタ（シンボルの種類は output）。値は確かめていない [V]"
+
+# ---------------------------------------------------------------- MOS の LSI と記憶素子（入力は漏れだけ）
+
+[MOS]
+iil = 0.01
+iih = 0.01
+iol = 1.6
+ioh = 0.2
+ioz = 0.01
+cin = 10
+note = "NMOS の LSI の目安（TTL 1 個と 130 pF）[V]"
+
+["HD68000"]
+like = "MOS"
+iol = 3.2
+ioh = 0.4
+ioz = 0.02
+pins = { "^(D\\d+|~\\{AS\\}|~\\{[UL]DS\\}|R/~\\{W\\}|E|~\\{VMA\\})$" = { iol = 5.3 } }
+note = "A・FC・BG は 3.2 mA、AS・UDS・LDS・R/W・D・E・VMA は 5.3 mA（台帳に値がない [V]）"
+
+["HD63484"]
+like = "MOS"
+iil = 0.0025
+iih = 0.0025
+iol = 2.2
+ioh = 0.4
+ioz = 0.01
+cin = 15
+src = ["HD63484 台帳の U85 p.312"]
+note = "VOL 0.5 V（IOL 2.2 mA）、VOH 2.4 V（IOH 0.4 mA）、入力の漏れ 2.5 µA、3 ステートの漏れ 10 µA、容量 10〜15 pF"
+
+["TMS32010"]
+like = "MOS"
+iol = 2
+ioh = 0.3
+note = "台帳に直流の値がない [V]"
+
+["ES5503"]
+like = "MOS"
+note = "台帳に直流の値がない [V]"
+
+["HD6850"]
+like = "MOS"
+ioh = 0.1
+note = "[V]"
+
+["ADC0809"]
+like = "MOS"
+ioh = 0.36
+class = "cmos"
+note = "CMOS。[V]"
+
+["MSM5205"]
+like = "MOS"
+iol = 0.4
+ioh = 0.4
+class = "cmos"
+note = "CMOS。V̄C̄K̄ は 74HCT04 で受ける（b.toml）。値は台帳にない [V]"
+
+["HD14050B"]
+like = "MOS"
+iil = 0.0003
+iih = 0.0003
+iol = 3.2
+ioh = 0.5
+class = "cmos"
+note = "CMOS の緩衝器。VDD 5 V の値 [V]"
+
+[HM4864]
+like = "MOS"
+iol = 4.2
+ioh = 5
+cin = 7
+note = "64K の DRAM。[V]"
+
+["HM6264P-10"]
+like = "MOS"
+iol = 2.1
+ioh = 1
+cin = 6
+class = "cmos"
+note = "[V]"
+
+["HM6168H-55"]
+like = "MOS"
+iol = 8
+ioh = 4
+cin = 5
+class = "cmos"
+note = "[V]"
+
+["HN27256G-30"]
+like = "MOS"
+iol = 2.1
+ioh = 0.4
+cin = 6
+note = "[V]"
+
+["MBM27256-20"]
+like = "HN27256G-30"
+
+# ---------------------------------------------------------------- アナログの部品（ディジタルの負荷として数えない。制御の入力だけ CMOS）
+
+[ANALOG]
+class = "analog"
+
+["HA17408"]
+class = "analog"
+note = "ディジタルの入力 A1–A8 の電流は小さい（MC1408 互換）として数えない [V]"
+
+["BA7230LS"]
+class = "analog"
+note = "同期などの入力の電流は数えない [V]"
+
+["CD4051"]
+like = "MOS"
+iil = 0.0003
+iih = 0.0003
+class = "cmos"
+pins = { "^X\\d?$" = { class = "analog" } }
+
+["4066"]
+like = "CD4051"
+pins = { "" = { class = "analog" } }
+note = "制御の入力も、名前のないピンなので数えない"
