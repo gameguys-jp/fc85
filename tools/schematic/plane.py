@@ -3,7 +3,7 @@
     py tools/schematic/plane.py b                       # B の +5 V の面（In2）
     py tools/schematic/plane.py b --net GND             # GND の面（In1）
     py tools/schematic/plane.py b --png <図>            # 落ちと密度の図
-    py tools/schematic/plane.py b --feed J5 --feed J13  # 入口のコネクタ（既定は J5）
+    py tools/schematic/plane.py b --feed J5             # 入口のコネクタを選ぶ（既定は盤の 3.96 mm のコネクタ全部。B は J5・J13）
 
 盤は hardware/pcb/<基板>/*.kicad_pcb の塗った面（filled_polygon）を読むだけ。KiCad で塗り直して保存した盤を使う。
 IC の電流は power.toml の典型（--max で最大）を、その IC の電源のピンに等しく分けて流す。子基板のコネクタには、
@@ -307,7 +307,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('board')
     ap.add_argument('--net', default='+5V', choices=sorted(LAYER))
-    ap.add_argument('--feed', action='append', help='入口のコネクタ（既定 J5）')
+    ap.add_argument('--feed', action='append', help='入口のコネクタ（既定は盤の 3.96 mm のコネクタ全部。power.inlets）')
     ap.add_argument('--grid', type=float, default=0.5, help='升の幅（mm）')
     ap.add_argument('--max', action='store_true', help='電流を最大で数える（既定は典型）')
     ap.add_argument('--png', help='図を書き出す')
@@ -316,7 +316,7 @@ def main(argv=None):
     ap.add_argument('--add', action='append', default=[], metavar='J:x:y:n[:pitch[:dx,dy]]',
                     help='盤にない仮の入口（KK 3.96 mm）を足して試す。--feed にもその名前を書く')
     a = ap.parse_args(argv)
-    feeds = a.feed or ['J5']
+    feeds = a.feed or power.inlets(power.survey(power.load_table())[2][a.board])
     r = solve(a.board, a.net, feeds, a.grid, a.max, a.rc, a.solid, a.add)
     report(r, a.board, a.net, feeds, a.max)
     if a.png:
