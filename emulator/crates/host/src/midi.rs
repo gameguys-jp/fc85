@@ -57,37 +57,55 @@ fn sender(mut conn: MidiOutputConnection) -> Sender<(Instant, Vec<u8>)> {
 }
 
 impl Midi {
-    /// `inp`・`out` は装置の番号（`--midi-list` の番号）。開けなければ警告を出してなしで動く。
-    pub fn open(inp: Option<usize>, out: Option<usize>) -> Self {
+    /// `inp`・`out` は装置の番号（`--midi-list` の番号）か名前の一部（select.rs）。開けなければ警告を
+    /// 出してなしで動く。
+    pub fn open(inp: Option<&str>, out: Option<&str>) -> Self {
         let received = Arc::new(Mutex::new(VecDeque::new()));
-        let input = inp.and_then(|n| {
+        let input = inp.and_then(|sel| {
             let m = MidiInput::new("fc85 in").ok()?;
-            let port = m.ports().get(n)?.clone();
+            let ports = m.ports();
+            let names: Vec<String> = ports
+                .iter()
+                .map(|p| m.port_name(p).unwrap_or_default())
+                .collect();
+            let n = crate::select::choose(&names, sel)?;
             let q = received.clone();
-            m.connect(
-                &port,
-                "fc85-in",
-                move |_, msg, _| q.lock().unwrap().extend(msg.iter().copied()),
-                (),
-            )
-            .map_err(|e| eprintln!("MIDI IN {n} を開けない: {e}"))
-            .ok()
+            let conn = m
+                .connect(
+                    &ports[n],
+                    "fc85-in",
+                    move |_, msg, _| q.lock().unwrap().extend(msg.iter().copied()),
+                    (),
+                )
+                .map_err(|e| eprintln!("MIDI IN {sel} を開けない: {e}"))
+                .ok()?;
+            eprintln!("MIDI IN：{}", names[n]);
+            Some(conn)
         });
-        let output = out.and_then(|n| {
+        let output = out.and_then(|sel| {
             let m = MidiOutput::new("fc85 out").ok()?;
-            let port = m.ports().get(n)?.clone();
-            m.connect(&port, "fc85-out")
-                .map_err(|e| eprintln!("MIDI OUT {n} を開けない: {e}"))
-                .ok()
+            let ports = m.ports();
+            let names: Vec<String> = ports
+                .iter()
+                .map(|p| m.port_name(p).unwrap_or_default())
+                .collect();
+            let n = crate::select::choose(&names, sel)?;
+            let conn = m
+                .connect(&ports[n], "fc85-out")
+                .map_err(|e| eprintln!("MIDI OUT {sel} を開けない: {e}"))
+                .ok()?;
+            eprintln!("MIDI OUT：{}", names[n]);
+            Some(conn)
         });
-        if inp.is_some() && input.is_none() {
-            eprintln!("MIDI IN {} が見つからない（--midi-list）", inp.unwrap_or(0));
+        if let Some(sel) = inp
+            && input.is_none()
+        {
+            eprintln!("MIDI IN {sel} が見つからない（--midi-list）");
         }
-        if out.is_some() && output.is_none() {
-            eprintln!(
-                "MIDI OUT {} が見つからない（--midi-list）",
-                out.unwrap_or(0)
-            );
+        if let Some(sel) = out
+            && output.is_none()
+        {
+            eprintln!("MIDI OUT {sel} が見つからない（--midi-list）");
         }
         Self {
             _input: input,

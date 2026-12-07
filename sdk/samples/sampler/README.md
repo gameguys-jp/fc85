@@ -38,7 +38,7 @@ cargo run --release -p fc85-host -- --cart ../sdk/samples/sampler/build/sampler.
 
 | 場所 | 音の入れ方 |
 |---|---|
-| ホスト（`fc85`） | `--audio-in FILE.wav`（ファイルは始めから流れるので、先に B で待たせるか、TRIG で頭を待つ）か `--audio-in-device N|default`（`--audio-list` で番号）。MIDI は `--midi-in N` |
+| ホスト（`fc85`） | `--audio-in FILE.wav`（ファイルは始めから流れるので、先に B で待たせるか、TRIG で頭を待つ）か `--audio-in-device N|default`（`--audio-list` で番号。名前の一部でもよい。DR-195）。MIDI は `--midi-in N` |
 | Web の試しの頁 | `http://127.0.0.1:8000/?sample=sampler` を開き、「Audio IN」の欄でマイク・ライン入力か音のファイルを選ぶ（DR-130） |
 | libretro | 選択肢 `fc85_audio_in` を enabled にする（フロントエンドのマイク。DR-130） |
 | 窓口 | JSON の手順 `audio_in`（試験と同じ。[emulator-api.md](../../docs/emulator-api.md) §03） |

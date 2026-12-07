@@ -1,6 +1,6 @@
 //! Audio IN（背面の RCA。DR-129）にホストの音を入れる（仕様書 §12 の host 層）。
 //!
-//! 音の源は WAV（`--audio-in FILE`）か、ホストの録音の装置（`--audio-in-device N|default`。番号は
+//! 音の源は WAV（`--audio-in FILE`）か、ホストの録音の装置（`--audio-in-device N|default|名前の一部`。番号は
 //! `--audio-list`）。どちらも 48 kHz の L・R にして、フレームごとに仮想機の Audio IN の列に足す。
 //! 仮想機は LINE OUT の標本と同じ刻みで 1 つずつ使う。録音の装置と仮想機の速さはずれるので、列が
 //! `MAX_LAG` を超えたら古いものを捨てる（ホストの安全層。仮想機は変えない）。足りなければ無音になる。
@@ -17,7 +17,7 @@ const MAX_LAG: usize = RATE as usize / 15;
 /// WAV は、列がこれを切ったら足す（約 2 フレーム）。
 const FILE_AHEAD: usize = RATE as usize / 30;
 
-/// 録音の装置の一覧を出す。
+/// 録音の装置と、音を出す装置（`--audio-out-device`）の一覧を出す。
 pub fn list() {
     let host = cpal::default_host();
     let default = host
@@ -34,6 +34,41 @@ pub fn list() {
         }
         Err(e) => eprintln!("録音の装置を探せない: {e}"),
     }
+    let default = host
+        .default_output_device()
+        .and_then(|d| d.name().ok())
+        .unwrap_or_default();
+    match host.output_devices() {
+        Ok(devs) => {
+            for (i, d) in devs.enumerate() {
+                let name = d.name().unwrap_or_default();
+                let mark = if name == default { "（既定）" } else { "" };
+                println!("AUDIO OUT {i}: {name}{mark}");
+            }
+        }
+        Err(e) => eprintln!("音を出す装置を探せない: {e}"),
+    }
+}
+
+/// `sel`（`default`、`--audio-list` の番号、名前の一部）に当たる装置。`input` なら録音の装置、そうでなければ
+/// 音を出す装置。
+pub fn pick(input: bool, sel: &str) -> Option<cpal::Device> {
+    let host = cpal::default_host();
+    if sel == "default" {
+        return if input {
+            host.default_input_device()
+        } else {
+            host.default_output_device()
+        };
+    }
+    let devs: Vec<cpal::Device> = if input {
+        host.input_devices().ok()?.collect()
+    } else {
+        host.output_devices().ok()?.collect()
+    };
+    let names: Vec<String> = devs.iter().map(|d| d.name().unwrap_or_default()).collect();
+    let n = crate::select::choose(&names, sel)?;
+    devs.into_iter().nth(n)
 }
 
 /// 線形補間で 48 kHz にする（標本を 1 つずつ入れる）。
@@ -99,16 +134,9 @@ impl Source {
         }
     }
 
-    /// 録音の装置を開く。`sel` は `default` か `--audio-list` の番号。開けなければ理由を出して `None`。
+    /// 録音の装置を開く。`sel` は `default`、`--audio-list` の番号か名前の一部。開けなければ理由を出して `None`。
     pub fn device(sel: &str) -> Option<Self> {
-        let host = cpal::default_host();
-        let dev = if sel == "default" {
-            host.default_input_device()
-        } else {
-            let n: usize = sel.parse().ok()?;
-            host.input_devices().ok()?.nth(n)
-        };
-        let Some(dev) = dev else {
+        let Some(dev) = pick(true, sel) else {
             eprintln!("--audio-in-device {sel}: 装置がない");
             return None;
         };

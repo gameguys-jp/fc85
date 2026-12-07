@@ -38,7 +38,7 @@ cargo run --release -p fc85-host -- --cart ../sdk/samples/midi/build/midi.bin --
 
 | 場所 | MIDI のつなぎ方 |
 |---|---|
-| ホスト（`fc85`） | `--midi-list` で装置の番号を出し、`--midi-in N`・`--midi-out N` |
+| ホスト（`fc85`） | `--midi-list` で装置の番号を出し、`--midi-in N`・`--midi-out N`（番号のかわりに名前の一部でもよい。例 `--midi-in loopMIDI`。DR-195） |
 | Web の試しの頁 | `py emulator/embed/build.py`、`py emulator/embed/serve.py` で `http://127.0.0.1:8000/?sample=midi` を開き、「MIDI」の釦で使い始めて、IN と OUT を選ぶ（Chrome など Web MIDI のあるブラウザ。[emulator-api.md](../../docs/emulator-api.md) §08） |
 | libretro | フロントエンドの MIDI の設定（RetroArch なら設定の「MIDI」） |
 | 窓口 | JSON の手順 `midi`（試験と同じ。[emulator-api.md](../../docs/emulator-api.md) §03） |

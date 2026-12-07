@@ -12,9 +12,14 @@
 //! 使い方：`fc85 [--boot boot.bin] [--char char.bin] [--cart cart.bin] [--no-doc] [--scale N]
 //! [--frames N] [--headless] [--dump out.ppm] [--dump-at F,F..] [--wav out.wav] [--trace N]
 //! [--pad-script FILE] [--doc-clock HZ] [--dsp-clock HZ] [--adpcm-clock HZ]
-//! [--audio-clock HZ] [--video-clock HZ] [--midi-list] [--midi-in N] [--midi-out N] [--char-bend SPEC]
+//! [--audio-clock HZ] [--video-clock HZ] [--midi-list] [--midi-in N|NAME] [--midi-out N|NAME] [--char-bend SPEC]
 //! [--bend CMD] [--bend-script FILE] [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav]
-//! [--audio-in-device N|default] [--audio-list] [--no-gamepad] [--composite DIR]`
+//! [--audio-in-device N|NAME|default] [--audio-out-device N|NAME|default] [--audio-list] [--no-gamepad]
+//! [--composite DIR]`
+//!
+//! MIDI と音声の装置は、一覧（`--midi-list`・`--audio-list`）の番号か、名前の一部（大文字と小文字を区別しない。
+//! select.rs）で選ぶ。`--audio-out-device` は音を出す装置（既定は OS の既定の装置）。`--pad-script` の台本は、
+//! 窓のあるときもキーボード・ゲームパッドと OR にして使う（上演で決めた操作を毎回同じに入れる）。
 //!
 //! ベンド点（仕様書 §11、DR-065）は `--bend CMD` で設定する。CMD は `Bends::command` の形：
 //! `mode normal|bend|toggle`、`char A1=A2,A2=A1,D6=0,D2=Z`、`clock doc|dsp|adpcm|audio HZ|off`、
@@ -43,6 +48,7 @@
 mod audio_in;
 mod gamepad;
 mod midi;
+mod select;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -79,7 +85,8 @@ struct Args {
     frames: Option<u64>,
     /// 最初の N 命令の PC と SR を標準エラーに出す。
     trace: u64,
-    /// headless の入力の台本：(フレーム, PORT_A)。その値をそのフレームから次の行まで保つ。
+    /// 入力の台本：(フレーム, PORT_A)。その値をそのフレームから次の行まで保つ。窓のあるときは
+    /// キーボード・ゲームパッドと OR にする。
     pad_script: Vec<(u64, u16)>,
     /// headless で画面を書き出すフレーム（`--dump` の名前に `-<フレーム>` を足す）。
     dump_at: Vec<u64>,
@@ -90,14 +97,16 @@ struct Args {
     bends: Vec<String>,
     /// ベンド点の台本：(フレーム, 命令)。
     bend_script: Vec<(u64, String)>,
-    /// MIDI の装置の番号（`--midi-list`）。
-    midi_in: Option<usize>,
-    midi_out: Option<usize>,
+    /// MIDI の装置（`--midi-list` の番号か名前の一部）。
+    midi_in: Option<String>,
+    midi_out: Option<String>,
     /// 鳴らして WAV に書く音：true は LINE OUT、false はデジタルの和。
     line: bool,
     /// Audio IN の源（DR-129）：WAV のパスか、録音の装置（`default` か番号）。
     audio_in: Option<String>,
     audio_in_device: Option<String>,
+    /// 音を出す装置（`default`、`--audio-list` の番号か名前の一部）。なければ OS の既定。
+    audio_out_device: Option<String>,
     /// ゲームパッドを読む（DR-132）。
     gamepad: bool,
     /// コンポジットの鎖のバンドルのフォルダ（DR-141。機能 composite）。
@@ -125,6 +134,7 @@ fn parse_args() -> Args {
         line: true,
         audio_in: None,
         audio_in_device: None,
+        audio_out_device: None,
         gamepad: true,
         composite: None,
     };
@@ -153,12 +163,13 @@ fn parse_args() -> Args {
             }
             "--audio-in" => a.audio_in = it.next(),
             "--audio-in-device" => a.audio_in_device = it.next(),
+            "--audio-out-device" => a.audio_out_device = it.next(),
             "--audio-list" => {
                 audio_in::list();
                 std::process::exit(0);
             }
-            "--midi-in" => a.midi_in = it.next().and_then(|v| v.parse().ok()),
-            "--midi-out" => a.midi_out = it.next().and_then(|v| v.parse().ok()),
+            "--midi-in" => a.midi_in = it.next(),
+            "--midi-out" => a.midi_out = it.next(),
             "--trace" => a.trace = it.next().and_then(|v| v.parse().ok()).unwrap_or(0),
             "--pad-script" => {
                 a.pad_script = it.next().map(|p| read_pad_script(&p)).unwrap_or_default()
@@ -190,8 +201,9 @@ fn parse_args() -> Args {
                     "fc85 [--boot boot.bin] [--char char.bin] [--cart cart.bin] [--no-doc] \
                      [--scale N] [--frames N] [--headless] [--dump out.ppm] [--dump-at F,F..] [--wav out.wav] [--trace N] \
                      [--pad-script FILE] [--doc-clock HZ] \
-                     [--dsp-clock HZ] [--adpcm-clock HZ] [--audio-clock HZ] [--video-clock HZ] [--midi-list] [--midi-in N] [--midi-out N] [--char-bend SPEC] [--bend CMD] [--bend-script FILE] \
-                     [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav] [--audio-in-device N|default] [--audio-list] [--no-gamepad] [--composite DIR]\n\
+                     [--dsp-clock HZ] [--adpcm-clock HZ] [--audio-clock HZ] [--video-clock HZ] [--midi-list] [--midi-in N|NAME] [--midi-out N|NAME] [--char-bend SPEC] [--bend CMD] [--bend-script FILE] \
+                     [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav] [--audio-in-device N|NAME|default] [--audio-out-device N|NAME|default] [--audio-list] [--no-gamepad] [--composite DIR]\n\
+                     MIDI と音声の装置は一覧の番号か名前の一部で選ぶ。--pad-script は窓のあるときも使う\n\
                      --bend CMD：mode normal|bend|toggle、char A1=A2,D6=0,D2=Z、clock doc|dsp|adpcm|audio HZ|off、\
                      clock video HZ|0|off（映像系の 21.47727 MHz、0 で止める）、\
                      fifo dac|dsp_in|dsp_out|adpcm empty=0|1|open full=0|1|open、sig both|one、dram unit N|temp C|refresh hsync|auto、\
@@ -588,11 +600,19 @@ fn write_wav(path: &str, pcm: &[(i16, i16)]) {
 
 type Ring = Arc<Mutex<VecDeque<(i16, i16)>>>;
 
-/// オーディオ装置を開く。装置がなければ `None`（音なしで動く）。
-fn open_audio(ring: Ring) -> Option<cpal::Stream> {
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    let host = cpal::default_host();
-    let dev = host.default_output_device()?;
+/// オーディオ装置を開く。`sel` は `--audio-out-device`（なければ OS の既定）。装置がなければ `None`（音なしで動く）。
+fn open_audio(ring: Ring, sel: Option<&str>) -> Option<cpal::Stream> {
+    use cpal::traits::{DeviceTrait, StreamTrait};
+    let Some(dev) = audio_in::pick(false, sel.unwrap_or("default")) else {
+        eprintln!(
+            "音を出す装置 {} がない（--audio-list）。音なしで動く",
+            sel.unwrap_or("default")
+        );
+        return None;
+    };
+    if sel.is_some() {
+        eprintln!("音の出口：{}", dev.name().unwrap_or_default());
+    }
     let cfg = dev.default_output_config().ok()?;
     let rate = cfg.sample_rate().0;
     let channels = usize::from(cfg.channels());
@@ -901,7 +921,7 @@ fn main() {
     }
 
     let ring: Ring = Arc::new(Mutex::new(VecDeque::new()));
-    let audio = open_audio(ring.clone());
+    let audio = open_audio(ring.clone(), a.audio_out_device.as_deref());
     let scale = match a.scale {
         1 => minifb::Scale::X1,
         2 => minifb::Scale::X2,
@@ -925,7 +945,7 @@ fn main() {
     // 速さはホストが合わせる（pace）。minifb の 60 fps の制限は仮想機の約 59.92 Hz とずれる。
     w.set_target_fps(0);
     let mut next = std::time::Instant::now();
-    let mut midi = midi::Midi::open(a.midi_in, a.midi_out);
+    let mut midi = midi::Midi::open(a.midi_in.as_deref(), a.midi_out.as_deref());
     let mut pads = gamepad::Pads::open(a.gamepad);
     let mut frames = 0u64;
     let mut knob = 0usize;
@@ -972,7 +992,13 @@ fn main() {
         }
         run_bend_script(&mut c, &a, frames);
         let gp = pads.read();
-        c.sys.set_ports(pad(&w) | gp[0], gp[1]);
+        let script = a
+            .pad_script
+            .iter()
+            .rev()
+            .find(|e| e.0 <= frames)
+            .map_or(0, |e| e.1);
+        c.sys.set_ports(pad(&w) | gp[0] | script, gp[1]);
         // MIDI IN はフレームの頭に線に来たとする。MIDI OUT は仮想機の時刻の間隔のまま送る（DR-126）
         let start = c.cpu.clock;
         c.sys.midi_receive(start, &midi.take_received());
