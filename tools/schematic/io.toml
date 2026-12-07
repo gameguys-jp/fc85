@@ -139,7 +139,8 @@ note = "CLK・PRE は 4 mA。CLR の 6 mA は読み取りに出ない [V]（大�
 ["74S157"]
 like = "S"
 pins = { "^(S|E)$" = { iil = 4, iih = 0.1 } }
-note = "選択と許可の 4 mA は TI の 1985年の本の頁で確かめていない [V]"
+src = ["TITTL85V2 p.3-595"]
+note = "データの入力 2 mA、選択と許可 4 mA"
 
 ["74S158"]
 like = "74S157"
@@ -160,8 +161,8 @@ iil = 0.4
 iol = 64
 ioh = 15
 pins = { "^OE[ab]$" = { iil = 2 } }
-src = ["TITTL85V2 p.3-820"]
-note = "データの入力 0.4 mA、許可 2 mA。IOL 64・IOH 15 は 74S244 の値で、読み取りは 54 の欄（48・12）しか出ない [V]"
+src = ["TITTL85V2 p.3-820", "TITTL85V2 p.3-821"]
+note = "データの入力 0.4 mA、許可 2 mA。IOL 64・IOH 15 は 74S244 の値で、読み取りは 54 の欄（48・12）しか出ない [V]。遅れは典型 6・最大 9 ns（p.3-821）"
 
 ["74S260"]
 like = "S"
@@ -174,9 +175,15 @@ note = "A・B の入力の電流が C0 と同じか、読み取りでは分か�
 
 ["74S373"]
 like = "S"
+iil = 0.25
+iih = 0.05
 iol = 20
 ioh = 6.5
-note = "IOH 6.5 は確かめていない [V]"
+src = ["TITTL85V2 p.3-1027"]
+note = "入力は 0.25 mA（74S374 と同じ表）。IOH 6.5 は読み取りに出ない [V]"
+
+["74S374"]
+like = "74S373"
 
 ["74S189"]
 like = "S"
@@ -257,12 +264,13 @@ note = "バイポーラ PROM。確かめていない [V]"
 
 ["Am27LS03"]
 iil = 0.25
-iih = 0.02
-iol = 8
-ioh = 2
-ioz = 0.05
+iih = 0.01
+iol = 16
+ioh = 5.2
+ioz = 0.04
 cin = 5
-note = "AMD の低電力ショットキーの RAM。確かめていない [V]"
+src = ["AMD 1984 Bipolar/MOS Memories p.3-25"]
+note = "3 ステートの出力。VOL は 16 mA で 0.45 V、VOH は 5.2 mA で 2.4 V（商用の範囲）"
 
 [DELAY_5TAP]
 iil = 2
@@ -332,8 +340,8 @@ note = "台帳に直流の値がない [V]"
 
 ["HD6850"]
 like = "MOS"
-ioh = 0.1
-note = "[V]"
+ioh = 0.205
+note = "VOH 2.4 V で IOH 205 µA（MC6850 と同じ値とみる）[V]"
 
 ["ADC0809"]
 like = "MOS"
@@ -370,7 +378,8 @@ iol = 2.1
 ioh = 1
 cin = 6
 class = "cmos"
-note = "[V]"
+src = ["MEM8505 p.151"]
+note = "VOL 0.4 V（IOL 2.1 mA）、VOH 2.4 V（IOH 1.0 mA）"
 
 ["HM6168H-55"]
 like = "MOS"
@@ -385,7 +394,8 @@ like = "MOS"
 iol = 2.1
 ioh = 0.4
 cin = 6
-note = "[V]"
+src = ["MEM8505 p.267"]
+note = "VOL 0.45 V（IOL 2.1 mA）、VOH 2.4 V（IOH 400 µA）"
 
 ["MBM27256-20"]
 like = "HN27256G-30"

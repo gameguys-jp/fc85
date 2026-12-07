@@ -15,6 +15,7 @@
 3. 出力の重なり：totem-pole の出力が 2 つ以上あるネット
 4. 負荷：ネットごとに、駆動する出力の 1 つ 1 つについて、ほかのピンの入力の電流（3 ステートは切ったときの漏れ）と
    引上げ・引下げの抵抗の電流の和を IOL・IOH と比べる。L は VCC 5.25 V・VOL 0.4 V、H は VOH 2.4 V で数える。
+   H では、引上げが VCC 4.75 V から VOH 2.4 V へ流す電流を負荷から引く。
    開放コレクタの H は、引上げが VCC 4.75 V から 2.4 V で流せる電流と比べる
 5. 負荷の容量：入力の容量（io.toml の cin）と配線の長さ（1 pF/cm とみる [V]）の和
 6. パスコン：IC ごとに、その IC の 0.1 µF（結線表の near）と IC の電源のピンの距離。+5 V と GND の面のある盤は
@@ -292,7 +293,7 @@ def analyse(s, i):
             hh = sum(load(x, 'H') for x in others) + d[4].get('ioz', 0)
             rl, rh = ll / d[4]['iol'], (hh / up_h if up_h else (0.0 if ext else float('inf')))
         else:
-            hh = sum(load(x, 'H') for x in others) + dn_h
+            hh = max(0.0, sum(load(x, 'H') for x in others) + dn_h - up_h)   # 引上げは H を助ける
             rl, rh = ll / d[4]['iol'], hh / d[4]['ioh'] if d[4].get('ioh') else float('inf')
         if max(rl, rh) > max(res['ratio_l'], res['ratio_h']) or res['worst'] is None:
             res.update(worst=d, ratio_l=rl, ratio_h=rh, load_l=ll, load_h=hh)
