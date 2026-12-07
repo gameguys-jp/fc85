@@ -12,12 +12,13 @@
   子基板の外（Temporal と音声の間の隙間）に置く。
 
 IC は回路図のシートごとに Packer で詰める（11.43 mm の列、パスコンは IC の下）：
-- ホストバスの口 → DSP 子基板の下。番地とデータの変換・転送の順序 → Temporal 子基板の下（あふれは DSP の下の残り）。
+- ホストバスの口と、番地とデータの変換・転送の順序は、真ん中のヘッダの列をまたぐネットが少なくなるように
+  DSP 子基板の下と Temporal 子基板の下へ分け直す（DR-193）。
 - ポートと子基板・B の窓 → DOC 子基板の下。ADPCM と FIFO → 音声子基板の下（あふれは DOC の下と隙間）。
 - MSM5205・HA17408・HD14050B は隙間に、J10 の近く。
 A とのケーブル J1–J4（50 芯）は B の下面に返す前提で、中ほどの横の列に置く。A の同じ位置にも置く [V]。
 """
-from placegrid import Packer, adjacency, chain, decaps, hole_box, improve, layout_of
+from placegrid import Packer, adjacency, chain, decaps, hole_box, improve, layout_of, partition
 
 W, H = 400.0, 270.0
 OX, OY = 25.4, 25.4
@@ -61,6 +62,10 @@ UNDER_AUDIO = (270.5, 0.5, 399.5, 99.5)
 UNDER_DSP = (0.5, 130.5, 239.5, 269.5)
 UNDER_DOC = (250.5, 130.5, 399.5, 269.5)
 GAP_BACK = (210.5, 0.5, 269.5, 103.0)
+
+# 区画の分け直しで許す面積の差と、真ん中のヘッダの列の帯（x0, x1, y0, y1, 重み mm。LOG-56）
+SPLIT_TOL = 0.05
+WALL = (0.0, 250.0, 108.0, 128.0, 40.0)
 
 # 図に描く子基板の場所
 REGIONS = {'Temporal': (0, 0, 210, 128), '音声': (270, 0, 400, 100), 'DSP': (0, 130, 240, 270), 'DOC': (250, 130, 400, 270)}
@@ -109,11 +114,25 @@ def layout(court, pads=None, fp=None):
     # 混む所の列を広げ、あふれを DOC の下へ回す案も試したが、配線の残りは変わらなかった（LOG-53）。
     # 接続の 4 分の 3 は場所をまたぐので、局所の密度は効かない
     adj = adjacency('b')
-    rest = pk.pack(chain(HOST, adj), UNDER_DSP)
-    rest = pk.pack(rest + chain(XFORM + SEQ, adj), UNDER_TEMPORAL)
-    rest = pk.pack(rest, UNDER_DSP)
+    caps = decaps('b')
+
+    def size(r):
+        a = 0.0
+        for c in [r] + caps.get(r, []):
+            b = court(c)
+            a += (b[2] - b[0] + 0.25) * (b[3] - b[1] + 0.25)
+        return a
+
+    # ホストバスの口と、番地・データの変換・転送の順序を、真ん中のヘッダの列（J1–J3 と J8）をまたぐネットが
+    # 少なくなるように Temporal の下（1）と DSP の下（0）へ分け直す（DR-193、LOG-56）
+    core = HOST + XFORM + SEQ
+    side0 = {r: 0 for r in HOST}
+    side0.update({r: 1 for r in XFORM + SEQ})
+    side = partition('b', side0, {'J1': 1, 'J6': 0, 'J7': 0, 'J8': 0}, size, tol=SPLIT_TOL)
+    rest = pk.pack(chain([r for r in core if side[r] == 0], adj), UNDER_DSP)
+    up = pk.pack(chain([r for r in core if side[r] == 1], adj), UNDER_TEMPORAL)
     rest = pk.pack(rest + chain(PORTS + WIN, adj), UNDER_DOC)
-    rest = pk.pack(rest + chain(ADPCM, adj), UNDER_AUDIO)
+    rest = pk.pack(up + rest + chain(ADPCM, adj), UNDER_AUDIO)
     rest = pk.pack(rest, UNDER_DOC)
     rest = pk.pack(rest, GAP_BACK)
     if rest:
@@ -123,7 +142,7 @@ def layout(court, pads=None, fp=None):
         pk.spread(area)
     if not (pads and fp):
         return pk.P
-    # 詰めたあと、同じ形の IC どうしを入れ替えて、組の中のバスが横に長く走らないようにする（LOG-53）
-    caps = decaps('b')
+    # 詰めたあと、同じ形の IC どうしを入れ替えて、組の中のバスが横に長く走らないようにする（LOG-53）。
+    # ヘッダの列を縦にまたぐネットには重みを足す（LOG-56）
     return improve(pk.P, 'b', pads, HOST + XFORM + SEQ + PORTS + WIN + ADPCM, caps,
-                   key=lambda r: (fp(r), tuple(fp(c) for c in caps.get(r, []))))
+                   key=lambda r: (fp(r), tuple(fp(c) for c in caps.get(r, []))), walls=[WALL])
