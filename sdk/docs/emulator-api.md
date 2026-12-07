@@ -173,6 +173,7 @@ DR-092 (5) のうち、この版にないもの [O]：I/O のレジスタの読�
 | `fc85_load_cart`・`fc85_reset` | カートリッジを挿して（長さ 0 で抜いて）電源を入れ直す。同じ ROM で入れ直す |
 | `fc85_set_input(m, port_a, port_b)` | PORT_A・PORT_B（`FC85_PAD_*` の OR。上 $01、下 $02、左 $04、右 $08、A $10、B $20、C $40、START $80） |
 | `fc85_run_frames(m, n)`・`fc85_frame` | n フレーム進める。電源投入からのフレームの数 |
+| `fc85_run_us(m, us)` | us µs（68000 の 8×us クロック）だけ進める（DR-198）。フレームの途中でも切り、続きは次の `fc85_run_us` か `fc85_run_frames` が同じフレームとして進める（いくつに分けても `fc85_run_frames` と同じ結果）。命令の途中では止まれず少し先まで進むが、次の呼出しは前の行き先から数えるので行き過ぎはたまらない。途中までの音は `fc85_audio` で取れる。戻り値はこの間に終えたフレームの数。音の溜まりをフレームでなく区切りの単位で持つ組込み（ゲームのエンジンなど）のため。WebAssembly の `runUs(us)` も同じ |
 | `fc85_screen(m, area, out, out_len)` | 画面を 0x00RRGGBB で左上から行ごとに書き、画素の数を返す。`area` は `FC85_AREA_ACTIVE`（256×192）・`VIEW`（320×240）・`RASTER`（342×262）。大きさは `fc85_screen_width`・`fc85_screen_height` |
 | `fc85_screen_rgba(m, area, out, out_len)` | 同じ画面を R・G・B・A（A は 255）の byte の順で書く（ブラウザの ImageData の形）。`out_len` は byte の数（画素の数の 4 倍以上）。画素の数を返す（DR-107） |
 | `fc85_audio(m, out, max_frames)` | 溜まった音を L・R の順の s16 で書き、組の数を返す（48 kHz、1 フレームに約 801 組。残りは次に回す）。取り出さないと 60 秒分まで溜め、古い方から捨てる |

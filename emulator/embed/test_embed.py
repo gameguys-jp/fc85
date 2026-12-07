@@ -77,6 +77,7 @@ class Native:
             "fc85_load_cart": ([c.c_void_p, c.c_char_p, c.c_size_t], c.c_int32),
             "fc85_set_input": ([c.c_void_p, c.c_uint16, c.c_uint16], c.c_int32),
             "fc85_run_frames": ([c.c_void_p, c.c_uint32], c.c_int32),
+            "fc85_run_us": ([c.c_void_p, c.c_uint32], c.c_int32),
             "fc85_frame": ([c.c_void_p], c.c_uint64),
             "fc85_screen": ([c.c_void_p, c.c_int32, c.POINTER(c.c_uint32), c.c_size_t], c.c_int32),
             "fc85_screen_rgba": ([c.c_void_p, c.c_int32, c.c_char_p, c.c_size_t], c.c_int32),
@@ -234,6 +235,9 @@ class EmbedTest(unittest.TestCase):
         out["audio_in_pending"] = n.check(n.lib.fc85_audio_in(n.m, saw, 1600), "fc85_audio_in")
         n.check(n.lib.fc85_run_frames(n.m, 2), "fc85_run_frames")
         out["audio_in"] = fnv(n.audio())
+        # µs で区切って進める（DR-198。check.mjs と同じ）：5 ms ずつ 5 回で終えたフレームの数と、途中までの音
+        out["run_us"] = [n.check(n.lib.fc85_run_us(n.m, 5000), "fc85_run_us") for _ in range(5)]
+        out["run_us_audio"] = fnv(n.audio())
         e = Native(n.lib)
         e.create(midi_echo_rom(), b"")
         e.check(e.lib.fc85_run_frames(e.m, 1), "fc85_run_frames")
@@ -270,6 +274,8 @@ class EmbedTest(unittest.TestCase):
         self.assertEqual(echo["bytes"], [0x90, 64, 1, 0x80, 64, 0])
         self.assertTrue(640 <= echo["us"][0] < 660, echo)
         self.assertTrue(all(320 <= b - a < 330 for a, b in zip(echo["us"], echo["us"][1:])), echo)
+        # 25 ms で 1 フレーム（16.7 ms）を終え、2 つ目は途中
+        self.assertEqual(sum(native["run_us"]), 1, native["run_us"])
         if shutil.which("node") is None:
             self.skipTest("Node がない（WebAssembly は確かめない）")
         if not build.has_wasm_target():
@@ -287,7 +293,7 @@ class EmbedTest(unittest.TestCase):
         self.assertEqual(web["rgba_len"], 256 * 192 * 4)
         self.assertTrue(web["rgba_ok"], "fc85_screen_rgba が fc85_screen の並べ替えになっていない（WebAssembly）")
         for k in ("frame", "screen", "audio", "state_len", "after", "peek", "pc", "midi_ring", "midi_out_bios",
-                  "midi_echo", "audio_in_pending", "audio_in"):
+                  "midi_echo", "audio_in_pending", "audio_in", "run_us", "run_us_audio"):
             self.assertEqual(web[k], native[k], f"{k} が C の ABI と WebAssembly で違う")
         self.assertEqual(web["midi_assembled"],
                          [[0x90, 60, 100], [0xF8], [0x90, 62, 90], [0xC1, 5], [0xF0, 0x7E, 0xF7], [0xF2, 0x10, 0x20]])

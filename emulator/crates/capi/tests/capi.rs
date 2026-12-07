@@ -184,6 +184,73 @@ fn same_picture_and_sound_as_the_api() {
     unsafe { fc85_free(m) };
 }
 
+/// 状態を保存したバイト列。
+fn state(m: *mut Fc85) -> Vec<u8> {
+    let mut len = 0usize;
+    // SAFETY: 生きている仮想機。返された領域は対の関数で返す
+    unsafe {
+        let p = fc85_save_state(m, &mut len);
+        assert!(!p.is_null(), "{}", last_error());
+        let v = std::slice::from_raw_parts(p, len).to_vec();
+        fc85_free_bytes(p, len);
+        v
+    }
+}
+
+#[test]
+fn running_by_microseconds_matches_running_frames() {
+    // DR-198：fc85_run_us で不揃いに分けて進めても、fc85_run_frames と同じ画面・音・状態。途中の音も取れる
+    let Some((boot, chars)) = roms() else { return };
+    let cart = std::fs::read(repo("sdk/samples/game/build/game.bin")).ok();
+    let mk = || {
+        let m = new(&boot, &chars, 0);
+        if let Some(c) = &cart {
+            // SAFETY: 長さどおり
+            assert_eq!(unsafe { fc85_load_cart(m, c.as_ptr(), c.len()) }, 0);
+        }
+        m
+    };
+    let (a, b) = (mk(), mk());
+    // SAFETY: 生きている仮想機
+    unsafe {
+        assert_eq!(fc85_run_frames(a, 60), 0);
+        let t0 = fc85_time_us(b);
+        let (mut frames, mut asked, mut k) = (0i32, 0u64, 0u32);
+        let mut pcm = Vec::new();
+        while frames < 59 {
+            let us = 700 + (k * 3_331) % 6_000;
+            let n = fc85_run_us(b, us);
+            assert!(n >= 0, "{}", last_error());
+            frames += n;
+            asked += u64::from(us);
+            k += 1;
+            // 区切りごとに、その間の音（48 kHz）が取れる
+            let got = drain_audio(b);
+            pcm.extend_from_slice(&got);
+            assert!(
+                (got.len() as f64 / 2.0 - f64::from(us) * 0.048).abs() < 4.0,
+                "{us} µs で {} 組",
+                got.len() / 2
+            );
+        }
+        // 行き過ぎはたまらない（最後の呼出しの命令 1 つ分まで）
+        let t = fc85_time_us(b) - t0;
+        assert!(
+            t >= asked && t < asked + 100,
+            "{t} µs（頼んだのは {asked}）"
+        );
+        // 途中のフレームの残りを 1 フレームとして終える
+        assert_eq!(fc85_run_frames(b, 1), 0);
+        assert_eq!(fc85_frame(a), fc85_frame(b));
+        pcm.extend_from_slice(&drain_audio(b));
+        assert_eq!(drain_audio(a), pcm, "音が違う");
+        assert_eq!(screen(a, 1), screen(b, 1), "画面が違う");
+        assert!(state(a) == state(b), "状態が違う");
+        fc85_free(a);
+        fc85_free(b);
+    }
+}
+
 #[test]
 fn state_round_trip_and_memory() {
     let Some((boot, chars)) = roms() else { return };

@@ -366,6 +366,22 @@ pub unsafe extern "C" fn fc85_run_frames(m: *mut Fc85, n: u32) -> i32 {
     })
 }
 
+/// us µs（68000 の 8×us クロック）だけ進める（DR-198）。フレームの途中でも切り、続きは次の fc85_run_us か
+/// fc85_run_frames が同じフレームとして進める。いくつに分けても fc85_run_frames と同じ結果になる。命令の途中
+/// では止まれないので少し先まで進むが、次の呼出しは前の行き先から数えるので行き過ぎはたまらない。途中までに
+/// 出た音は fc85_audio で取れる。この間に終えたフレームの数か -1。
+///
+/// # Safety
+/// `m` は生きている仮想機。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fc85_run_us(m: *mut Fc85, us: u32) -> i32 {
+    guard(-1, || {
+        // SAFETY: 上の約束
+        let n = unsafe { handle(m) }?.machine()?.run_us(u64::from(us));
+        Ok(n.min(i32::MAX as u64) as i32)
+    })
+}
+
 /// 電源を入れてからのフレームの数。
 ///
 /// # Safety

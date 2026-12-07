@@ -75,6 +75,11 @@ int32_t fc85_reset(fc85_t *m);
 /* 進める */
 int32_t fc85_set_input(fc85_t *m, uint16_t port_a, uint16_t port_b);
 int32_t fc85_run_frames(fc85_t *m, uint32_t n);
+/* us µs（68000 の 8×us クロック）だけ進める（DR-198）。フレームの途中でも切り、続きは次の fc85_run_us か
+ * fc85_run_frames が同じフレームとして進める（いくつに分けても fc85_run_frames と同じ結果）。命令の途中では
+ * 止まれず少し先まで進むが、次の呼出しは前の行き先から数えるので行き過ぎはたまらない。途中までの音は
+ * fc85_audio で取れる。戻り値はこの間に終えたフレームの数か -1 */
+int32_t fc85_run_us(fc85_t *m, uint32_t us);
 uint64_t fc85_frame(fc85_t *m);
 uint64_t fc85_time_us(fc85_t *m); /* 電源を入れてからの µs（68000 のクロックから） */
 

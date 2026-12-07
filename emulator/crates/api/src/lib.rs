@@ -430,6 +430,11 @@ pub struct Machine {
     watch_hit: Option<WatchHit>,
     /// 命令の記録（PC、クロック）。
     trace_buf: VecDeque<(u32, u64)>,
+    /// `run_us` が途中で切ったフレームを始めた CPU クロック（`Console::run_frame_part` の `start`）。
+    part_start: Option<u64>,
+    /// `run_us` が進めた先の CPU クロック（命令の途中では止まれないので、実際は少し先まで進む。次の
+    /// `run_us` はここから数え、行き過ぎをためない）。
+    part_goal: Option<u64>,
 }
 
 fn state_name(s: RunState) -> &'static str {
@@ -507,6 +512,8 @@ impl Machine {
             watch_old: Vec::new(),
             watch_hit: None,
             trace_buf: VecDeque::new(),
+            part_start: None,
+            part_goal: None,
         })
     }
 
@@ -663,6 +670,9 @@ impl Machine {
 
     /// フレームを進める。止める条件に当たれば途中で返す。
     pub fn run(&mut self, o: &RunOptions) -> RunReport {
+        // `run_us` の途中のフレームは引き継がない（ここから 1 フレームと数える）
+        self.part_start = None;
+        self.part_goal = None;
         let log0 = self.console.sys.log.clone();
         let acrtc0 = self.console.sys.ports.acrtc.acrtc.error_counts();
         if o.voices {
@@ -1083,6 +1093,8 @@ impl Machine {
         self.console = serde_json::from_slice(data).map_err(|e| e.to_string())?;
         self.audio.clear();
         self.resume_pc = None;
+        self.part_start = None;
+        self.part_goal = None;
         Ok(())
     }
 
@@ -1091,16 +1103,49 @@ impl Machine {
         self.console = c;
         self.audio.clear();
         self.resume_pc = None;
+        self.part_start = None;
+        self.part_goal = None;
     }
 
     /// 組込み用（C の ABI、libretro、WebAssembly。DR-104）：`n` フレームを、ホストの `Console::run_frame` と
     /// 同じに進める。止める条件も数え方もなく、68000 が止まってもフレームは進む（PC のアプリは止めない）。
+    /// `run_us` がフレームの途中で切っていれば、そのフレームの残りを 1 フレームと数える。
     pub fn run_frames(&mut self, n: u64) {
         for _ in 0..n {
-            self.console.run_frame();
+            match self.part_start.take() {
+                Some(start) => {
+                    self.console.run_frame_part(start, u64::MAX);
+                }
+                None => self.console.run_frame(),
+            }
             self.collect_audio(None);
         }
+        self.part_goal = None;
         self.resume_pc = None;
+    }
+
+    /// 組込み用（DR-198）：`us` µs（CPU の `8 × us` クロック）だけ進める。フレームの途中でも切り、続きは次の
+    /// `run_us` か `run_frames` が同じフレームとして進める（`Console::run_frame_part`。いくつに分けても、
+    /// `run_frames` と同じ結果）。命令の途中では止まれないので少し先まで進むが、次の呼出しは前の呼出しの
+    /// 行き先から数えるので、行き過ぎはたまらない。この間に終えたフレームの数を返す。出た音は `take_audio`。
+    pub fn run_us(&mut self, us: u64) -> u64 {
+        // 行き過ぎは命令 1 つ分（数百クロック）まで。それより先にいれば、ほかの道（1 命令ずつの実行など）で
+        // 進んだので、今から数え直す
+        let now = self.console.cpu.clock;
+        let base = self.part_goal.filter(|&g| now <= g + 4096).unwrap_or(now);
+        let goal = base + us * CPU_CLOCKS_PER_US;
+        let mut done = 0;
+        while self.console.cpu.clock < goal {
+            let start = *self.part_start.get_or_insert(self.console.cpu.clock);
+            if self.console.run_frame_part(start, goal) {
+                self.part_start = None;
+                done += 1;
+            }
+            self.collect_audio(None);
+        }
+        self.part_goal = Some(goal);
+        self.resume_pc = None;
+        done
     }
 
     /// PORT_A・PORT_B に今の入力を置く（入力の割込みは基板が変化を見て出す）。

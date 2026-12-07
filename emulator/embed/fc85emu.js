@@ -186,6 +186,11 @@ class Machine {
     this.check(this.x.fc85_run_frames(this.ptr, n), "fc85_run_frames");
   }
 
+  /** us µs だけ進める。フレームの途中でも切り、続きは次の runUs か runFrames（DR-198）。終えたフレームの数。 */
+  runUs(us) {
+    return this.check(this.x.fc85_run_us(this.ptr, us >>> 0), "fc85_run_us");
+  }
+
   get frame() {
     return Number(this.x.fc85_frame(this.ptr));
   }

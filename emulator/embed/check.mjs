@@ -61,6 +61,9 @@ m.audio();
 out.audio_in_pending = m.audioIn(saw);
 m.runFrames(2);
 out.audio_in = fnv(bytesOf(m.audio()));
+// µs で区切って進める（DR-198）：5 ms ずつ 5 回で終えたフレームの数と、途中までの音
+out.run_us = [0, 1, 2, 3, 4].map(() => m.runUs(5000));
+out.run_us_audio = fnv(bytesOf(m.audio()));
 // 来た byte を送り返す小さな Boot ROM：送り終えた時刻が付く
 const echo = new Uint8Array(0x10000).fill(0xff);
 echo.set([0x00, 0x12, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]);
