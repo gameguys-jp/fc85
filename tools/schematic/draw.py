@@ -292,10 +292,14 @@ def update(name, k, old_path, dry=False):
     root = ROOT / new['schematic']
     k.load('sch_components', 'sch_wiring', 'sch_batch', 'sch_analysis')
     sheets = new.get('sheets') or []
-    if not sheets or [s['file'] for s in sheets] != [s['file'] for s in old.get('sheets') or []]:
+    old_sheets = old.get('sheets') or []
+    if not sheets and not old_sheets:       # 1 枚の回路図（DOC 子基板など。DR-204）：最上位のシートに全部
+        sheets = [{'file': root.name, 'name': new.get('title', name), 'refs': list(new['parts'])}]
+        old_sheets = [{'file': root.name, 'name': new.get('title', name), 'refs': list(old['parts'])}]
+    if [s['file'] for s in sheets] != [s['file'] for s in old_sheets]:
         raise SystemExit('シートの組が変わった（描き直す）')
     wn = {r: i for i, s in enumerate(sheets) for r in s['refs']}
-    wo = {r: i for i, s in enumerate(old['sheets']) for r in s['refs']}
+    wo = {r: i for i, s in enumerate(old_sheets) for r in s['refs']}
     for r, p in old['parts'].items():
         q = new['parts'].get(r)
         if q is None:
@@ -348,16 +352,17 @@ def update(name, k, old_path, dry=False):
         total += len(mine)
         if dry:
             continue
+        # 部品を足すのを先に（断られたときに、前の印を消しただけの回路図を残さない）
+        if adds:
+            place_below(k, sch, adds)
+        if edits:
+            k.call('batch_edit_schematic_components', schematic=sch, edits=edits)
         for net, x, y in dl:
             k.call('delete_schematic_net_label', schematic=sch, net=net, x=x, y=y)
         if dw:
             k.call('batch_delete_schematic_wire', schematic=sch, uuids=dw)
         if dn:
             k.call('batch_delete_no_connect', schematic=sch, positions=dn)
-        if adds:
-            place_below(k, sch, adds)
-        if edits:
-            k.call('batch_edit_schematic_components', schematic=sch, edits=edits)
         # 新しい印
         news = {kk: v[1] for kk, v in mine.items() if v[1] is not None}
         local = {}

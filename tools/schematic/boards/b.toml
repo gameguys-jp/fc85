@@ -292,7 +292,7 @@ rename = { opp0 = "opp[0]" }
 ref = "J9"
 part = "HEADER_2x40"
 mate = "doc:J1"
-rename = { CLK8 = "clk8", RESN = "resn", IRQN = "irq4n", a = "doca", ad = "docad" }
+rename = { CLK8 = "clk8", RESN = "resn", IRQN = "irq4n", a = "doca", ad = "docad", eb = "e" }   # EB：子基板の 74S244 の後の E（DR-204）
 pins = [[46, "docpresn"]]
 
 [[part]]   # 音声子基板（DR-160）。DAC の出力（HA17408 の電流、MSM5205 の DA OUT）と DOC の L・R・A/D の入力を渡す。

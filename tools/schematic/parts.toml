@@ -344,6 +344,11 @@ symbol = "74xx:74LS32"
 footprint = "Package_DIP:DIP-14_W7.62mm"
 power = { 14 = "+5V", 7 = "GND" }
 
+[74ALS00]
+symbol = "74xx:74LS00"
+footprint = "Package_DIP:DIP-14_W7.62mm"
+power = { 14 = "+5V", 7 = "GND" }
+
 [74S02]
 symbol = "74xx:74LS02"
 footprint = "Package_DIP:DIP-14_W7.62mm"

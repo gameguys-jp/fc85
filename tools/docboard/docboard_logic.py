@@ -1,7 +1,7 @@
 """DOC 子基板（docs/spec/docboard.md、DR-172）の PAL の式と、波形 RAM の番地・データの道と時間を確かめる。
 
-PAL の式は `pal/docboard.pal`（DRC。クロックは DOC の RAS̄ の反転）。ほかの部品（74HCT04、74LS00、74S32、74LS373、
-74LS153×4、遅延線、74LS244×2、HM4864A-15×8、B 基板のブリッジの 74LS244・74LS245・74LS374 と U48–U50・U58）は、
+PAL の式は `pal/docboard.pal`（DRC。クロックは DOC の RAS̄ の反転）。ほかの部品（74HCT04、74ALS00、74S32、74S244、
+74LS373、74LS153×4、遅延線、74LS244×2、HM4864A-15×8、B 基板のブリッジの 74LS244・74LS245・74LS374 と U48–U50・U58）は、
 確かめに要るところだけ、ここで振る舞いの模型にする。
 
 - DRC（`check_drc`）：入力とレジスタの全部の組合せで、次の値と組合せの出力が意図した論理と同じか。
@@ -45,8 +45,10 @@ DOC_A8_HOLD = 30.0    # RAS̄↓ から DOC が AD のバスの A8–A15 を離�
 DOC_RD_ON = 250.0     # E↑ から DOC がレジスタの値を AD に出す（E High の後半とみる [V]）
 DOC_RD_HOLD = 30.0    # E↓ から DOC がレジスタの値を離す（Tdh 30）
 # 部品の遅れ（論理の模型の名目の値。最悪は時間の予算で見る）
-D = dict(hct=10.0, ls00=8.0, s32=4.0, pal=15.0, tco=10.0, ls153=15.0, ls373=12.0,
+D = dict(hct=10.0, als00=6.0, s32=4.0, buf=6.0, pal=15.0, tco=10.0, ls153=15.0, ls373=12.0,
          en244=15.0, dis244=12.0, en245=20.0, dis245=12.0, hdr=3.0, tcac=75.0, toff=10.0)
+# buf は ES5503 の出力を受ける 74S244（DR-204）：RAS̄（遅延線と MUX へ）、E（74LS153 の選択、DRC、ヘッダ）、
+# CAS̄（/2G ＝ BLK。止める間は引上げで High）
 TAP_MUX = 60.0        # 遅延線の口：行から列への切替（74S32 で RAS̄ と OR する）
 TAP_U58 = 300.0       # 遅延線の口：U58 のクロック
 EDGE_GAP = 60.0       # E の縁の前後で、バスの受け渡しを論理の模型では見ない幅
@@ -167,7 +169,7 @@ class Board:
         regs = dict(DRC_INIT)
         for h in range(2 * cycles):
             r = HALF * h + RAS_DN + D['hct']
-            env = dict(E=self.e(r), S1N=self.s1n.at(r), BCN=self.bcn.at(r), RDHN=self.rdhn.at(r),
+            env = dict(E=self.eb(r), S1N=self.s1n.at(r), BCN=self.bcn.at(r), RDHN=self.rdhn.at(r),
                        RW=self.rw.at(r))
             env.update(regs)
             _, _, nxt = self.drc.eval(env)
@@ -202,19 +204,33 @@ class Board:
         h = int((t - RAS_DN - D['hct'] - D['tco']) // HALF)
         return self.reg[h] if h >= 0 else DRC_INIT
 
+    def rasb(self, t):
+        """74S244 の後の RAS̄（遅延線と MUX へ）。"""
+        return self.rasn(t - D['buf'])
+
+    def eb(self, t):
+        """74S244 の後の E（74LS153 の選択、DRC、ヘッダ）。"""
+        return self.e(t - D['buf'])
+
     def dl(self, t, tap):
-        return self.rasn(t - tap)
+        return self.rasb(t - tap)
 
     def mux(self, t):
         """74S32：RAS̄ ∨ 遅延線の 60 ns の口。High で行（RAS̄↑ ですぐ行に戻り、RAS̄↓ の 60 ns 後に列へ）。"""
         t0 = t - D['s32']
         if 'mux_no_delay' in self.mut:
-            return self.rasn(t0)
-        return self.rasn(t0) or self.dl(t0, TAP_MUX)
+            return self.rasb(t0)
+        return self.rasb(t0) or self.dl(t0, TAP_MUX)
+
+    def mux_fast(self, t):
+        """MUX を門の遅れ 0 で（行の保持 tRAH は最小の遅れで決まる。時間の予算の r_trah と同じ見方。DR-204）。"""
+        if 'mux_no_delay' in self.mut:
+            return self.rasn(t)
+        return self.rasn(t) or self.rasn(t - TAP_MUX)
 
     def casdn(self, t):
-        """74S32：波形 RAM の CAS̄ ＝ DOC の CAS̄ ∨ BLK。"""
-        t0 = t - D['s32']
+        """74S244（/2G ＝ BLK）：波形 RAM の CAS̄。BLK の間は出力を切り、引上げで High。"""
+        t0 = t - D['buf']
         blk = self.regs_at(t0)['BLK'] and 'no_cas_block' not in self.mut
         return self.casn(t0) or blk
 
@@ -222,19 +238,19 @@ class Board:
         return self.regs_at(t)['WEN']
 
     def csn(self, t):
-        """74LS00：DOC の CS̄ と B のブリッジの 74LS244 の /G ＝ ¬(E ∧ BC)。BC は 74HCT04 で BCN から。"""
-        t0 = t - D['ls00']
+        """74ALS00：DOC の CS̄ と B のブリッジの 74LS244 の /G ＝ ¬(E ∧ BC)。BC は 74HCT04 で BCN から。"""
+        t0 = t - D['als00']
         return not (self.e(t0) and not self.bcn.at(t0 - D['hct']))
 
     def paon(self, t):
-        """74LS00：U48 の 74LS244 の /G ＝ ¬(E ∧ P2A)。"""
-        t0 = t - D['ls00']
+        """74ALS00：U48 の 74LS244 の /G ＝ ¬(E ∧ P2A)。"""
+        t0 = t - D['als00']
         return not (self.e(t0) and not self.s1n.at(t0 - D['hct']))
 
     def drc_comb(self, t):
         """DRC の組合せの出力（PDON、BWEN）。PAL の式を、t の入力と登録した値で評価する。"""
         t0 = t - D['pal']
-        env = dict(E=self.e(t0), S1N=self.s1n.at(t0), BCN=self.bcn.at(t0), RDHN=self.rdhn.at(t0),
+        env = dict(E=self.eb(t0), S1N=self.s1n.at(t0), BCN=self.bcn.at(t0), RDHN=self.rdhn.at(t0),
                    RW=self.rw.at(t0))
         env.update(self.regs_at(t0))
         return self.drc.eval(env)[0]
@@ -246,14 +262,14 @@ class Board:
         return self.drc_comb(t)['BWEN']
 
     def p2ck(self, t):
-        """74LS00：U58 のクロック ＝ ¬(PRD ∧ 遅延線の 300 ns の口)。B 基板でヘッダの後。"""
-        t0 = t - D['hdr'] - D['ls00']
+        """74ALS00：U58 のクロック ＝ ¬(PRD ∧ 遅延線の 300 ns の口)。B 基板でヘッダの後。"""
+        t0 = t - D['hdr'] - D['als00']
         tap = 150.0 if 'u58_early' in self.mut else TAP_U58
         return not (self.regs_at(t0)['PRD'] and self.dl(t0, tap))
 
     def brck(self, t):
-        """74LS00：ブリッジの読出しのラッチのクロック ＝ ¬(E ∧ BRD)。B 基板でヘッダの後。"""
-        t0 = t - D['hdr'] - D['ls00']
+        """74ALS00：ブリッジの読出しのラッチのクロック ＝ ¬(E ∧ BRD)。B 基板でヘッダの後。"""
+        t0 = t - D['hdr'] - D['als00']
         if 'brck_on_ras' in self.mut:
             return not (self.rasn(t0) and self.regs_at(t0)['BRD'])
         return not (self.e(t0) and self.regs_at(t0)['BRD'])
@@ -311,7 +327,7 @@ class Board:
         """74LS153×4 の出力：選択は B ＝ E、A ＝ mux。E Low は 行 ＝ 74LS373・列 ＝ A のバス、E High は
         行 ＝ U49・列 ＝ A のバス。"""
         t0 = t - D['ls153']
-        e = self.e(t0)
+        e = self.eb(t0)
         if self.mux(t0):
             if 'swap_rows' in self.mut:
                 e = not e
@@ -323,9 +339,9 @@ class Board:
         s = HALF * h
         r = s + RAS_DN
         row = self.pins(r)
-        if self.pins(r + 20) != row:       # tRAH
+        if self.pins(r + 20) != row or not self.mux_fast(r + 20):       # tRAH
             row = None
-        c = s + CAS_DN + D['s32']
+        c = s + CAS_DN + D['buf']
         rec = dict(row=row, cas=not self.casdn(c + 1), col=None, write=False, val=None)
         if rec['cas']:
             col = self.pins(c)
@@ -338,7 +354,7 @@ class Board:
                     if rec['val'] is not None:
                         self.wave[a] = rec['val']
                 else:
-                    self.dout[h] = (c + D['tcac'], s + HALF + RAS_UP + D['s32'] + D['toff'], self.wave[a])
+                    self.dout[h] = (c + D['tcac'], s + HALF + RAS_UP + D['buf'] + D['toff'], self.wave[a])
         self.rec.append(rec)
 
 
@@ -465,7 +481,8 @@ T = dict(
     ls373_dq=18, ls373_th=20,            # PAL.md
     ls153_d=26, ls153_s=38,              # 74LS153 データ・選択 → Y [V]
     hct04=19,            # 74HCT04（4.5 V）[V]
-    ls00=15, s32=7,      # 74LS00、74S32
+    als00=11, s32=7,     # 74ALS00（DR-204。TI の 1984年の本で確かめていない [V]）、74S32
+    s244=9, s244_phz=9,  # 74S244 のデータ → Y、/G → 出力を切る（High から）。PAL.md（DR-204）
     pal_tpd=25, pal_tco=15,              # PAL16R6A
     ls244_en=30, ls244_dis=25, ls244_d=18,   # 74LS244 [V]
     ls245_en=40, ls245_dis=25,           # PAL.md
@@ -490,28 +507,29 @@ def budget(t=None):
     # E Low：DOC の読出し
     row('r_row', 'E Low の行：E↓ → A8–A15 → 74LS373 → 74LS153 → DRAM（RAS̄↓ は E↓＋125、tASR 0）',
         RAS_DN, t['e_addr'] + t['ls373_dq'] + t['ls153_d'])
-    row('r_row_p2a', 'P2A の読出しの次の E Low の行：DRAM が AD を離す（E↓＋CAS̄↑＋74S32＋tOFF）→ 74LS373 → 74LS153（RAS̄↓ まで）',
-        RAS_DN, t['cas_up'] + t['s32'] + t['toff'] + t['ls373_dq'] + t['ls153_d'], True)
-    row('r_rowsel', '行の口の切替（E）：E の縁 → 74LS153 の選択 → DRAM（RAS̄↓ まで）', RAS_DN, t['ls153_s'])
-    row('r_rowret', '行への戻り：前の RAS̄↑（縁＋25）→ 74S32 → 74LS153 の選択 → DRAM（RAS̄↓ まで）',
-        RAS_DN, t['cas_up'] + t['s32'] + t['ls153_s'], True)
+    row('r_row_p2a', 'P2A の読出しの次の E Low の行：DRAM が AD を離す（E↓＋CAS̄↑＋74S244＋tOFF）→ 74LS373 → 74LS153（RAS̄↓ まで）',
+        RAS_DN, t['cas_up'] + t['s244'] + t['toff'] + t['ls373_dq'] + t['ls153_d'], True)
+    row('r_rowsel', '行の口の切替（E）：E の縁 → 74S244 → 74LS153 の選択 → DRAM（RAS̄↓ まで）', RAS_DN,
+        t['s244'] + t['ls153_s'])
+    row('r_rowret', '行への戻り：前の RAS̄↑（縁＋25）→ 74S244 → 74S32 → 74LS153 の選択 → DRAM（RAS̄↓ まで）',
+        RAS_DN, t['cas_up'] + t['s244'] + t['s32'] + t['ls153_s'], True)
     row('r_a8', 'A8–A15 の保持：DOC の保持（30 を最小とみる）が 74LS373 の tH 20 以上', t['a8_hold'], t['ls373_th'],
         True)
-    row('r_trah', '行の保持（tRAH）：遅延線の 60 ns の口（−5 %）、74S32・74LS153 の最小は 0', TAP_MUX * lo, t['trah'],
-        True)
-    row('r_col', '列への切替（tASC 0）：RAS̄↓ → 遅延線（＋5 %）→ 74S32 → 74LS153 の選択、CAS̄↓ は RAS̄↓＋125（74S32 の最小 0）',
-        CAS_DN - RAS_DN, TAP_MUX * hi + t['s32'] + t['ls153_s'])
+    row('r_trah', '行の保持（tRAH）：遅延線の 60 ns の口（−5 %）、74S244・74S32・74LS153 の最小は 0', TAP_MUX * lo,
+        t['trah'], True)
+    row('r_col', '列への切替（tASC 0）：RAS̄↓ → 74S244 → 遅延線（＋5 %）→ 74S32 → 74LS153 の選択、CAS̄↓ は RAS̄↓＋125'
+        '（74S244 の最小 0）', CAS_DN - RAS_DN, t['s244'] + TAP_MUX * hi + t['s32'] + t['ls153_s'])
     row('r_coldata', 'E Low の列：E↓ → A0–A7 → 74LS153 → DRAM（CAS̄↓ は E↓＋250）', CAS_DN, t['e_addr'] + t['ls153_d'])
-    row('r_tcac', 'DOC の読出し（tCAC）：CAS̄↓（E↓＋250）＋74S32＋tCAC、取込みは E↑ の 100 ns 前',
-        HALF - t['doc_setup'] - CAS_DN, t['s32'] + t['tcac'])
+    row('r_tcac', 'DOC の読出し（tCAC）：CAS̄↓（E↓＋250）＋74S244＋tCAC、取込みは E↑ の 100 ns 前',
+        HALF - t['doc_setup'] - CAS_DN, t['s244'] + t['tcac'])
     row('r_trac', 'DOC の読出し（tRAC）：RAS̄↓（E↓＋125）＋tRAC', HALF - t['doc_setup'] - RAS_DN, t['trac'])
-    row('r_hold', 'DOC のデータの保持 20：CAS̄↑（E↑＋20〜25）、74S32 と tOFF の最小は 0', t['cas_up'] - 5,
+    row('r_hold', 'DOC のデータの保持 20：CAS̄↑（E↑＋20〜25）、74S244 と tOFF の最小は 0', t['cas_up'] - 5,
         t['doc_hold'], True)
     row('r_we', 'E Low の WE̅ の戻り（tRCS 0）：RAS̄↓ → 74HCT04 → DRC の tCO、CAS̄↓ まで',
         CAS_DN - RAS_DN, t['hct04'] + t['pal_tco'])
     # E High：P2A の窓
-    row('w_col', 'P2A の列：E↑ → 74LS00（PAON）→ U48 の 74LS244 → 74LS153 → DRAM、CAS̄↓ は E↑＋250',
-        CAS_DN, t['ls00'] + t['ls244_en'] + t['ls153_d'])
+    row('w_col', 'P2A の列：E↑ → 74ALS00（PAON）→ U48 の 74LS244 → 74LS153 → DRAM、CAS̄↓ は E↑＋250',
+        CAS_DN, t['als00'] + t['ls244_en'] + t['ls153_d'])
     row('w_we', '早い書込みの WE̅（tWCS 0）：RAS̄↓ → 74HCT04 → DRC の tCO（CAS̄↓ まで）',
         CAS_DN - RAS_DN, t['hct04'] + t['pal_tco'])
     row('w_din', '書込みのデータ（tDS 0）：RAS̄↓ → 74HCT04 → DRC → PDON → U50 の 74LS244（CAS̄↓ まで）',
@@ -519,36 +537,37 @@ def budget(t=None):
     row('w_u50', 'U50 の値：E↑ の 47.5 ns 前の LCLK → 74LS377 → ヘッダ → 74LS244 → DRAM（CAS̄↓ は E↑＋250）',
         47.5 + CAS_DN, t['u50_q'] + t['hdr'] + t['ls244_d'])
     row('w_dh', '書込みのデータの保持（tDH）：U50 は E↓ まで出す。CAS̄↓（E↑＋250）から', HALF - CAS_DN, t['tdh'])
-    row('w_blk', 'CAS̄ を止める BLK：RAS̄↓ → 74HCT04 → DRC の tCO（CAS̄↓ の前）', CAS_DN - RAS_DN,
-        t['hct04'] + t['pal_tco'])
+    row('w_blk', 'CAS̄ を止める BLK：RAS̄↓ → 74HCT04 → DRC の tCO → 74S244 の /2G で切る（CAS̄↓ の前）', CAS_DN - RAS_DN,
+        t['hct04'] + t['pal_tco'] + t['s244_phz'])
     row('w_blk_end', 'BLK の戻り：次の RAS̄↓（縁＋125。74HCT04・tCO の最小は 0）が、止めた CAS̄ の↑（縁＋25）の後',
         RAS_DN, t['cas_up'], True)
-    row('w_u58', 'U58 のセットアップ：遅延線の 300 ns の口（−5 %）、データは CAS̄↓＋74S32＋tCAC＋ヘッダ＋tSU（74LS00 の最小 0）',
-        TAP_U58 * lo, (CAS_DN - RAS_DN) + t['s32'] + t['tcac'] + t['hdr'] + t['ls374_tsu'])
-    row('w_u58_hold', 'U58 の保持：CAS̄↑（E↓＋20）まで、クロックは遅延線の 300 ns の口（＋5 %）＋74LS00＋ヘッダ＋tH',
-        HALF + 20 - RAS_DN, TAP_U58 * hi + t['ls00'] + t['hdr'] + t['ls374_th'], True)
+    row('w_u58', 'U58 のセットアップ：遅延線の 300 ns の口（−5 %）、データは CAS̄↓＋74S244＋tCAC＋ヘッダ＋tSU'
+        '（RAS̄ の 74S244 と 74ALS00 の最小 0）',
+        TAP_U58 * lo, (CAS_DN - RAS_DN) + t['s244'] + t['tcac'] + t['hdr'] + t['ls374_tsu'])
+    row('w_u58_hold', 'U58 の保持：CAS̄↑（E↓＋20）まで、クロックは 74S244 → 遅延線の 300 ns の口（＋5 %）→ 74ALS00 → ヘッダ → tH',
+        HALF + 20 - RAS_DN, t['s244'] + TAP_U58 * hi + t['als00'] + t['hdr'] + t['ls374_th'], True)
     # E High：68000 の窓
-    row('b_tas', 'レジスタの番号（Tas 350。E↓ を基準とみる）：E↑ → 74LS00（CSN）→ ヘッダ → B の 74LS244',
-        HALF - t['tas'], t['ls00'] + t['hdr'] + t['ls244_en'], True)
+    row('b_tas', 'レジスタの番号（Tas 350。E↓ を基準とみる）：E↑ → 74ALS00（CSN）→ ヘッダ → B の 74LS244',
+        HALF - t['tas'], t['als00'] + t['hdr'] + t['ls244_en'], True)
     row('b_tds', '書込みのデータ（Tds 150。E↓ を基準とみる）：RAS̄↓（E↑＋125）→ 74HCT04 → DRC → BWEN → ヘッダ → 74LS245',
         HALF - RAS_DN - t['tds'], t['hct04'] + t['pal_tco'] + t['pal_tpd'] + t['hdr'] + t['ls245_en'], True)
     row('b_tdh', '書込みのデータの保持（Tdh 30）：E↓ → DRC の BWEN（最小 0 とみる）→ ヘッダ → 74LS245 の禁止',
         0, t['tdh_r'], True)
-    row('b_rd_setup', '読出しの値のセットアップ：DOC の値（E↑＋250 とみる）、74LS374 の tSU、クロックは E↓＋74LS00＋ヘッダ',
+    row('b_rd_setup', '読出しの値のセットアップ：DOC の値（E↑＋250 とみる）、74LS374 の tSU、クロックは E↓＋74ALS00＋ヘッダ',
         HALF - t['doc_rd'], t['ls374_tsu'], True)
-    row('b_rd_hold', '読出しの値の保持：DOC の Tdh 30、クロックは E↓ → 74LS00 → ヘッダ → 74LS374 の tH',
-        t['tdh_r'], t['ls00'] + t['hdr'] + t['ls374_th'])
+    row('b_rd_hold', '読出しの値の保持：DOC の Tdh 30、クロックは E↓ → 74ALS00 → ヘッダ → 74LS374 の tH',
+        t['tdh_r'], t['als00'] + t['hdr'] + t['ls374_th'])
     # E の縁の受け渡し（DOC が A・AD のバスを出し始める時刻と離す時刻は資料にない）
     row('x_ad_off', 'E↓ の AD：U50（PDON＋禁止）・74LS245（BWEN＋ヘッダ＋禁止）が離すのと、DOC の番地（E↓＋30 とみる）',
         DOC_ON, t['pal_tpd'] + max(t['ls244_dis'], t['hdr'] + t['ls245_dis']), True)
-    row('x_dram_off', 'E↓ の AD：P2A の読出しの DRAM が離す（CAS̄↑＋74S32＋tOFF）のと、DOC の番地（E↓＋30 とみる）',
-        DOC_ON, t['cas_up'] + t['s32'] + t['toff'], True)
-    row('x_ad_on', 'E↑ の AD：E Low の DRAM が離す（CAS̄↑＋74S32＋tOFF）のと、U50・74LS245 の出し始め（RAS̄↓ の後）',
-        RAS_DN, t['cas_up'] + t['s32'] + t['toff'])
-    row('x_a_on', 'E↑ の A：DOC の A0–A7 の保持（最大 10）と、74LS244 の出し始め（74LS00＋許可の最小は 0 とみる）',
+    row('x_dram_off', 'E↓ の AD：P2A の読出しの DRAM が離す（CAS̄↑＋74S244＋tOFF）のと、DOC の番地（E↓＋30 とみる）',
+        DOC_ON, t['cas_up'] + t['s244'] + t['toff'], True)
+    row('x_ad_on', 'E↑ の AD：E Low の DRAM が離す（CAS̄↑＋74S244＋tOFF）のと、U50・74LS245 の出し始め（RAS̄↓ の後）',
+        RAS_DN, t['cas_up'] + t['s244'] + t['toff'])
+    row('x_a_on', 'E↑ の A：DOC の A0–A7 の保持（最大 10）と、74LS244 の出し始め（74ALS00＋許可の最小は 0 とみる）',
         0, 10, True)
-    row('x_a_off', 'E↓ の A：74LS244 が離す（74LS00＋禁止＋ヘッダ）のと、DOC の番地（E↓＋30 とみる）',
-        DOC_ON, t['ls00'] + t['ls244_dis'] + t['hdr'], True)
+    row('x_a_off', 'E↓ の A：74LS244 が離す（74ALS00＋禁止＋ヘッダ）のと、DOC の番地（E↓＋30 とみる）',
+        DOC_ON, t['als00'] + t['ls244_dis'] + t['hdr'], True)
     return rows
 
 

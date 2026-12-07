@@ -25,8 +25,9 @@ probe = ["casw", "wen"]       # 試験台が見るだけのポート（基板の
 "ram7" = { ref = "U9", part = "HM4864A-15" }
 "u_drc" = { ref = "U10", part = "PAL16R6A", pal = "tools/docboard/pal/docboard.pal:DRC" }
 "u_hct04" = { ref = "U11", part = "74HCT04" }
-"u_ls00" = { ref = "U12", part = "74LS00" }
+"u_ls00" = { ref = "U12", part = "74ALS00" }   # DR-204 で 74LS00 から（E の負荷）
 "u_s32" = { ref = "U13", part = "74S32" }
+"u_cb" = { ref = "U38", part = "74S244" }   # ES5503 の出力の緩衝（DR-204）
 "u_373" = { ref = "U14", part = "74LS373" }
 "mx[0].u_153" = { ref = "U15", part = "74LS153" }
 "mx[1].u_153" = { ref = "U16", part = "74LS153" }
@@ -40,14 +41,18 @@ probe = ["casw", "wen"]       # 試験台が見るだけのポート（基板の
 [hdl.override]
 "u_hct04.a[0]" = "CLKSEL"     # DOC の CLK：ジャンパ JP1 を通した 8 MHz を反転して ES5503 へ（CMOS の振幅）
 "u_hct04.y[0]" = "CLKDOC"
-"u_hct04.a[4]" = "CA3"        # 余りの 1 個：CA3 の反転（2 個目の 4051 の INH）
+"u_hct04.a[4]" = "CA3B"       # 余りの 1 個：CA3 の反転（2 個目の 4051 の INH）
 "u_hct04.y[4]" = "NCA3"
-"u_s32.a[2]" = "CSTRBN"       # 余りの 2 個：4051 の INH ＝ CSTRB̄ ∨ CA3、CSTRB̄ ∨ ¬CA3（4.7 kΩ で引き上げて CMOS の振幅）
-"u_s32.b[2]" = "CA3"
+"u_s32.a[2]" = "CSTRBB"       # 余りの 2 個：4051 の INH ＝ CSTRB̄ ∨ CA3、CSTRB̄ ∨ ¬CA3（4.7 kΩ で引き上げて CMOS の振幅）
+"u_s32.b[2]" = "CA3B"
 "u_s32.y[2]" = "INH0"
-"u_s32.a[3]" = "CSTRBN"
+"u_s32.a[3]" = "CSTRBB"
 "u_s32.b[3]" = "NCA3"
 "u_s32.y[3]" = "INH1"
+"u_cb.a[2]" = "CSTRBN"        # 74S244 の 1G の側の残り 2 個：CSTRB̄・CA3 を 74S32 の入力（2 mA）から分ける（DR-204）
+"u_cb.y[2]" = "CSTRBB"
+"u_cb.a[3]" = "CA3"
+"u_cb.y[3]" = "CA3B"
 
 # ---------------------------------------------------------------- ES5503（台帳 ES5503.md §2）
 [[part]]
@@ -64,7 +69,7 @@ nc = [4, 40]                  # Q は使わない。BS は波形 RAM が 64 KiB 
 ref = "J1"
 part = "SOCKET_2x40"
 pins = [[1, "GND"], [2, "GND"], [3, "+5V"], [4, "+5V"], [13, "GND"], [14, "GND"], [31, "GND"], [32, "GND"],
-        [33, "CLK8"], [34, "GND"], [35, "RESN"], [36, "rw"], [37, "s1n"], [38, "bcn"], [39, "rdhn"], [40, "e"],
+        [33, "CLK8"], [34, "GND"], [35, "RESN"], [36, "rw"], [37, "s1n"], [38, "bcn"], [39, "rdhn"], [40, "eb"],
         [41, "IRQN"], [42, "csn"], [43, "bwen"], [44, "brck"], [45, "p2ck"], [46, "GND"],
         [47, "GND"], [48, "GND"], [65, "GND"], [66, "GND"], [67, "+5V"], [68, "+5V"], [69, "+12V"], [70, "+12V"],
         [71, "-12V"], [72, "-12V"], [73, "AGND"], [74, "AGND"], [75, "DOCL"], [76, "AGND"], [77, "DOCR"], [78, "AGND"],
@@ -99,17 +104,17 @@ pins = { 1 = "+5V" }
 bus = [["a", [2, 3, 4, 5, 6, 7, 8, 9]]]
 
 [[part]]
-ref = "RN2"                   # AD のバスの引上げ
+ref = "RN2"                   # AD のバスの引上げ（DR-204 で 10k から。ES5503 の IOL 1.6 mA に B の 74LS374×2 と 74LS373 が乗る）
 part = "RN8"
-value = "10k"
+value = "22k"
 pins = { 1 = "+5V" }
 bus = [["ad", [2, 3, 4, 5, 6, 7, 8, 9]]]
 
 [[part]]
-ref = "RN3"                   # ES5503 の NMOS の出力を 4051（CMOS、VDD 5 V）に合わせる引上げと、IRQ̄（開放ドレイン）
-part = "RN8"
+ref = "RN3"                   # ES5503 の NMOS の出力を 4051（CMOS、VDD 5 V）に合わせる引上げと、IRQ̄（開放ドレイン）。
+part = "RN8"                  # 5 番は波形 RAM の CAS̄（74S244 が BLK で出力を切る間。DR-204 で CA3 から。CA3 は TTL だけに入る）
 value = "4.7k"
-pins = { 1 = "+5V", 2 = "CA0", 3 = "CA1", 4 = "CA2", 5 = "CA3", 6 = "CSTRBN", 7 = "INH0", 8 = "INH1", 9 = "IRQN" }
+pins = { 1 = "+5V", 2 = "CA0", 3 = "CA1", 4 = "CA2", 5 = "casw", 6 = "CSTRBN", 7 = "INH0", 8 = "INH1", 9 = "IRQN" }
 
 [[part]]
 ref = "NT1"                   # AGND は ES5503 の Vss の近くの 1 点で GND とつなぐ（docboard.md §05）
@@ -248,3 +253,6 @@ parts = ["U21", "U22", "U23", "U34", "U35", "U36", "U26/U27", "U28/U29", "U30/U3
 [[decouple]]
 rails = ["-5V", "AGND"]
 parts = ["U24", "U25"]
+[[decouple]]   # ES5503 の出力の緩衝器（DR-204。前の番号を変えないよう最後に足す）
+rails = ["+5V", "GND"]
+parts = ["U38"]

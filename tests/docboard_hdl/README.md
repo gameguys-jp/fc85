@@ -5,7 +5,7 @@
 | ファイル | 中身 |
 |---|---|
 | `docboard_pal.v` | DOC 子基板の PAL の module（DRC）。`tools/docboard/pal/docboard.pal` から生成する（`py tools/docboard/docboard_logic.py --verilog`。手で直さない。古くないかは `--check` と `tools/docboard` の試験） |
-| `docboard.v` | つなぎ方。module `docb`（docboard.md §08 の部品表のデジタルの部品の全部：DRC、74HCT04、74LS00、74S32、74LS373、74LS153×4、遅延線、74LS244×2、HM4864A-15×8。B 基板の 74ALS74、P2A、HACK、U48–U50、U58、ブリッジの 74LS244・74LS245・74LS374 も載せる。B の側のうち HACK を除く部品は module `docb_b` に分け、B 基板の最上位の模型 `../bboard_hdl` も使う。DR-184）。P2A と HACK は `../fabric_hdl/fabric_pal.v`、TTL とメモリは `../hostbus_hdl/ttl.v`（遅れは 0 なので、74HCT04・74LS00・74LS153・74ALS74 は同じ働きの 74S の module で代わりにする。波形 RAM の出力だけ tCAC の 75 ns を付ける） |
+| `docboard.v` | つなぎ方。module `docb`（docboard.md §08 の部品表のデジタルの部品の全部：DRC、74HCT04、74ALS00、74S32、74S244（DR-204。波形 RAM の CAS̄ は /2G ＝ BLK で切り、tri1 の線で引き上げる）、74LS373、74LS153×4、遅延線、74LS244×2、HM4864A-15×8。B 基板の 74ALS74、P2A、HACK、U48–U50、U58、ブリッジの 74LS244・74LS245・74LS374 も載せる。B の側のうち HACK を除く部品は module `docb_b` に分け、B 基板の最上位の模型 `../bboard_hdl` も使う。DR-184）。P2A と HACK は `../fabric_hdl/fabric_pal.v`、TTL とメモリは `../hostbus_hdl/ttl.v`（遅れは 0 なので、74HCT04・74ALS00・74LS153・74ALS74 は同じ働きの 74S の module で、74S244 は 74LS244 の module で代わりにする。波形 RAM の出力だけ tCAC の 75 ns を付ける） |
 | `tb_doc.v` | 記録を読み、ES5503、Data Fabric（TIM、L2・OPLD・NX の向き・打切り、OP の番地とデータ）、68000 の代わりをして回し、出てきたものを比べる試験台。決めごとは頭の注 |
 | `run.py` | 記録を作り、組み、回す。シミュレータの探し方は `../hostbus_hdl/run.py` を使う。`test_docboard_hdl.py` はその試験（シミュレータがなければ飛ばす。式やつなぎ方をわざと変えると食い違うことも確かめる） |
 

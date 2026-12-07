@@ -128,7 +128,7 @@ fn failing_bits_never_pass_again_as_the_clock_rises() {
 #[test]
 fn onsets_follow_the_datasheet_windows() {
     // 資料の最大の部品（倍率 1）と典型（0.72）で、余りが 0 になる周波数：
-    // DOC 2T−107＝75f → 10.99／12.42 MHz（CAS̄ の 74S32 の 7 ns。DR-172）、VRAM T2−90＝60f → 2CLK×4 で
+    // DOC 2T−109＝75f → 10.87／12.27 MHz（CAS̄ の 74S244 の 9 ns。DR-204）、VRAM T2−90＝60f → 2CLK×4 で
     // 26.67／30.03 MHz、
     // DSP tc−120＝55f → 22.86／25.06 MHz。個体 0・25 °C は、いちばん遅いチップで決まる
     let e = DramEnv::default();

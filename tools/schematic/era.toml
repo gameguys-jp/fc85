@@ -173,6 +173,11 @@ src = ["TITTL84V1 p.3-13"]
 doc = "parts/PAL.md §3"
 note = "1984年の第 1 巻の製品の案内（典型 5.5 ns、2.81 mW）。最大の遅れは本にない [V]"
 
+["74ALS00"]
+src = []
+doc = "parts/PAL.md §3"
+note = "DOC 子基板の U12（DR-204）。1984年の第 1 巻の製品の案内の頁を確かめていない。74ALS32・74ALS74 と同じ本にあるとみる [V]"
+
 ["74HCT04"]
 src = ["NSLOG84V1 p.4-7"]
 doc = "parts/PAL.md §3"

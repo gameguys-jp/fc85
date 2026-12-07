@@ -197,11 +197,17 @@ class Boards(unittest.TestCase):
     def test_doc(self):
         n = netlist.build('doc')
         self.assertEqual(n.errors, [])
-        self.assertEqual(len(n.parts), 162)
-        # ES5503 の E は、DRC・74LS00 の 3 個の門・74LS153 の 4 個の選択・2 つのヘッダ（J1、J2）へ
-        self.assertEqual(sorted(n.nets['E']), sorted([('J1', '40'), ('J2', '19'), ('U1', '5'), ('U10', '2'),
-                                                      ('U12', '1'), ('U12', '4'), ('U12', '12'), ('U15', '2'),
-                                                      ('U16', '2'), ('U17', '2'), ('U18', '2')]))
+        self.assertEqual(len(n.parts), 164)
+        # ES5503 の E は、74ALS00 の 3 個の門・テストピン J2・74S244（U38）へ。74S244 の後の EB が DRC・74LS153 の
+        # 4 個の選択・ヘッダ J1 へ（DR-204）
+        self.assertEqual(sorted(n.nets['E']), sorted([('J2', '19'), ('U1', '5'), ('U12', '1'), ('U12', '4'),
+                                                      ('U12', '12'), ('U38', '4')]))
+        self.assertEqual(sorted(n.nets['EB']), sorted([('J1', '40'), ('U10', '2'), ('U15', '2'), ('U16', '2'),
+                                                       ('U17', '2'), ('U18', '2'), ('U38', '16')]))
+        # 波形 RAM の CAS̄ は 74S244 の 2G の側（/2G ＝ BLK）と RN3 の引上げ
+        self.assertIn(('U38', '9'), n.nets['CASW'])
+        self.assertIn(('RN3', '5'), n.nets['CASW'])
+        self.assertEqual(sorted(n.nets['BLK']), [('U10', '13'), ('U38', '19')])
 
     def test_dsp(self):
         n = netlist.build('dsp')

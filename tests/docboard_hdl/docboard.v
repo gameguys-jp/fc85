@@ -4,8 +4,8 @@
 // 載せる。ES5503・Data Fabric・68000 は試験台（tb_doc.v）が代わりをする。B の側は DR-184 で module docb_b に分け
 // （B 基板の最上位の模型も使う）、B では Data Fabric の中にある HACK とブリッジの /OE の門だけを docb に置く。
 //
-// - 部品の module は ../hostbus_hdl/ttl.v（遅れは 0。74HCT04・74LS00・74LS153・74ALS74 は同じ働きの 74S の module で
-//   代わりにする）。PAL は、DRC が docboard_pal.v（tools/docboard/docboard_logic.py --verilog）、P2A と HACK が
+// - 部品の module は ../hostbus_hdl/ttl.v（遅れは 0。74HCT04・74ALS00・74LS153・74ALS74 は同じ働きの 74S の module で
+//   代わりにし、74S244 は 74LS244 の module）。PAL は、DRC が docboard_pal.v（tools/docboard/docboard_logic.py --verilog）、P2A と HACK が
 //   ../fabric_hdl/fabric_pal.v（tools/fabric の式）。
 // - A のバスと AD のバスの 10 kΩ の引上げ（SIP×2）は、試験台の tri1 の線にする。
 // - 電源投入では E が High（記録は E High から始める。エミュレータの set_phase と同じ置き方）なので、同期化の
@@ -72,7 +72,7 @@ module docb (
     wire [7:0] fdbus;
     assign fdbus = fdr ? 8'bz : fd;
     docb_b u_b (.c16(c16), .lclk(lclk), .wphn(wphn), .l2n(l2n), .opldn(opldn), .nxw(nxw), .abqn(abqn), .bwn(bwn),
-                .e(e), .syn1(syn1), .syn2n(syn2n), .s1n(s1n), .rdhn(rdhn), .p2rn(p2rn), .fa(fa), .fd(fdbus),
+                .e(eb), .syn1(syn1), .syn2n(syn2n), .s1n(s1n), .rdhn(rdhn), .p2rn(p2rn), .fa(fa), .fd(fdbus),
                 .oe2n(~fdr), .p2ck(p2ck), .u48q(u48q), .u49q(u49q), .u50q(u50q), .csn(csn), .bwen(bwen),
                 .brck(brck), .b374oen(b374_oen), .cpu_a(cpu_a), .cpu_d(cpu_d), .a(a), .ad(ad));
     // 試験台が見る U58 の中身（/OE の前の値）
@@ -91,21 +91,47 @@ module docb (
     wire bc = hct_y[2];
     wire p2a = hct_y[3];
 
+    // 74S244（DR-204）：ES5503 の NMOS の出力（IOL 1.6 mA）を TTL の重い入力から分ける。1G の側は RAS̄（遅延線と
+    // MUX へ）、E（74LS153 の選択、DRC、ヘッダ）、CSTRB̄・CA3（4051 の INH の門へ。模型にないので結線表の override）。
+    // 2G の側は CAS̄ だけで、/2G ＝ BLK：BLK の間は出力を切り、波形 RAM の CAS̄ は 4.7 kΩ の引上げで High のまま
+    // （BLK が変わるのは RAS̄↓ の後で、そのとき DOC の CAS̄ は High）。DRAM の RAS̄、74LS373 の LE、74HCT04、
+    // 74LS00 の E は ES5503 のピンのまま
+`ifdef MUT_NO_CAS_BLOCK
+    wire blk_g = 1'b0;
+`else
+    wire blk_g;
+`endif
+    wire [7:0] cb_y;
+    ttl_74ls244 u_cb (.gn({blk_g, 1'b0}), .a({3'b000, casn, 1'b0, 1'b0, e, rasn}), .y(cb_y));
+    wire rasb = cb_y[0];
+    wire eb = cb_y[1];
+`ifdef SYNTHESIS
+    assign casw = cb_y[4];
+`else
+    tri1 casw_p;
+    assign casw_p = cb_y[4];
+    assign casw = casw_p;
+`endif
+
     // 遅延線（5 タップ、1 タップ 60 ns）：60 ns の口（MUX）と 300 ns の口（U58 のクロック）[V]
     wire tap60, tap300;
 `ifdef MUT_U58_EARLY
-    delay_line #(.T1(60.0), .T2(150.0)) u_dl (.in(rasn), .t1(tap60), .t2(tap300));
+    delay_line #(.T1(60.0), .T2(150.0)) u_dl (.in(rasb), .t1(tap60), .t2(tap300));
 `else
-    delay_line #(.T1(60.0), .T2(300.0)) u_dl (.in(rasn), .t1(tap60), .t2(tap300));
+    delay_line #(.T1(60.0), .T2(300.0)) u_dl (.in(rasb), .t1(tap60), .t2(tap300));
 `endif
 
     // DRC（PAL16R6A。RAS の立上り ＝ DOC の RAS̄↓ で登録する）
     wire pdon, blk, prd, bwcn, brd;
     doc_drc #(.INIT_BLK(1'b0), .INIT_WEN(1'b1), .INIT_PRD(1'b0), .INIT_BWCN(1'b1), .INIT_BRD(1'b0)) u_drc (
-        .clk(ras), .ce(1'b1), .E(e), .S1N(s1n), .BCN(bcn), .RDHN(rdhn), .RW(rw),
+        .clk(ras), .ce(1'b1), .E(eb), .S1N(s1n), .BCN(bcn), .RDHN(rdhn), .RW(rw),
         .PDON(pdon), .BLK(blk), .WEN(wen), .PRD(prd), .BWCN(bwcn), .BRD(brd), .BWEN(bwen));
+`ifndef MUT_NO_CAS_BLOCK
+    assign blk_g = blk;
+`endif
 
-    // 74LS00：CSN ＝ ¬(E ∧ BC)、PAON ＝ ¬(E ∧ P2A)、P2CK ＝ ¬(PRD ∧ 300 ns の口)、BRCK ＝ ¬(E ∧ BRD)
+    // 74ALS00（DR-204 で 74LS00 から）：CSN ＝ ¬(E ∧ BC)、PAON ＝ ¬(E ∧ P2A)、P2CK ＝ ¬(PRD ∧ 300 ns の口)、
+    // BRCK ＝ ¬(E ∧ BRD)。E は ES5503 のピンのまま（A のバスの受け渡しとブリッジの読出しの保持を延ばさない）
     wire [3:0] nand_y;
 `ifdef MUT_BRCK_ON_RAS
     ttl_74s00 u_ls00 (.a({rasn, prd, e, e}), .b({brd, tap300, p2a, bc}), .y(nand_y));
@@ -117,20 +143,15 @@ module docb (
     assign p2ck = nand_y[2];
     assign brck = nand_y[3];
 
-    // 74S32：波形 RAM の CAS̄ ＝ DOC の CAS̄ ∨ BLK、MUX ＝ RAS̄ ∨ 60 ns の口（2 個余る）
+    // 74S32：MUX ＝ RAS̄ ∨ 60 ns の口（74S244 の後の RAS̄）。残りの 2 個は 4051 の INH（結線表の override）、1 個余る
+    // （DR-204 で波形 RAM の CAS̄ の門は 74S244 の /2G に移した）
     wire [3:0] or_y;
-`ifdef MUT_NO_CAS_BLOCK
-    wire blk_g = 1'b0;
-`else
-    wire blk_g = blk;
-`endif
 `ifdef MUT_MUX_NO_DELAY
     wire tap_g = 1'b0;
 `else
     wire tap_g = tap60;
 `endif
-    ttl_74s32 u_s32 (.a({1'b0, 1'b0, rasn, casn}), .b({1'b0, 1'b0, tap_g, blk_g}), .y(or_y));
-    assign casw = or_y[0];
+    ttl_74s32 u_s32 (.a({1'b0, 1'b0, rasb, 1'b0}), .b({1'b0, 1'b0, tap_g, 1'b0}), .y(or_y));
     wire mux = or_y[1];
 
     // 74LS373：E Low の行（LE ＝ DOC の RAS̄。AD のバスの A8–A15 を RAS̄↓ で取る）
@@ -144,12 +165,12 @@ module docb (
     generate
         for (i = 0; i < 4; i = i + 1) begin : mx
 `ifdef MUT_SWAP_ROWS
-            ttl_74s153 u_153 (.sa(mux), .sb(e), .g1n(1'b0), .g2n(1'b0),
+            ttl_74s153 u_153 (.sa(mux), .sb(eb), .g1n(1'b0), .g2n(1'b0),
                               .c1({lat[2 * i], a[2 * i], u49q[2 * i], a[2 * i]}),
                               .c2({lat[2 * i + 1], a[2 * i + 1], u49q[2 * i + 1], a[2 * i + 1]}),
                               .y1(ma[2 * i]), .y2(ma[2 * i + 1]));
 `else
-            ttl_74s153 u_153 (.sa(mux), .sb(e), .g1n(1'b0), .g2n(1'b0),
+            ttl_74s153 u_153 (.sa(mux), .sb(eb), .g1n(1'b0), .g2n(1'b0),
                               .c1({u49q[2 * i], a[2 * i], lat[2 * i], a[2 * i]}),
                               .c2({u49q[2 * i + 1], a[2 * i + 1], lat[2 * i + 1], a[2 * i + 1]}),
                               .y1(ma[2 * i]), .y2(ma[2 * i + 1]));
