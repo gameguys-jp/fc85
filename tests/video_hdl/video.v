@@ -1,5 +1,5 @@
 // A 基板の映像の部の模型（docs/spec/video.md。DR-167）：VRAM の側（§03）と、出力の段・ラスタの番号と映像の割込み・
-// パレットの書込みと映像の窓（§05〜§08）。ACRTC のブリッジ（§04。ABR・ADC と 74S157・74S32・74LS245・74LS373・
+// パレットの書込みと映像の窓（§05〜§08）。ACRTC のブリッジ（§04。ABR・ADC と 74S157・74ALS32・74LS245・74LS373・
 // 74LS244・74LS175 の同期化）は別の模型 bridge.v（DR-168）。ACRTC（HD63484）は試験台が記録からピンを出す。
 //
 // - 部品は video.md §02・§11 の表のとおり。PAL は video_pal.v（tools/video/pal/video.pal から生成）、TTL とメモリは
@@ -204,7 +204,8 @@ module video (
         .IRQ2N(irq6n));
 
     // ---------------------------------------------------------------- パレットの書込みと映像の窓（§08）
-    // 74S74 の残りの半分：HS1（HSYNC を C16 で取る。もう半分はブリッジの CS の遅れで、bridge.v が別に持つ）
+    // 74S74 の残りの半分：HS1（HSYNC を C16 で取る。もう半分はブリッジの CS の遅れで、bridge.v が別に持つ）。
+    // A 基板では D は 74S244 で緩衝した HSB（a.toml。DR-203）
     wire hs1, hs1_nc, hs2, armn, dkn;
     wire pseln, lrdn, irdn, rdn;
     ttl_74s74 #(.TPD(3.0)) u_hs1 (

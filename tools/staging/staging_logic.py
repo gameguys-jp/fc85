@@ -422,7 +422,7 @@ def emulator_waits(r9, e0):
 def rom_timing(e0, c, releases):
     """CPU のアクセスの ROM のデータが、ラッチを閉じる縁 c の LS373 の tSU に間に合うか。返す値：余裕（ns）。"""
     t = TIMES
-    addr = e0 * P + P + t['T_DIV'] + t['CLAV'] + t['S157_DATA']
+    addr = e0 * P + P + t['T_DIV'] + t['CLAV'] + t['LA_BUF'] + t['S157_DATA']
     rs = [r for r in releases if r < c]
     sel = rs[-1] * P + t['PAL_TCO'] + t['S157_SEL'] if rs else 0.0
     data = max(addr, sel) + t['ROM_TACC']
@@ -531,6 +531,8 @@ def worst_wait():
 TIMES = {
     # 68000（HD68000-8。hostbus.md §09）、CLK8 の 74S74（t_div）
     'T_DIV': 9.0, 'CLAV': 70.0, 'CHSL': 60.0, 'DICL': 15.0, 'ASI': 20.0,
+    # 番地の 74S244（LA。DR-203）の最大の遅れ [D TITTL85V2 p.3-821]
+    'LA_BUF': 9.0,
     # PAL の A 品（fabric.md §03）。tCO の最小は与えられていないので 0
     'PAL_TCO': 15.0, 'PAL_TCO_MIN': 0.0, 'PAL_TPD': 25.0, 'PAL_TSU': 25.0,
     # 16 MHz の発振器のデューティ 45〜55 % [V]
@@ -562,6 +564,10 @@ def budget():
          3 * P - t['DICL'],
          max(max(t['PAL_TCO'] + t['S158_SEL'] + t['S04'] + t['RAM_TACS'], P + t['PAL_TCO'] + t['RAM_TOE'])
              + t['S373_DQ'], 2 * P + t['PAL_TCO'] + t['S373_LEQ'])),
+        ('cpu_addr', 'CPU の読出しの番地（at mod 4 ＝ 1 では S1＋t_div＋tCLAV が X の頭の後）→ 74S244（LA）→ 74S158・'
+         '74S04 → RAM（tACS）→ 74S373 → 68000（tDICL）',
+         3 * P - t['DICL'],
+         -P + t['T_DIV'] + t['CLAV'] + t['LA_BUF'] + t['S158_DATA'] + t['S04'] + t['RAM_TACS'] + t['S373_DQ']),
         ('cpu_read_hold', 'CPU の読出しのラッチの保持：LE2 の戻り＋tH ≦ RAM の変わり（次の S の q0）',
          4 * P, 3 * P + t['PAL_TCO'] + t['S373_TH']),
         ('cpu_write_dw', 'CPU の書込み：CWBN → 74LS245 → SD（tDW）≦ WE の戻り（q3）',
@@ -604,9 +610,9 @@ def budget():
          8 * P + t['PAL_TCO_MIN'] - t['IL_TSU'],
          max(2 * P + t['PAL_TCO'] + t['S157_SEL'] + t['ROM_TACC'] + t['LS245_DATA'],
              6 * P + t['PAL_TCO'] + t['LS245_EN']) + t['U45']),
-        ('crom_cpu', 'CPU（取り合いなし）：番地 → 74S157 → ROM → 74LS373（e0＋6 で閉じる、tSU）',
+        ('crom_cpu', 'CPU（取り合いなし）：番地 → 74S244（LA）→ 74S157 → ROM → 74LS373（e0＋6 で閉じる、tSU）',
          6 * P + t['PAL_TCO_MIN'],
-         P + t['T_DIV'] + t['CLAV'] + t['S157_DATA'] + t['ROM_TACC'] + t['LS373_TSU']),
+         P + t['T_DIV'] + t['CLAV'] + t['LA_BUF'] + t['S157_DATA'] + t['ROM_TACC'] + t['LS373_TSU']),
         ('crom_release', 'CPU（Fabric の後）：MS の戻り（q1）→ 74S157 → ROM → 74LS373（4 縁の後で閉じる、tSU）',
          4 * P + t['PAL_TCO_MIN'], t['PAL_TCO'] + t['S157_SEL'] + t['ROM_TACC'] + t['LS373_TSU']),
         ('crom_hold', '74LS373 の保持：CLE の閉じ＋tH ≦ MS の次の変わり（1 縁の後）',

@@ -19,11 +19,12 @@ v0.2（2026-12-01）。DR-155〜DR-157。PAL の式は `tools/staging/pal/stagin
 | Fabric の側 | 74S373×2、74S244×2、74S74×2、74S11 | FD のラッチ、書込みの緩衝器、WE を半周期延ばす 74S74 と WE の合わせ（03） |
 | Staging の制御 | STC（PAL16R8A） | 番地の切替、ラッチ、RAM の /OE、緩衝器、WE の窓（03） |
 | 文字 ROM | MBM27256-20 | 32 KiB。上位バイトレーン（04） |
-| 文字 ROM の番地と出力 | 74S157×4、74LS245、74LS373 | CPU の A15–A1 と Fabric の PA14–PA0 を MS で選ぶ。ROM から FD の上位へ、CPU の読出しのラッチ（04） |
+| 文字 ROM の番地と出力 | 74S157×4、74LS245、74LS373、74LS244 | CPU の A15–A1 と Fabric の PA14–PA0 を MS で選ぶ。ROM から FD の上位へ、CPU の読出しのラッチ、D7–D0 の $FF（04） |
 | 調停 | CRA（PAL16R8A） | port 9 と CPU の取り合い、文字 ROM の DTACK、ROM と FD のラッチの FD への出力（04） |
 
 - PAL は 2 個で、どちらも 16 MHz の縁（C16）ごとに動く。位相は CLK8 と BCT の F1・F0 から読み、カウンタを持たない（03）。
-- つなぎの部品（PAL・TTL）は 25 個（Staging 18、文字 ROM 7）、メモリは 9 個。board.md §02 の見積り（約 10）の 2.5 倍になった。見積りは調停を数え、番地の切替・ラッチ・緩衝器を数えていなかった（DR-155、LOG-20）。
+- つなぎの部品（PAL・TTL）は 26 個（Staging 18、文字 ROM 8）、メモリは 9 個。board.md §02 の見積り（約 10）の 2.5 倍になった。見積りは調停を数え、番地の切替・ラッチ・緩衝器を数えていなかった（DR-155、LOG-20）。D7–D0 の $FF の 74LS244 は DR-203 で足した。
+- CPU の番地（A15–A1）は、CPU・メモリ部の 74S244 で緩衝した LA で受ける（hostbus.md §02。DR-203）。
 - ADEC1（hostbus.md §04）が、CPU の読出しのラッチの /OE（SOEN：Staging∧AS∧読出し、CROEN：文字 ROM∧AS∧読出し）を出す。文字 ROM の DTACK は ADEC1 の W1N から外し、CRA が出す（05）。
 
 ## 03　Staging RAM
@@ -101,7 +102,7 @@ v0.2（2026-12-01）。DR-155〜DR-157。PAL の式は `tools/staging/pal/stagin
 
 - 文字 ROM（MBM27256-20、200 ns）の /CE・/OE は接地し、出力は ROM だけの線（74LS245 と 74LS373 の入力）に出したままにする [P]。番地は 74S157×4（反転しない）で、MS が High なら Fabric の PA14–PA0、Low なら CPU の A15–A1。
 - Fabric の読出し（port 9）は 2 スロットで、2 スロット目が SD（fabric.md §07）。RQ9 のあるスロットの q2 の縁で RBOEN を出し、ROM の値を 74LS245 で FD の上位（D15–D8）に次の q0 まで出す。IL が取り込むのは 2 スロット目の後の SCLK（余裕 38 ns）。
-- CPU の読出し：74LS373（LE＝CLE。High で通す）を通して D15–D8 に出す。/OE は ADEC1 の CROEN。D7–D0 は誰も出さず、引上げの抵抗で $FF に読める（エミュレータと同じ）[P][V]。書込みは DTACK を返して捨てる（DR-052 (2)）。
+- CPU の読出し：74LS373（LE＝CLE。High で通す）を通して D15–D8 に出す。/OE は ADEC1 の CROEN。D7–D0 は 74LS244（入力を +5 V につなぎ、/G は CROEN）が $FF を出す（エミュレータと同じ）[P]。前は引上げの抵抗（4.7 kΩ）だけで $FF にしていたが、Boot ROM の IOL に重く、軽い抵抗では線の容量（約 240 pF）を読出しの間に上げられないので、緩衝器にした（DR-203。D7–D0 には直流の助けの 22 kΩ が残る。hostbus.md §02）。書込みは DTACK を返して捨てる（DR-052 (2)）。
 
 ### 調停の規則
 
@@ -133,11 +134,12 @@ S0 の縁を e0（＝2at）、閉じた縁を c とすると、DTACK の縁は L
 
 ## 06　時間の予算
 
-時刻は、Staging はスロットの頭（CPU は X の頭）から、文字 ROM の CPU の経路は S0 の縁から（ns）。68000 と PAL の値は hostbus.md §09 と同じ（t_div ≤ 9、tCLAV 70、tCHSL 60、tDICL 15、tASI 20、PAL の A 品の tCO 15・tPD 25・tSU 25。tCO の最小は与えられていないので 0）。TTL は TI の 1985年の本の最大値（[parts/PAL.md](../parts/PAL.md) §3。74S158 のデータ 6・選択 12、74S157 7.5・15、74S373 D→Q 12・LE→Q 18・許可 18・tH 10、74S244 データ 9・許可 15、74S74 CLK→Q 9・tSU 3、74S04 5、74S11 7.5、74S32 7、74LS245 データ 12・許可 40、74LS373 tSU 5・tH 20）。HM6264P-10 は tACS 100、tOE 50、tWP 60、tDW 40、tWR 5、tAW 80、tOHZ 35 [D MEM8403 PDF p.170]、MBM27256-20 は tACC 200 [D FUJ84 PDF p.234]。B 基板の値（RQ0N・RQ9N 82、PA 70、書込みのデータ 122、IL の tSU 20、U45 12）は fabric.md §07。h3 は q3 の縁の 28.1（デューティ 45 %）〜38.9 ns（55 %、74S04 4.5）後。`py tools/staging/staging_logic.py --budget` で同じ値を出す。
+時刻は、Staging はスロットの頭（CPU は X の頭）から、文字 ROM の CPU の経路は S0 の縁から（ns）。68000 と PAL の値は hostbus.md §09 と同じ（t_div ≤ 9、tCLAV 70、tCHSL 60、tDICL 15、tASI 20、PAL の A 品の tCO 15・tPD 25・tSU 25。tCO の最小は与えられていないので 0）。TTL は TI の 1985年の本の最大値（[parts/PAL.md](../parts/PAL.md) §3。74S158 のデータ 6・選択 12、74S157 7.5・15、74S373 D→Q 12・LE→Q 18・許可 18・tH 10、74S244 データ 9・許可 15、74S74 CLK→Q 9・tSU 3、74S04 5、74S11 7.5、74S32 7、74LS245 データ 12・許可 40、74LS373 tSU 5・tH 20）。CPU の番地は LA の 74S244（データ 9 [D TITTL85V2 p.3-821]）を通る（DR-203）。HM6264P-10 は tACS 100、tOE 50、tWP 60、tDW 40、tWR 5、tAW 80、tOHZ 35 [D MEM8403 PDF p.170]、MBM27256-20 は tACC 200 [D FUJ84 PDF p.234]。B 基板の値（RQ0N・RQ9N 82、PA 70、書込みのデータ 122、IL の tSU 20、U45 12）は fabric.md §07。h3 は q3 の縁の 28.1（デューティ 45 %）〜38.9 ns（55 %、74S04 4.5）後。`py tools/staging/staging_logic.py --budget` で同じ値を出す。
 
 | 経路 | 使える時間 | 遅れ | 余裕 |
 |---|---|---|---|
 | CPU の読出し：SEL → 74S158 → 74S04 → RAM（tACS）、LE2 → 74S373 → 68000（tDICL） | 172.5 | 158 | 14.5 |
+| CPU の読出しの番地（at mod 4 ＝ 1 では S1＋t_div＋tCLAV が X の頭の後）→ 74S244（LA）→ 74S158・74S04 → RAM（tACS）→ 74S373 → 68000（tDICL） | 172.5 | 148.5 | 24 |
 | CPU の読出しのラッチの保持：LE2 の戻り＋tH ≦ RAM の変わり（次の S の q0） | 250 | 212.5 | 37.5 |
 | CPU の書込み：CWBN → 74LS245 → SD（tDW）≦ WE の戻り（q3） | 147.5 | 117.5 | 30 |
 | CPU の書込みの WE の幅：q1＋CWEN・UDS → 74S32 → 74S11 から q3 まで（tWP） | 127.5 | 92 | 35.5 |
@@ -156,7 +158,7 @@ S0 の縁を e0（＝2at）、閉じた縁を c とすると、DTACK の縁は L
 | BCT の F1・F0・XWN（偶数の縁＋t_div＋tCO）→ STC・CRA（次の縁、tSU） | 37.5 | 24 | 13.5 |
 | AS（S2 の縁＋t_div＋tCHSL）→ CRA（S4 の縁、tSU） | 100 | 69 | 31 |
 | Fabric の読出し：MS → 74S157 → ROM、2 スロット目の RBOEN → 74LS245 → U45 → IL | 480 | 442 | 38 |
-| CPU（取り合いなし）：番地 → 74S157 → ROM → 74LS373（e0＋6 で閉じる、tSU） | 375 | 354 | 21 |
+| CPU（取り合いなし）：番地 → 74S244（LA）→ 74S157 → ROM → 74LS373（e0＋6 で閉じる、tSU） | 375 | 363 | 12 |
 | CPU（Fabric の後）：MS の戻り（q1）→ 74S157 → ROM → 74LS373（4 縁の後で閉じる、tSU） | 250 | 235 | 15 |
 | 74LS373 の保持：CLE の閉じ＋tH ≦ MS の次の変わり（1 縁の後） | 62.5 | 35 | 27.5 |
 | CRA・BCT の DTKN → 74S11（このブロック）→ 74S11（U18）→ 68000（立下り、tASI） | 62.5 | 50 | 12.5 |
@@ -172,7 +174,7 @@ S0 の縁を e0（＝2at）、閉じた縁を c とすると、DTACK の縁は L
   - STC：Fabric の操作（なし、ほかのポート、port 0 の読出し、語・偶数・奇数の書込み）と CPU の読み書きを乱数で並べた 3,000 枠（24,000 縁）で、出力が 03 のとおり。SD の出し手が同時に出ない、間を置かずに替わらない、WE の間に RAM が出さない、延ばした WE の間に緩衝器が出ている。
   - CRA：Fabric の port 9 の並び（R9 R9 W の続き、切れた読出し、空き）と CPU のバスサイクル（文字 ROM の読み書き、ほかの領域、AS の戻りの遅れ）を乱数で混ぜた 30 通り（文字 ROM のサイクル 826）で、PAL の式が参照の算法（`CraRef`）と縁ごとに同じ。1 サイクルに閉じる縁がちょうど 1 つ、ROM の値がラッチの閉じに間に合う（最小の余裕 15 ns）、2 スロットの読出しの間 MS が保たれ、MS が上がるのは RQ9 のある q2 の縁だけ。エミュレータの算法（`emulator_waits`。console.rs と同じ）の待ちが回路の待ちと全部一致。最悪の待ち（7、11）は、並びと位相を全部試して出した（`worst_wait`）。
   - 両方：Fabric の入力は q2 の縁でだけ、AS と CROM は偶数の縁でだけ効く（ほかの縁で値を変えても、届いた状態の全部で次の状態が変わらない）。電源投入の 256 通りの値（CRA は 4 つの位相から）から 1 枠で落ち着く。
-  - 時間の予算（06）の 23 の経路に負の余裕がない。
+  - 時間の予算（06）の 24 の経路に負の余裕がない。
   - 式をわざと変えると（MS を q0 で下ろす、Fabric の書込みの緩衝器を q3 で戻す）食い違いが出る（`test_staging.py`）。
 - エミュレータの試験（tests/console.rs）：取り合いがなければ 1、R9 R9 W の並びで最大 7、切れた読出しを挟んで 11（Python と同じ並び）。Fabric が文字 ROM から Temporal RAM へ転送する間の CPU の文字 ROM の読出し 300 回で、待ちが記録したスロットからの算法と同じで、7 を超えない。
 - 部品ごとの Verilog の模型（`tests/hostbus_hdl` の `staging.v`。DR-157）：STC・CRA は `staging.pal` から生成し（`staging_logic.py --verilog`）、08 の部品を型番ごとの module でつなぎ、CPU・メモリ部の模型（hostbus.md §10）と合わせて回す。エミュレータの試験 `hostbus_trace` が、68000 のバスサイクルに加えて、Fabric の port 0・9 のアクセスのスロット（ポート、向き、番地、幅、終わり、値）、文字 ROM の中身、終わりの Staging RAM の中身を記録し、試験台が B 基板の側（STB0 の RQ0N・RQ9N、OP の向き・幅、PA、U45–U47 の A 基板の側の FD）を fabric.md §07 の遅い側の時刻までの乱数の時刻で出す。CPU の Staging RAM と文字 ROM の読んだ値、文字 ROM の待ち（本物の CRA）、Fabric の読んだ値（IL が取り込む SCLK の前）、終わりの Staging RAM の中身、SD・FD の線の出し手の重なり、HM6264 の書込みの間の番地と /OE を比べる。Fabric の 2 チャネルが Staging RAM の狭い範囲と文字 ROM の間で転送を続け、CPU が同じ範囲を読み書きする筋書き（random_fabric）を含む 7 つの記録が全部一致した（結果は DR-157）。式をわざと変えると（Fabric の書込みの緩衝器を q3 で戻す、文字 ROM から FD への緩衝器を 1 縁で戻す）食い違う（`test_hostbus_hdl.py`）。
@@ -191,11 +193,12 @@ S0 の縁を e0（＝2at）、閉じた縁を c とすると、DTACK の縁は L
 | 74LS245 | 3 | CPU の書込みの緩衝器（2）、文字 ROM から FD へ（1） |
 | 74S244 | 2 | Fabric の書込みの緩衝器 |
 | 74LS373 | 1 | 文字 ROM の CPU の読出しのラッチ |
+| 74LS244 | 1 | 文字 ROM を読むときの D7–D0 の $FF（DR-203） |
 | 74S74 | 2 | WE の延長（2）、FDLE（1）。1 個余る |
 | 74S04 | 1 | バンクの正の線（2）、C16N（1） |
 | 74S32 | 1 | CPU の WE（2） |
 | 74S11 | 1 | WE の合わせ（2）、DTACK の合わせ（1） |
-| 抵抗アレイ | 1 | D7–D0 の引上げ [P]（受動部品で、board.md の数には入れない） |
+| 抵抗アレイ | 0 | D7–D0 の引上げは CPU・メモリ部の RN7（22 kΩ、直流の助け。hostbus.md §02。DR-203） |
 
 ## 09　未確定の点
 
@@ -204,6 +207,6 @@ S0 の縁を e0（＝2at）、閉じた縁を c とすると、DTACK の縁は L
 - [V] 16 MHz の発振器のデューティ（45〜55 % とした）と 74S04 の最小の遅れ（0 とした）。半周期の縁 h3 で、Fabric の書込みの WE の幅、番地とデータの保持、FD のラッチの保持が決まる（余裕 2.6〜8.1 ns）。
 - [V] PAL の tCO の最小（0 とした）。
 - [V] RBOEN・FDOEN を q0 の縁で戻すので、IL（74LS377）の保持は FD の線の容量と U45 の替わりの遅れに頼る。B 基板の配線と合わせて確かめる。
-- [V] 文字 ROM を読むときの D7–D0（引上げで $FF）と、引上げの抵抗の値。
+- [V] 文字 ROM を読むときの D7–D0 の $FF（74LS244。DR-203）。エミュレータに合わせた値で、実機の 27256 の空きの読み方とは別。
 - [V] MBM27256-20 の入手。1984年の富士通の本にある [D FUJ84 PDF p.234]。
 - [P] バンクの選択の /CS1・CS2 の割当て（03 の正と反転の線のどれをどのバンクに使うか）は HDL の模型（`tests/hostbus_hdl/staging.v` の頭の注）で決めた形で、回路図で配線の都合に合わせて変えてよい。

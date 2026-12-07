@@ -28,7 +28,7 @@ v0.2（2026-12-02）。DR-164〜DR-166。PAL の式は `tools/input/pal/input.pa
 
 - 約 190×100 mm、2 層 [P][V]。A の前の右寄り（前面のコントローラの端子の後ろ。board.md §04）で、A と B の間（約 35 mm）に、2.54 mm ピッチの 2 列のピンヘッダとソケットで A に差す。コントローラ A・B の端子は入力基板の前の縁に付ける（端子の形とピンは保留。仕様書 §09）。外して動かす構成は仕様にしない（DR-165）。
 - 高さ：A の上のソケットとピンで約 13 mm、基板 1.6 mm、ソケット込みの DIP 約 9 mm で、上の端は A の上 約 24 mm。B の下面のリードの出（約 2 mm）まで約 9 mm 空く [V]。入力基板の下の A には、ソケット込みで約 9 mm 以下の部品だけを置く（DSP 子基板と同じ。board.md §05）。
-- ヘッダの約 54 本（2×30 ピン級）：D15–D0（16）、A6–A1（6）、Z2（74S260。A11–A7 が 0）、INPN・VWINN（74LS138 の出力 6・7）、AS・R/W・UDS・LDS、CLK8、RESET（74LS14 の残り。hostbus.md §03）、E・VMA、IODTKN・IOVPAN（開放コレクタの線）、レベル 1 とレベル 5 の割込みの線、CARTPN、MIDI の送受信 2、EXTRIG で信号 41。+5 V 約 4、GND 約 9 [P][V]。回路図で入力基板の下面の 2×30 のソケット 1 本（J1）に決めた [P]（DR-181）：信号 41 本、+5 V 6 本、GND 13 本。CLK8・E の隣、番地と D の間、D と開放コレクタの線の間、MIDI の 2 本の隣に GND を置く。
+- ヘッダの約 54 本（2×30 ピン級）：D15–D0（16）、A6–A1（6。B 基板へと同じ 74LS244 で緩衝した BA6–BA1。08）、Z2（74S260。A11–A7 が 0）、INPN・VWINN（74LS138 の出力 6・7）、AS（緩衝した BASN）・R/W・UDS・LDS、CLK8、RESET（74LS14 の残り。hostbus.md §03）、E・VMA、IODTKN・IOVPAN（開放コレクタの線）、レベル 1 とレベル 5 の割込みの線、CARTPN、MIDI の送受信 2、EXTRIG で信号 41。+5 V 約 4、GND 約 9 [P][V]。回路図で入力基板の下面の 2×30 のソケット 1 本（J1）に決めた [P]（DR-181）：信号 41 本、+5 V 6 本、GND 13 本。CLK8・E の隣、番地と D の間、D と開放コレクタの線の間、MIDI の 2 本の隣に GND を置く。
 - コントローラの端子は、形とピンが決まるまで、回路図では 2×8 のピンヘッダ（J2 が A、J3 が B）で代える [P]：1–8 がボタン、9–12 がアナログ 0〜3、13 が可変抵抗の +5 V、14–16 が GND（DR-181）。
 - 基板の面積：PAL 4、TTL 16、ADC0809、HD6850 で両面 約 156 cm²、引上げ・コンデンサ・ヘッダ・端子で約 30 cm² [P]。
 
@@ -142,13 +142,13 @@ IF (/ZRN*A4*A3) /D7 = A4
 /BDIR = RW
 ```
 
-- BDEN は B 基板へのデータの 74LS245×2 の /G。B の窓（74LS138 の出力 1〜5 ＝ DOC、DSP bridge、ADPCM bridge、Temporal、Data Fabric）と、DSP のプログラムの窓（PRGSN）、拡張の窓の間だけ開く。BDIR は向き（R/W が L の書込みで H、A から B へ）。番地と制御の 74LS244×3 はいつも開く [P]。
+- BDEN は B 基板へのデータの 74LS245×2 の /G。B の窓（74LS138 の出力 1〜5 ＝ DOC、DSP bridge、ADPCM bridge、Temporal、Data Fabric）と、DSP のプログラムの窓（PRGSN）、拡張の窓の間だけ開く。BDIR は向き（R/W が L の書込みで H、A から B へ）。番地と制御の 74LS244×3 はいつも開く [P]。入力基板の AS と A6–A1 も、この 74LS244 の出力（BASN・BA6–BA1）から取る（68000 の AS と番地に載る負荷を減らす。遅れは 09 の r_axis_rs・w_release・w_wsn_off・seq_as に入れた。DR-203）。
 - 拡張の窓は 300000–3FFFFF（1 MiB。仕様書 §05 の予約から）[P]（DR-164）。拡張の端子（左の側面）に、緩衝器を通した D15–D0（74LS245×2 を B と分け合う）、A12–A1・UDS・LDS・R/W・AS（74LS244×3）、A19–A13 と EXPN（拡張の 74LS244）、DTACK（IODTKN の線）、レベル 1 の IRQ、EXTRIG、RESET を出す。カードは EXPN の間に DTACK を返す。カードがなければ時間切れでバスエラー（エミュレータと同じ。エミュレータは拡張のカードを持たないので、registers.toml には窓を載せない）。
-- 引上げ（OI-092）：IODTKN・IOVPAN・BRGN、レベル 1〜6 の割込みの線は 1 kΩ（A 基板）[P]。IODTKN を L にするのは開放コレクタ（74S03）と、許可の間だけ出す 3 ステートの PAL（DEC、VDC、ADC）で、同時に 2 つが出さない。戻りは開放コレクタが離してから 1 kΩ と線の容量で約 35 ns（09 の w_release、w_next）[V]。
+- 引上げ（OI-092）：IODTKN・IOVPAN・BRGN、レベル 1〜3 の割込みの線は 1 kΩ（A 基板）[P]。レベル 4（DOC の IRQ）は DOC 子基板の 4.7 kΩ だけ、レベル 5（ACIA の IRQ）は 10 kΩ（R32）、レベル 6・7 と ACRTC の DTACK・DONE は 4.7 kΩ（RN2）。レベル 4〜6 と ACRTC の線の出し手は MOS（IOL 1.6〜2.2 mA）で、1 kΩ では L が取れない（DR-203。前はレベル 1〜6 を 1 kΩ）。IODTKN を L にするのは開放コレクタ（74S03）と、許可の間だけ出す 3 ステートの PAL（DEC、VDC、ADC）で、同時に 2 つが出さない。戻りは開放コレクタが離してから 1 kΩ と線の容量で約 35 ns（09 の w_release、w_next）[V]。
 
 ## 09　時間の予算
 
-時刻は、バスの側は S2 の立上り、レジスタの側は CPU の立上り（CLK8）から（ns）。CPU の半周期 62.5。68000 は hostbus.md §09 と同じ（tCHSL 0〜60、tCLAV 70、tCLSH 70、tDICL 15、tASI 20、tSHDAH 245、tVMLEH 200）に、書込みのデータ（S3 の立下り＋tCLDO 70。台帳になく [V]）。PAL の A 品は tPD 25、tCO 15、tSU 25（tCO の最小は 0）。ADEC0 25、74LS138 の /G2A→Y 38、74S11 7.5（hostbus.md §09）。TTL は TI の 1981・1985 年の本の最大値（74S03 7.5、74LS377 CLK→Q 27・tSU 20、74S258 データ 6・許可 21、74LS74 CLK→Q 40・tSU 20、74LS244 許可 30、74LS670 読出しの番地→Q 45・許可 40・/GW→Q 50・/GW の幅 25、74LS393 A→QD 60、74LS688 P→P＝Q 30 [D TITTL85V2 p.3-1301]）。ADC0809 は tWS・tWALE 200、番地のセットアップ 50。MC6850（1 MHz 品）は tAS・tCS 80。引上げの立上りは 1 kΩ で 35、ADC の制御の 4.7 kΩ で 40 [P]。入力基板とのコネクタと配線の遅れは 3 [P]。`py tools/input/input_logic.py --budget` で同じ値を出す。
+時刻は、バスの側は S2 の立上り、レジスタの側は CPU の立上り（CLK8）から（ns）。CPU の半周期 62.5。68000 は hostbus.md §09 と同じ（tCHSL 0〜60、tCLAV 70、tCLSH 70、tDICL 15、tASI 20、tSHDAH 245、tVMLEH 200）に、書込みのデータ（S3 の立下り＋tCLDO 70。台帳になく [V]）。PAL の A 品は tPD 25、tCO 15、tSU 25（tCO の最小は 0）。ADEC0 25、74LS138 の /G2A→Y 38、74S11 7.5（hostbus.md §09）。TTL は TI の 1981・1985 年の本の最大値（74S03 7.5、74LS377 CLK→Q 27・tSU 20、74S258 データ 6・許可 21、74LS74 CLK→Q 40・tSU 20、74LS244 データ 18・許可 30、74LS670 読出しの番地→Q 45・許可 40・/GW→Q 50・/GW の幅 25、74LS393 A→QD 60、74LS688 P→P＝Q 30 [D TITTL85V2 p.3-1301]）。ADC0809 は tWS・tWALE 200、番地のセットアップ 50。MC6850（1 MHz 品）は tAS・tCS 80。引上げの立上りは 1 kΩ で 35、ADC の制御の 4.7 kΩ で 40 [P]。入力基板とのコネクタと配線の遅れは 3 [P]。`py tools/input/input_logic.py --budget` で同じ値を出す。
 
 | 記号 | 経路 | 使える時間 | 遅れ | 余裕 |
 |---|---|---|---|---|
@@ -157,22 +157,22 @@ IF (/ZRN*A4*A3) /D7 = A4
 | r_port | PORT：2 段目の 74LS377（CLK8↑＋tCO）→ 74S258 → 68000（立下り、tDICL）。毎縁で替わりうる | 47.5 | 39.0 | 8.5 |
 | r_port_en | PORT：PRDN（S2 から）→ 74S258 の /G → 68000（S6 の後の立下り、tDICL） | 297.5 | 175.0 | 122.5 |
 | r_axis | AXIS：AX0N・AX1N（S2 から）→ 74LS670 の /GR → 68000（tDICL） | 297.5 | 194.0 | 103.5 |
-| r_axis_rs | AXIS：A2・A1（S0 の立下り＋tCLAV ＝ S2−62.5＋70）→ 74LS670 の RA・RB → 68000（tDICL） | 297.5 | 58.5 | 239.0 |
+| r_axis_rs | AXIS：A2・A1（S0 の立下り＋tCLAV ＝ S2−62.5＋70）→ 74LS244 → 74LS670 の RA・RB → 68000（tDICL） | 297.5 | 76.5 | 221.0 |
 | r_axis_we | AXIS：SEQ が AS の H を見た縁（S2 の縁が最後）の /GW↓（tCO）→ 74LS670 の出力 → 68000（S6 の後の立下り、tDICL） | 297.5 | 71.0 | 226.5 |
 | r_status | STATUS・ENABLE：IRQ の保留（CLK8↑＋tCO）→ IRD → 68000（立下り、tDICL） | 47.5 | 46.0 | 1.5 |
 | r_zero | 上位 8 bit の 0：ZRN（S2 から）→ 74LS244 の /G → 68000（tDICL） | 297.5 | 184.0 | 113.5 |
 | w_wsn | 書込みの WSN：UDS・LDS（S4＋tCHSL）→ DEC → IRQ（次の CPU の立上り、tSU） | 100.0 | 88.0 | 12.0 |
 | w_dtack | 書込みの DTACK：WQ（CLK8↑＋tCO）→ 74S03 → IODTKN → 74S11 → 68000（その立下り、tASI） | 42.5 | 36.0 | 6.5 |
-| w_release | DTACK の戻り：AS↑ → 74S03（AS）→ 74S03（IODTKN）→ 引上げ（tSHDAH） | 245.0 | 53.0 | 192.0 |
+| w_release | DTACK の戻り：AS↑ → 74LS244 → 74S03（AS）→ 74S03（IODTKN）→ 引上げ（tSHDAH） | 245.0 | 71.0 | 174.0 |
 | w_next | 次のサイクル：前の書込みの WQ が S2 の縁（＋tCO）まで残り、新しい AS と 74S03 で重なると DTACK にひげが出うる。ひげの終わり（WQ↓ → 74S03 → 引上げ → 74S11）が S4 の立下り（tASI）より先 | 167.5 | 71.0 | 96.5 |
-| w_wsn_off | WSN の戻り：AS↑（S7 の立下り＋tCLSH）→ DEC → 次の S2 の縁（tSU）。WQ と W がその縁で落ちる | 162.5 | 98.0 | 64.5 |
+| w_wsn_off | WSN の戻り：AS↑（S7 の立下り＋tCLSH）→ 74LS244 → DEC → 次の S2 の縁（tSU）。WQ と W がその縁で落ちる | 162.5 | 116.0 | 46.5 |
 | w_data | W1C・許可のデータ：D（S3 の立下り＋tCLDO 70）→ IRQ（S4 の 1 クロック後の立上り、tSU） | 162.5 | 73.0 | 89.5 |
 | pad_eq | パッド：1 段目の 74LS377（tCO）→ 74LS688 → IRQ（次の縁、tSU）。残りが準安定の解ける時間 | 100.0 | 57.0 | 43.0 |
 | pad_s2 | パッド：1 段目 → 2 段目の 74LS377（tSU） | 105.0 | 27.0 | 78.0 |
 | x_sync | EXTRIG：74LS74 の X1（tCO）→ IRQ・X2（次の縁、tSU） | 100.0 | 40.0 | 60.0 |
 | irq_out | IRQ（tCO）→ 74S03 → レベル 1 の線 → 74LS148（CPU は命令の境で見る。遅れは 1 縁に収まる） | 125.0 | 25.5 | 99.5 |
 | seq_es | EOC → ES（準安定の解ける時間の残り）→ S2–S0（次の縁、tSU） | 100.0 | 15.0 | 85.0 |
-| seq_as | AS（CLK8↑＋tCHSL）→ SEQ（次の縁、tSU） | 100.0 | 63.0 | 37.0 |
+| seq_as | AS（CLK8↑＋tCHSL）→ 74LS244 → SEQ（次の縁、tSU） | 100.0 | 81.0 | 19.0 |
 | seq_ale | INC↓（tCO）→ 74LS393（→ QC）→ 引上げ → ADC の ADD → ALE↑（2 縁後、ts） | 200.0 | 115.0 | 85.0 |
 | seq_start | START・ALE の幅（3 縁。立上りは tCO の最大と引上げ、立下りは tCO の最小 0）≧ tWS・tWALE | 320.0 | 200.0 | 120.0 |
 | seq_we | 74LS670 の /GW の幅（1 縁）≧ tw | 110.0 | 25.0 | 85.0 |

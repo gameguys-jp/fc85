@@ -105,14 +105,14 @@ IF (/CQN*/ASN*/UDSN*/LDSN) /BRGN = /CQN
 ### CPU のアクセス
 
 - CQ（CQN）は CPU の CS の登録。偶数の縁（CLK8 が L）で AS・SEL を見て、FS も FSD も出ていなければ立てる。奇数の縁では保ち、AS か SEL が戻ったのを見た偶数の縁で戻す。取り合いがなければ S4 の縁で立つ。
-- CS のピンは、CQN を C16N（staging.md §02 の 74S04）の立上り（半周期後）で 74S74 に取り直し、74S32 で ASN と OR したもの。半周期遅らせるのは、68000 の R/W（S2＋t_div＋tCHRL）から 74S157 を通って ACRTC に届くまでに、CS↓ の 50 ns 前（tRWS）を取るため（余裕 16.6 ns。遅らせなければ −11.5 ns）。CS↑ は AS↑ から 74S32 の後。
+- CS のピンは、CQN を C16N（staging.md §02 の 74S04）の立上り（半周期後）で 74S74 に取り直し、74ALS32 で ASN と OR したもの。半周期遅らせるのは、68000 の R/W（S2＋t_div＋tCHRL）から 74S157 を通って ACRTC に届くまでに、CS↓ の 50 ns 前（tRWS）を取るため（余裕 16.6 ns。遅らせなければ −11.5 ns）。CS↑ は AS↑ から 74ALS32 の後。OR は前は 74S32 で、入力の電流（L で 2 mA）が 68000 の AS と ACRTC の DTACK に重かったので、74ALS32（0.2 mA）にした。遅れの最大は資料になく 14 ns とした [V]（DR-203）。
 - WQ（WQN）は CQ と同じ縁で取る書込みの印で、CQ が戻るまで保つ。CPU と ACRTC の間の 74LS245×2 は、向き（DIR）が WQN（H で ACRTC から CPU へ。AS の後に R/W が戻っても向きを変えない）、許可（CBN）が CQ の間で、読出しは AS が戻るまで、書込みは CQ が戻るまで（ACRTC が CS↑ で取る値を保つ）。
 - ACRTC は、CS↓ の 40 ns 後以降の最初の 2CLK の立上り（T1）で CS を認識し、次の立上り（T3）の後に DTACK を出す（tDTKZL）。ADC を通って 68000 に届き、68000 はその後の最初の立下りで認識する。中央の遅れの条件で、取り合いがなければ 3〜4 ウェイト（2CLK の位相が一様なら半分ずつ）、1 アクセス 7〜8 クロック。DR-016 の CS の登録（S4 の立上り＋20 ns）の 2〜4 ウェイトより、CS が半周期と ADC の分だけ遅い。
 
 ### Fabric の DMA
 
 - P1A（B 基板）は port 1 のアクセスが OP に入る q0 の縁で DACKN を出す（fabric.md §06）。ABR はそれを DKFN で次の縁（q1）で見て、CQ が立っていなければ（その縁で立てる CQ も含む。同じ縁なら CPU が先）切替（FS）を Fabric にする。74S157 が R/W を OP の向き（OPW）に替え、2 縁後（q3）に ACRTC の DACK（FO）を出す。FSD は FS の 1 縁遅れで、2 縁あけるのは R/W・RS の DACK↓ の前 50 ns（tDRWS）を取るため（余裕 45 ns）。
-- ACRTC の DTACK は、74S32 で FO と OR して（DTF）同期化の 1 段目に入れる。FO の間に ACRTC が出した DTACK だけが Fabric に届き、CPU のアクセスの DTACK は届かない。2 段目の出力（DTS）を P1A と ABR が見る。
+- ACRTC の DTACK は、74ALS32 で FO と OR して（DTF）同期化の 1 段目に入れる。FO の間に ACRTC が出した DTACK だけが Fabric に届き、CPU のアクセスの DTACK は届かない。2 段目の出力（DTS）を P1A と ABR が見る。
 - P1A が DTS を見た縁を d とすると、P1A は d で DACKN を戻し、ABR は d＋1 で FO（DACK）を、d＋2 で FS を、d＋3 で FSD を戻す。CQ は d＋4 以後の偶数の縁から立てられる。FO の縁から d までは 6〜11 縁（ACRTC の DMA のサイクルと同期化。10）。
 - 読出し（OPW L）：ACRTC の D を 74LS373×2 のラッチ（RL が H の間は通す）で取り、d の縁で閉じる。ACRTC は DACK↑（d＋1）の後もデータを保つ（tDRDH）ので、閉じた値は正しい。ラッチの出力（RHN）は FO の縁から、d＋4 以後の最初の q0 の縁（IL が取り込む SCLK）まで FD に出す。IL の保持は staging.md §04 と同じく FD の線の容量と U45 に頼る [V]。
 - 書込み（OPW H）：FD から 74LS244×2（FWN）で、FO の縁から d＋2 まで ACD に出す（DACK↑ の後の tDWDH を取る）。FD の書込みの語は OP の q0 から 122 ns 後に決まり（fabric.md §03）、DACK↑ までに 585 ns ある。
@@ -311,7 +311,7 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 
 ## 09　時間の予算
 
-時刻は、VRAM はメモリサイクルの頭の立上り（φ0）から、出力の段は φ0 か DCK の縁から、ブリッジとパレットの書込みは書いた縁から（ns）。VTM の TIBPAL16R8-15C は tCO 12・tSU 15（03）、PAL の A 品は tCO 15・tPD 25・tSU 25（tCO の最小は与えられていないので 0）。ACRTC（HD63484-8）のメモリ側は U85 p.315 No.49–65 と図 T-7〜T-9（AS↓ と DISP・CUD・VSYNC の遅れは台帳になく、ほかの出力と同じ 70 とした [V]）、ホスト側は host-acrtc-interface.md §2（tRWS・tRSS 50、tWDH 10、tDTKLH 60、tRDZ 60、tDRWS 50、tDRDAC 80、tDRDH 10、tDDTLH 60、tDWDS 40、tDWDH 10）。HM4864A-12 は tRAC 120、tCAC 60、tRP 90、tRAS 120、tCAS 60、tRCD 25、tRSH 60、tCSH 120、tCPN 30、tRC 220、tASR 0、tRAH 15、tASC 0、tCAH 20、tAR 80、tWCS 0、tWCH 40、tDS 0、tDH 40、tDHR 100 [D MEM8505 p.192]。Am27LS03 は tAA 55、WE↑→出力 30、tDS 45、tWP 45、番地のセットアップ・保持 0、データの保持 0 [D AMDMEM84 p.3-27]。68000 は hostbus.md §09 と同じ（t_div ≤ 9、tCLAV 70、tCHRL 70、tCLSH 70、tSHDO 30、tDICL 15）に、tCHSL 60、tASI 20、tCLDO 70（台帳になく [V]）。TTL は TI の 1985年の本の最大値（74S74 tSU 3・CLK→Q 9・PRE→Q 6、74S00 5、74S32 7、74S157 データ 7.5・選択 15、74S244 データ 9・許可 15、74S373 D→Q 12・許可 18・tH 10、74LS373 tSU 5・tH 20・LE→Q 30、74LS244 データ 18・許可 30・離れ 25、74LS245 データ 12・許可 40、74LS175 CLK→Q 25・tSU 20、74LS377 tSU 20・/G の tSU 25・tH 5、74LS194 CLK→Q 26・tSU 20・S の tSU 30、74LS169 CLK→Q 23・CLK→RCO 35・/LOAD の tSU 25、74LS163 CLK→Q 27・CLK→RCO 35・ENT→RCO 14・tSU 20、74LS374 CLK→Q 28・tSU 20・tPZL 28、74LS157 データ 18・選択 27）。B 基板の値（SCLK 15、OP の 74LS377 27、FD の書込みの語 122、IL の tSU 20、U45 12）は fabric.md §03。16 MHz のデューティは 45〜55 % [V]。`py tools/video/video_logic.py --budget`（v_・b_）と `py tools/video/output_logic.py --budget`（o_・p_）で同じ値を出す。
+時刻は、VRAM はメモリサイクルの頭の立上り（φ0）から、出力の段は φ0 か DCK の縁から、ブリッジとパレットの書込みは書いた縁から（ns）。VTM の TIBPAL16R8-15C は tCO 12・tSU 15（03）、PAL の A 品は tCO 15・tPD 25・tSU 25（tCO の最小は与えられていないので 0）。ACRTC（HD63484-8）のメモリ側は U85 p.315 No.49–65 と図 T-7〜T-9（AS↓ と DISP・CUD・VSYNC の遅れは台帳になく、ほかの出力と同じ 70 とした [V]）、ホスト側は host-acrtc-interface.md §2（tRWS・tRSS 50、tWDH 10、tDTKLH 60、tRDZ 60、tDRWS 50、tDRDAC 80、tDRDH 10、tDDTLH 60、tDWDS 40、tDWDH 10）。HM4864A-12 は tRAC 120、tCAC 60、tRP 90、tRAS 120、tCAS 60、tRCD 25、tRSH 60、tCSH 120、tCPN 30、tRC 220、tASR 0、tRAH 15、tASC 0、tCAH 20、tAR 80、tWCS 0、tWCH 40、tDS 0、tDH 40、tDHR 100 [D MEM8505 p.192]。Am27LS03 は tAA 55、WE↑→出力 30、tDS 45、tWP 45、番地のセットアップ・保持 0、データの保持 0 [D AMDMEM84 p.3-27]。68000 は hostbus.md §09 と同じ（t_div ≤ 9、tCLAV 70、tCHRL 70、tCLSH 70、tSHDO 30、tDICL 15）に、tCHSL 60、tASI 20、tCLDO 70（台帳になく [V]）。TTL は TI の 1985年の本の最大値（74S74 tSU 3・CLK→Q 9・PRE→Q 6、74S00 5、74S32 7、74S157 データ 7.5・選択 15、74S244 データ 9・許可 15、74S373 D→Q 12・許可 18・tH 10、74LS373 tSU 5・tH 20・LE→Q 30、74LS244 データ 18・許可 30・離れ 25、74LS245 データ 12・許可 40、74LS175 CLK→Q 25・tSU 20、74LS377 tSU 20・/G の tSU 25・tH 5、74LS194 CLK→Q 26・tSU 20・S の tSU 30、74LS169 CLK→Q 23・CLK→RCO 35・/LOAD の tSU 25、74LS163 CLK→Q 27・CLK→RCO 35・ENT→RCO 14・tSU 20、74LS374 CLK→Q 28・tSU 20・tPZL 28、74LS157 データ 18・選択 27）。74ALS32 は最大を 14 とした（TI の 1984年の案内は典型 5.5 だけ [D TITTL84V1 p.3-13]。[V]）。CPU の番地は LA の 74S244、ACRTC の AS は ASVB の 74S244、HS1 の D は HSB の 74S244 を通る（hostbus.md §02。DR-203）。B 基板の値（SCLK 15、OP の 74LS377 27、FD の書込みの語 122、IL の tSU 20、U45 12）は fabric.md §03。16 MHz のデューティは 45〜55 % [V]。`py tools/video/video_logic.py --budget`（v_・b_）と `py tools/video/output_logic.py --budget`（o_・p_）で同じ値を出す。
 
 | 記号 | 経路 | 使える時間 | 遅れ | 余裕 |
 |---|---|---|---|---|
@@ -340,11 +340,11 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 | v_cpn | CAS の High（φ1〜4、tCPN） | 174.2 | 30.0 | 144.2 |
 | v_rc | メモリサイクル（tRC） | 372.5 | 220.0 | 152.5 |
 | b_cs_rw | CPU の R/W（S2＋t_div＋tCHRL）→ 74S157 → ACRTC。CS↓（S4 の縁の半周期後、tRWS） | 228.1 | 211.5 | 16.6 |
-| b_cs_rs | CPU の A1（S1＋t_div＋tCLAV）→ 74S157 → RS。CS↓（tRSS） | 228.1 | 149.0 | 79.1 |
+| b_cs_rs | CPU の A1（S1＋t_div＋tCLAV）→ 74S244（LA）→ 74S157 → RS。CS↓（tRSS） | 228.1 | 158.0 | 70.1 |
 | b_cs_sel | 切替（FS の戻り＋tCO）→ 74S157 の選択 → R/W・RS。2 縁後の CQ の CS↓（tRWS） | 103.1 | 30.0 | 73.1 |
 | b_cs_half | CQN（縁＋tCO）→ 74S74（C16N の立上り、tSU） | 25.1 | 15.0 | 10.1 |
-| b_cs_hold | CS↑（AS↑＋74S32）→ 切替が Fabric に替わる縁（S7 の立下りの 2 縁後、tRWH・tRSH） | 125.0 | 86.0 | 39.0 |
-| b_cs_wdata | 書込みのデータの保持：CS↑（AS↑＋74S32）＋tWDH ≦ DS↑＋tSHDO（AS と DS は同時とする） | 30.0 | 17.0 | 13.0 |
+| b_cs_hold | CS↑（AS↑＋74ALS32）→ 切替が Fabric に替わる縁（S7 の立下りの 2 縁後、tRWH・tRSH） | 125.0 | 93.0 | 32.0 |
+| b_cs_wdata | 書込みのデータの保持：CS↑（AS↑＋74ALS32）＋tWDH ≦ DS↑＋tSHDO（AS と DS は同時とする） | 30.0 | 24.0 | 6.0 |
 | b_cpu_read | ACRTC の読出しのデータ（DTACK より先、tDTKDL）→ 74LS245 → 68000（認めた立下りの 2 縁後、tDICL） | 110.0 | 12.0 | 98.0 |
 | b_dkf | P1A の DACKN（q0＋tCO）→ ABR（q1、tSU） | 37.5 | 15.0 | 22.5 |
 | b_dack_rw | 切替（FS＋tCO）→ 74S157 の選択 → R/W・RS。2 縁後の DACK↓（FO の縁、tDRWS） | 75.0 | 30.0 | 45.0 |
@@ -358,12 +358,12 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 | b_wr_data | Fabric の書込み：FD（OP の q0＋122）・FWN（3 縁後）→ 74LS244 → ACRTC（DACK↑ は q0 の 10 縁後以降、tDWDS） | 585.0 | 232.5 | 352.5 |
 | b_wr_hold | 書込みのデータの保持：DACK↑（d＋1＋tCO）＋tDWDH ≦ FWN の戻り（d＋2） | 62.5 | 25.0 | 37.5 |
 | b_dtk_dma | DMA の DTACK↑（DACK↑＋tDDTLH）→ CPU の CQ（d＋4。ADC が CQ で門をする） | 187.5 | 75.0 | 112.5 |
-| b_dtk_cpu | CPU の DTACK↑（CS↑＋tDTKLH）→ FO（S7 の立下りの 4 縁後。DTF を FO で門をする） | 250.0 | 146.0 | 104.0 |
-| b_gap_cpu_r | ACD の出し手：CPU の読出しの ACRTC（CS↑＋tRDZ）→ FWN（S7 の立下りの 4 縁後） | 250.0 | 146.0 | 104.0 |
+| b_dtk_cpu | CPU の DTACK↑（CS↑＋tDTKLH）→ FO（S7 の立下りの 4 縁後。DTF を FO で門をする） | 250.0 | 153.0 | 97.0 |
+| b_gap_cpu_r | ACD の出し手：CPU の読出しの ACRTC（CS↑＋tRDZ）→ FWN（S7 の立下りの 4 縁後） | 250.0 | 153.0 | 97.0 |
 | b_gap_cpu_w | ACD の出し手：CPU の書込みの 74LS245（CQ の戻り＋ADC）→ FWN（3 縁後） | 187.5 | 80.0 | 107.5 |
 | b_gap_dma | ACD の出し手：DMA の読出しの ACRTC（DACK↑＋tRDZ）・書込みの 74LS244（d＋2）→ CPU の 74LS245（d＋4） | 187.5 | 102.5 | 85.0 |
 | o_dck | P1（VTM、tCO）→ 74S74（21.47727 MHz の立上り、tSU）。DCK は φ3・φ7 で立ち上がる | 43.6 | 12.0 | 31.6 |
-| o_as | AS↓（2CLK↓＋tASD）→ 74S74 の PRE → AV → VLD（φ3 の DCK、tSU） | 114.7 | 88.0 | 26.7 |
+| o_as | AS↓（2CLK↓＋tASD）→ 74S244（ASVB。DR-203）→ 74S74 の PRE → AV → VLD（φ3 の DCK、tSU） | 114.7 | 97.0 | 17.7 |
 | o_pins | DRAW・MRD・HSYNC・DISP・CUD（2CLK↓＋70）→ VLD・VIQ・VSY・74LS175（φ3 の DCK、tSU） | 114.7 | 82.0 | 32.7 |
 | o_latch | 表示の読出し：DRAM（tRAC・tCAC）→ 74LS377（次の φ0 の COEN↑、tSU） | 352.5 | 304.8 | 47.7 |
 | o_latch_hold | 74LS377 の保持：COEN↑＋tH ≦ Dout の保持（CAS↑ ＝ 次の φ1） | 419.0 | 389.5 | 29.6 |
@@ -378,9 +378,9 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 | o_line | HSP（DCK＋tCO）・下の 74LS163（CLK→RCO）→ 上の 74LS163 の ENT→RCO → VIQ の LRCO（次の DCK、tSU） | 161.2 | 49.0 | 112.2 |
 | o_line_en | HSP・CLRN（DCK＋tCO）→ 74LS163 の ENP・ENT・/CLR（次の DCK、tSU） | 166.2 | 15.0 | 151.2 |
 | p_as | AS（S2＋t_div＋tCHSL）→ VPC（S4 の縁、tSU） | 100.0 | 69.0 | 31.0 |
-| p_psel | 番地（S1＋t_div＋tCLAV）→ VDC の PSEL → VPC（S4 の縁、tSU） | 162.5 | 104.0 | 58.5 |
+| p_psel | 番地（S1＋t_div＋tCLAV）→ 74S244（LA）→ VDC の PSEL → VPC（S4 の縁、tSU） | 162.5 | 113.0 | 49.5 |
 | p_rw | R/W（S2＋t_div＋tCHRL）→ VPC（S4 の縁、tSU） | 100.0 | 79.0 | 21.0 |
-| p_hs1 | HS1（74S74、C16＋tCO）→ VPC（次の縁、tSU）。残りが準安定の解ける時間 | 37.5 | 9.0 | 28.5 |
+| p_hs1 | HS1（74S74、C16＋tCO。D は 74S244 で緩衝した HSYNC）→ VPC（次の縁、tSU）。残りが準安定の解ける時間 | 37.5 | 9.0 | 28.5 |
 | p_wb_width | 裏の WE の幅（g＋tCO から g＋2＋tCO） | 110.0 | 45.0 | 65.0 |
 | p_wf_width | 表の WE の幅（1 縁） | 47.5 | 45.0 | 2.5 |
 | p_wb_data | CPU の書込みのデータ（S3 の立下り＋t_div＋tCLDO）→ 裏（WE↑ ＝ S4 の 2 縁後、tDS） | 142.5 | 79.0 | 63.5 |
@@ -396,14 +396,14 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 | p_rd_dtack | VIDEO_IRQ・LINE の読出し：AS（S2＋t_div＋tCHSL）→ ADEC0 → 74LS138（VWINN）→ VDC（IODTKN）→ 74S11 → 68000（S4 の立下り、tASI）。書込みの DTACK は input.md §09 の w_dtack | 167.5 | 164.5 | 3.0 |
 | p_cmp | LINE_CMP・VPR の書込みの終わり：CMPCKN・RWSN の戻り（DS↑＋VDC）が、データの替わり（DS↑＋tSHDO）より先 | 30.0 | 25.0 | 5.0 |
 
-- 余裕の薄いところは、ブリッジの CS の半周期の 74S74（10.1 ns。16 MHz のデューティで決まる [V]）、DTS から ABR・P1A（12.5）、書込みのデータの保持（13.0。AS と DS が同時に戻るとした [V]）、VRAM の描画の書込みのデータ（11.1）と列の番地（16.6）、表のパレットの WE の幅（2.5。1 縁の幅で、16 MHz のデューティにもよる）、写しの番地の RCO（2.5）、LINE_CMP と VPR の書込みの終わり（5.0）、VIDEO_IRQ・LINE の読出しの DTACK（3.0。ADEC0 の 25 と 74LS138 の /G2A の 38 は hostbus.md §09 の値。入力の窓の r_dtack は CPU の立上りから数えて 9.0）。
+- 余裕の薄いところは、ブリッジの CS の半周期の 74S74（10.1 ns。16 MHz のデューティで決まる [V]）、DTS から ABR・P1A（12.5）、書込みのデータの保持（6.0。AS と DS が同時に戻るとした [V]。74ALS32 の最大 14 も [V]。DR-203 の前の 74S32 で 13.0）、VRAM の描画の書込みのデータ（11.1）と列の番地（16.6）、表のパレットの WE の幅（2.5。1 縁の幅で、16 MHz のデューティにもよる）、写しの番地の RCO（2.5）、LINE_CMP と VPR の書込みの終わり（5.0）、VIDEO_IRQ・LINE の読出しの DTACK（3.0。ADEC0 の 25 と 74LS138 の /G2A の 38 は hostbus.md §09 の値。入力の窓の r_dtack は CPU の立上りから数えて 9.0）。
 - b_cs_rw は、CS の 74S74 がなければ −11.5 ns になる。DR-016 の「S4 の立上りで CS を登録する」は、R/W が 74S157 を通る分を数えていなかった（DR-158）。p_rw も、R/W を VDC に通すと −4 ns になるので、VPC に直に入れた（DR-161）。
 
 ## 10　エミュレータとの関係と確かめ方
 
 - エミュレータ（acrtc.rs、console.rs）は、04 の規則に合わせた（DR-159）：
   - ABR の FS・FSD・FO を 16 MHz の縁ごとに進め（P1A の DACKN が出ている間と、その後に戻るまで）、ACRTC の DACK は FO の縁の 15 ns 後（ABR の tCO の最大）に出す。前は P1A の縁の 20 ns 後に出していたので、DACK は 3 縁遅くなった。
-  - 同期化に入る DTACK は ACRTC の DTACK と FO の OR（74S32、7 ns）。前の語の DTACK の残りは見ない。
+  - 同期化に入る DTACK は ACRTC の DTACK と FO の OR（74ALS32、14 ns [V]。DR-203）。前の語の DTACK の残りは見ない。
   - 68000 の ACRTC のアクセスは、S4 からの偶数の縁で、FS も FSD も出ていなければ CQ を立てる（`AcrtcBridge::cpu_begin`・`cpu_cq`）。CS は CQ の縁の半周期＋20 ns 後、T1 はその 40 ns 後以降の最初の 2CLK の立上りで、ACRTC のレジスタを T1 の立上りで読み書きする。DTACK は T1 の次の立上りの後の tDTKZL 35 ns、ADC 12.5 ns（中央の値）、68000 のセットアップ 20 ns の後の立下りで認識する。CQ は、AS の戻りを次の S0 の縁で見るとして、そこで戻す [P]（回路では AS↑ の遅れで S2 の縁になりうる。12）。
   - バイトの読出しは ACRTC に届かずバスエラー。バイトの書込みは同じバイトを並べた語を ACRTC に書き、バスエラーで終わる（その 67 クロックの間 CQ が立つ）。
   - VRAM の側（03）はサイクルの単位で、VTM の位相ごとには動かさない。VRAM のアクセス時間の模型（DR-083）の窓（読みの CAS↓ は中央＋40 ns など）は、工場出荷のクロックで 03 の位相と数 ns しか違わないが、クロックを上げたときの伸び方が違う [V]（12）。
@@ -447,7 +447,7 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 | 74S244 | 2 | 描画の読出しの緩衝器 |
 | 74S157 | 1 | R/W・RS の切替（2 個余る） |
 | 74S74 | 2 | CS の半周期の遅れと HS1、DCK と AV |
-| 74S32 | 1 | CS（CQ と AS）、DTF（ACRTC の DTACK と FO）。2 個余る |
+| 74ALS32 | 1 | CS（CQ と AS）、DTF（ACRTC の DTACK と FO）。2 個余る（DR-203 で 74S32 から） |
 | 74S260 | 1 | 窓の中の番地（Z1 は A6–A2、Z2 は A11–A7。Z2 は VDC も使う） |
 | 74S00 | 1 | 74LS194 の S0・S1、74LS169 の /LOAD（1 個余る） |
 | 74LS245 | 2 | CPU のデータ |
@@ -464,7 +464,7 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 | 74LS688 | 1 | LINE と LINE_CMP の比較 |
 | 抵抗 | 27 | DAC 12（2.0 kΩ、3.9 kΩ、8.2 kΩ、16 kΩ を 3 組）と引下げ 3（270 Ω）、表の出力の引下げ 12（1 kΩ）。PAL の空き入力などの引上げは配置で決める [P] |
 
-- 74S32 の余り（2 個）は、Staging の部の余り（74S32 2 個。staging.md §08）と合わせれば 1 個減らせる。74S74 の余りは v0.1 では 1 個あったが、HS1 に使った。74S00 の余りの 1 個も、ほかのブロックと分け合える。74LS175 は、ブリッジの 2 個が C16、出力の段の 1 個が DCK で時計が違うので、余りを分け合えない。基板の上の配置が離れるので、決めるのは配置のとき [O]（OI-113）。
+- 74ALS32 の余り（2 個）は、Staging の部の余り（74S32 2 個。staging.md §08）と合わせれば 1 個減らせる（型番が違うので、合わせるなら遅いほうの値で数え直す）。74S74 の余りは v0.1 では 1 個あったが、HS1 に使った。74S00 の余りの 1 個も、ほかのブロックと分け合える。74LS175 は、ブリッジの 2 個が C16、出力の段の 1 個が DCK で時計が違うので、余りを分け合えない。基板の上の配置が離れるので、決めるのは配置のとき [O]（OI-113）。
 - A の回路図（DR-185）：分け合う 74S74（ブリッジの CS と HS1）は U84、74S260 は U162。模型では両方にあるので、結線表で片方を載せない。番号は VRAM の側 U101–U125、出力の側 U131–U162、ブリッジ U82–U94、ACRTC U204、BA7230LS U205。色副搬送波の ÷6 は 74S175 の 3 段のジョンソンカウンタ（U163。デューティ 50 %）。BA7230LS のまわりの値は DR-185 (8)、確かめていない点は OI-127。
 - Am27LS03 は 74LS189 と同じピンで、書込みの間の出力（浮く）を AMD の 1984 年の資料が書いているので選んだ [P]。日立の HD74LS189 など、ほかの会社の 74LS189 の書込みの間の出力は [V]（12）。
 
@@ -474,14 +474,14 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 
 - [V] 描画の読出しの緩衝器（74S244）を φ1 で戻すので、ACRTC が次のサイクルの番地を MAD に出し始める時刻と重なりうる。重なりは最大 約 74 ns（τ＋tCO＋74S244 の離れ）から ACRTC の出始めの時間を引いたもので、出始めの最小は資料にない。φ0 で戻すと tMRDH が取れない。
 - [V] 16 MHz の発振器のデューティ（45〜55 % とした）。CS の 74S74 の余裕（10.1 ns）と、表のパレットの WE の幅（2.5 ns）が決まる。
-- [V] 68000 の AS と DS が同時に戻るとした（CPU の書込みのデータの保持、13.0 ns）。
+- [V] 68000 の AS と DS が同時に戻るとした（CPU の書込みのデータの保持、6.0 ns）。74ALS32 の遅れの最大（14 ns とした）も、この余裕に効く（DR-203）。
 - [V] AS の戻りを見る縁：AS↑ は S7 の立下りの 0〜79 ns 後で、ABR・VPC は S0 か S2 の縁で見る。どちらでも回路は正しく、CQ の長さ（Fabric の待ち）と、写しの始まりが 2 縁変わる。エミュレータは S0 とした [P]。HDL の模型で S2 になると、写しの始まりが 1 スロット遅れ、そこで待つパレットの書込みの待ちが 2 増えた（10。DR-167）。
 - [V] CPU の読出しのデータが DTACK より先に出る時間（tDTKDL）と、DMA の読出しの ACRTC の離れ（tRDZ を DACK↑ から数えた）は、台帳の値の読み方による。
 - [V] IL の保持（RHN を q0 の縁で戻す）は、FD の線の容量と U45 の替わりの遅れに頼る（staging.md §09 と同じ）。
 - [V] リフレッシュの番地が MAD7–0 に出ること（emulator.md §03）。
 - [V] エミュレータの VRAM のアクセス時間の模型（DR-083）の窓を、03 の位相に合わせていない。
 - [V] ACRTC が横のズームの繰り返しのサイクルに AS を出さないこと（台帳 HD63484.md §7 の 9）。出すなら、2 つ目からのサイクルも VQ になって語を読み込み直し、画素が 0 からやり直す。そのときは VQ を 74LS169 の数え（HZ の組の頭）で門をする [O]。
-- [V] 台帳にない ACRTC の時間：AS↓ の遅れ（o_as の余裕 26.7 ns）、DISP・CUD・VSYNC の遅れ（o_pins）。どちらも 70 ns とした。68000 の tCLDO（書込みのデータ。p_wb_data）も 70 ns とした。
+- [V] 台帳にない ACRTC の時間：AS↓ の遅れ（o_as の余裕 17.7 ns。ASVB の 74S244 を含む）、DISP・CUD・VSYNC の遅れ（o_pins）。どちらも 70 ns とした。68000 の tCLDO（書込みのデータ。p_wb_data）も 70 ns とした。
 - [V] 余裕の薄い経路：表のパレットの WE の幅（p_wf_width 2.5 ns。Am27LS03 の tWP 45 ns）、写しの番地の RCO（p_crco 2.5 ns）、LINE_CMP と VPR の書込みの終わり（p_cmp 5.0 ns。VDC の戻りがデータの替わりより先であることに頼る）。
 - [V] クロックの領域の替わり目の準安定：HS1（HSYNC を C16 で取る。p_hs1 の残り 28.5 ns）、VPR が C16 で見る VBE・HB・HBQ・EQN（どれも 1 ドット以上続くが、取った縁で準安定になりうる）。
 - [V] DAC の精度：抵抗の比（E24 の 2.0：3.9：8.2：16）、74LS374 の High の電圧のばらつき（2.7〜3.4 V）と Low の電圧が黒に乗る分。BA7230LS の PCP のクランプで黒が合うかは実物で確かめる。

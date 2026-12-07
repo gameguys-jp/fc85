@@ -1,11 +1,11 @@
-// A 基板の映像の部の ACRTC のブリッジの模型（docs/spec/video.md §04。DR-168）：ABR・ADC と、CS の 74S74・74S32、
+// A 基板の映像の部の ACRTC のブリッジの模型（docs/spec/video.md §04。DR-168）：ABR・ADC と、CS の 74S74・74ALS32、
 // R/W・RS の 74S157、CPU のデータの 74LS245×2、Fabric のデータの 74LS373×2・74LS244×2、同期化の 74LS175×2。
 // ACRTC（HD63484）と B 基板（P1A と Fabric の OP・FD）は試験台が記録からピンを出す。
 //
 // - 部品は video.md §02・§11 の表のとおり。PAL は video_pal.v（tools/video/pal/video.pal から生成）、TTL は
 //   tests/hostbus_hdl/ttl.v。
 // - 74S260（Z1・Z2）と 74S74 は、基板では VDC・HS1 と分け合う（video.v）。ここでは別に置く。
-// - CS の 74S74 の CLK→Q を 20 ns とし、CS↓ を CQ の縁の 51.25 ns 後にする（エミュレータの T_CS。74S32 は 0）。
+// - CS の 74S74 の CLK→Q を 20 ns とし、CS↓ を CQ の縁の 51.25 ns 後にする（エミュレータの T_CS。74ALS32 は 0）。
 // - 74LS175 の D は 10 ns 遅らせて入れる（151 単位。エミュレータの LS の判定点：縁の 10 ns 前までに変わった値を
 //   取る）。ほかの部品の遅れは 0。
 // - Fabric の RS は GND [P]（ACRTC は DMA のサイクルで RS を見ない）。74S157 の残りの 2 個は使わない。
@@ -68,7 +68,8 @@ module vbridge (
         .RW(rw), .CQN(cqn), .FSN(fsn), .FSDN(fsdn), .FON(fon), .RL(rl), .RHN(rhn), .FWN(fwn), .WQN(wqn));
     assign dackn = fon;
 
-    // CS：CQN を C16N の立上りで 74S74 に取り直し、74S32 で ASN と OR する
+    // CS：CQN を C16N の立上りで 74S74 に取り直し、74ALS32 で ASN と OR する（74S32 の入力の 2 mA は ACRTC の DTACK と
+    // 68000 の AS に重いので ALS にした。DR-203）
     wire cqdn, cq_nc;
     ttl_74s74 #(.TPD(20.0), .INIT(2'b01)) u_cs (
         .clk({1'b0, ~c16}), .prn(2'b11), .clrn(2'b11), .d({1'b0, cqn}), .q({cq_nc, cqdn}), .qn());

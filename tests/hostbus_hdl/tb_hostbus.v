@@ -60,6 +60,13 @@ module tb_hostbus;
     reg dout_en = 1'b0;
     wire [15:0] d;
     assign d = dout_en ? dout : 16'hzzzz;
+    // A 基板の D15–D8 の引上げ（RN4。DR-203）
+    genvar pi;
+    generate
+        for (pi = 8; pi < 16; pi = pi + 1) begin : dpu
+            pullup p (d[pi]);
+        end
+    endgenerate
     reg hsync = 1'b0;
     reg cartpn = 1'b1;
     reg iodtk = 1'b0, brg = 1'b0;
@@ -81,8 +88,15 @@ module tb_hostbus;
     wire [7:0] win_n;
     reg reset_cpu = 1'b0;   // 68000 の RESET 命令（開放の線を下げる）
     assign resetn = reset_cpu ? 1'b0 : 1'bz;
+    // A 基板の 74S244（amain.v の U_LA0・U_LA1 と U_MB の WE。DR-203）
+    wire [16:1] la;
+    wire [7:0] mb_y;
+    ttl_74s244 u_la0 (.gn(2'b00), .a(a[8:1]), .y(la[8:1]));
+    ttl_74s244 u_la1 (.gn(2'b00), .a(a[16:9]), .y(la[16:9]));
+    ttl_74s244 u_mb (.gn(2'b00), .a({7'd0, rw}), .y(mb_y));
     hostbus dut (
-        .c16(c16), .por_rc(por_rc), .a(a), .fc(fc), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .d(d),
+        .c16(c16), .por_rc(por_rc), .a(a), .la(la), .fc(fc), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw),
+        .web(mb_y[0]), .d(d),
         .clk8(clk8), .dtackn(dtackn), .berrn(berrn), .vpan(vpan), .ipln(ipln), .resetn(resetn), .haltn(haltn),
         .hsync(hsync), .cartpn(cartpn), .iodtkn(iodtkn), .dtkn(dtkn), .sdtkn(sdtkn), .iovpan(iovpan),
         .brgn(brgn), .irqn(irqn),
@@ -117,7 +131,7 @@ module tb_hostbus;
         end
     endgenerate
     staging stg (
-        .c16(c16), .clk8(clk8), .f1(f1), .f0(f0), .xwn(xwn), .a(a[15:1]), .asn(asn), .udsn(udsn), .ldsn(ldsn),
+        .c16(c16), .clk8(clk8), .f1(f1), .f0(f0), .xwn(xwn), .a(la[15:1]), .asn(asn), .udsn(udsn), .ldsn(ldsn),
         .d(d), .cromn(cromn), .soen(soen), .croen(croen), .dtkn(dtkn), .sdtkn(sdtkn), .rq0n(frq0n), .rq9n(frq9n),
         .opw(fopw), .opword(fopword), .pa(fpa), .fd(fd));
 
@@ -411,8 +425,8 @@ module tb_hostbus;
                     if (off == 5'h18 && irqn[1] === 1'b0) inp_irqs = inp_irqs + 1;
                 end
             end
-            // ACIA の読出し：D15–D8 は誰も出さない（ACIA は入れていない）。D7–D0 は staging の引上げ
-            if (inp && v_rw && v_kind == "V" && d !== 16'hzzFF) begin
+            // ACIA の読出し：D15–D8 は誰も出さない（ACIA は入れていない。基板の引上げで H）。D7–D0 も誰も出さない
+            if (inp && v_rw && v_kind == "V" && d !== 16'hFFzz) begin
                 fail(E_ACIA_D, "");
                 if (errors <= 10) $display("  D %04X", d);
             end

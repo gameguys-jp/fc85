@@ -496,6 +496,8 @@ TIMES = {
     'PULLUP_1K': 35.0, 'PULLUP_ADC': 40.0,
     # 入力基板へのコネクタと配線の遅れ（CLK8 と信号）[P]
     'SKEW': 3.0,
+    # 入力基板の AS と A6–A1 は、A 基板の 74LS244（B へと同じ緩衝した線）を通る（DR-203）[D TITTL81]
+    'ABUF': 18.0,
 }
 
 
@@ -516,8 +518,8 @@ def budget():
          5 * H - t['DICL'], inp + sk + t['PAL_TPD'] + t['S258_EN'] + sk),
         ('r_axis', 'AXIS：AX0N・AX1N（S2 から）→ 74LS670 の /GR → 68000（tDICL）',
          5 * H - t['DICL'], inp + sk + t['PAL_TPD'] + t['LS670_EN'] + sk),
-        ('r_axis_rs', 'AXIS：A2・A1（S0 の立下り＋tCLAV ＝ S2−62.5＋70）→ 74LS670 の RA・RB → 68000（tDICL）',
-         5 * H - t['DICL'], t['CLAV'] - H + t['LS670_RS'] + 2 * sk),
+        ('r_axis_rs', 'AXIS：A2・A1（S0 の立下り＋tCLAV ＝ S2−62.5＋70）→ 74LS244 → 74LS670 の RA・RB → 68000（tDICL）',
+         5 * H - t['DICL'], t['CLAV'] - H + t['ABUF'] + t['LS670_RS'] + 2 * sk),
         ('r_axis_we', 'AXIS：SEQ が AS の H を見た縁（S2 の縁が最後）の /GW↓（tCO）→ 74LS670 の出力 → 68000（S6 の後の立下り、tDICL）',
          5 * H - t['DICL'], sk + t['PAL_TCO'] + t['LS670_WQ'] + sk),
         ('r_status', 'STATUS・ENABLE：IRQ の保留（CLK8↑＋tCO）→ IRD → 68000（立下り、tDICL）',
@@ -529,13 +531,13 @@ def budget():
          P8 - t['PAL_TSU'], t['CHSL'] + sk + t['PAL_TPD']),
         ('w_dtack', '書込みの DTACK：WQ（CLK8↑＋tCO）→ 74S03 → IODTKN → 74S11 → 68000（その立下り、tASI）',
          H - t['ASI'], sk + t['PAL_TCO'] + t['S03'] + sk + t['S11']),
-        ('w_release', 'DTACK の戻り：AS↑ → 74S03（AS）→ 74S03（IODTKN）→ 引上げ（tSHDAH）',
-         t['SHDAH'], 2 * t['S03'] + t['PULLUP_1K'] + sk),
+        ('w_release', 'DTACK の戻り：AS↑ → 74LS244 → 74S03（AS）→ 74S03（IODTKN）→ 引上げ（tSHDAH）',
+         t['SHDAH'], t['ABUF'] + 2 * t['S03'] + t['PULLUP_1K'] + sk),
         ('w_next', '次のサイクル：前の書込みの WQ が S2 の縁（＋tCO）まで残り、新しい AS と 74S03 で重なると DTACK に'
          'ひげが出うる。ひげの終わり（WQ↓ → 74S03 → 引上げ → 74S11）が S4 の立下り（tASI）より先',
          3 * H - t['ASI'], sk + t['PAL_TCO'] + t['S03'] + t['PULLUP_1K'] + sk + t['S11']),
-        ('w_wsn_off', 'WSN の戻り：AS↑（S7 の立下り＋tCLSH）→ DEC → 次の S2 の縁（tSU）。WQ と W がその縁で落ちる',
-         3 * H - t['PAL_TSU'], t['CLSH'] + sk + t['PAL_TPD']),
+        ('w_wsn_off', 'WSN の戻り：AS↑（S7 の立下り＋tCLSH）→ 74LS244 → DEC → 次の S2 の縁（tSU）。WQ と W がその縁で落ちる',
+         3 * H - t['PAL_TSU'], t['CLSH'] + t['ABUF'] + sk + t['PAL_TPD']),
         ('w_data', 'W1C・許可のデータ：D（S3 の立下り＋tCLDO 70）→ IRQ（S4 の 1 クロック後の立上り、tSU）',
          3 * H - t['PAL_TSU'], 70.0 + sk),
         # ---- 同期化と割込み
@@ -547,7 +549,7 @@ def budget():
          P8, t['PAL_TCO'] + t['S03'] + sk),
         # ---- AXIS の掃引
         ('seq_es', 'EOC → ES（準安定の解ける時間の残り）→ S2–S0（次の縁、tSU）', P8 - t['PAL_TSU'], t['PAL_TCO']),
-        ('seq_as', 'AS（CLK8↑＋tCHSL）→ SEQ（次の縁、tSU）', P8 - t['PAL_TSU'], t['CHSL'] + sk),
+        ('seq_as', 'AS（CLK8↑＋tCHSL）→ 74LS244 → SEQ（次の縁、tSU）', P8 - t['PAL_TSU'], t['CHSL'] + t['ABUF'] + sk),
         ('seq_ale', 'INC↓（tCO）→ 74LS393（→ QC）→ 引上げ → ADC の ADD → ALE↑（2 縁後、ts）',
          2 * P8 - t['ADC_TS'], t['PAL_TCO'] + t['LS393_QD'] + t['PULLUP_ADC']),
         ('seq_start', 'START・ALE の幅（3 縁。立上りは tCO の最大と引上げ、立下りは tCO の最小 0）≧ tWS・tWALE',

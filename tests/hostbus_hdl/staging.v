@@ -2,7 +2,7 @@
 // B 基板の側（STB0 の RQ0N・RQ9N、OP の向き・幅、PA、U45–U47 の A 基板の側の FD）は試験台が受け持つ。
 //
 // 部品（staging.md §08）：PAL×2（staging_pal.v の STC・CRA）、HM6264P-10×8、MBM27256-20、74S158×4、74S157×4、
-// 74S373×4、74LS245×3、74S244×2、74LS373、74S74×2、74S04、74S32、74S11、D7–D0 の引上げ。部品の番号はまだ
+// 74S373×4、74LS245×3、74S244×2、74LS373、74LS244、74S74×2、74S04、74S32、74S11。部品の番号はまだ
 // 振っていないので、インスタンスの名前は役目で付けた。
 //
 // - 74S158×4（m158）：選択は STC の SEL（High で CPU）。A の入力が Fabric の PA15–PA1、B の入力が CPU の A15–A1。
@@ -20,7 +20,7 @@
 //   Fabric の書込みの緩衝器（FD から SD、/G は FWBN）。
 // - 74S157×4（m157）：文字 ROM の番地。選択は CRA の MS（High で Fabric の PA14–PA0、Low で CPU の A15–A1）。
 //   MBM27256（rom）の /CE・/OE は接地。74LS245（rfd）：ROM から FD の上位（/G は RBOEN）。74LS373（lat_r）：
-//   ROM から D15–D8（LE は CLE、/OE は ADEC1 の CROEN）。D7–D0 は引上げ（pullup）。
+//   ROM から D15–D8（LE は CLE、/OE は ADEC1 の CROEN）。D7–D0 は 74LS244（ffb）が $FF を出す（/G は CROEN。DR-203）。
 // - 確かめ（errors）：SD の線の出し手が 2 つ以上（RAM、74LS245、74S244）、FD の線の出し手が 2 つ以上（FD の
 //   ラッチ、ROM の 74LS245）。HM6264 は書込みの間の番地の変わりと /OE（hm6264 の errors）。
 
@@ -140,13 +140,8 @@ module staging (
     mbm27256 rom (.a(rom_a[14:0]), .q(rom_q));
     ttl_74ls245 rfd (.dir(1'b1), .gn(rboen), .a(rom_q), .b(fd[15:8]));
     ttl_74x373 lat_r (.le(cle), .oen(croen), .d(rom_q), .q(d[15:8]));
-`ifndef SYNTHESIS
-    generate
-        for (k = 0; k < 8; k = k + 1) begin : pu
-            pullup p (d[k]);
-        end
-    endgenerate
-`endif
+    // D7–D0 の $FF：74LS244（入力は +5 V、/G は CROEN。DR-203。前は引上げの抵抗で、文字 ROM の 1 個の負荷に重かった）
+    ttl_74ls244 ffb (.gn({croen, croen}), .a(8'hFF), .y(d[7:0]));
 
 `ifndef SYNTHESIS
     // ---------------------------------------------------------------- 確かめ

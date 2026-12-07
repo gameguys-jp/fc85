@@ -426,8 +426,8 @@ def run_bridge(pals, rng, edges, p_dma, use_ref=True):
                 break
             owner = cyc
             cyc.cq = n
-            # CS：CQN を C16N の立上り（デューティ 45〜55 %、74S04）で 74S74 に取り、74S32 で ASN と OR する
-            cs = t + rng.uniform(0.45, 0.55) * P + rng.uniform(0, 4.5) + rng.uniform(0, 9) + rng.uniform(0, 7)
+            # CS：CQN を C16N の立上り（デューティ 45〜55 %、74S04）で 74S74 に取り、74ALS32 で ASN と OR する（DR-203）
+            cs = t + rng.uniform(0.45, 0.55) * P + rng.uniform(0, 4.5) + rng.uniform(0, 9) + rng.uniform(0, TIMES['ALS32'])
             t1 = first_rise(cs + 40)
             cyc.dtk = t1 + P2 + rng.uniform(0, 70)
             cyc.iod = cyc.dtk + rng.uniform(0, 25)
@@ -638,6 +638,9 @@ TIMES = {
     'LS244_DIS': 25.0, 'LS245_DATA': 12.0, 'LS245_EN': 40.0, 'LS175_CQ': 25.0, 'LS175_TSU': 20.0,
     # B 基板（fabric.md）：SCLK（TIM の tCO）、OP（74LS377）、書込みのデータ（A 基板の FD）、IL、U45
     'SCLK': 15.0, 'LS377_CQ': 27.0, 'FD_WDATA': 122.0, 'IL_TSU': 20.0, 'U45': 12.0,
+    # DR-203：CS の OR（U85）は 74ALS32。TI の 1984年の案内は典型 5.5 ns だけで、最大は 14 ns とした [V]。
+    # 番地の 74S244（LA）の最大 [D TITTL85V2 p.3-821]
+    'ALS32': 14.0, 'LA_BUF': 9.0,
 }
 
 
@@ -646,7 +649,7 @@ def budget():
     t = TIMES
     T = TAU
     tco = t['V_TCO']
-    cs_up = t['T_DIV'] + t['CLSH'] + t['S32']          # S7 の立下りから CS↑（AS↑＋74S32）
+    cs_up = t['T_DIV'] + t['CLSH'] + t['ALS32']        # S7 の立下りから CS↑（AS↑＋74ALS32）
     rows = [
         # ---- VRAM（VTM、74S373×2、74S244×2、HM4864A-12×16）
         ('v_addr_su', 'ACRTC の番地（2CLK↓＋tMAD）→ 74S373（RAS↓ ＝ φ3 で閉じる、tSU）',
@@ -686,15 +689,15 @@ def budget():
         # ---- ブリッジ：CPU（S0 の縁から）
         ('b_cs_rw', 'CPU の R/W（S2＋t_div＋tCHRL）→ 74S157 → ACRTC。CS↓（S4 の縁の半周期後、tRWS）',
          4 * P + t['DUTY_MIN'] * P - t['RWS'], 2 * P + t['T_DIV'] + t['CHRL'] + t['S157_DATA']),
-        ('b_cs_rs', 'CPU の A1（S1＋t_div＋tCLAV）→ 74S157 → RS。CS↓（tRSS）',
-         4 * P + t['DUTY_MIN'] * P - t['RSS'], P + t['T_DIV'] + t['CLAV'] + t['S157_DATA']),
+        ('b_cs_rs', 'CPU の A1（S1＋t_div＋tCLAV）→ 74S244（LA）→ 74S157 → RS。CS↓（tRSS）',
+         4 * P + t['DUTY_MIN'] * P - t['RSS'], P + t['T_DIV'] + t['CLAV'] + t['LA_BUF'] + t['S157_DATA']),
         ('b_cs_sel', '切替（FS の戻り＋tCO）→ 74S157 の選択 → R/W・RS。2 縁後の CQ の CS↓（tRWS）',
          2 * P + t['DUTY_MIN'] * P - t['RWS'], t['PAL_TCO'] + t['S157_SEL']),
         ('b_cs_half', 'CQN（縁＋tCO）→ 74S74（C16N の立上り、tSU）', t['DUTY_MIN'] * P - t['S74_TSU'], t['PAL_TCO']),
-        ('b_cs_hold', 'CS↑（AS↑＋74S32）→ 切替が Fabric に替わる縁（S7 の立下りの 2 縁後、tRWH・tRSH）',
+        ('b_cs_hold', 'CS↑（AS↑＋74ALS32）→ 切替が Fabric に替わる縁（S7 の立下りの 2 縁後、tRWH・tRSH）',
          2 * P - t['RWH'], cs_up),
-        ('b_cs_wdata', '書込みのデータの保持：CS↑（AS↑＋74S32）＋tWDH ≦ DS↑＋tSHDO（AS と DS は同時とする）',
-         t['SHDO'], t['S32'] + t['WDH']),
+        ('b_cs_wdata', '書込みのデータの保持：CS↑（AS↑＋74ALS32）＋tWDH ≦ DS↑＋tSHDO（AS と DS は同時とする）',
+         t['SHDO'], t['ALS32'] + t['WDH']),
         ('b_cpu_read', 'ACRTC の読出しのデータ（DTACK より先、tDTKDL）→ 74LS245 → 68000（認めた立下りの 2 縁後、tDICL）',
          2 * P - t['DICL'], t['LS245_DATA']),
         # ---- ブリッジ：Fabric（書いた縁から）

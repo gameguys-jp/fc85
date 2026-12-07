@@ -254,18 +254,25 @@ class Boards(unittest.TestCase):
     def test_a(self):
         n = netlist.build('a')
         self.assertEqual(n.errors, [])
-        self.assertEqual(len(n.parts), 409)
+        self.assertEqual(len(n.parts), 419)
         refs = [r for s in n.sheets for r in s['refs']]
         self.assertEqual(len(n.sheets), 7)
         self.assertEqual(sorted(refs), sorted(n.parts))
-        # B とのケーブルの番地は A の 74LS244 の出力（B の J1 の 31 番 ＝ A1）。拡張の端子も同じ線
+        # B とのケーブルの番地は A の 74LS244 の出力（B の J1 の 31 番 ＝ A1）。拡張の端子と入力基板も同じ線（DR-203）
         self.assertIn(('J1', '31'), n.nets['BA1'])
         self.assertIn(('U78', '18'), n.nets['BA1'])
         self.assertIn(('J8', '23'), n.nets['BA1'])
+        self.assertIn(('J6', '17'), n.nets['BA1'])
+        # 基板の中の番地は 74S244（U95・U96）の LA。CPU の A1 は緩衝器の入力だけ（DR-203）
+        self.assertIn(('U95', '18'), n.nets['LA1'])
+        self.assertIn(('U97', '18'), n.nets['C16'])
+        self.assertIn(('X1', '8'), n.nets['C16OSC'])
         # 映像とブリッジが分け合う 74S74（U84）：1 個目の CLK は C16N、2 個目は 16 MHz で HSYNC を取る
+        # （74S244 で緩衝した HSB。DR-203）
         self.assertIn(('U84', '3'), n.nets['C16N'])
         self.assertIn(('U84', '11'), n.nets['C16'])
-        self.assertIn(('U84', '12'), n.nets['HSYNC'])
+        self.assertIn(('U84', '12'), n.nets['HSB'])
+        self.assertIn(('U97', '4'), n.nets['HSYNC'])
         # 分け合う 74S260（U162）の Z1 はブリッジの ADC へ。ブリッジの模型の 74S260 は載せない
         self.assertEqual(sorted(n.nets['Z1']), [('U162', '5'), ('U83', '2')])
         # MIDI OUT は 7407 の 3 個目

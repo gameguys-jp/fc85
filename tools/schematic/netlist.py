@@ -175,6 +175,13 @@ class Netlist:
                 self.keyname[b] = s if len(short[s]) == 1 else pretty(n)
         else:
             self.keyname = {b: pretty(n) for b, n in self.keyname.items()}
+        # 名前を決めて残す線（[hdl.names]。HDL の名前 → 線の名前）。模型を直してブロックの名前が重ならなくなっても、
+        # 盤の線の名前を変えない（変わると、盤に引いた線を引き直すことになる。DR-203）
+        for hn, nn in h.get('names', {}).items():
+            if hn not in self.byname:
+                self.errors.append(f'[hdl.names] の {hn} が模型にない')
+                continue
+            self.keyname[self.byname[hn]] = nn
         # どの部品がどの bit に触るか（基板の境を見るため）。[hdl.shared] の部品（2 つのブロックの模型がそれぞれ
         # 持つが、基板では 1 個を分け合うものの片方）は載せず、境にも数えない。使う側は override でつなぎ替える
         board_cells = h['parts']

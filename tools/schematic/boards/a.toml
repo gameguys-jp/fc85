@@ -5,6 +5,7 @@
 # 線の名前：小文字は HDL の線の名前、大文字は新しい線。部品の番号：CPU・メモリ部は模型の u1–u23 のまま（u14–u17 は
 # 74S153、遅延線は DL1）、Main RAM は U25–U40、Staging は U41–U74、入出力と緩衝器は U75–U81、ブリッジは U82–U94、
 # 映像の VRAM の側は U101–U125、出力の側は U131–U162、副搬送波の ÷6 は U163、模型にない IC は U201 から。
+# 負荷を分ける緩衝器（DR-203）は U95–U97（番地と雑用の 74S244）と U98（D7–D0 の $FF の 74LS244）。
 
 title = "A 基板"
 project = "hardware/pcb/a/fc85_a.kicad_pro"
@@ -112,6 +113,7 @@ flatten = ["hostbus", "staging", "inp_a", "video", "vbridge"]
 "u_stg.r3l" = { ref = "U72", part = "HM6264P-10" }
 "u_stg.r3h" = { ref = "U73", part = "HM6264P-10" }
 "u_stg.rom" = { ref = "U74", part = "MBM27256-20" }
+"u_stg.ffb" = { ref = "U98", part = "74LS244" }
 "u_ia.u22" = { ref = "U75", part = "PAL16L8A", pal = "tools/input/pal/input.pal:BUF" }
 "u_ia.u23" = { ref = "U76", part = "74LS245" }
 "u_ia.u24" = { ref = "U77", part = "74LS245" }
@@ -119,10 +121,13 @@ flatten = ["hostbus", "staging", "inp_a", "video", "vbridge"]
 "u_ab1" = { ref = "U79", part = "74LS244" }
 "u_ab2" = { ref = "U80", part = "74LS244" }
 "u_xb" = { ref = "U81", part = "74LS244" }
+"u_la0" = { ref = "U95", part = "74S244" }
+"u_la1" = { ref = "U96", part = "74S244" }
+"u_mb" = { ref = "U97", part = "74S244" }
 "u_vb.u_abr" = { ref = "U82", part = "PAL16R8A", pal = "tools/video/pal/video.pal:ABR" }
 "u_vb.u_adc" = { ref = "U83", part = "PAL16L8A", pal = "tools/video/pal/video.pal:ADC" }
 "u_vb.u_cs" = { ref = "U84", part = "74S74" }
-"u_vb.u_or" = { ref = "U85", part = "74S32" }
+"u_vb.u_or" = { ref = "U85", part = "74ALS32" }
 "u_vb.u_sel" = { ref = "U86", part = "74S157" }
 "u_vb.u_cb0" = { ref = "U87", part = "74LS245" }
 "u_vb.u_cb1" = { ref = "U88", part = "74LS245" }
@@ -196,12 +201,16 @@ flatten = ["hostbus", "staging", "inp_a", "video", "vbridge"]
 "u_vid.u_hs1" = "HS1 は ACRTC のブリッジの CS の 74S74（U84）の 2 個目"
 "u_vb.u_z" = "ブリッジの Z1・Z2 は映像の 74S260（U162）"
 
+# 名前を残す線：DR-203 で CPU・メモリ部の WEN が WEB になり、映像の WEN だけが残って名前が短くなるのを止める
+[hdl.names]
+"u_vid.wen" = "U_VID_WEN"
+
 # 模型が ce（クロックの許可）で書いたクロック、分け合う部品、余りのゲートのつなぎ替え
 [hdl.override]
 "u_hb.u6.clk" = "clk8"                 # BCT は CPU の立上り（模型は 16 MHz と ce＝/CLK8）
 "u_vb.u_cs.clk[0]" = "u_stg.c16n"      # CS の 74S74 は C16N（Staging の 74S04。模型は ~c16）
 "u_vb.u_cs.clk[1]" = "c16"             # 2 個目は映像の HS1（HSYNC を 16 MHz で取る。video.md §08）
-"u_vb.u_cs.d[1]" = "hsync"
+"u_vb.u_cs.d[1]" = "hsb"               # HSYNC は U97 で緩衝して取る（DR-203）
 "u_vb.u_cs.q[1]" = "u_vid.hs1"
 "u_vb.u_adc.Z1" = "z1"
 "u_vb.u_adc.Z2" = "z2"
@@ -229,11 +238,11 @@ pins = [[20, "romn"], [22, "roen"]]
 bus = [["a", [10, 9, 8, 7, 6, 5, 4, 3, 25, 24, 21, 23, 2, 26, 27], 1], ["d", [11, 12, 13, 15, 16, 17, 18, 19], 8]]
 
 # ---------------------------------------------------------------- 発振器とリセット（hostbus.md §03、DR-035）
-[[part]]   # 16 MHz（CPU・Fabric・ACIA。ジャンパは置かない。DR-035 (2)）。1 番は使わない
+[[part]]   # 16 MHz（CPU・Fabric・ACIA。ジャンパは置かない。DR-035 (2)）。1 番は使わない。出力は U97 で緩衝して C16（DR-203）
 ref = "X1"
 part = "OSC_DIP14"
 value = "16MHz"
-pins = [[8, "c16"]]
+pins = [[8, "c16osc"]]
 nc = [1]
 
 [[part]]   # 21.47727 MHz（映像）
@@ -385,11 +394,11 @@ part = "NETTIE"
 pins = [[1, "GND"], [2, "AGND"]]
 
 # ---------------------------------------------------------------- 入力基板のヘッダ（入力基板の J1 と同じ並び。DR-165）
-[[part]]   # A の上面のピンヘッダ（入力基板の下面のソケットが差さる）
+[[part]]   # A の上面のピンヘッダ（入力基板の下面のソケットが差さる）。AS と A6–A1 は B と同じ緩衝した線（DR-203）
 ref = "J6"
 part = "HEADER_2x30"
 mate = "input:J1"
-rename = { "rstn" = "prstn", "extrig" = "EXTRIG" }
+rename = { "rstn" = "prstn", "extrig" = "EXTRIG", "asn" = "basn", "a" = "ba" }
 
 # ---------------------------------------------------------------- カートリッジ（差込み口の代わり。形とピンは保留 [P]。DR-185）
 [[part]]   # カートリッジは CPU のバスに直につなぐ。CARTPN はカートリッジが接地する
@@ -405,16 +414,18 @@ part = "EDGE_2x40"
 pins = [[1, "GND"], [2, "GND"], [3, "+5V"], [4, "+5V"], [5, "+12V"], [6, "-12V"], [7, "bd[0]"], [8, "bd[1]"], [9, "bd[2]"], [10, "bd[3]"], [11, "bd[4]"], [12, "bd[5]"], [13, "bd[6]"], [14, "bd[7]"], [15, "bd[8]"], [16, "bd[9]"], [17, "bd[10]"], [18, "bd[11]"], [19, "bd[12]"], [20, "bd[13]"], [21, "bd[14]"], [22, "bd[15]"], [23, "ba[1]"], [24, "ba[2]"], [25, "ba[3]"], [26, "ba[4]"], [27, "ba[5]"], [28, "ba[6]"], [29, "ba[7]"], [30, "ba[8]"], [31, "ba[9]"], [32, "ba[10]"], [33, "ba[11]"], [34, "ba[12]"], [35, "xa[13]"], [36, "xa[14]"], [37, "xa[15]"], [38, "xa[16]"], [39, "GND"], [40, "GND"], [41, "xa[17]"], [42, "xa[18]"], [43, "xa[19]"], [44, "basn"], [45, "budsn"], [46, "bldsn"], [47, "brw"], [48, "xexpn"], [49, "iodtkn"], [50, "irq1n"], [51, "EXTRIG"], [52, "brstn"], [53, "SCLK"], [54, "WPHN"], [55, "XD0"], [56, "XD1"], [57, "XD2"], [58, "XD3"], [59, "XD4"], [60, "XD5"], [61, "XD6"], [62, "XD7"], [63, "XSN"], [64, "OPP0"], [65, "OPP1"], [66, "OPP2"], [67, "OPP3"], [68, "XRDY"], [69, "OR10"], [70, "RST10N"], [71, "PRES8N"], [72, "PRESN10"], [73, "PRESN11"], [74, "PRESN12"], [75, "PRESN13"], [76, "PRESN14"], [77, "+5V"], [78, "PRESN15"], [79, "GND"], [80, "GND"]]
 
 # ---------------------------------------------------------------- 引上げ・引下げ（集合抵抗。1 番が共通）
-[[part]]   # 開放コレクタの線（input.md §08。OI-092）
+[[part]]   # 開放コレクタの線（input.md §08。OI-092）。IRQ4N は DOC 子基板の 4.7 kΩ だけ、IRQ5N は R32 の 10 kΩ
+           # （どちらも MOS の出し手で、1 kΩ は IOL 1.6 mA を超える。DR-203）
 ref = "RN1"
 part = "RN8"
 value = "1k"
-pins = [[1, "+5V"], [2, "iodtkn"], [3, "iovpan"], [4, "brgn"], [5, "irq1n"], [6, "irq2n"], [7, "irq3n"], [8, "irq4n"], [9, "irq5n"]]
+pins = [[1, "+5V"], [2, "iodtkn"], [3, "iovpan"], [4, "brgn"], [5, "irq1n"], [6, "irq2n"], [7, "irq3n"]]
+nc = [8, 9]
 
-[[part]]   # レベル 6・7 の線、ACRTC の DTACK（3 ステート）と DONE（開放ドレイン）
+[[part]]   # レベル 6・7 の線、ACRTC の DTACK（3 ステート）と DONE（開放ドレイン）。ACRTC の IOL 2.2 mA に合わせて 4.7 kΩ（DR-203）
 ref = "RN2"
 part = "RN4"
-value = "1k"
+value = "4.7k"
 pins = [[1, "+5V"], [2, "irq6n"], [3, "irq7n"], [4, "acdtn"], [5, "donen"]]
 
 [[part]]   # RESET・HALT、BR・BGACK、カートリッジの有無、BA7230LS の HDP・Ys（Ys の向きは [V]）
@@ -424,10 +435,18 @@ value = "4.7k"
 pins = [[1, "+5V"], [2, "resetn"], [3, "haltn"], [4, "BRN"], [5, "BGACKN"], [6, "cartpn"], [7, "BA_HDP"], [8, "BA_YSP"]]
 nc = [9]
 
-[[part]]   # 文字 ROM を読むときの D7–D0（staging.md §08）
+[[part]]   # D15–D8 の引上げ：ACIA（HD6850）の IOH 205 µA を、ほかの部品の漏れから助ける（DR-203。D7–D0 の $FF は U98）
 ref = "RN4"
 part = "RN8"
-value = "4.7k"
+value = "10k"
+pins = [[1, "+5V"]]
+bus = [["d", [2, 3, 4, 5, 6, 7, 8, 9], 8]]
+
+[[part]]   # D7–D0 の引上げ：68000 の IOH 400 µA を漏れから助ける。Boot ROM の IOL 2.1 mA とつり合う 22 kΩ
+           # （DR-203。前の 4.7 kΩ は ROM に重かった。$FF は U98 が出すので、引上げは直流だけ）
+ref = "RN7"
+part = "RN8"
+value = "22k"
 pins = [[1, "+5V"]]
 bus = [["d", [2, 3, 4, 5, 6, 7, 8, 9]]]
 
@@ -477,7 +496,8 @@ r = [["R1", "2.0k", "rgb[11]", "DAC_R"],
      ["R28", "47k", "AINL_B", "AGND"],
      ["R29", "47k", "AINR_B", "AGND"],
      ["R30", "100", "LOUTL", "LOUTL_C"],
-     ["R31", "100", "LOUTR", "LOUTR_C"]]
+     ["R31", "100", "LOUTR", "LOUTR_C"],
+     ["R32", "10k", "+5V", "irq5n"]]
 c = [["C1", "100p", "SC_R", "SC_VC"],
      ["C2", "82p", "SC_VC", "GND"],
      ["C3", "0.33u", "+12V", "GND"],
@@ -528,11 +548,15 @@ parts = ["U207"]
 rails = ["AGND", "-12V"]
 parts = ["U207"]
 
+[[decouple]]   # 負荷を分ける緩衝器（DR-203。前の番号を変えないよう最後に足す）
+rails = ["+5V", "GND"]
+parts = ["U95", "U96", "U97", "U98"]
+
 # ---------------------------------------------------------------- 回路図のシート（A0 に入らないので分ける）
 [[sheet]]
 name = "CPU とクロック"
 file = "fc85_a_cpu.kicad_sch"
-refs = ["U1-U13", "U18-U22", "U201-U203", "X1", "J5", "J18", "J19", "NT1", "RN1-RN4", "R21-R23", "C15-C20", "C22", "D1"]
+refs = ["U1-U13", "U18-U22", "U201-U203", "X1", "J5", "J18", "J19", "NT1", "RN1-RN4", "R21-R23", "C15-C20", "C22", "D1", "U95-U97", "R32", "RN7"]
 
 [[sheet]]
 name = "Main RAM"
@@ -542,7 +566,7 @@ refs = ["U14-U17", "U23", "DL1", "U25-U40"]
 [[sheet]]
 name = "Staging RAM と文字 ROM"
 file = "fc85_a_stg.kicad_sch"
-refs = ["U41-U74"]
+refs = ["U41-U74", "U98"]
 
 [[sheet]]
 name = "ACRTC とブリッジ"
