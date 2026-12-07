@@ -232,7 +232,10 @@ class Boards(unittest.TestCase):
     def test_b(self):
         n = netlist.build('b')
         self.assertEqual(n.errors, [])
-        self.assertEqual(len(n.parts), 384)
+        self.assertEqual(len(n.parts), 385)
+        # 電源の入口は J5 と J13（DR-200）
+        self.assertIn(('J13', '3'), n.nets['+5V'])
+        self.assertIn(('J13', '4'), n.nets['GND'])
         # 5 枚のシートに全部の部品が 1 回ずつ
         refs = [r for s in n.sheets for r in s['refs']]
         self.assertEqual(len(n.sheets), 5)

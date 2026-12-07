@@ -491,6 +491,10 @@ footprint = "Connector_IDC:IDC-Header_2x25_P2.54mm_Vertical"
 symbol = "Connector_Generic:Conn_01x08"
 footprint = "Connector_Molex:Molex_KK-396_5273-08A_1x08_P3.96mm_Vertical"
 
+[KK396_6]                             # 電源の 3.96 mm の 6 極（B の 2 つ目の入口。DR-200）
+symbol = "Connector_Generic:Conn_01x06"
+footprint = "Connector_Molex:Molex_KK-396_5273-06A_1x06_P3.96mm_Vertical"
+
 [HEADER_1x02]                         # 外部のクロックの入口（信号と GND）
 symbol = "Connector_Generic:Conn_01x02"
 footprint = "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
