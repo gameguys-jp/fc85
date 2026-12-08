@@ -2076,3 +2076,13 @@
 | 理由 | Konnect で SES の線を 1 本ずつ描くと、線分が数千になる。Temporal では KiCad が約 4,000 本目で落ちた（LOG-50）。KiCad の Python の取込みは KiCad 自身の読み書きなので、UUID と参照は KiCad が保つ。写しで塗り直しと DRC を確かめてから置き換えるので、元の盤は確かめた後にしか変わらない。前の線を固定にすると、確かめ済みの配線は動かず、引くのは新しい接続だけになる。In2 の費用 3 では面を切る線が 38 本に増え、C24 の +5 V のピンが面の切れ端に残った（LOG-65） |
 | 却下した案 | Konnect で 1 本ずつ描く（時間がかかり、大きい盤では KiCad が落ちるおそれ）。DOC・DSP をはじめから引き直す（足した分だけで通る）。0.15 mm に細くした線を採る（最小の線幅 0.2 mm を割る。DR-199 と同じ）。In2 の費用 3（面に島ができる） |
 | 影響 | hardware/pcb/doc・dsp（盤）、hardware/pcb/a（引き直しの途中）、docs/impl/pcb.md §05 の 9、OI-133、OI-134、LOG-65 |
+
+## DR-208　CPLD の道具の流れを B の窓で試し、Yosys・atf15xx_yosys・Microchip の fitter に 3 つの手当てをして使う
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-08 |
+| 決定 | エージェントが決めた（ユーザーが判断を任せた。要見直し）[P]。道具を落とすことと、fitter をインストーラーを走らせずに取り出すことは、ユーザーが選んだ。pcb.md §09 の「道具の流れを 1 つのブロックで試す」。(1) 道具：Yosys（OSS CAD Suite の 2026-11-23 の版。Yosys 0.71+77）、atf15xx_yosys（2025-12-30 の版。cells.lib・techmap.v と流れ）、Microchip の ATF1508 の fitter（版 1918、2007 年。ProChip Designer 5.0.1 のインストーラーから innoextract で取り出し、SHA-1 を atf15xx_yosys の README の値で確かめた）。どれもリポジトリの外に置き、`tools/cpld/fit.py` は場所を環境変数（FC85_ATF15XX・FC85_OSS_CAD）で受ける。atf15xx_yosys には利用許諾の表示がないので、ファイルを写さない。(2) 手当て：① fitter は atmel.std を作業のフォルダから探すので、写しておく。② atf15xx_yosys の cells.lib は TRI の許可の口を EN、fitter と iopadmap は ENA と書くので、EN を ENA にした写しで合成する。③ 部品の module の中の 3 状態は出力のピンの TRI に写らないので、ブロックの形（`tools/cpld/blocks/*_cpld.v`）で口にかける。(3) 確かめ方：fitter が書く Verilog の模型（.vo）の門を遅れ 0 で定義し、元の module の代わりに置いて、HDL の模型の試験台とエミュレータの記録で回す（`py tools/cpld/fit.py <ブロック>`）。(4) 結果（B の窓、module bwin。PAL 3 個と TTL 3 個）：ATF1508AS（PLCC84、-15）に入った。マクロセル 36/128（28%）、入出力のピン 55/64（85%）と専用の入力 1、FF 6、積項 111。.vo は記録 2 本（68000 のサイクル 832・824、Fabric のアクセス 22,122・22,426）でエミュレータと食い違い 0。番地のピンを 1 組わざと入れ替えると、2 本とも食い違った。(5) 分かったこと：ピンがマクロセルより先に詰まる。B の窓だけで入出力のピンの 85% を使い、2〜3 割の余裕の目安を割る。CPLD の数はマクロセル（pcb.md §09 の 12〜15 個）でなく、外への線で数え直す [O]。まだ確かめていないこと：代役の遅れ（ATF1508AS は -15 で 15 ns、元の PAL16L8A は 25 ns。速くなる側の保持の余裕。bports.md §06）[V]、電源投入のときの登録の値（PAL の模型は 1 で始める）[V]、JED から SVF にして JTAG で書くこと |
+| 理由 | Verilog の模型をそのまま合成でき、元の PAL の式と部品の module を書き直さずに使える。fitter の後の模型を同じ試験台とエミュレータの記録で回せば、合成と fit が論理を変えていないことを確かめられる。手当ては道具の側の食い違いで、論理には効かない。インストーラーを走らせると、管理者の権限、再起動、USB のドライバが要り、ModelSim なども入る |
+| 却下した案 | ProChip Designer をインストールする（上の理由。ユーザーが取り出しを選んだ）。WinCUPL の CUPL で書く（Verilog の模型と PAL の式を書き直すことになる）。Project Bureau の fuse の地図から自前の fitter を作る（大きい）。atf15xx_yosys のファイルを直して写す（利用許諾がなく、こちらの物でない） |
+| 影響 | tools/cpld（fit.py、test_cpld.py、blocks/bwin_cpld.v・bwin_postfit.v）、docs/impl/pcb.md §09、OI-137、LOG-66 |
