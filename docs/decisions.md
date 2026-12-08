@@ -2086,3 +2086,13 @@
 | 理由 | Verilog の模型をそのまま合成でき、元の PAL の式と部品の module を書き直さずに使える。fitter の後の模型を同じ試験台とエミュレータの記録で回せば、合成と fit が論理を変えていないことを確かめられる。手当ては道具の側の食い違いで、論理には効かない。インストーラーを走らせると、管理者の権限、再起動、USB のドライバが要り、ModelSim なども入る |
 | 却下した案 | ProChip Designer をインストールする（上の理由。ユーザーが取り出しを選んだ）。WinCUPL の CUPL で書く（Verilog の模型と PAL の式を書き直すことになる）。Project Bureau の fuse の地図から自前の fitter を作る（大きい）。atf15xx_yosys のファイルを直して写す（利用許諾がなく、こちらの物でない） |
 | 影響 | tools/cpld（fit.py、test_cpld.py、blocks/bwin_cpld.v・bwin_postfit.v）、docs/impl/pcb.md §09、OI-137、LOG-66 |
+
+## DR-209　映像入力基板の取り込みの動きを決め、Composite feedback をエミュレータで試す
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-08 |
+| 決定 | エージェントが決めた（ユーザーが判断を任せた。要見直し）[P]。§11 の Composite feedback を試すことは、ユーザーが選んだ。映像入力基板（拡張、port 8）の [O] だった動きを、[clock-video-1985.md](parts/clock-video-1985.md) §7.4 の構成案から決める。(1) 前段：75 Ω の終端、バックポーチのクランプ、約 1.2 MHz の LPF（2 次のバターワース）、利得 2 のバッファ、TDC1048。符号はブランキングが 8、100 IRE が 248（1 IRE が 2.4）で、0〜255 で飽和する。8 をはかせたので、16 階調の灰色の上位 4 bit は同じ階調に戻る。(2) 標本化：21.47727 MHz÷8 を H 同期の前縁ごとにそろえ、前縁から HPOS×8 クロックの後に 128 個。V 同期の始まりから VPOS ライン目から 1 ライン置きに 96 ライン。HPOS・VPOS はレジスタで、電源投入の 32・43 は本体の出力の表示の範囲（256×192）に合う。(3) 間隔：RUN を立てた後の最初の V 同期のフィールドから、RATE（1・2・4・8）フィールドに 1 回。既定の使い方は 4（15 Hz）。ONE で 1 枚で止める。(4) Capture RAM は 32 KiB×2 面（DR-031 のピンポン）。取り込んだフィールドの次の V 同期で 1 枚を終え、DONE が 0 なら面を入れ替えて DONE を立て、1 なら入れ替えずに LOST を立てる。DONE を W1C で落とすのが、面を返す合図。port 8 は読む側の面を byte の番地の下位 15 bit で読む。(5) PACK：2 つの標本の上位 4 bit を 1 byte にし、先の標本を下位ニブルに置く（ACRTC の語は下位のニブルから左に出る）。偶数番地を語の下位、奇数番地を上位に運べば、VRAM で標本の順に並ぶ。(6) レジスタ：0x240020 CTRL（RUN、RATE、PACK、ONE）、0x240022 STATUS（DONE・LOST は W1C、BUSY、SIGNAL、BANK）、0x240024 HPOS、0x240026 VPOS、0x240028 FRAME（終えた枚数）。基板がないと窓はバスエラー（[registers.md](spec/registers.md)、条件 video_in）。割込みの線は拡張の口にないので STATUS を読んで待つ。PORT_RESET の bit 8 は何もしない。(7) エミュレータ：`board::capture`。VIDEO OUT を VIDEO IN に戻すケーブル（`fc85 --video-in loop`）は、本体の画面の配列から NTSC の行列で輝度と色を組み立て直し（色副搬送波は 21.47727 MHz÷6、ドットとの位相 0 [V]）、上の前段を通す。間の機器の利得と直流を掛けられる（機械の外）。(8) SAMPLE 12（sdk/samples/feedback）：画面全体を取り込み、128×96 の矩形に描き戻すので、絵の中に絵が続く |
+| 理由 | §7.4 の構成案は部品と数字まで書いてあり、それをレジスタに落とせば足りる。符号の 8 のはかせと PACK のニブルの順は、本体の 16 階調と VRAM の画素の順に合わせた設計で、取り込んだ絵をそのまま描き戻せる。完了を V 同期にしたので、Capture RAM を 1 枚ずつまとめて作っても 68000 から見た結果は同じになり、模型が軽い。外の映像は輝度だけの取り込みなので、色付きの映像のエフェクトは CompositeSim で作る（ユーザーの判断） |
+| 却下した案 | 割込みを出す（拡張の口に線がない。OI-124 で線を足すなら見直す）。PACK の先の標本を上位ニブルにする（VRAM で 4 画素ずつ左右が入れ替わる。video.rs の画素の順から）。サンプリングをラインにロックする PLL（§7.4 の 2 のもう一つの案。部品が増え、ケーブルで戻す限り位相は同じ） |
+| 影響 | spec/hardware.md §05・§10、spec/registers.toml（生成物：registers.md、fc85.inc、fc85.h、regmap.rs）、emulator/crates/board（capture.rs、ports.rs、console.rs）、host の `--video-in`、sdk/samples/feedback、docs/impl/emulator.md、OI-138、LOG-67 |

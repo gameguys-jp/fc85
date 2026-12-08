@@ -545,6 +545,60 @@ fn the_patch_cartridge_runs_every_page() {
     assert_eq!(word(&c, errors), 0, "Fabric の誤り");
 }
 
+#[test]
+fn the_feedback_cartridge_draws_the_loop_back_into_the_picture() {
+    // sdk/samples/feedback の SAMPLE 12：VIDEO OUT を映像入力基板の VIDEO IN に戻し（DR-209）、取り込んだ
+    // 128×96 を画面の真ん中の矩形（64,48）に描き戻す。種の四角を START で消すと、矩形の外は題の行と状態の
+    // 行だけになり、矩形の上の帯（画面の 0〜47 ライン）は矩形の 48〜71 ラインに半分の大きさで写る
+    use fc85_board::capture::{Cable, Source};
+    let Some(cart) = rom("sdk/samples/feedback/build/feedback.bin") else {
+        eprintln!("sdk/samples/feedback/build/feedback.bin がないので飛ばす");
+        return;
+    };
+    let Some(mut c) = boot(true) else {
+        eprintln!("firmware/boot/build/boot.bin がないので飛ばす");
+        return;
+    };
+    c.sys.ports.modules |= 1 << 8;
+    c.sys.ports.capture.source = Source::Loop(Cable::default());
+    c.sys.cart = Some(cart);
+    c.power_on();
+    let word = |c: &Console, a: usize| {
+        let i = a - 0x10_0000;
+        u16::from_be_bytes([c.sys.main_ram[i], c.sys.main_ram[i + 1]])
+    };
+    for i in 0..150 {
+        let pad = if i == 20 { 0x0080 } else { 0 }; // START：種を消す
+        c.sys.set_ports(pad, 0);
+        c.run_frame();
+    }
+    let caps = word(&c, 0x10_0804);
+    assert!(caps >= 30, "描き戻した枚数 {caps}");
+    // v_fab_st：最後に誤りか時間切れにした Fabric の STATUS
+    let st = word(&c, 0x10_0800 + 40);
+    assert_eq!(word(&c, 0x10_0802), 0, "Fabric の誤り（STATUS {st:#x}）");
+    assert_eq!(word(&c, 0x10_0806), 0, "基板が捨てた枚数");
+    assert_ne!(c.cpu.state, RunState::Halted, "PC {:06X}", c.cpu.pc);
+    assert_eq!(c.sys.log.bus_errors, 0, "{:?}", c.sys.log.last_bus_error);
+    // 画面の (x, y) の明るさ（16 階調の灰色）
+    let v = &c.sys.ports.acrtc.video;
+    let px = |x: usize, y: usize| v.frame[(43 + y) * 342 + 64 + x] & 15;
+    let (mut same, mut lit) = (0, 0);
+    for y in 0..24 {
+        for x in 0..128 {
+            let (a, b) = (px(2 * x, 2 * y), px(64 + x, 48 + y));
+            same += usize::from((a >= 8) == (b >= 8));
+            lit += usize::from(a >= 8);
+        }
+    }
+    assert!(lit > 50, "題の行が明るくない（{lit}）");
+    assert!(
+        same * 100 >= 24 * 128 * 95,
+        "写りが合わない（{same}/{}）",
+        24 * 128
+    );
+}
+
 /// 0.5 秒ほどの音（48 kHz）の、30〜300 Hz で一番強い周波数。12 標本の平均で 4 kHz に間引き、
 /// 0.25 Hz ごとに Goertzel で強さを比べる。
 fn strongest_hz(x: &[f64]) -> f64 {

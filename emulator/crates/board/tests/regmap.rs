@@ -31,6 +31,7 @@ impl Cpu {
             // 電源投入で RESET＝1。PRGBUS は数サイクルの後に上がる
             When::DspPrgbus => c.idle(100),
             When::Cart => c.sys.cart = Some(vec![0; 16]),
+            When::VideoIn => c.sys.ports.modules |= 1 << 8,
         }
         c
     }

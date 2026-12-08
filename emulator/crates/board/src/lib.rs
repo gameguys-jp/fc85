@@ -7,7 +7,7 @@
 //! （`analog`。段階 4）、DRAM の保持の模型（`dram`。ベンド点）、映像のクロックのベンド点（`vclock`）と
 //! 機械の外のテレビの模型（`tv`）、クロックを上げすぎたときのメモリのアクセス時間の模型（`access`。
 //! ベンド点、DR-083）、同期化の FF とメタステーブルの模型（`sync`。DR-088）、本体の番地とレジスタの表
-//! （`regmap`。生成物、DR-100）。時刻は core 層の単位で数える。
+//! （`regmap`。生成物、DR-100）、映像入力基板（`capture`。拡張、DR-209）。時刻は core 層の単位で数える。
 //! 状態はすべて serde で保存・復元できる（DR-040）。
 
 pub mod access;
@@ -16,6 +16,7 @@ pub mod adpcm;
 pub mod analog;
 pub mod audio;
 pub mod bend;
+pub mod capture;
 pub mod console;
 pub mod doc;
 pub mod dram;

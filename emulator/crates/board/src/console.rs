@@ -1202,12 +1202,16 @@ impl System {
         r.map(|(v, _)| (v, waits))
     }
 
-    /// Temporal RAM のポインタ（DR-053）。Capture RAM（0x240020〜）は [O] でバスエラー。回路（bports.md §03・§04、
+    /// Temporal RAM のポインタ（DR-053）。0x240020〜 は映像入力基板のレジスタ（基板があるときだけ。`capture_reg`）。
+    /// 回路（bports.md §03・§04、
     /// DR-169）の時点に合わせる：S0 のスロットを K とすると、書込みのストローブは q1(K+2) の縁で効き（スロット K+1 の
     /// 終わりまで進めてから）、68000 が q3(K+2) で取る読出しは、アクセス K までと q1(K+1) の消去の後の値（スロット K
     /// の終わりまで進め、K+1 の頭の PORT_RESET を足す）。
     fn temporal(&mut self, at: u64, addr: u32, size: Size, write: Option<u16>) -> Access {
         let off = addr & 0x3F;
+        if off >= 0x20 && size != Size::Byte && self.ports.modules & 1 << 8 != 0 {
+            return self.capture_reg(at, off, write);
+        }
         if size == Size::Byte || off > 0x06 {
             self.sync(at);
             return None;
@@ -1249,6 +1253,25 @@ impl System {
             _ => w.wrapping_sub(r),
         };
         ok(v, waits)
+    }
+
+    /// 映像入力基板のレジスタ（0x240020〜0x240028、語。DR-209）。基板はホストバスを拡張の端子から受け、
+    /// 答えの時点は Temporal の窓と同じにする [P][V]（OI-124）。表にない番地はバスエラー。
+    fn capture_reg(&mut self, at: u64, off: u32, write: Option<u16>) -> Access {
+        if off > 0x28 {
+            self.sync(at);
+            return None;
+        }
+        let k = at / 2;
+        let waits = Self::bports_waits(at);
+        if let Some(v) = write {
+            self.sync(2 * k + 4);
+            self.ports.capture.write_reg(off, v);
+            return ok(0, waits);
+        }
+        self.sync(2 * k + 2);
+        let now = self.now();
+        self.ports.capture.read_reg(off, now).map(|v| (v, waits))
     }
 
     /// Data Fabric のレジスタ（DR-046 (10)、fabric.md §07）。HACK・REQ の規則（DR-098）：効くスロットと待ちは

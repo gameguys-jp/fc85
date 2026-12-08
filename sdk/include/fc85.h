@@ -321,8 +321,8 @@
 #define ADPCM_ST_HALF          0x0200U        /* 残りが 32 byte 以下 */
 #define ADPCM_ST_VCK           0x0400U        /* V̄C̄K̄ のピンのレベル（DR-096）。RESET を外すのは、1→0 を見てから 16 µs より後、次の 0→1 の前（取込みと立上りの間。OI-064） */
 
-/* ------------------------------------------------------------ Temporal（§05、DR-053、DR-067）[P] */
-/* 0x240020〜0x24003F は Capture RAM [O]。実装しないので、今はバスエラー。 */
+/* ------------------------------------------------------------ Temporal（§05、DR-053、DR-067、DR-209）[P] */
+/* 0x240020〜0x240028 は映像入力基板（拡張）のレジスタで、基板がないとバスエラー（DR-209）。Capture RAM の中身は 68000 から見えず、Data Fabric の port 8 で読む。 */
 
 #define TEMPORAL_WPTR          0x240000UL
 #define REG_TEMPORAL_WPTR      FC85_IO16(TEMPORAL_WPTR)
@@ -332,6 +332,16 @@
 #define REG_TEMPORAL_CTRL      FC85_IO16(TEMPORAL_CTRL)
 #define TEMPORAL_DIST          0x240006UL     /* WPTR−RPTR */
 #define REG_TEMPORAL_DIST      FC85_IO16(TEMPORAL_DIST)
+#define CAPTURE_CTRL           0x240020UL     /* 下の CAP_*。電源投入で 0（DR-209） */
+#define REG_CAPTURE_CTRL       FC85_IO16(CAPTURE_CTRL)
+#define CAPTURE_STATUS         0x240022UL     /* 下の CAP_ST_* */
+#define REG_CAPTURE_STATUS     FC85_IO16(CAPTURE_STATUS)
+#define CAPTURE_HPOS           0x240024UL     /* H 同期の前縁から最初の標本までの標本の数（下位 8 bit、1 が 8 クロック＝373 ns）。電源投入で 32 */
+#define REG_CAPTURE_HPOS       FC85_IO16(CAPTURE_HPOS)
+#define CAPTURE_VPOS           0x240026UL     /* V 同期の始まりから最初に取り込むラインの数（下位 8 bit）。電源投入で 43 */
+#define REG_CAPTURE_VPOS       FC85_IO16(CAPTURE_VPOS)
+#define CAPTURE_FRAME          0x240028UL     /* 終えた枚数（下位 8 bit で回る） */
+#define REG_CAPTURE_FRAME      FC85_IO16(CAPTURE_FRAME)
 
 /* CTRL のビット */
 #define TMP_CLEAR              0x0001U        /* 両方のポインタと印を 0 に */
@@ -341,6 +351,23 @@
 #define TMP_EQUAL              0x0010U        /* 読出し専用：WPTR＝RPTR */
 #define TMP_OVERRUN            0x0100U        /* 書く側が追いついた。W1C */
 #define TMP_UNDERRUN           0x0200U        /* 読む側が追いついた。W1C */
+
+/* 映像入力の CTRL のビット（DR-209） */
+#define CAP_RUN                0x0001U        /* 取り込む。立てた後の最初の V 同期のフィールドから */
+#define CAP_RATE               0x0006U        /* 何フィールドに 1 回取り込むか：下の CAP_RATE_* */
+#define CAP_PACK               0x0008U        /* 2 つの標本の上位 4 bit を 1 byte に（先が下位ニブル。1 ラインが 64 byte） */
+#define CAP_ONE                0x0010U        /* 1 枚を終えたら RUN を落とす */
+#define CAP_RATE_1             0x0000U
+#define CAP_RATE_2             0x0002U
+#define CAP_RATE_4             0x0004U        /* 15 Hz */
+#define CAP_RATE_8             0x0006U
+
+/* 映像入力の STATUS のビット（DR-209） */
+#define CAP_ST_DONE            0x0001U        /* port 8 の面に終えた 1 枚がある。W1C で面を返す */
+#define CAP_ST_LOST            0x0002U        /* 面を返す前に次の 1 枚を終え、捨てた。W1C */
+#define CAP_ST_BUSY            0x0004U        /* 今のフィールドを取り込んでいる */
+#define CAP_ST_SIGNAL          0x0008U        /* 入力に V 同期がある（最後から約 33 ms の内） */
+#define CAP_ST_BANK            0x0010U        /* port 8 が読む面 */
 
 /* ------------------------------------------------------------ Data Fabric（§06、DR-046）[P] */
 
@@ -391,6 +418,8 @@
 /* MODULES のビット */
 #define FABRIC_MOD_DOC         0x0004U        /* bit 2：DOC 子基板 */
 #define FABRIC_MOD_DOC_B       2
+#define FABRIC_MOD_VIDEO_IN    0x0100U        /* bit 8：映像入力基板（DR-209） */
+#define FABRIC_MOD_VIDEO_IN_B  8
 
 /* ポートの ID */
 #define PORT_STAGING           0

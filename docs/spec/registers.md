@@ -29,6 +29,7 @@
 | no_doc | DOC の子基板がない。あると窓はバスエラー（DR-019） |
 | dsp_prgbus | DSP をリセットし PRGBUS＝1 の間。ほかはバスエラー（DR-029） |
 | cart | カートリッジが差してある（INPUT_IRQ_STATUS の bit 4）。ないと窓はバスエラー（DR-095） |
+| video_in | 映像入力基板（拡張）がある（FABRIC_MODULES の bit 8）。ないとバスエラー（DR-209） |
 
 | 窓の中で表にない番地 | 意味 |
 |---|---|
@@ -49,7 +50,7 @@
 | 210000–2101FF | DOC | DOC のレジスタ（ネイティブのレジスタ n は先頭＋2n の上位バイト） | doc | chip |
 | 220000–22001F | DSP bridge | DSP の制御、状態、メールボックス、応答 |  | berr |
 | 230000–23001F | ADPCM bridge | ADPCM の制御と状態。+10〜+1F は本体 DAC（子基板がないとき） |  | berr |
-| 240000–24003F | Temporal | Temporal RAM のポインタと状態（Capture RAM は [O]） |  | berr |
+| 240000–24003F | Temporal | Temporal RAM のポインタと状態。0x240020〜 は映像入力基板の取込み |  | berr |
 | 250000–250FFF | Data Fabric | チャネル 0・1 のレジスタ（4 チャネル分の窓を予約）、PORT_RESET、AUDIO_N、MODULES |  | berr |
 | 260000–2600FF | Controller / MIDI | コントローラ、アナログ値、ACIA、入力の割込み（+20〜+3E のマトリクスと拡張は予約で、今はバスエラー） |  | berr |
 | 270000–27003F | Palette | パレット、PAL_CTRL、映像の割込みとラスタ |  | berr |
@@ -418,9 +419,9 @@
 | `ADPCM_ST_HALF` | 0x0200 | 残りが 32 byte 以下 |
 | `ADPCM_ST_VCK` | 0x0400 | V̄C̄K̄ のピンのレベル（DR-096）。RESET を外すのは、1→0 を見てから 16 µs より後、次の 0→1 の前（取込みと立上りの間。OI-064） |
 
-## 08　Temporal（§05、DR-053、DR-067）[P]
+## 08　Temporal（§05、DR-053、DR-067、DR-209）[P]
 
-0x240020〜0x24003F は Capture RAM [O]。実装しないので、今はバスエラー。
+0x240020〜0x240028 は映像入力基板（拡張）のレジスタで、基板がないとバスエラー（DR-209）。Capture RAM の中身は 68000 から見えず、Data Fabric の port 8 で読む。
 
 | 名前 | 番地 | 幅 | アクセス | W1C | 読むと | 条件 | 内容 |
 |---|---|---|---|---|---|---|---|
@@ -428,6 +429,11 @@
 | `TEMPORAL_RPTR` | 0x240002 | 16 | rw |  |  |  |  |
 | `TEMPORAL_CTRL` | 0x240004 | 16 | rw | 0x0300 |  |  | 下の TMP_*（DR-067） |
 | `TEMPORAL_DIST` | 0x240006 | 16 | r |  |  |  | WPTR−RPTR |
+| `CAPTURE_CTRL` | 0x240020 | 16 | rw |  |  | video_in | 下の CAP_*。電源投入で 0（DR-209） |
+| `CAPTURE_STATUS` | 0x240022 | 16 | rw | 0x0003 |  | video_in | 下の CAP_ST_* |
+| `CAPTURE_HPOS` | 0x240024 | 16 | rw |  |  | video_in | H 同期の前縁から最初の標本までの標本の数（下位 8 bit、1 が 8 クロック＝373 ns）。電源投入で 32 |
+| `CAPTURE_VPOS` | 0x240026 | 16 | rw |  |  | video_in | V 同期の始まりから最初に取り込むラインの数（下位 8 bit）。電源投入で 43 |
+| `CAPTURE_FRAME` | 0x240028 | 16 | r |  |  | video_in | 終えた枚数（下位 8 bit で回る） |
 
 ### CTRL のビット
 
@@ -442,6 +448,33 @@
 | `TMP_EQUAL` | 0x0010 | 読出し専用：WPTR＝RPTR |
 | `TMP_OVERRUN` | 0x0100 | 書く側が追いついた。W1C |
 | `TMP_UNDERRUN` | 0x0200 | 読む側が追いついた。W1C |
+
+### 映像入力の CTRL のビット（DR-209）
+
+対象：`CAPTURE_CTRL`。
+
+| 名前 | 値 | 内容 |
+|---|---|---|
+| `CAP_RUN` | 0x0001 | 取り込む。立てた後の最初の V 同期のフィールドから |
+| `CAP_RATE` | 0x0006 | 何フィールドに 1 回取り込むか：下の CAP_RATE_* |
+| `CAP_PACK` | 0x0008 | 2 つの標本の上位 4 bit を 1 byte に（先が下位ニブル。1 ラインが 64 byte） |
+| `CAP_ONE` | 0x0010 | 1 枚を終えたら RUN を落とす |
+| `CAP_RATE_1` | 0x0000 |  |
+| `CAP_RATE_2` | 0x0002 |  |
+| `CAP_RATE_4` | 0x0004 | 15 Hz |
+| `CAP_RATE_8` | 0x0006 |  |
+
+### 映像入力の STATUS のビット（DR-209）
+
+対象：`CAPTURE_STATUS`。
+
+| 名前 | 値 | 内容 |
+|---|---|---|
+| `CAP_ST_DONE` | 0x0001 | port 8 の面に終えた 1 枚がある。W1C で面を返す |
+| `CAP_ST_LOST` | 0x0002 | 面を返す前に次の 1 枚を終え、捨てた。W1C |
+| `CAP_ST_BUSY` | 0x0004 | 今のフィールドを取り込んでいる |
+| `CAP_ST_SIGNAL` | 0x0008 | 入力に V 同期がある（最後から約 33 ms の内） |
+| `CAP_ST_BANK` | 0x0010 | port 8 が読む面 |
 
 ## 09　Data Fabric（§06、DR-046）[P]
 
@@ -480,6 +513,8 @@
 |---|---|---|
 | `FABRIC_MOD_DOC` | 0x0004 | bit 2：DOC 子基板 |
 | `FABRIC_MOD_DOC_B` | 2 |  |
+| `FABRIC_MOD_VIDEO_IN` | 0x0100 | bit 8：映像入力基板（DR-209） |
+| `FABRIC_MOD_VIDEO_IN_B` | 8 |  |
 
 ### ポートの ID
 

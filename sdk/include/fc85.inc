@@ -293,13 +293,19 @@ ADPCM_ST_HALF   EQU     $0200           ; 残りが 32 byte 以下
 ADPCM_ST_VCK    EQU     $0400           ; V̄C̄K̄ のピンのレベル（DR-096）。RESET を外すのは、1→0 を見てから
                                         ; 16 µs より後、次の 0→1 の前（取込みと立上りの間。OI-064）
 
-; ------------------------------------------------------------------ Temporal（§05、DR-053、DR-067）[P]
-; 0x240020〜0x24003F は Capture RAM [O]。実装しないので、今はバスエラー。
+; ------------------------------------------------------------------ Temporal（§05、DR-053、DR-067、DR-209）[P]
+; 0x240020〜0x240028 は映像入力基板（拡張）のレジスタで、基板がないとバスエラー（DR-209）。Capture RAM の中身は
+; 68000 から見えず、Data Fabric の port 8 で読む。
 
 TEMPORAL_WPTR   EQU     $240000
 TEMPORAL_RPTR   EQU     $240002
 TEMPORAL_CTRL   EQU     $240004         ; 下の TMP_*（DR-067）
 TEMPORAL_DIST   EQU     $240006         ; WPTR−RPTR
+CAPTURE_CTRL    EQU     $240020         ; 下の CAP_*。電源投入で 0（DR-209）
+CAPTURE_STATUS  EQU     $240022         ; 下の CAP_ST_*
+CAPTURE_HPOS    EQU     $240024         ; H 同期の前縁から最初の標本までの標本の数（下位 8 bit、1 が 8 クロック＝373 ns）。電源投入で 32
+CAPTURE_VPOS    EQU     $240026         ; V 同期の始まりから最初に取り込むラインの数（下位 8 bit）。電源投入で 43
+CAPTURE_FRAME   EQU     $240028         ; 終えた枚数（下位 8 bit で回る）
 
 ; CTRL のビット
 TMP_CLEAR       EQU     $0001           ; 両方のポインタと印を 0 に
@@ -309,6 +315,23 @@ TMP_HOLD        EQU     $0008           ; 書込みの /WE を止める。ポイ
 TMP_EQUAL       EQU     $0010           ; 読出し専用：WPTR＝RPTR
 TMP_OVERRUN     EQU     $0100           ; 書く側が追いついた。W1C
 TMP_UNDERRUN    EQU     $0200           ; 読む側が追いついた。W1C
+
+; 映像入力の CTRL のビット（DR-209）
+CAP_RUN         EQU     $0001           ; 取り込む。立てた後の最初の V 同期のフィールドから
+CAP_RATE        EQU     $0006           ; 何フィールドに 1 回取り込むか：下の CAP_RATE_*
+CAP_PACK        EQU     $0008           ; 2 つの標本の上位 4 bit を 1 byte に（先が下位ニブル。1 ラインが 64 byte）
+CAP_ONE         EQU     $0010           ; 1 枚を終えたら RUN を落とす
+CAP_RATE_1      EQU     $0000
+CAP_RATE_2      EQU     $0002
+CAP_RATE_4      EQU     $0004           ; 15 Hz
+CAP_RATE_8      EQU     $0006
+
+; 映像入力の STATUS のビット（DR-209）
+CAP_ST_DONE     EQU     $0001           ; port 8 の面に終えた 1 枚がある。W1C で面を返す
+CAP_ST_LOST     EQU     $0002           ; 面を返す前に次の 1 枚を終え、捨てた。W1C
+CAP_ST_BUSY     EQU     $0004           ; 今のフィールドを取り込んでいる
+CAP_ST_SIGNAL   EQU     $0008           ; 入力に V 同期がある（最後から約 33 ms の内）
+CAP_ST_BANK     EQU     $0010           ; port 8 が読む面
 
 ; ------------------------------------------------------------------ Data Fabric（§06、DR-046）[P]
 
@@ -342,6 +365,8 @@ FABRIC_MODULES  EQU     $250104         ; 読出し専用
 ; MODULES のビット
 FABRIC_MOD_DOC  EQU     $0004           ; bit 2：DOC 子基板
 FABRIC_MOD_DOC_B EQU    2
+FABRIC_MOD_VIDEO_IN EQU $0100           ; bit 8：映像入力基板（DR-209）
+FABRIC_MOD_VIDEO_IN_B EQU 8
 
 ; ポートの ID
 PORT_STAGING    EQU     0

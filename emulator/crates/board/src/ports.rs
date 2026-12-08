@@ -9,6 +9,8 @@
 //! - port 6・7：Temporal RAM 64 KiB の書込み・読出し。ポインタは独立で、64 KiB で回る。
 //! - port 9：文字 ROM 32 KiB。bit 15 を無視する。
 //! - port 10：音声入力の FIFO（64×8。拡張基板があるとき）。
+//! - port 8：映像入力基板（拡張）の Capture RAM の読む側の面（`capture`。DR-209）。`modules` の bit 8 が
+//!   基板のあるなし。入力の V 同期は、ケーブルで本体の出力を戻したとき本体のフィールドの頭。
 //!
 //! - port 1：ACRTC の DMA。ACRTC と VRAM は `acrtc`（`AcrtcBridge`）が持ち、スロットごとに進める。
 //! - 音声クロック（TRIGGER 3）と、DOC 子基板がないときの本体 DAC（port 2 の FIFO を読む）。`audio`。
@@ -17,11 +19,12 @@
 //! - DOC 子基板（`doc` が true のとき）：ES5503 と波形 RAM、port 2 のアダプタ P2A。`doc`（`DocBoard`）。
 //!   68000 から DOC の窓へのバスサイクルは `doc_host_begin`（段階 3 のブリッジ）。
 //!
-//! まだないもの（`ready` は 0、アクセスは何もしない）：port 8（Capture RAM、[O]）、port 11〜15（拡張）。
+//! まだないもの（`ready` は 0、アクセスは何もしない）：port 11〜15（拡張）。
 
 use crate::acrtc::AcrtcBridge;
 use crate::adpcm::AdpcmPort;
 use crate::audio::{AudioClock, DAC_SIGMA, MainDac};
+use crate::capture::{Capture, Source};
 use crate::doc::{self, DocBoard, HostDone};
 use crate::dsp::DspPort;
 use crate::fabric::{Access, Dir, HostReply, PortReply, Ports};
@@ -328,6 +331,9 @@ pub struct FabricPorts {
     pub adpcm: Fifo,
     /// port 10：音声入力の FIFO（8 bit、拡張基板）。
     pub audio_in: Fifo,
+    /// port 8：映像入力基板（拡張。`modules` の bit 8 があるとき。DR-209）。
+    #[serde(default)]
+    pub capture: Capture,
     /// DOC 子基板があるか。
     pub doc: bool,
     /// モジュールの /PRES（bit n が port n。8、10〜15 を見る）。
@@ -368,6 +374,7 @@ impl FabricPorts {
             dsp_out: Fifo::new(16),
             adpcm: Fifo::new(8),
             audio_in: Fifo::new(8),
+            capture: Capture::new(),
             doc: false,
             modules: 0,
             audio_n: 0,
@@ -612,6 +619,14 @@ impl Ports for FabricPorts {
         let t0 = self.now;
         let end = t0 + SLOT;
         self.acrtc.run_slot(t0, starting.filter(|a| a.port == 1));
+        // 映像入力基板：本体の出力を戻したケーブルなら、本体のフィールドの頭が入力の V 同期
+        if self.present(8) && self.capture.source != Source::None {
+            let f = self.acrtc.video.frames;
+            if f != self.capture.seen_frames {
+                self.capture.seen_frames = f;
+                self.capture.vsync(&self.acrtc.video.frame, t0);
+            }
+        }
         let beat = self.audio.beat_at();
         // 本体 DAC：(σ(t0−1), σ(t0)] の拍の数が奇数なら、このスロットの頭で取り込む（DR-170）
         let (early, late) = self.audio.run_split(t0 + DAC_SIGMA + 1, end);
@@ -718,6 +733,7 @@ impl Ports for FabricPorts {
                 0
             }
             (7, Dir::Read) => self.temporal.read_at(self.now / SLOT - 1) as u16,
+            (8, Dir::Read) => u16::from(self.capture.read_port(a.addr)),
             (9, Dir::Read) => {
                 self.char_lines
                     .read(&self.char_rom, (a.addr & 0x7FFF) as usize) as u16

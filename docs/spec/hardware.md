@@ -106,7 +106,7 @@ CPUアドレスはbyte単位。big-endian。リセット時の初期SP/PCはBoot
 | 210000–2101FF | DOC registers | native reg n → base+2n、上位byte。子基板がないときはバスエラー [P]（DR-019） |
 | 220000–22001F | DSP bridge | mailbox / FIFO / control / status。+0 CTRL（RESET、BIOSEL、IRQ_EN）、+2 STATUS、+4 MAILBOX、+6 RESPONSE [P]（DR-053）。CTRLにRESET、BIOSEL[1:0] [P]（DR-029）。BIOSELの拍は、拍の立上りで立ちDSPが状態ポートを読むと消えるラッチ [P]（DR-049）。STATUSにUNDERRUN／OVERRUN（W1C）[P]（DR-017）。回路は [dspboard.md](dspboard.md)。正しい語のアクセスはS0がq2なら1ウェイト、q0なら2。STATUSのDSPの側の印は68000と非同期で、読む時点の値。DSPの状態ポート（IN 2）のbit 15–7は0 [P]（DR-171） |
 | 230000–23001F | ADPCM bridge | FIFO / clock / reset。+0 CTRL（RESET、S1、S2、ニブルの順、置換しない、半分空きの割込み）、+2 STATUS（残量、UNDERRUN、半分空き）[P]（DR-053）。STATUSのbit 10はV̄C̄K̄のピンのレベル（2段のFFで同期化した値で、68000が取る約1スロット（250 ns）前のレベル [P]。DR-170）。残量は外の語数のカウンタで、EMPTY・FULLのテストピンを固定すると中身とずれる。回路は [bports.md](bports.md) §05（DR-170）。RESETを外すのは、V̄C̄K̄の立下りから16 µs（取込み）より後、次の立上りの前にする（MSM5205のRESETはV̄C̄K̄に同期するので、立上りと取込みの間に外すとRESETの前のニブルが1つ復号される）[P]（DR-096）。FIFOの残量、半分空きの割込み、UNDERRUN（W1C）[P]（DR-017）。半分空きの割込みは、CTRLで許可していれば、FIFOの残りが32 byte以下の間ずっと出るレベルで、書き足して33 byte以上にするか許可を落とすと消える [P]（DR-119）。230010–23001Fは本体DAC（子基板がないとき）のCTRL／STATUS／DATA [P]（DR-019）。CTRLのDIRECTでCPUがDATAを直接DACに出す [P]（DR-053） |
-| 240000–24003F | Temporal / Capture | 独立R/Wポインタ・状態。+0 WPTR、+2 RPTR、+4 CTRL（ポインタの初期化、VBlankでの同期の初期化、読出しだけの同期、書込みの保持、ポインタの一致と追越しの印）、+6 DIST。240020–はCapture [O] [P]（DR-053、DR-067）。ADPCMの窓とこの窓の語は、S0の位相で1か2ウェイト、バイトはバスエラー。回路は [bports.md](bports.md)（DR-169） |
+| 240000–24003F | Temporal / Capture | 独立R/Wポインタ・状態。+0 WPTR、+2 RPTR、+4 CTRL（ポインタの初期化、VBlankでの同期の初期化、読出しだけの同期、書込みの保持、ポインタの一致と追越しの印）、+6 DIST [P]（DR-053、DR-067）。240020–240028は映像入力基板の取込み（CTRL、STATUS、HPOS、VPOS、FRAME。基板がないとバスエラー）[P]（DR-209）。ADPCMの窓とこの窓の語は、S0の位相で1か2ウェイト、バイトはバスエラー。回路は [bports.md](bports.md)（DR-169） |
 | 250000–250FFF | Data Fabric | DMA・IRQ・経路・bend |
 | 260000–2600FF | Controller / MIDI / matrix | 入力・ACIA・クロック・マトリクス |
 | 270000–27003F | Palette | `$0RGB`の語×16（270000–27001F）、語アクセスのみ、書込み専用 [P]（DR-053）。裏と表の2面で、書込みは次のラインから反映。270020はPAL_CTRL（bit0 DIRECT：裏と表へ書き、ライン途中から効く。Bend）[P]（DR-027）。270022 VIDEO_IRQ（VBlank・HBlankの割込みの許可と保留、レベル6）、270024 LINE（ラスタ、9 bit）、270026 LINE_CMP（LINEの下位8 bit と比べる）。残りは予約 [P]（DR-053、DR-161）。パレット・PAL_CTRL・LINE_CMPの読出しはバスエラー。書込みは1ウェイトで、パレットは写しと重なると最大35（DIRECTは3、最大37）[P]（DR-161） |
@@ -131,7 +131,7 @@ CPUアドレスはbyte単位。big-endian。リセット時の初期SP/PCはBoot
 | DSP program RAM | 8 KiB | 4096×16。外部プログラムメモリ。HM6168H-55（4K×4、55 ns）×4 [P]（DR-008） |
 | DSP internal RAM | 288 B | 144×16。CPU直接アクセス不可 |
 | Temporal RAM | 64 KiB | 独立R/Wカウンタ。リング／同期リセット。HM6264P-10×8（8-bit幅。DR-169で-12から替えた）。Fabricだけが読み書きする [P]（DR-031）。B の上の Temporal 子基板に載せる [P][V]（DR-169、[bports.md](bports.md)） |
-| Capture RAM [O] | 64 KiB | 入力専用、フレーム完了後に所有権を移す。採るならHM6264-12×8を32 KiB×2面とし、入力基板が片方に書く間にport 8がもう片方を読む [O]（DR-031） |
+| Capture RAM（映像入力基板） | 64 KiB | 入力専用、フレーム完了後に所有権を移す。HM6264-12×8を32 KiB×2面とし、入力基板が片方に書く間にport 8がもう片方を読む。1枚を終えた次のV同期で、読む側が前の面を返していれば入れ替える [P]（DR-031、DR-209） |
 
 | ホストバスのメモリ | 部品 [P]（DR-008） | 備考 |
 |---|---|---|
@@ -339,7 +339,7 @@ BIOS/SDKではデジタル状態、連続値、タイムスタンプ付きイベ
 
 #### 外部映像入力
 
-標準出力はNTSCコンポジット。外部映像入力は重要な拡張機能として第一世代から想定する。最初の1985年モデルは専用入力基板による輝度取得を優先し、128×96、8-bit、15 Hz相当を暫定目標とする（間引き・同期・帯域の成立性は未検証）。色復号付き取り込みは次段階。ADCはTRW TDC1048 [P]（DR-009）[9]。サンプリングは21.47727 MHz÷8（2.6847 MHz、出力の2画素に1サンプル）[P]（DR-003、[24] §7.4）。同期分離は専用ICを使わず、クランプとトランジスタまたは比較器による個別部品で組む [P]（DR-009）。これだけでは映像デコーダにならない。
+標準出力はNTSCコンポジット。外部映像入力は重要な拡張機能として第一世代から想定する。最初の1985年モデルは専用入力基板による輝度取得を優先し、128×96、8-bit、15 Hz相当を暫定目標とする（間引き・同期・帯域の成立性は未検証）。色復号付き取り込みは次段階。ADCはTRW TDC1048 [P]（DR-009）[9]。サンプリングは21.47727 MHz÷8（2.6847 MHz、出力の2画素に1サンプル）[P]（DR-003、[24] §7.4）。同期分離は専用ICを使わず、クランプとトランジスタまたは比較器による個別部品で組む [P]（DR-009）。これだけでは映像デコーダにならない。取り込みの動き（約1.2 MHzのLPF、符号の範囲、H同期ごとにそろえる標本化の位置、1・2・4・8フィールドに1回の間隔、Capture RAMの面の入替え、2つの標本を1 byteにするPACK）はDR-209で決めた [P]。エミュレータはVIDEO OUTをVIDEO INに戻すケーブルで§11のComposite feedbackを試せる（`--video-in loop`、SDKのSAMPLE 12）。
 
 <div class="arch compact">
 <div class="node">CVBS IN → 75 Ω終端・クランプ・同期分離・帯域制限</div>

@@ -64,6 +64,7 @@ py sdk/samples/echo/build.py        # 同じく C
 py sdk/samples/midi/build.py        # 同じく C
 py sdk/samples/sampler/build.py     # 同じく C
 py sdk/samples/dspwave/build.py     # 同じく C（DSP の側は dspasm）
+py sdk/samples/feedback/build.py
 cd emulator
 cargo run --release -p fc85-host                                              # Boot ROM の内蔵のデモ
 cargo run --release -p fc85-host -- --cart ../sdk/samples/game/build/game.bin  # サンプルのカートリッジ
@@ -77,6 +78,7 @@ cargo run --release -p fc85-host -- --cart ../sdk/samples/echo/build/echo.bin   
 cargo run --release -p fc85-host -- --cart ../sdk/samples/midi/build/midi.bin --midi-in 0  # C で書いた MIDI で弾く DOC のシンセ（A で弾く、C で音色）
 cargo run --release -p fc85-host -- --cart ../sdk/samples/sampler/build/sampler.bin --audio-in-device default  # C で書いた Audio IN のサンプラー（B で録る、A で弾く）
 cargo run --release -p fc85-host -- --cart ../sdk/samples/dspwave/build/dspwave.bin    # DSP が作り続ける波形を DOC が鳴らす（A で作り方、B で掃引）
+cargo run --release -p fc85-host -- --cart ../sdk/samples/feedback/build/feedback.bin --video-in loop  # 映像入力基板で出力を取り込み直す（Composite feedback）
 ```
 
 | キー | 働き |

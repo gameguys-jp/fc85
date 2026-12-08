@@ -312,6 +312,43 @@ fn char_rom_waits_follow_the_fabric() {
 }
 
 #[test]
+fn the_fabric_reads_the_capture_ram_through_port_8() {
+    // 映像入力基板（DR-209）：port 8 は読む側の面を byte の番地で読み、SRC_STEP で歩進する
+    let mut c = Cpu::new();
+    c.sys.ports.modules |= 1 << 8;
+    let bank = usize::from(c.sys.ports.capture.read_bank);
+    for (i, b) in c.sys.ports.capture.banks[bank]
+        .iter_mut()
+        .enumerate()
+        .take(64)
+    {
+        *b = i as u8;
+    }
+    let f = 0x25_0000;
+    for (off, v) in [
+        (0x00, 8),      // SRC：port 8
+        (0x02, 0),      // DST：Staging RAM
+        (0x06, 1),      // SRC_ADDR
+        (0x0A, 0x100),  // DST_ADDR
+        (0x0C, 16),     // COUNT
+        (0x0E, 2),      // SRC_STEP
+        (0x10, 1),      // DST_STEP
+        (0x12, 0),      // FORMAT：8 bit
+        (0x14, 0xFFFF), // MASK
+        (0x1A, 0),      // TRIGGER：すぐ
+    ] {
+        c.ww(f + off, v);
+    }
+    c.idle(8);
+    c.ww(f + 0x1C, 1);
+    c.idle(2000);
+    assert_eq!(c.rw(f + 0x1E) & 0x0A, 0x02, "DONE で ERROR なし");
+    let got: Vec<u8> = c.sys.ports.staging[0x100..0x110].to_vec();
+    let want: Vec<u8> = (0..16).map(|k| 1 + 2 * k).collect();
+    assert_eq!(got, want);
+}
+
+#[test]
 fn vpa_cycles_take_10_to_19_clocks() {
     // 台帳 HD68000.md §2.5：E の位相 10 通りで 10〜19 クロックが 1 回ずつ
     let mut totals: Vec<u32> = (0..10).map(|at| 4 + System::vpa_waits(at)).collect();
@@ -876,7 +913,10 @@ fn temporal_pointers() {
     assert_eq!(c.rw(0x24_0006), 0x00C0);
     c.ww(0x24_0004, 1);
     assert_eq!((c.rw(0x24_0000), c.rw(0x24_0002)), (0, 0));
-    assert_eq!(c.rd(0x24_0020, Size::Word), BERR, "Capture RAM は [O]");
+    assert_eq!(c.rd(0x24_0020, Size::Word), BERR, "映像入力基板がない");
+    c.sys.ports.modules |= 1 << 8;
+    assert_eq!(c.rw(0x24_0024), 32, "HPOS の電源投入の値（DR-209）");
+    assert_eq!(c.rd(0x24_002A, Size::Word), BERR, "表にない番地");
 }
 
 #[test]

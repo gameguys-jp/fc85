@@ -43,6 +43,8 @@
 //! `--audio-tap` は鳴らす音と WAV に書く音：`line`（既定）はアナログの段の LINE OUT（analog.rs）、`digital` は
 //! チップの出力のデジタルの和（DR-054。`sdk/samples/dsp/verify_wav.py` が標本ごとに照合するのはこちら）。
 //! `--audio-in` は背面の Audio IN に WAV を、`--audio-in-device` は録音の装置の音を入れる（DR-129。audio_in.rs）。
+//! `--video-in loop` は映像入力基板を挿し、VIDEO OUT をケーブルで VIDEO IN に戻す（Composite feedback。DR-209）。
+//! ケーブルの間の機器の利得と直流（IRE）は `--video-loop-gain`・`--video-loop-offset`。
 //! ゲームパッドは gilrs で読み、1 台目を PORT_A（キーボードと OR）、2 台目を PORT_B にする。`--no-gamepad` で
 //! 読まない（DR-132。gamepad.rs）。
 //! `--composite DIR` は、画面を CompositeSim のコンポジットの鎖（エンコーダ・伝送路・家庭用テレビ。バンドルの
@@ -60,6 +62,7 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fc85_board::bend::Mode;
+use fc85_board::capture::{Cable, Source};
 use fc85_board::console::{AUDIO_RATE, BOOT_ROM_BYTES, Console};
 use fc85_board::tv::Tv;
 use fc85_board::video::{RASTER_H, RASTER_W};
@@ -119,6 +122,11 @@ struct Args {
     gamepad: bool,
     /// コンポジットの鎖のバンドルのフォルダ（DR-141。機能 composite）。
     composite: Option<String>,
+    /// 映像入力基板を挿し、VIDEO IN に VIDEO OUT を戻す（`--video-in loop`。DR-209）。
+    video_loop: bool,
+    /// ケーブルの間の機器（利得と直流、IRE）。
+    video_gain: f64,
+    video_offset: f64,
 }
 
 fn parse_args() -> Args {
@@ -146,6 +154,9 @@ fn parse_args() -> Args {
         latency_ms: None,
         gamepad: true,
         composite: None,
+        video_loop: false,
+        video_gain: 1.0,
+        video_offset: 0.0,
     };
     let mut it = std::env::args().skip(1);
     while let Some(s) = it.next() {
@@ -161,6 +172,24 @@ fn parse_args() -> Args {
             "--no-doc" => a.doc = false,
             "--no-gamepad" => a.gamepad = false,
             "--composite" => a.composite = it.next(),
+            "--video-in" => match it.next().as_deref() {
+                Some("loop") => a.video_loop = true,
+                v => {
+                    eprintln!("--video-in は loop（{v:?}）");
+                    std::process::exit(2);
+                }
+            },
+            "--video-loop-gain" | "--video-loop-offset" => {
+                let Some(v) = it.next().and_then(|v| v.parse::<f64>().ok()) else {
+                    eprintln!("{s} は数");
+                    std::process::exit(2);
+                };
+                if s == "--video-loop-gain" {
+                    a.video_gain = v;
+                } else {
+                    a.video_offset = v;
+                }
+            }
             "--scale" => a.scale = it.next().and_then(|v| v.parse().ok()).unwrap_or(3),
             "--frames" => a.frames = it.next().and_then(|v| v.parse().ok()),
             "--headless" => a.headless = true,
@@ -222,7 +251,8 @@ fn parse_args() -> Args {
                      [--scale N] [--frames N] [--headless] [--dump out.ppm] [--dump-at F,F..] [--wav out.wav] [--trace N] \
                      [--pad-script FILE] [--doc-clock HZ] \
                      [--dsp-clock HZ] [--adpcm-clock HZ] [--audio-clock HZ] [--video-clock HZ] [--midi-list] [--midi-in N|NAME] [--midi-out N|NAME] [--char-bend SPEC] [--bend CMD] [--bend-script FILE] \
-                     [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav] [--audio-in-device N|NAME|default] [--audio-out-device N|NAME|default] [--latency MS] [--audio-list] [--no-gamepad] [--composite DIR]\n\
+                     [--audio-tap digital|line] [--doc-sig both|one] [--audio-in FILE.wav] [--audio-in-device N|NAME|default] [--audio-out-device N|NAME|default] [--latency MS] [--audio-list] [--no-gamepad] [--composite DIR] \
+                     [--video-in loop] [--video-loop-gain G] [--video-loop-offset IRE]\n\
                      MIDI と音声の装置は一覧の番号か名前の一部で選ぶ。--pad-script は窓のあるときも使う\n\
                      --latency MS：音をためる量の下限（既定は装置から決める）。途切れたら上げる\n\
                      --bend CMD：mode normal|bend|toggle、char A1=A2,D6=0,D2=Z、clock doc|dsp|adpcm|audio HZ|off、\
@@ -230,7 +260,9 @@ fn parse_args() -> Args {
                      fifo dac|dsp_in|dsp_out|adpcm empty=0|1|open full=0|1|open、sig both|one、dram unit N|temp C|refresh hsync|auto、\
                      docbus A3=0,A4=A5,D7=1,A9=Z（DOC のバスのテストピン。normal で戻す）、factory\n\
                      画面は機械の外のテレビの模型を通す（同期と色の引込み。工場出荷のクロックでは画面の配列そのまま）\n\
-                     --composite DIR：CompositeSim のバンドルのコンポジットの鎖を通す（機能 composite で組んだとき。DR-141）"
+                     --composite DIR：CompositeSim のバンドルのコンポジットの鎖を通す（機能 composite で組んだとき。DR-141）\n\
+                     --video-in loop：映像入力基板を挿し、VIDEO OUT を VIDEO IN に戻す（DR-209）。間の機器の利得と直流は \
+                     --video-loop-gain（既定 1）・--video-loop-offset（IRE、既定 0）"
                 );
                 std::process::exit(0);
             }
@@ -421,6 +453,14 @@ fn default_path(rel: &str) -> Option<String> {
 fn build_console(a: &Args) -> Console {
     let mut c = Console::new();
     c.sys.ports.doc = a.doc;
+    if a.video_loop {
+        // 映像入力基板（port 8）と、VIDEO OUT から VIDEO IN へのケーブル（DR-209）
+        c.sys.ports.modules |= 1 << 8;
+        c.sys.ports.capture.source = Source::Loop(Cable {
+            gain_q8: (a.video_gain * 256.0).round().clamp(0.0, 65535.0) as u16,
+            offset_dire: (a.video_offset * 10.0).round().clamp(-32768.0, 32767.0) as i16,
+        });
+    }
     let boot = a
         .boot
         .clone()

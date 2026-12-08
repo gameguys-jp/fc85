@@ -43,6 +43,8 @@ pub enum When {
     DspPrgbus,
     /// cart：カートリッジが差してある（INPUT_IRQ_STATUS の bit 4）。ないと窓はバスエラー（DR-095）。
     Cart,
+    /// video_in：映像入力基板（拡張）がある（FABRIC_MODULES の bit 8）。ないとバスエラー（DR-209）。
+    VideoIn,
 }
 
 /// 窓の中で表にない番地。
@@ -191,6 +193,11 @@ pub const REGISTERS: &[Register] = &[
     Register { name: "TEMPORAL_RPTR", addr: 0x240002, bits: 16, access: Access::Rw, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::Always },
     Register { name: "TEMPORAL_CTRL", addr: 0x240004, bits: 16, access: Access::Rw, count: 1, stride: 0x2, w1c: 0x0300, read_effect: None, when: When::Always },
     Register { name: "TEMPORAL_DIST", addr: 0x240006, bits: 16, access: Access::R, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::Always },
+    Register { name: "CAPTURE_CTRL", addr: 0x240020, bits: 16, access: Access::Rw, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::VideoIn },
+    Register { name: "CAPTURE_STATUS", addr: 0x240022, bits: 16, access: Access::Rw, count: 1, stride: 0x2, w1c: 0x0003, read_effect: None, when: When::VideoIn },
+    Register { name: "CAPTURE_HPOS", addr: 0x240024, bits: 16, access: Access::Rw, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::VideoIn },
+    Register { name: "CAPTURE_VPOS", addr: 0x240026, bits: 16, access: Access::Rw, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::VideoIn },
+    Register { name: "CAPTURE_FRAME", addr: 0x240028, bits: 16, access: Access::R, count: 1, stride: 0x2, w1c: 0x0000, read_effect: None, when: When::VideoIn },
     Register { name: "FAB_SRC", addr: 0x250000, bits: 16, access: Access::W, count: 2, stride: 0x40, w1c: 0x0000, read_effect: None, when: When::Always },
     Register { name: "FAB_DST", addr: 0x250002, bits: 16, access: Access::W, count: 2, stride: 0x40, w1c: 0x0000, read_effect: None, when: When::Always },
     Register { name: "FAB_SRC_ADDR", addr: 0x250004, bits: 32, access: Access::Rw, count: 2, stride: 0x40, w1c: 0x0000, read_effect: None, when: When::Always },
@@ -623,8 +630,8 @@ pub const ADPCM_ST_HALF: u16 = 0x0200;
 /// V̄C̄K̄ のピンのレベル（DR-096）。RESET を外すのは、1→0 を見てから 16 µs より後、次の 0→1 の前（取込みと立上りの間。OI-064）
 pub const ADPCM_ST_VCK: u16 = 0x0400;
 
-// ------------------------------------------------------------ Temporal（§05、DR-053、DR-067）[P]
-// 0x240020〜0x24003F は Capture RAM [O]。実装しないので、今はバスエラー。
+// ------------------------------------------------------------ Temporal（§05、DR-053、DR-067、DR-209）[P]
+// 0x240020〜0x240028 は映像入力基板（拡張）のレジスタで、基板がないとバスエラー（DR-209）。Capture RAM の中身は 68000 から見えず、Data Fabric の port 8 で読む。
 
 pub const TEMPORAL_WPTR: u32 = 0x240000;
 pub const TEMPORAL_RPTR: u32 = 0x240002;
@@ -632,6 +639,16 @@ pub const TEMPORAL_RPTR: u32 = 0x240002;
 pub const TEMPORAL_CTRL: u32 = 0x240004;
 /// WPTR−RPTR
 pub const TEMPORAL_DIST: u32 = 0x240006;
+/// 下の CAP_*。電源投入で 0（DR-209）
+pub const CAPTURE_CTRL: u32 = 0x240020;
+/// 下の CAP_ST_*
+pub const CAPTURE_STATUS: u32 = 0x240022;
+/// H 同期の前縁から最初の標本までの標本の数（下位 8 bit、1 が 8 クロック＝373 ns）。電源投入で 32
+pub const CAPTURE_HPOS: u32 = 0x240024;
+/// V 同期の始まりから最初に取り込むラインの数（下位 8 bit）。電源投入で 43
+pub const CAPTURE_VPOS: u32 = 0x240026;
+/// 終えた枚数（下位 8 bit で回る）
+pub const CAPTURE_FRAME: u32 = 0x240028;
 
 // CTRL のビット
 /// 両方のポインタと印を 0 に
@@ -648,6 +665,33 @@ pub const TMP_EQUAL: u16 = 0x0010;
 pub const TMP_OVERRUN: u16 = 0x0100;
 /// 読む側が追いついた。W1C
 pub const TMP_UNDERRUN: u16 = 0x0200;
+
+// 映像入力の CTRL のビット（DR-209）
+/// 取り込む。立てた後の最初の V 同期のフィールドから
+pub const CAP_RUN: u16 = 0x0001;
+/// 何フィールドに 1 回取り込むか：下の CAP_RATE_*
+pub const CAP_RATE: u16 = 0x0006;
+/// 2 つの標本の上位 4 bit を 1 byte に（先が下位ニブル。1 ラインが 64 byte）
+pub const CAP_PACK: u16 = 0x0008;
+/// 1 枚を終えたら RUN を落とす
+pub const CAP_ONE: u16 = 0x0010;
+pub const CAP_RATE_1: u16 = 0x0000;
+pub const CAP_RATE_2: u16 = 0x0002;
+/// 15 Hz
+pub const CAP_RATE_4: u16 = 0x0004;
+pub const CAP_RATE_8: u16 = 0x0006;
+
+// 映像入力の STATUS のビット（DR-209）
+/// port 8 の面に終えた 1 枚がある。W1C で面を返す
+pub const CAP_ST_DONE: u16 = 0x0001;
+/// 面を返す前に次の 1 枚を終え、捨てた。W1C
+pub const CAP_ST_LOST: u16 = 0x0002;
+/// 今のフィールドを取り込んでいる
+pub const CAP_ST_BUSY: u16 = 0x0004;
+/// 入力に V 同期がある（最後から約 33 ms の内）
+pub const CAP_ST_SIGNAL: u16 = 0x0008;
+/// port 8 が読む面
+pub const CAP_ST_BANK: u16 = 0x0010;
 
 // ------------------------------------------------------------ Data Fabric（§06、DR-046）[P]
 
@@ -685,6 +729,9 @@ pub const FABRIC_MODULES: u32 = 0x250104;
 /// bit 2：DOC 子基板
 pub const FABRIC_MOD_DOC: u16 = 0x0004;
 pub const FABRIC_MOD_DOC_B: u32 = 2;
+/// bit 8：映像入力基板（DR-209）
+pub const FABRIC_MOD_VIDEO_IN: u16 = 0x0100;
+pub const FABRIC_MOD_VIDEO_IN_B: u32 = 8;
 
 // ポートの ID
 pub const PORT_STAGING: u16 = 0;

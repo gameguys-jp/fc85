@@ -67,6 +67,7 @@ doc = "DOC の子基板がある（FABRIC_MODULES の bit 2）。ないと窓は
 no_doc = "DOC の子基板がない。あると窓はバスエラー（DR-019）"
 dsp_prgbus = "DSP をリセットし PRGBUS＝1 の間。ほかはバスエラー（DR-029）"
 cart = "カートリッジが差してある（INPUT_IRQ_STATUS の bit 4）。ないと窓はバスエラー（DR-095）"
+video_in = "映像入力基板（拡張）がある（FABRIC_MODULES の bit 8）。ないとバスエラー（DR-209）"
 
 [unlisted]
 berr = "表にない番地はバスエラー（DR-052、DR-053）"
@@ -773,15 +774,18 @@ items = [
 [[block]]
 id = "temporal"
 title = "Temporal"
-refs = ["§05", "DR-053", "DR-067"]
+refs = ["§05", "DR-053", "DR-067", "DR-209"]
 status = "P"
-note = ["0x240020〜0x24003F は Capture RAM [O]。実装しないので、今はバスエラー。"]
+note = [
+  "0x240020〜0x240028 は映像入力基板（拡張）のレジスタで、基板がないとバスエラー（DR-209）。Capture RAM の中身は",
+  "68000 から見えず、Data Fabric の port 8 で読む。",
+]
 
 [[block.window]]
 name = "Temporal"
 first = 0x240000
 last = 0x24003F
-doc = "Temporal RAM のポインタと状態（Capture RAM は [O]）"
+doc = "Temporal RAM のポインタと状態。0x240020〜 は映像入力基板の取込み"
 
 [[block.reg]]
 name = "TEMPORAL_WPTR"
@@ -824,6 +828,78 @@ items = [
   { name = "TMP_EQUAL", value = 0x0010, doc = "読出し専用：WPTR＝RPTR" },
   { name = "TMP_OVERRUN", value = 0x0100, doc = "書く側が追いついた。W1C" },
   { name = "TMP_UNDERRUN", value = 0x0200, doc = "読む側が追いついた。W1C" },
+]
+
+[[block.reg]]
+name = "CAPTURE_CTRL"
+addr = 0x240020
+bits = 16
+access = "rw"
+when = "video_in"
+doc = "下の CAP_*。電源投入で 0（DR-209）"
+
+[[block.reg]]
+name = "CAPTURE_STATUS"
+addr = 0x240022
+bits = 16
+access = "rw"
+w1c = 0x0003
+when = "video_in"
+doc = "下の CAP_ST_*"
+
+[[block.reg]]
+name = "CAPTURE_HPOS"
+addr = 0x240024
+bits = 16
+access = "rw"
+when = "video_in"
+doc = "H 同期の前縁から最初の標本までの標本の数（下位 8 bit、1 が 8 クロック＝373 ns）。電源投入で 32"
+
+[[block.reg]]
+name = "CAPTURE_VPOS"
+addr = 0x240026
+bits = 16
+access = "rw"
+when = "video_in"
+doc = "V 同期の始まりから最初に取り込むラインの数（下位 8 bit）。電源投入で 43"
+
+[[block.reg]]
+name = "CAPTURE_FRAME"
+addr = 0x240028
+bits = 16
+access = "r"
+when = "video_in"
+doc = "終えた枚数（下位 8 bit で回る）"
+
+[[block.group]]
+title = "映像入力の CTRL のビット（DR-209）"
+of = "CAPTURE_CTRL"
+kind = "mask"
+width = 16
+digits = 4
+items = [
+  { name = "CAP_RUN", value = 0x0001, doc = "取り込む。立てた後の最初の V 同期のフィールドから" },
+  { name = "CAP_RATE", value = 0x0006, doc = "何フィールドに 1 回取り込むか：下の CAP_RATE_*" },
+  { name = "CAP_PACK", value = 0x0008, doc = "2 つの標本の上位 4 bit を 1 byte に（先が下位ニブル。1 ラインが 64 byte）" },
+  { name = "CAP_ONE", value = 0x0010, doc = "1 枚を終えたら RUN を落とす" },
+  { name = "CAP_RATE_1", value = 0x0000, kind = "value" },
+  { name = "CAP_RATE_2", value = 0x0002, kind = "value" },
+  { name = "CAP_RATE_4", value = 0x0004, kind = "value", doc = "15 Hz" },
+  { name = "CAP_RATE_8", value = 0x0006, kind = "value" },
+]
+
+[[block.group]]
+title = "映像入力の STATUS のビット（DR-209）"
+of = "CAPTURE_STATUS"
+kind = "mask"
+width = 16
+digits = 4
+items = [
+  { name = "CAP_ST_DONE", value = 0x0001, doc = "port 8 の面に終えた 1 枚がある。W1C で面を返す" },
+  { name = "CAP_ST_LOST", value = 0x0002, doc = "面を返す前に次の 1 枚を終え、捨てた。W1C" },
+  { name = "CAP_ST_BUSY", value = 0x0004, doc = "今のフィールドを取り込んでいる" },
+  { name = "CAP_ST_SIGNAL", value = 0x0008, doc = "入力に V 同期がある（最後から約 33 ms の内）" },
+  { name = "CAP_ST_BANK", value = 0x0010, doc = "port 8 が読む面" },
 ]
 
 # ---------------------------------------------------------------------------------------------- Data Fabric
@@ -972,6 +1048,8 @@ digits = 4
 items = [
   { name = "FABRIC_MOD_DOC", value = 0x0004, doc = "bit 2：DOC 子基板" },
   { name = "FABRIC_MOD_DOC_B", value = 2, kind = "bit" },
+  { name = "FABRIC_MOD_VIDEO_IN", value = 0x0100, doc = "bit 8：映像入力基板（DR-209）" },
+  { name = "FABRIC_MOD_VIDEO_IN_B", value = 8, kind = "bit" },
 ]
 
 [[block.group]]
