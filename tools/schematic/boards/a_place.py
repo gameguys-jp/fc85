@@ -41,10 +41,13 @@ REGIONS = {'カートリッジ': CART, '入力基板': (INPUT[0], INPUT[1], INPU
 
 TERM = ['U75', 'U76', 'U77', 'U78', 'U79', 'U80', 'U81']
 CPU = ['U202', 'U203', 'U3', 'U4', 'U5', 'U6', 'U7', 'U1', 'U2', 'U8', 'U9', 'U10', 'U11', 'U12', 'U13', 'U18', 'U19',
-       'U20', 'U21', 'U22', 'X1']
+       'U20', 'U21', 'U22']
 MAIN = ['U23', 'U14', 'U15', 'U16', 'U17', 'DL1'] + [f'U{i}' for i in range(25, 41)]
 STAGING = ['U41', 'U42', 'U61', 'U62', 'U63', 'U64', 'U65'] + [f'U{i}' for i in range(43, 61)] + \
           [f'U{i}' for i in range(66, 75)]
+# 負荷を分ける緩衝器（DR-203）。相手のピンは 68000 の番地とデータの端に集まるので、68000 の右の端のすぐ下に、
+# 相手の重心の x の順に並べる。16 MHz の発振器 X1 は U97（C16 の緩衝）の下（DR-211）
+BUF = ['U96', 'U97', 'U95', 'U98']
 ACRTC = ['U82', 'U83', 'U84', 'U85', 'U86', 'U87', 'U88', 'U89', 'U90', 'U91', 'U92', 'U93', 'U94']
 VRAM = ['U101', 'U102', 'U103', 'U104', 'U105', 'U106', 'U107', 'U108', 'U109'] + [f'U{i}' for i in range(110, 126)]
 DISP = [f'U{i}' for i in range(131, 164)] + ['X2']
@@ -101,6 +104,15 @@ def layout(court, pads=None, fp=None):
     disp = ['U205', 'U208', 'Q1', 'DL2', 'C21', 'C3', 'C10', 'C4', 'C5', 'C6', 'C7', 'C8', 'C9', 'C1', 'C2', 'RN5', 'RN6'] + \
            [f'R{i}' for i in range(1, 21)] + ['JP1', 'J17']
     rest = pk.flow(with_caps(disp), (172.0, 15.0, 290.0, 60.0))
+
+    # 緩衝器を 68000 の右の端の下に（列は 11.43 mm、パスコンは IC の下）
+    for ref, px in [(r, 153.67 + 11.43 * k) for k, r in enumerate(BUF)] + [('X1', 163.83)]:
+        py, ic, spots, whole = pk._first_free(ref, px, 150.0, 269.5)
+        pk.put(ref, px, py)
+        for c, cx, cy, cb in spots:
+            pk.put(c, cx, cy)
+    left = pk.flow(['RN7', 'R32'], (150.0, 150.0, 200.0, 220.0))
+    assert not left, left
 
     left = pk.pack(TERM + CPU, FRONT_L)
     left = pk.pack(left + MAIN + STAGING, BACK_L)

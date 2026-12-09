@@ -110,13 +110,15 @@ def main():
     ap.add_argument('--tag', default='')
     ap.add_argument('--fresh', action='store_true', help='盤にある配線を DSN から外し、はじめから引く')
     ap.add_argument('--timeout', default='04:00:00', help='Freerouting の打切り（時:分:秒）')
-    ap.add_argument('--resume', metavar='SES', help='前の SES の線とビアを DSN の配線に入れ、続きから引く（--fresh のあと）')
+    ap.add_argument('--resume', metavar='SES', help='前の SES の線とビアを DSN の配線に入れ、続きから引く（--fresh のあと）。'
+                    '引きはがしの費用は 1 回目からやり直すので、--fr router.scoring.start_ripup_costs=<止まった回×100 ほど> を添える（LOG-69）')
     ap.add_argument('--signal', action='append', default=[], metavar='LAYER',
                     help='電源の層にも信号を通す（DSN の層の種類を signal にする。面は plane のまま残る）')
     ap.add_argument('--layer-cost', action='append', default=[], metavar='LAYER=COST',
                     help='その層の線の費用（DSN の autoroute_settings。既定は 1 前後。--signal の層を最後の手段にするなど）')
     ap.add_argument('--fr', action='append', default=[], metavar='KEY=VALUE',
-                    help='Freerouting の設定を足す（例 router.scoring.via_costs=20）')
+                    help='Freerouting の設定を足す（例 router.scoring.via_costs=20、router.neck_width_um=200、'
+                         'router.scoring.start_ripup_costs=1400）')
     ap.add_argument('--dsn', metavar='DSN', help='盤から書かず、この DSN を使う（place.py --dsn で配置の案を入れたもの。外形は寄せてある）')
     a = ap.parse_args()
     py = os.environ.get('KICAD_PYTHON', 'C:/Program Files/KiCad/10.0/bin/python.exe')
