@@ -208,7 +208,7 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 | t_hold | HOLD（q1＋tCO）→ 74S00 → 74S138 の G1 → CS が /WE↓（q2）より前 | 62.5 | 31.0 | 31.5 |
 | s_vs2 | V̄C̄K̄・BTG の同期化：PH0↑（q1・q3＋tCO）→ 74S175 の VS2 → APS（2 つ後の縁、tSU） | 125.0 | 57.0 | 68.0 |
 | s_bs2 | PH0↑（q3＋tCO）→ 74S175 の BS2 → DSQ（次の q0、tSU） | 62.5 | 57.0 | 5.5 |
-| s_btg | BTG：CLK8（q0・q2＋t_div）→ ACK（tCO）→ 74S175 の BS1（PH0↑ ≧ q1、tSU） | 62.5 | 29.0 | 33.5 |
+| s_btg | BTG：CLK8（q0・q2＋t_div）→ A の 74S244（CLK8B）→ ケーブル → ACK（tCO）→ 74S175 の BS1（PH0↑ ≧ q1、tSU） | 62.5 | 41.0 | 21.5 |
 | s_si | Fabric の Shift In（STB1：q3＋tCO＋STB）→ APS の SI5・DSQ の SID（次の q0、tSU） | 62.5 | 55.0 | 7.5 |
 | p_ids | Fabric の書込み：FD（OP ＝ q0＋42 から ANX まで 110）が SI5・SID↑（q3＋tCO＋STB の最小 0）より前（tIDS 0） | 187.5 | 152.0 | 35.5 |
 | p_ir5 | Fabric の Shift In の終わり：SI5↓（q0＋tCO＋STB）→ 67401 の IR↑（tIRH）→ HLF の IR5 → Fabric の RDY（次の MCLK ＝ q2＋tCO、tSU） | 125.0 | 110.0 | 15.0 |

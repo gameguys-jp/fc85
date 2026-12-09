@@ -9,7 +9,8 @@ sys.path.insert(0, str(HERE))
 import bom  # noqa: E402
 import review  # noqa: E402
 
-FIELDS = {'iil', 'iih', 'iol', 'ioh', 'ioz', 'cin', 'pins', 'like', 'class', 'oc', 'src', 'note'}
+FIELDS = {'iil', 'iih', 'iol', 'ioh', 'ioz', 'cin', 'cl', 'kpf', 'kpf2', 'ksrc', 'pins', 'like', 'class', 'oc', 'src',
+          'note'}
 
 
 class Rows(unittest.TestCase):
@@ -36,6 +37,18 @@ class Rows(unittest.TestCase):
         self.assertEqual((r['iol'], r['ioh'], r['iil']), (24, 15, 0.2))
         self.assertEqual(review.pin_params(review.resolve(io, '74LS157'), 'S')['iil'], 0.8)
         self.assertEqual(review.row_for(io, '16MHz', 'OSC_DIP14')['row'], 'OSC_DIP14')
+
+    def test_extra_delay(self):
+        io = review.load_io()
+        ls = review.pin_params(review.row_for(io, '74LS00', ''), 'Y')
+        self.assertAlmostEqual(review.extra_delay(ls, 100), 0.108 * 85)
+        self.assertEqual(review.extra_delay(ls, 10), 0)
+        s = review.pin_params(review.resolve(io, '74S74'), 'Q')
+        self.assertAlmostEqual(review.extra_delay(s, 150), 0.071 * 35 + 0.031 * 100)
+        buf = review.pin_params(review.resolve(io, '74S244'), 'O0a')
+        self.assertAlmostEqual(review.extra_delay(buf, 150), 0.02 * 100)
+        self.assertAlmostEqual(review.extra_delay(review.resolve(io, 'HM4864'), 200), 0.145 * 100)
+        self.assertIsNone(review.extra_delay({'iol': 1}, 100))
 
     def test_resistance(self):
         self.assertEqual(review.resistance('4.7k'), 4700)

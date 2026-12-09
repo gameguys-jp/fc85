@@ -393,10 +393,10 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 | p_crco | 74LS163 の RCO（数え：C16＋CLK→RCO、TK：C16＋tCO＋ENT→RCO）→ VPC の CRCO（次の縁、tSU） | 37.5 | 35.0 | 2.5 |
 | p_tk | CP・TK（C16＋tCO）→ 74LS163 の /CLR・ENP・ENT（次の縁、tSU） | 42.5 | 15.0 | 27.5 |
 | p_dtack | DK（奇数の縁＋tCO）→ VDC（PDTKN）→ DTACK → 68000（2 縁後の立下り、tASI） | 105.0 | 40.0 | 65.0 |
-| p_rd_dtack | VIDEO_IRQ・LINE の読出し：AS（S2＋t_div＋tCHSL）→ ADEC0 → 74LS138（VWINN）→ VDC（IODTKN）→ 74S11 → 68000（S4 の立下り、tASI）。書込みの DTACK は input.md §09 の w_dtack | 167.5 | 164.5 | 3.0 |
+| p_rd_dtack | VIDEO_IRQ・LINE の読出し：AS（S2＋tCHSL）→ ADEC0 → 74LS138（VWINN）→ VDC（IODTKN）→ 74S11 → 68000（S4 の立下り、tASI）。書込みの DTACK は input.md §09 の w_dtack | 167.5 | 155.5 | 12.0 |
 | p_cmp | LINE_CMP・VPR の書込みの終わり：CMPCKN・RWSN の戻り（DS↑＋VDC）が、データの替わり（DS↑＋tSHDO）より先 | 30.0 | 25.0 | 5.0 |
 
-- 余裕の薄いところは、ブリッジの CS の半周期の 74S74（10.1 ns。16 MHz のデューティで決まる [V]）、DTS から ABR・P1A（12.5）、書込みのデータの保持（6.0。AS と DS が同時に戻るとした [V]。74ALS32 の最大 14 も [V]。DR-203 の前の 74S32 で 13.0）、VRAM の描画の書込みのデータ（11.1）と列の番地（16.6）、表のパレットの WE の幅（2.5。1 縁の幅で、16 MHz のデューティにもよる）、写しの番地の RCO（2.5）、LINE_CMP と VPR の書込みの終わり（5.0）、VIDEO_IRQ・LINE の読出しの DTACK（3.0。ADEC0 の 25 と 74LS138 の /G2A の 38 は hostbus.md §09 の値。入力の窓の r_dtack は CPU の立上りから数えて 9.0）。
+- 余裕の薄いところは、ブリッジの CS の半周期の 74S74（10.1 ns。16 MHz のデューティで決まる [V]）、DTS から ABR・P1A（12.5）、書込みのデータの保持（6.0。AS と DS が同時に戻るとした [V]。74ALS32 の最大 14 も [V]。DR-203 の前の 74S32 で 13.0）、VRAM の描画の書込みのデータ（11.1）と列の番地（16.6）、表のパレットの WE の幅（2.5。1 縁の幅で、16 MHz のデューティにもよる）、写しの番地の RCO（2.5）、LINE_CMP と VPR の書込みの終わり（5.0）、VIDEO_IRQ・LINE の読出しの DTACK（12.0。ADEC0 の 25 と 74LS138 の /G2A の 38 は hostbus.md §09 の値。68000 の縁から 68000 の縁までなので t_div は打ち消す。前は t_div を足していて 3.0 だった。入力の窓の r_dtack は 9.0）。
 - b_cs_rw は、CS の 74S74 がなければ −11.5 ns になる。DR-016 の「S4 の立上りで CS を登録する」は、R/W が 74S157 を通る分を数えていなかった（DR-158）。p_rw も、R/W を VDC に通すと −4 ns になるので、VPC に直に入れた（DR-161）。
 
 ## 10　エミュレータとの関係と確かめ方

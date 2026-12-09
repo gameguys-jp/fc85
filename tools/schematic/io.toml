@@ -5,6 +5,9 @@
 #   iol・ioh：出力が L・H で流せる電流（推奨の動作条件の IOL・IOH）
 #   ioz：3 ステートの出力を切ったときの漏れ（IOZL・IOZH の大きい方）
 #   cin：入力の容量（pF）。負荷の容量の目安にだけ使う [V]
+#   cl：遅れの資料の値を測った負荷の容量（pF）。kpf：それより重い負荷で 1 pF あたりに増す遅れ（ns/pF）。
+#       kpf2 があれば、50 pF までは kpf、50 pF から先は kpf2。ksrc はその出典。容量による遅れの増し（review.py の 7）
+#       にだけ使う。傾きは典型の曲線の値で、資料の最大の遅れに足す [P]。開放コレクタの出力は使わない（引上げで決まる）
 #   pins：シンボルのピンの名前（正規表現）ごとの上書き。iil などをピンの組ごとに変える
 #   like：ほかの行を土台にして、書いた値だけを変える
 #   class："analog"（ディジタルの負荷として数えない）、"cmos"（入力を浮かせてはいけない）
@@ -32,6 +35,9 @@ iol = 8
 ioh = 0.4
 ioz = 0.02
 cin = 5
+cl = 15
+kpf = 0.108
+ksrc = "TITTL85V2 p.1-25（図 D8。74LS00 の tPHL が 15 pF で 9.8、100 pF で 19 ns）"
 src = ["TITTL85V2 p.3-8"]
 note = "74LS00。3 ステートの出力は型番の行で IOL・IOH を書く"
 
@@ -42,6 +48,10 @@ iol = 20
 ioh = 1
 ioz = 0.05
 cin = 5
+cl = 15
+kpf = 0.071
+kpf2 = 0.031
+ksrc = "TITTL85V2 p.3-69（74S11 の tPHL の典型が 15 pF で 5、50 pF で 7.5 ns）、p.1-27（図 E9。74S00 の tPHL が 50 pF で 4.9、150 pF で 8.0 ns）"
 src = ["TITTL85V2 p.3-9"]
 note = "74S00"
 
@@ -52,6 +62,9 @@ iol = 8
 ioh = 0.4
 ioz = 0.02
 cin = 5
+cl = 50
+kpf = 0.022
+ksrc = "MOTSTTL83 p.2-6（図 2-11b・2-11d。74ALS240 の tPLH が 50 pF で約 5、1000 pF で約 26 ns）"
 note = "74ALS の門の値は TI の 1984年の本で確かめていない [V]。iil は ALS の入力で大きい方の 0.2 mA をとった"
 
 # ---------------------------------------------------------------- 74LS で門と違う型番
@@ -90,6 +103,9 @@ like = "LS"
 iil = 0.2
 iol = 24
 ioh = 15
+cl = 45
+kpf = 0.022
+ksrc = "TITTL85V2 p.3-819（遅れは 45 pF）。傾きは同じ IOL 24 mA の 74ALS240（MOTSTTL83 p.2-6 の図 2-11d）を当てた [P]"
 src = ["TITTL85V2 p.3-819"]
 
 ["74LS244"]
@@ -100,6 +116,9 @@ like = "LS"
 iil = 0.2
 iol = 24
 ioh = 15
+cl = 45
+kpf = 0.022
+ksrc = "TITTL85V2 p.3-828（遅れは 45 pF）。傾きは 74LS240 の行と同じ [P]"
 src = ["TITTL85V2 p.3-828"]
 note = "A・B は双方向で、入力として 0.2 mA と数える"
 
@@ -108,6 +127,7 @@ like = "LS"
 ioh = 2.6
 pins = { "^OE[ab]$" = { iil = 0.2 } }
 src = ["TITTL85V2 p.3-854"]
+note = "遅れは 15 pF の値（p.3-854）。出力は門の傾きで数える"
 
 ["74LS283"]
 like = "LS"
@@ -118,6 +138,9 @@ src = ["TITTL85V2 p.3-920"]
 like = "LS"
 iol = 24
 ioh = 2.6
+cl = 45
+kpf = 0.022
+ksrc = "TITTL85V2 p.3-1025（遅れは 45 pF）。傾きは 74LS240 の行と同じ [P]"
 src = ["TITTL85V2 p.3-1024"]
 
 ["74LS374"]
@@ -161,6 +184,10 @@ iil = 0.4
 iol = 64
 ioh = 15
 pins = { "^OE[ab]$" = { iil = 2 } }
+cl = 50
+kpf = 0.02
+kpf2 = 0.02
+ksrc = "TITTL85V2 p.3-821（遅れは 50 pF）。傾きは同じ緩衝の 74S40・74S37・74S140 の典型が 50 pF で 4、150 pF で 6 ns（p.3-180、p.3-165、p.3-538）"
 src = ["TITTL85V2 p.3-820", "TITTL85V2 p.3-821"]
 note = "データの入力 0.4 mA、許可 2 mA。IOL 64・IOH 15 は 74S244 の値で、読み取りは 54 の欄（48・12）しか出ない [V]。遅れは典型 6・最大 9 ns（p.3-821）"
 
@@ -215,6 +242,7 @@ like = "ALS"
 iil = 0.1
 iol = 24
 ioh = 2.6
+ksrc = "傾きは ALS の行（74ALS240）"
 note = "TITTL84V1 p.3-131 の型番の頁で、直流の値は確かめていない [V]"
 
 ["74HCT04"]
@@ -224,6 +252,9 @@ iol = 4
 ioh = 4
 cin = 10
 class = "cmos"
+cl = 50
+kpf = 0.145
+ksrc = "MOS の行と同じ傾きとみた [V]"
 src = ["NSLOG84V1 p.4-7"]
 note = "PRELIMINARY の資料。直流の値は確かめていない [V]"
 
@@ -234,6 +265,9 @@ iol = 24
 ioh = 3.2
 ioz = 0.1
 cin = 5
+cl = 50
+kpf = 0.031
+ksrc = "遅れは 50 pF の値（PAL.md の表の負荷）。傾きは 74S の門の 50 pF から先（S の行の kpf2）を当てた [P]"
 src = ["MMI85 p.5-28"]
 note = "MMI の 20 ピンの標準の PAL の 74 の品（COM）。A 品・-2 品と 24 ピンの品も同じとみた [V]"
 
@@ -249,6 +283,9 @@ iih = 0.05
 iol = 8
 ioh = 0.9
 cin = 5
+cl = 30
+kpf = 0.108
+ksrc = "試験の負荷と傾きは確かめていない。LS の門の傾きを当てた [V]"
 pins = { "^(SI|SO)$" = { iil = 1.6 } }
 src = ["MMI85（67401/2 Cascadable の Electrical Characteristics）"]
 note = "D0–D3・MR は 0.8 mA、SI・SO は 1.6 mA。VOL 0.5 V（IOL 8 mA）、VOH 2.4 V（IOH 0.9 mA）"
@@ -260,6 +297,10 @@ iol = 16
 ioh = 2
 ioz = 0.05
 cin = 5
+cl = 30
+kpf = 0.071
+kpf2 = 0.031
+ksrc = "試験の負荷は 30 pF とみた。傾きは S の行 [V]"
 note = "バイポーラ PROM。確かめていない [V]"
 
 ["Am27LS03"]
@@ -269,6 +310,9 @@ iol = 16
 ioh = 5.2
 ioz = 0.04
 cin = 5
+cl = 30
+kpf = 0.108
+ksrc = "試験の負荷は 30 pF とみた。傾きは LS の門 [V]"
 src = ["AMD 1984 Bipolar/MOS Memories p.3-25"]
 note = "3 ステートの出力。VOL は 16 mA で 0.45 V、VOH は 5.2 mA で 2.4 V（商用の範囲）"
 
@@ -278,6 +322,9 @@ iih = 0.05
 iol = 20
 ioh = 1
 cin = 5
+cl = 15
+kpf = 0.071
+kpf2 = 0.031
 note = "遅延線（型番が未定）。74S の門と同じ入出力とみた [V]"
 
 [OSC_DIP14]
@@ -286,6 +333,8 @@ iih = 0
 iol = 16
 ioh = 0.4
 cin = 0
+cl = 15
+kpf = 0.108
 pins = { "^EN$" = { iil = 0, iih = 0 } }
 note = "金属ケースの水晶発振器。出力は TTL 10 個分とみた [V]。1 番は空き"
 
@@ -307,6 +356,9 @@ iol = 1.6
 ioh = 0.2
 ioz = 0.01
 cin = 10
+cl = 130
+kpf = 0.145
+ksrc = "試験の負荷は 130 pF とみた [V]。傾きは日立の HM6264P の図（MEM8505 p.152。100 pF から 500 pF で読出しの時間が 1.0 から 1.58 倍、tAA 100 ns の品で 0.145 ns/pF）を当てた [P]"
 note = "NMOS の LSI の目安（TTL 1 個と 130 pF）[V]"
 
 ["HD68000"]
@@ -370,6 +422,8 @@ like = "MOS"
 iol = 4.2
 ioh = 5
 cin = 7
+cl = 100
+ksrc = "遅れは 2 TTL と 100 pF の値（MEM8505 p.193）。傾きは MOS の行 [P]"
 note = "64K の DRAM。[V]"
 
 ["HM6264P-10"]
@@ -378,6 +432,8 @@ iol = 2.1
 ioh = 1
 cin = 6
 class = "cmos"
+cl = 100
+ksrc = "遅れは 1 TTL と 100 pF の値（MEM8505 p.149）。傾きは p.152 の図（MOS の行）"
 src = ["MEM8505 p.151"]
 note = "VOL 0.4 V（IOL 2.1 mA）、VOH 2.4 V（IOH 1.0 mA）"
 
@@ -387,6 +443,9 @@ iol = 8
 ioh = 4
 cin = 5
 class = "cmos"
+cl = 30
+kpf = 0.09
+ksrc = "試験の負荷は 30 pF とみた [V]。傾きは同じ日立の高速の SRAM の HM6167H の図（MEM8505 p.133。100 pF から 500 pF で 1.0 から 1.65 倍）を tAA 55 ns に当てた [P]"
 note = "[V]"
 
 ["HN27256G-30"]
@@ -394,6 +453,8 @@ like = "MOS"
 iol = 2.1
 ioh = 0.4
 cin = 6
+cl = 100
+ksrc = "遅れは 1 TTL と 100 pF の値（MEM8505 p.263）。傾きは MOS の行 [P]"
 src = ["MEM8505 p.267"]
 note = "VOL 0.45 V（IOL 2.1 mA）、VOH 2.4 V（IOH 400 µA）"
 

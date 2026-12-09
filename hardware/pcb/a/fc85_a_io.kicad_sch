@@ -10535,20 +10535,6 @@
 	)
 	(wire
 		(pts
-			(xy 142.24 99.06)
-			(xy 144.78 99.06)
-		)
-		(uuid "041be643-326b-43e8-ad4a-e9e5aac6deac")
-	)
-	(wire
-		(pts
-			(xy 322.58 99.06)
-			(xy 320.04 99.06)
-		)
-		(uuid "8f09e556-3dcf-427c-95cd-24629013fc36")
-	)
-	(wire
-		(pts
 			(xy 370.84 127)
 			(xy 368.3 127)
 		)
@@ -11463,6 +11449,20 @@
 			(xy 213.36 294.64)
 		)
 		(uuid "ed0b79f9-6cb7-4cdc-a621-afc8b8c5f0ce")
+	)
+	(wire
+		(pts
+			(xy 142.24 99.06)
+			(xy 144.78 99.06)
+		)
+		(uuid "eecdf9a7-1cf5-48f4-8792-6c705b1ab245")
+	)
+	(wire
+		(pts
+			(xy 322.58 99.06)
+			(xy 320.04 99.06)
+		)
+		(uuid "24d8c6a7-0898-40e8-977e-f2ede639640c")
 	)
 	(label "+12V"
 		(at 469.9 255.27 0)
@@ -15674,6 +15674,76 @@
 		)
 		(uuid "5aea0f04-4876-4c9b-8cf7-a783cb48858f")
 	)
+	(label "BA1"
+		(at 322.58 116.84 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "54fb089a-807f-4595-93ff-61489b1a8b18")
+	)
+	(label "BA2"
+		(at 335.28 116.84 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "81e5eacc-4ae6-466a-b182-94d1831162a1")
+	)
+	(label "BA3"
+		(at 322.58 119.38 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "4e642291-08e4-4788-9aac-de27d71196e1")
+	)
+	(label "BA4"
+		(at 335.28 119.38 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "4b3d8735-a4c7-4f71-adf7-3285e1e226b4")
+	)
+	(label "BA5"
+		(at 322.58 121.92 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "eb9bb7b7-380d-423e-9ae6-001e2baf29b7")
+	)
+	(label "BA6"
+		(at 335.28 121.92 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "3ac75e7d-6efc-441b-a0ef-822fad77aa47")
+	)
+	(label "BASN"
+		(at 322.58 104.14 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "fcc562a7-9cac-4ff2-8ba7-330b3f95abb4")
+	)
 	(global_label "A1"
 		(shape input)
 		(at 368.3 101.6 180)
@@ -16256,28 +16326,6 @@
 			(justify right)
 		)
 		(uuid "b0c41c5e-4256-4a2d-a9da-b4708c2b1b79")
-	)
-	(global_label "CLK8"
-		(shape input)
-		(at 144.78 99.06 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left)
-		)
-		(uuid "a1783c8a-0de0-4352-9490-9a345c3a1b4f")
-	)
-	(global_label "CLK8"
-		(shape input)
-		(at 320.04 99.06 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "07083f41-2a8d-422a-86fe-8d76960cabdf")
 	)
 	(global_label "CRDN"
 		(shape input)
@@ -17665,48 +17713,28 @@
 		)
 		(uuid "fb854fe9-3632-426d-b61b-0db4bebd08d3")
 	)
-  (label "BA1"
-    (at 322.58000000000004 116.84000000000002 180)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify right bottom))
-    (uuid "54fb089a-807f-4595-93ff-61489b1a8b18")
-  )
-  (label "BA2"
-    (at 335.28000000000003 116.84000000000002 0)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify left bottom))
-    (uuid "81e5eacc-4ae6-466a-b182-94d1831162a1")
-  )
-  (label "BA3"
-    (at 322.58000000000004 119.38000000000001 180)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify right bottom))
-    (uuid "4e642291-08e4-4788-9aac-de27d71196e1")
-  )
-  (label "BA4"
-    (at 335.28000000000003 119.38000000000001 0)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify left bottom))
-    (uuid "4b3d8735-a4c7-4f71-adf7-3285e1e226b4")
-  )
-  (label "BA5"
-    (at 322.58000000000004 121.92000000000002 180)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify right bottom))
-    (uuid "eb9bb7b7-380d-423e-9ae6-001e2baf29b7")
-  )
-  (label "BA6"
-    (at 335.28000000000003 121.92000000000002 0)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify left bottom))
-    (uuid "3ac75e7d-6efc-441b-a0ef-822fad77aa47")
-  )
-  (label "BASN"
-    (at 322.58000000000004 104.14000000000001 180)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify right bottom))
-    (uuid "fcc562a7-9cac-4ff2-8ba7-330b3f95abb4")
-  )
+	(global_label "CLK8B"
+		(shape input)
+		(at 144.78 99.06 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "891ce1d0-b8ea-4745-9bfa-b5a64504d408")
+	)
+	(global_label "CLK8I"
+		(shape input)
+		(at 320.04 99.06 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "db5f8424-42f0-4a10-84c0-e3b3773c5996")
+	)
 	(symbol
 		(lib_id "Logic_Programmable:PAL16L8")
 		(at 53.34 53.34 0)

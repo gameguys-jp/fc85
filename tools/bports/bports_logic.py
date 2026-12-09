@@ -1451,6 +1451,8 @@ TIMES = {
     'PAL_TPD': 25.0, 'PAL_TCO': 15.0, 'PAL_TSU': 25.0, 'STB': 15.0, 'OPP': 42.0,
     # A 基板の解読（hostbus.md §09）と B 基板への 74LS244・74LS245（input.md §08）、コネクタ [P]
     'ADEC': 25.0, 'LS138_G': 38.0, 'LS244': 18.0, 'LS244_EN': 30.0, 'LS245': 12.0, 'SKEW': 3.0,
+    # B への CLK8 を緩衝する A の 74S244（U97、CLK8B。TI 1985 の 50 pF の最大。OI-134）
+    'S244': 9.0,
     # TI 1985 Vol 2：74S00 p.3-9、74S03、74S11、74S74、74S138、74S157、74S260 p.3-869
     'S00': 5.0, 'S03': 7.5, 'S11': 7.5, 'S74_CQ': 9.0, 'S138_SEL': 12.0, 'S138_EN': 11.0,
     'S157_DATA': 7.5, 'S157_SEL': 15.0, 'S260': 6.0,
@@ -1552,8 +1554,9 @@ def budget():
          2 * P, t['PAL_TCO'] + t['S175_CQ'] + t['PAL_TSU']),
         ('s_bs2', 'PH0↑（q3＋tCO）→ 74S175 の BS2 → DSQ（次の q0、tSU）',
          P, t['PAL_TCO'] + t['S175_CQ'] + t['PAL_TSU']),
-        ('s_btg', 'BTG：CLK8（q0・q2＋t_div）→ ACK（tCO）→ 74S175 の BS1（PH0↑ ≧ q1、tSU）',
-         P, t['T_DIV'] + t['PAL_TCO'] + t['S175_TSU']),
+        ('s_btg', 'BTG：CLK8（q0・q2＋t_div）→ A の 74S244（CLK8B）→ ケーブル → ACK（tCO）→ 74S175 の BS1'
+         '（PH0↑ ≧ q1、tSU）',
+         P, t['T_DIV'] + t['S244'] + t['SKEW'] + t['PAL_TCO'] + t['S175_TSU']),
         ('s_si', 'Fabric の Shift In（STB1：q3＋tCO＋STB）→ APS の SI5・DSQ の SID（次の q0、tSU）',
          P, t['PAL_TCO'] + t['STB'] + t['PAL_TSU']),
         ('p_ids', 'Fabric の書込み：FD（OP ＝ q0＋42 から ANX まで 110）が SI5・SID↑（q3＋tCO＋STB の最小 0）より前'

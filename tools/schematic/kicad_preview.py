@@ -3,6 +3,8 @@
   <KiCad の python> kicad_preview.py import <元の盤> <SES または -> <写しの盤>
       元の盤（と .kicad_pro）を写し、写しに SES を入れて保存する（盤にある線とビアは SES のものに替わる。- なら写すだけ）。
       写しの盤が元の盤と同じなら、写さずにその盤に入れる（preview.py --apply。KiCad で開いていない盤だけ）。
+  <KiCad の python> kicad_preview.py nets <元の盤> <回路図の結線表（kicadxml）> <写しの盤>
+      元の盤を写し、写しのパッドの網を回路図のとおりに付け替える（パッドを失った網の線ははがす。do_nets）。
   <KiCad の python> kicad_preview.py layers <盤> <銅の層の数> [網:層:層 ...] [層=signal|power ...]
       銅の層の数を変え、その網の面を前の層から後の層へ移し、層の種類を決める（その盤を書き換える）。
   <KiCad の python> kicad_preview.py stubs <塗った写しの盤> <出力の盤> <SES の断片> x,y,層 ...
@@ -147,9 +149,83 @@ def do_layers(path, count, specs):
     return 0
 
 
+def do_nets(src, netfile, cp):
+    """回路図の結線表（kicad-cli sch export netlist --format kicadxml）のとおりに、写しのパッドの網を付け替える。
+    名前だけ変わった網（パッドの組が同じ）は線・ビア・面ごと名前を替える。パッドを失った網は、面のない網なら線と
+    ビアを全部はがし（失ったパッドへの線が別の網とつながるのを防ぐ）、面のある網（電源）は失ったパッドに触る線だけ
+    はがす。パッドが増えただけの網は線を残す（増えた分は配線で足す）。"""
+    import collections
+    import xml.etree.ElementTree as ET
+    do_import(src, '-', cp)
+    board = pcbnew.LoadBoard(cp)
+    new = {}
+    for n in ET.parse(netfile).getroot().iter('net'):
+        for nd in n.iter('node'):
+            new[(nd.get('ref'), nd.get('pin'))] = n.get('name')
+    # 結線表の XML は名前の中の / を戻して書く（盤では {slash}）。盤の名前に合うものは盤の名前で数える
+    plain = {}
+    for fp in board.GetFootprints():
+        for p in fp.Pads():
+            plain[p.GetNetname().replace('{slash}', '/')] = p.GetNetname()
+    new = {k: plain.get(v, v) for k, v in new.items()}
+    pads, old_m, new_m = {}, collections.defaultdict(set), collections.defaultdict(set)
+    for fp in board.GetFootprints():
+        for p in fp.Pads():
+            k = (fp.GetReference(), p.GetNumber())
+            if k in new:
+                pads[k] = p
+                old_m[p.GetNetname()].add(k)
+                new_m[new[k]].add(k)
+    rename = {o: new[next(iter(ks))] for o, ks in old_m.items()
+              if new[next(iter(ks))] != o and new_m[new[next(iter(ks))]] == ks}
+    moved = [k for k, p in pads.items() if new[k] != rename.get(p.GetNetname(), p.GetNetname())]
+    lost = {pads[k].GetNetname() for k in moved}
+    zones = list(board.Zones())          # 線を外した後に Zones() をたどると型を失う（KiCad 10 の swig）
+    zone_nets = {z.GetNetname() for z in zones}
+    lost_pads = collections.defaultdict(list)
+    for k in moved:
+        lost_pads[pads[k].GetNetname()].append(pads[k])
+
+    def net(name):
+        ni = board.FindNet(name)
+        if ni is None:
+            ni = pcbnew.NETINFO_ITEM(board, name)
+            board.Add(ni)
+        return ni
+
+    gone = collections.Counter()
+    for t in list(board.GetTracks()):
+        t.thisown = False                # 終わりに swig が「destructor がない」と 1 本ずつ書くのを止める
+        n = t.GetNetname()
+        if n in rename:
+            t.SetNet(net(rename[n]))
+        elif n in lost:
+            if n in zone_nets:
+                ends = [t.GetPosition()] if t.Type() == pcbnew.PCB_VIA_T else [t.GetStart(), t.GetEnd()]
+                if not any(p.HitTest(e) for p in lost_pads[n] for e in ends):
+                    continue
+            board.Remove(t)
+            gone[n] += 1
+    for z in zones:
+        if z.GetNetname() in rename:
+            z.SetNet(net(rename[z.GetNetname()]))
+    for k in moved:
+        pads[k].SetNet(net(new[k]))
+    board.Save(cp)
+    print('名前だけ変わった網', len(rename), '付け替えたパッド', len(moved))
+    for o in sorted(rename):
+        print('  ', o, '→', rename[o])
+    for k in sorted(moved):
+        print('  ', f'{k[0]}.{k[1]}', '→', new[k])
+    print('はがした線とビア', dict(gone))
+    return 0
+
+
 if __name__ == '__main__':
     if sys.argv[1] == 'import':
         sys.exit(do_import(*sys.argv[2:5]))
+    if sys.argv[1] == 'nets':
+        sys.exit(do_nets(*sys.argv[2:5]))
     if sys.argv[1] == 'layers':
         sys.exit(do_layers(sys.argv[2], sys.argv[3], sys.argv[4:]))
     sys.exit(do_stubs(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]))

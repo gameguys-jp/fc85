@@ -7299,20 +7299,6 @@
 	)
 	(wire
 		(pts
-			(xy 43.18 43.18)
-			(xy 40.64 43.18)
-		)
-		(uuid "6ef2f64f-b1a9-43b5-8de3-4cd78a28a96a")
-	)
-	(wire
-		(pts
-			(xy 99.06 43.18)
-			(xy 96.52 43.18)
-		)
-		(uuid "a17a5771-804d-4966-a72e-2cae8578f108")
-	)
-	(wire
-		(pts
 			(xy 104.14 137.16)
 			(xy 101.6 137.16)
 		)
@@ -8507,6 +8493,20 @@
 			(xy 71.12 419.1)
 		)
 		(uuid "d3699caf-5cf9-42c4-9ac3-489d344114dc")
+	)
+	(wire
+		(pts
+			(xy 43.18 43.18)
+			(xy 40.64 43.18)
+		)
+		(uuid "389fa3bc-299a-4f19-891c-2bba30a98f5b")
+	)
+	(wire
+		(pts
+			(xy 99.06 43.18)
+			(xy 96.52 43.18)
+		)
+		(uuid "f07094fe-8a96-48d2-87ed-01d6cfead9b5")
 	)
 	(label "+5V"
 		(at 525.78 229.87 0)
@@ -14387,28 +14387,6 @@
 		)
 		(uuid "12ac4999-0887-47c7-9125-045eee2e2010")
 	)
-	(global_label "CLK8"
-		(shape input)
-		(at 40.64 43.18 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "ba37ccb1-99c1-4ebb-9677-19e5929ade49")
-	)
-	(global_label "CLK8"
-		(shape input)
-		(at 96.52 43.18 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "8c14c4ad-4be2-4ae9-bac8-f45746c4ace1")
-	)
 	(global_label "CROEN"
 		(shape input)
 		(at 101.6 137.16 180)
@@ -16267,6 +16245,28 @@
 			(justify left)
 		)
 		(uuid "60f0fba5-5a69-4629-95f5-31e5f3386a83")
+	)
+	(global_label "CLK8B"
+		(shape input)
+		(at 40.64 43.18 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "90e5f8fa-88c1-455b-9022-baf09febdc5b")
+	)
+	(global_label "CLK8B"
+		(shape input)
+		(at 96.52 43.18 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "c0224989-a3ef-44a3-90b7-0aa646306c8f")
 	)
 	(symbol
 		(lib_id "Logic_Programmable:PAL16R8")

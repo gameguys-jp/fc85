@@ -216,6 +216,21 @@ flatten = ["hostbus", "staging", "inp_a", "video", "vbridge"]
 "u_vb.u_adc.Z2" = "z2"
 "u_hb.u22.a[2]" = "MIDI_TXD"           # MIDI OUT：7407 の 3 個目（input.md §07）
 "u_hb.u22.y[2]" = "MIDI_OUTN"
+# CLK8 の負荷を分ける（OI-134）。U1A の CLK8 は 68000・BCT・U97 だけを駆動する（t_div を OI-092 の 15 ns に収める）。
+# U1B は D を /CLK8 にして U1A と同じに替わる CLK8I を作り、入力基板へ送る。C16 で数える PAL（DRC・RFS・STC・
+# CRA・ABR・VPC。CLK8 はデータとして取る）と B への CLK8 は、U97 の 5 個目で緩衝した CLK8B。DRC の HS1 は
+# 映像の HS1（U84 の 2 個目）を分け合う。模型は変えない（ゼロ遅れで同じ動き）
+"u_hb.u1.d[1]" = "u_hb.clk8n"
+"u_hb.u1.q[1]" = "CLK8I"
+"u_hb.u7.HS1" = "u_vid.hs1"
+"u_mb.a[4]" = "clk8"
+"u_mb.y[4]" = "CLK8B"
+"u_hb.u7.CLK8" = "CLK8B"
+"u_hb.u23.CLK8" = "CLK8B"
+"u_stg.stc.CLK8" = "CLK8B"
+"u_stg.cra.CLK8" = "CLK8B"
+"u_vb.u_abr.CLK8" = "CLK8B"
+"u_vid.u_vpc.CLK8" = "CLK8B"
 
 # ---------------------------------------------------------------- 68000 と Boot ROM（hostbus.md §01・§04）
 [[part]]   # BR・BGACK は引上げ（バスを渡す相手はない）。BG と FC2 はつながない（解読は FC1・FC0）
@@ -363,7 +378,7 @@ pins = [[1, "AINL"], [2, "AGND"], [3, "AINR"], [4, "AGND"], [5, "LOUTL"], [6, "A
 ref = "J1"
 part = "IDC_2x25"
 mate = "b:J1"
-rename = { "resn" = "bresn", "rstn" = "brstn", "asn" = "basn", "udsn" = "budsn", "ldsn" = "bldsn", "rw" = "brw", "prgsn" = "bprgsn", "a[1]" = "ba[1]", "a[2]" = "ba[2]", "a[3]" = "ba[3]", "a[4]" = "ba[4]", "a[5]" = "ba[5]", "a[6]" = "ba[6]", "a[7]" = "ba[7]", "a[8]" = "ba[8]", "a[9]" = "ba[9]", "a[10]" = "ba[10]", "a[11]" = "ba[11]", "a[12]" = "ba[12]" }
+rename = { "clk8" = "CLK8B", "resn" = "bresn", "rstn" = "brstn", "asn" = "basn", "udsn" = "budsn", "ldsn" = "bldsn", "rw" = "brw", "prgsn" = "bprgsn", "a[1]" = "ba[1]", "a[2]" = "ba[2]", "a[3]" = "ba[3]", "a[4]" = "ba[4]", "a[5]" = "ba[5]", "a[6]" = "ba[6]", "a[7]" = "ba[7]", "a[8]" = "ba[8]", "a[9]" = "ba[9]", "a[10]" = "ba[10]", "a[11]" = "ba[11]", "a[12]" = "ba[12]" }
 
 [[part]]   # データ、TRIGGER、port 0・1・9 の制御
 ref = "J2"
@@ -398,7 +413,7 @@ pins = [[1, "GND"], [2, "AGND"]]
 ref = "J6"
 part = "HEADER_2x30"
 mate = "input:J1"
-rename = { "rstn" = "prstn", "extrig" = "EXTRIG", "asn" = "basn", "a" = "ba" }
+rename = { "clk8" = "CLK8I", "rstn" = "prstn", "extrig" = "EXTRIG", "asn" = "basn", "a" = "ba" }
 
 # ---------------------------------------------------------------- カートリッジ（差込み口の代わり。形とピンは保留 [P]。DR-185）
 [[part]]   # カートリッジは CPU のバスに直につなぐ。CARTPN はカートリッジが接地する

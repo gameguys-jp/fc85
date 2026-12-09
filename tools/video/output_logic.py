@@ -806,9 +806,10 @@ def budget():
         ('p_tk', 'CP・TK（C16＋tCO）→ 74LS163 の /CLR・ENP・ENT（次の縁、tSU）', P - t['LS163_TSU'], t['PAL_TCO']),
         ('p_dtack', 'DK（奇数の縁＋tCO）→ VDC（PDTKN）→ DTACK → 68000（2 縁後の立下り、tASI）', 2 * P - t['ASI'],
          t['PAL_TCO'] + t['PAL_TPD']),
-        ('p_rd_dtack', 'VIDEO_IRQ・LINE の読出し：AS（S2＋t_div＋tCHSL）→ ADEC0 → 74LS138（VWINN）→ VDC（IODTKN）'
+        # 68000 の縁から 68000 の縁までなので t_div は打ち消す（tools/input の r_dtack と同じ）
+        ('p_rd_dtack', 'VIDEO_IRQ・LINE の読出し：AS（S2＋tCHSL）→ ADEC0 → 74LS138（VWINN）→ VDC（IODTKN）'
          '→ 74S11 → 68000（S4 の立下り、tASI）。書込みの DTACK は入力の部の WQ（tools/input の w_dtack）',
-         3 * P - t['ASI'], t['T_DIV'] + t['CHSL'] + 25.0 + 38.0 + t['PAL_TPD'] + 7.5),
+         3 * P - t['ASI'], t['CHSL'] + 25.0 + 38.0 + t['PAL_TPD'] + 7.5),
         ('p_cmp', 'LINE_CMP・VPR の書込みの終わり：CMPCKN・RWSN の戻り（DS↑＋VDC）が、データの替わり（DS↑＋tSHDO）より先',
          t['SHDO'], t['PAL_TPD']),
     ]

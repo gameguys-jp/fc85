@@ -20,6 +20,9 @@
 5. 負荷の容量：入力の容量（io.toml の cin）と配線の長さ（1 pF/cm とみる [V]）の和
 6. パスコン：IC ごとに、その IC の 0.1 µF（結線表の near）と IC の電源のピンの距離。+5 V と GND の面のある盤は
    両方の足が面に直につながるので、電源のピン（+5 V か GND）の近い方まで。面のない盤は +5 V のピンまで
+7. 容量による遅れの増し：駆動する出力ごとに、5 の容量（自分のピンの容量を除く）が資料の試験の負荷（io.toml の cl）を
+   超えた分に、1 pF あたりの増し（kpf・kpf2）を掛ける [P]。開放コレクタは、引上げの抵抗と容量で、0.4 V から 2.0 V まで
+   上がる時間（VCC 4.75 V で 0.46 RC）を出す。時間の予算に足して確かめるための表で、終わりの値には効かない
 比が 1 を超えるネット、CMOS の浮いた入力、引上げのない開放コレクタ、出力の重なり、パスコンのない IC があれば、
 終わりの値を 1 にする。
 """
@@ -44,6 +47,8 @@ VCC_MAX, VCC_MIN, VOL, VOH = 5.25, 4.75, 0.4, 2.4
 PF_PER_MM = 0.1          # 配線の容量の目安（1 pF/cm）[V]
 CAP_LIMIT = 150          # 容量の目安の上限（pF）。TTL の資料の時間は 15〜50 pF で測ってある
 DECOUPLE_MM = 15         # パスコンの距離の目安（mm）
+DELAY_SHOW = 5           # 7 で並べる遅れの増し（ns）
+RISE_K = math.log((VCC_MIN - VOL) / (VCC_MIN - 2.0))   # 開放コレクタの立上り：0.4 V から 2.0 V まで RC の何倍か
 
 
 # ---------------------------------------------------------------- 表
@@ -116,6 +121,7 @@ class System:
             for name, ps in d['nets'].items():
                 for ref, n in ps:
                     self.netof[(b, ref, n)] = name
+        self.pal_inputs()
         # 対のコネクタ
         self.mated = set()
         parent = {}
@@ -145,6 +151,31 @@ class System:
                 groups[find((b, name))].append((b, name))
         self.nets = sorted(groups.values(), key=lambda g: (self.boards.index(g[0][0]), g[0][1]))
         self.sysof = {m: i for i, g in enumerate(self.nets) for m in g}
+
+    def pal_inputs(self):
+        """PAL の I/O のピンで式のないもの（入力に使う）を入力にする。シンボルでは I/O は出力の型なので、
+        駆動と数えてしまう（HDEC0 の A1 など）。"""
+        sys.path.insert(0, str(ROOT / 'tools' / 'fabric'))
+        import palasm
+        cache = {}
+        for b in self.boards:
+            with open(HERE / 'boards' / f'{b}.toml', 'rb') as f:
+                parts = tomllib.load(f).get('hdl', {}).get('parts', {})
+            for spec in parts.values():
+                if not isinstance(spec, dict) or 'pal' not in spec:
+                    continue
+                path, name = spec['pal'].rsplit(':', 1)
+                if path not in cache:
+                    cache[path] = {p.name: p for p in palasm.load(ROOT / path)}
+                pal = cache[path][name]
+                outs = {e.out for e in pal.eqs}
+                ref = spec['ref']
+                ps = self.pins[(b, ref)]
+                for i, pn in enumerate(pal.pins, 1):
+                    q = ps.get(str(i))
+                    if q is None or q.etype not in DRIVE or pn in outs or (b, ref, str(i)) not in self.netof:
+                        continue
+                    ps[str(i)] = kicadlib.Pin(q.number, q.name, 'input', q.hidden, q.unit)
 
     def part(self, b, ref):
         return self.data[b]['parts'][ref]
@@ -300,6 +331,36 @@ def analyse(s, i):
     return res
 
 
+def extra_delay(pp, c):
+    """出力の行 pp が容量 c（pF）を駆動するときの、資料の値への遅れの増し（ns）。cl・kpf がなければ None。"""
+    cl, k = pp.get('cl'), pp.get('kpf')
+    if cl is None or k is None:
+        return None
+    k2 = pp.get('kpf2', k)
+    return k * max(0.0, min(c, 50.0) - cl) + k2 * max(0.0, c - max(cl, 50.0))
+
+
+def delays(s, i, r, mm):
+    """系のネット i（analyse の結果 r、配線 mm）の [(遅れの増し ns, 駆動のピン, 負荷の容量 pF)]。
+    開放コレクタは、引上げの抵抗（並列）と容量での立上りの時間を遅れの増しとして返す。"""
+    total = r['cap'] + PF_PER_MM * mm
+    out = []
+    up = sum(1 / rv for _, _, rv in r['pull_up'])
+    for d in r['pins']:
+        b, ref, n, q, pp = d
+        if q.etype not in DRIVE or pp.get('iol', 0) <= 0:
+            continue
+        c = total - pp.get('cin', 0)
+        if q.etype in ('open_collector', 'open_emitter'):
+            if up:
+                out.append((RISE_K * c / up * 1e-3, d, c))
+            continue
+        dt = extra_delay(pp, c)
+        if dt is not None:
+            out.append((dt, d, c))
+    return sorted(out, key=lambda x: -x[0])
+
+
 def describe(s, i, r):
     fam = collections.Counter()
     for b, ref, n, q, pp in r['pins']:
@@ -372,13 +433,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--all', action='store_true', help='負荷の比が 0.5 を超えるネットを全部出す')
     ap.add_argument('--net', help='1 本のネットの内訳（基板:名前）')
+    ap.add_argument('--delay', type=float, metavar='NS', help='容量による遅れの増しが NS ns 以上のネットを全部出す')
     a = ap.parse_args(argv)
     s = System()
     if a.net:
         b, name = a.net.split(':', 1)
         i = s.sysof[(b, name)]
         r = analyse(s, i)
+        mm = trace_lengths(s).get(i, 0)
         print(s.label(i))
+        print(f'  容量の目安 {r["cap"] + PF_PER_MM * mm:.0f} pF（入力 {r["cap"]:.0f}、配線 {mm / 10:.0f} cm）')
         for b2, ref, n, q, pp in r['pins']:
             print(f'  {b2}:{ref}.{n} {s.part(b2, ref)["value"]} {q.name} {q.etype}  iil {pp.get("iil")} iih {pp.get("iih")} '
                   f'iol {pp.get("iol")} ioh {pp.get("ioh")} ioz {pp.get("ioz")}')
@@ -387,6 +451,9 @@ def main(argv=None):
                 print(f'  {kind} {b2}:{ref} {rv:.0f} Ω')
         head, rest = describe(s, i, r)
         print(f'  最も弱い駆動：{head}  L {r["ratio_l"]:.2f}・H {r["ratio_h"]:.2f}')
+        for dt, (b2, ref, n, q, pp), c in delays(s, i, r, mm):
+            kind = '立上り' if q.etype in ('open_collector', 'open_emitter') else f'cl {pp.get("cl")}'
+            print(f'  遅れの増し {dt:5.1f} ns：{b2}:{ref}（{s.part(b2, ref)["value"]} の {q.name}）{c:.0f} pF、{kind}')
         return 0
     fail = False
     unknown = collections.Counter()
@@ -455,6 +522,38 @@ def main(argv=None):
     for b, ref in none:
         print(f'   パスコンがない：{b}:{ref}（{s.part(b, ref)["value"]}）')
     fail |= bool(none)
+
+    rows, rises, nokpf = [], [], collections.Counter()
+    for i, r in results.items():
+        if not r['worst']:
+            continue
+        ds = delays(s, i, r, lens.get(i, 0))
+        for dt, d, c in ds:
+            (rises if d[3].etype in ('open_collector', 'open_emitter') else rows).append((dt, i, d, c))
+        for b, ref, n, q, pp in r['pins']:
+            if q.etype in DRIVE and pp.get('iol', 0) > 0 and q.etype not in ('open_collector', 'open_emitter') \
+                    and extra_delay(pp, 0) is None:
+                nokpf[pp.get('row', '?')] += 1
+    worst = {}
+    for dt, i, d, c in rows:
+        if dt > worst.get(i, (-1,))[0]:
+            worst[i] = (dt, d, c)
+    lim = a.delay if a.delay is not None else DELAY_SHOW
+    bins = [sum(1 for dt, _, _ in worst.values() if dt >= x) for x in (2, 5, 10)]
+    print(f'7. 容量による遅れの増し [P]：駆動のあるネット {len(worst)} 本のうち、2 ns 以上 {bins[0]} 本、5 ns 以上 {bins[1]} 本、'
+          f'10 ns 以上 {bins[2]} 本（ネットごとに最も増す出力）')
+    if nokpf:
+        print('   cl・kpf のない出力：' + '、'.join(f'{k} {v}' for k, v in nokpf.most_common()))
+    for i, (dt, (b, ref, n, q, pp), c) in sorted(worst.items(), key=lambda x: -x[1][0]):
+        if dt < lim:
+            break
+        print(f'   {dt:5.1f} ns（{c:.0f} pF、cl {pp["cl"]}）{s.label(i)}：{b}:{ref}（{s.part(b, ref)["value"]} の {q.name}）')
+    rises.sort(key=lambda x: -x[0])
+    print(f'   開放コレクタの立上り（0.4→2.0 V）：{len(rises)} 本、最大 {rises[0][0]:.0f} ns' if rises else '   開放コレクタの立上り：なし')
+    for dt, i, (b, ref, n, q, pp), c in rises:
+        if dt < max(lim, 20):
+            break
+        print(f'   {dt:5.0f} ns（{c:.0f} pF）{s.label(i)}：{b}:{ref}（{s.part(b, ref)["value"]} の {q.name}）')
     return 1 if fail else 0
 
 

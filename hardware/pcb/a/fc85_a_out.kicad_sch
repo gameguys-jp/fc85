@@ -10609,13 +10609,6 @@
 	)
 	(wire
 		(pts
-			(xy 43.18 116.84)
-			(xy 40.64 116.84)
-		)
-		(uuid "ed6ed582-4362-49d0-87eb-f696324e1d2b")
-	)
-	(wire
-		(pts
 			(xy 281.94 205.74)
 			(xy 279.4 205.74)
 		)
@@ -11565,6 +11558,13 @@
 			(xy 574.04 177.8)
 		)
 		(uuid "a9cb023e-71b3-43f6-ad18-c557c622872c")
+	)
+	(wire
+		(pts
+			(xy 43.18 116.84)
+			(xy 40.64 116.84)
+		)
+		(uuid "e202fe10-f3dd-49f8-9b64-a846cbba1775")
 	)
 	(label "+12V"
 		(at 292.1 290.83 0)
@@ -17338,17 +17338,6 @@
 		)
 		(uuid "edb47e58-5722-49e9-a1fe-2cde2a211c9f")
 	)
-	(global_label "CLK8"
-		(shape input)
-		(at 40.64 116.84 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "6739865c-a3b8-42f1-a846-979348c95ea5")
-	)
 	(global_label "CMPCKN"
 		(shape input)
 		(at 279.4 205.74 180)
@@ -18811,6 +18800,17 @@
 			(justify right)
 		)
 		(uuid "69cd7634-830b-480b-b7bd-ad17a30f460d")
+	)
+	(global_label "CLK8B"
+		(shape input)
+		(at 40.64 116.84 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "e7c322d0-d5af-48b4-b645-6198423022a6")
 	)
 	(symbol
 		(lib_id "74xx:74LS377")

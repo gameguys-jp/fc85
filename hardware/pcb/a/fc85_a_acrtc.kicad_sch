@@ -7046,13 +7046,6 @@
 	)
 	(wire
 		(pts
-			(xy 43.18 43.18)
-			(xy 40.64 43.18)
-		)
-		(uuid "f939dead-e722-4a27-8ef4-20ef524442e6")
-	)
-	(wire
-		(pts
 			(xy 104.14 157.48)
 			(xy 101.6 157.48)
 		)
@@ -7750,6 +7743,13 @@
 			(xy 40.64 106.68)
 		)
 		(uuid "e24ad49f-7177-4ce1-9af6-2b93523f935a")
+	)
+	(wire
+		(pts
+			(xy 43.18 43.18)
+			(xy 40.64 43.18)
+		)
+		(uuid "25385f98-a5ce-4c54-b2f2-0c2974cfb925")
 	)
 	(label "+5V"
 		(at 251.46 156.21 0)
@@ -9916,17 +9916,6 @@
 		)
 		(uuid "9ab390bb-3ad4-4d78-b629-e291554a2460")
 	)
-	(global_label "CLK8"
-		(shape input)
-		(at 40.64 43.18 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "2cb68f2f-e182-43ec-a846-56a6964327bf")
-	)
 	(global_label "CUD1N"
 		(shape input)
 		(at 101.6 157.48 180)
@@ -11004,6 +10993,17 @@
 			(justify right)
 		)
 		(uuid "f7e5b07e-9fa2-40a8-9a38-7a2534d80164")
+	)
+	(global_label "CLK8B"
+		(shape input)
+		(at 40.64 43.18 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "df0b58b4-b51c-44d4-be0e-869eaff672cc")
 	)
 	(symbol
 		(lib_id "Logic_Programmable:PAL16R8")

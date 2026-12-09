@@ -179,6 +179,7 @@ IF (/ZRN*A4*A3) /D7 = A4
 | acia_cs | ACIA の CS2̄ ＝ VMA̅：VMA↓ → E↑（tVMLEH）≧ tCS。CS0（ACS）と RS は AS の後すぐ | 200.0 | 80.0 | 120.0 |
 
 - 余裕の薄いところは、STATUS・ENABLE の読出し（1.5 ns。保留が S6 の縁で替わると、IRD を通って S7 の立下りに間に合うか）、書込みの DTACK（6.5）、PORT（8.5）、読出しの DTACK と VPA（9.0）。
+- 表の値は資料の試験の負荷での遅れ。配線と入力の容量の分の遅れを足すと（`py tools/schematic/loadtime.py`。pcb.md §05 の 9）、IRD が D バス（約 230 pF）を駆動する分と、入力基板の CLK8（A の U1B の CLK8I。hostbus.md §03）が 68000 の CLK より遅れる分で、STATUS・ENABLE、PORT、書込みの DTACK の 3 行が負になる [P]。読出しの間は保留と 2 段目を替えない形などの直しは OI-139。
 - START・ALE は、はじめ 2 周期にしたが、引上げの立上り（40 ns）と tCO の差で 195 ns になり、tWS の 200 ns に足りなかった。3 周期にした（LOG-25）。
 
 ## 10　エミュレータとの関係と確かめ方

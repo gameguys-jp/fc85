@@ -122,7 +122,8 @@ module amain (
 );
     // ---------------------------------------------------------------- 負荷を分ける緩衝器（74S244×3。いつも開く。DR-203）
     // U_LA0・U_LA1：A16–A1 → LA。U_MB：発振器 → C16、HSYNC → HSB、ACRTC の AS → ASVB、R/W → WEB（DRAM の WE）。
-    // U_MB の残りの 4 個は入力を GND にし、出力はつながない
+    // U_MB の残りの 4 個は入力を GND にし、出力はつながない。基板では 5 個目で CLK8 を緩衝して CLK8B にし、C16 で
+    // 数える PAL と B へ配る（a.toml の override。U1B は入力基板への CLK8I。OI-134）
     wire [16:1] la;
     wire c16, hsb, asvb, web;
     wire [3:0] mb_nc;
