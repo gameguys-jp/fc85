@@ -379,6 +379,11 @@ symbol = "fc85:74S189"                 # 7489 の並び [V]（DR-184）
 footprint = "Package_DIP:DIP-16_W7.62mm"
 power = { 16 = "+5V", 8 = "GND" }
 
+[74S189A]                              # 74S189 の速い品（National の DM74S189A。同じ並び。DR-215）
+symbol = "fc85:74S189"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
 [74S283]
 symbol = "74xx:74LS283"
 footprint = "Package_DIP:DIP-16_W7.62mm"

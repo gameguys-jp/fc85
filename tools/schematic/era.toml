@@ -423,6 +423,11 @@ src = ["NS83IBL p.22-4"]
 doc = "parts/PAL.md §3"
 note = "TI の 1985年の第 2 巻にはない（メモリの本）。日立の品は [V]"
 
+["74S189A"]
+src = ["NS83IBL p.22-3", "NS83IBL p.22-7"]
+doc = "parts/PAL.md §3"
+note = "National の DM74S189A（tAA 25）。AMD の Am27S03A（16×4、25 ns）も 74S189 の置き換えと書かれる [D AMDMEM84 p.3-23]。DR-215"
+
 ["74S244"]
 src = ["TITTL85V2 p.3-817"]
 doc = "parts/PAL.md §3"

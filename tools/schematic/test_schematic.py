@@ -273,6 +273,8 @@ class Boards(unittest.TestCase):
         # 74LS74 の CLK は 2 個の FF に共通のピン 2 本
         clk = [pins for pins in n.nets.values() if ('U36', '3') in pins][0]
         self.assertIn(('U36', '11'), clk)
+        # A ファイルは 74S189 の速い品（DR-215）
+        self.assertEqual({n.parts[r]['value'] for r in ('U106', 'U107', 'U108', 'U109')}, {'74S189A'})
 
     def test_a(self):
         n = netlist.build('a')

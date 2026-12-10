@@ -232,6 +232,15 @@ ioh = 2
 src = ["NS83IBL p.22-4"]
 note = "直流の値は National の頁で確かめていない [V]"
 
+["74S189A"]
+like = "S"
+iil = 0.25
+iih = 0.01
+iol = 16
+ioh = 6.5
+src = ["NS83IBL p.22-6"]
+note = "DM74S189A の IIL 0.25 mA、IIH 10 µA（2.4 V）、IOL 16 mA（0.45 V）、IOH 6.5 mA（DR-215）"
+
 ["74S03"]
 like = "S"
 src = ["TITTL85V2 p.3-28"]

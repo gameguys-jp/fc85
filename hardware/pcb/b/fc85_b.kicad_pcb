@@ -1541,7 +1541,7 @@
 				)
 			)
 		)
-		(property "Value" "74S189"
+		(property "Value" "74S189A"
 			(at 0 1 0)
 			(unlocked yes)
 			(layer "F.SilkS")
@@ -3918,7 +3918,7 @@
 				)
 			)
 		)
-		(property "Value" "74S189"
+		(property "Value" "74S189A"
 			(at 0 1 0)
 			(unlocked yes)
 			(layer "F.SilkS")
@@ -17182,7 +17182,7 @@
 				)
 			)
 		)
-		(property "Value" "74S189"
+		(property "Value" "74S189A"
 			(at 0 1 0)
 			(unlocked yes)
 			(layer "F.SilkS")
@@ -40806,7 +40806,7 @@
 				)
 			)
 		)
-		(property "Value" "74S189"
+		(property "Value" "74S189A"
 			(at 0 1 0)
 			(unlocked yes)
 			(layer "F.SilkS")
@@ -48770,7 +48770,7 @@
 		(uuid "7e6a8e68-9088-496a-9d86-e46c1231004c")
 		(at 416.56 129.539999 -90)
 		(property "Reference" "J13"
-			(at 9.9 -6.799999 -90)
+			(at 9.9 -6.799999 270)
 			(unlocked yes)
 			(layer "F.SilkS")
 			(uuid "fc4e0ff1-bae2-45b7-8d0b-ac58cdee526a")
@@ -48782,7 +48782,7 @@
 			)
 		)
 		(property "Value" "KK396_6"
-			(at 9.9 6.35 -90)
+			(at 9.9 6.35 270)
 			(unlocked yes)
 			(layer "F.SilkS")
 			(hide yes)
@@ -48795,7 +48795,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 0 0 -90)
+			(at 0 0 270)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "caafec0b-fbb8-43d6-979f-8f696f6e020a")
@@ -48806,7 +48806,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 0 0 -90)
+			(at 0 0 270)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "7afd3f67-8220-4943-84f9-0911e34bedcf")
@@ -49000,7 +49000,7 @@
 			(uuid "5bc42d1a-2ab8-47c9-9057-1ca9d726ed66")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 9.9 -4.900001 -90)
+			(at 9.9 -4.900001 270)
 			(unlocked yes)
 			(layer "F.Fab")
 			(uuid "e7f67d87-de5f-4394-8c07-8b863e82d8f3")
@@ -49012,7 +49012,7 @@
 			)
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0 -90)
+			(at 0 0 270)
 			(size 3.16 4.2)
 			(drill 1.8)
 			(layers "*.Cu" "*.Mask")
@@ -49022,7 +49022,7 @@
 			(uuid "0807fee7-b96e-4488-802f-09ddbc9fef3e")
 		)
 		(pad "2" thru_hole oval
-			(at 3.96 0 -90)
+			(at 3.96 0 270)
 			(size 3.16 4.2)
 			(drill 1.8)
 			(layers "*.Cu" "*.Mask")
@@ -49031,7 +49031,7 @@
 			(uuid "8b6975d3-cef4-4ba3-b5a6-f390c071d127")
 		)
 		(pad "3" thru_hole oval
-			(at 7.92 0 -90)
+			(at 7.92 0 270)
 			(size 3.16 4.2)
 			(drill 1.8)
 			(layers "*.Cu" "*.Mask")
@@ -49040,7 +49040,7 @@
 			(uuid "5810d8a9-fd1d-4665-b3f2-2c6f8fb800da")
 		)
 		(pad "4" thru_hole oval
-			(at 11.88 0 -90)
+			(at 11.88 0 270)
 			(size 3.16 4.2)
 			(drill 1.8)
 			(layers "*.Cu" "*.Mask")
@@ -49049,7 +49049,7 @@
 			(uuid "eaeeb819-2344-416e-86b3-9c4a0adfad80")
 		)
 		(pad "5" thru_hole oval
-			(at 15.84 0 -90)
+			(at 15.84 0 270)
 			(size 3.16 4.2)
 			(drill 1.8)
 			(layers "*.Cu" "*.Mask")
@@ -49058,7 +49058,7 @@
 			(uuid "04d6cb51-c50e-407e-a6da-0b7c7dcfaea5")
 		)
 		(pad "6" thru_hole oval
-			(at 19.8 0 -90)
+			(at 19.8 0 270)
 			(size 3.16 4.2)
 			(drill 1.8)
 			(layers "*.Cu" "*.Mask")

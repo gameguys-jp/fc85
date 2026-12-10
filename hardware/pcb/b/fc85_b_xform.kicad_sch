@@ -14245,7 +14245,7 @@
 				)
 			)
 		)
-		(property "Value" "74S189"
+		(property "Value" "74S189A"
 			(at 53.34 69.85 0)
 			(effects
 				(font
@@ -14305,7 +14305,7 @@
 				)
 			)
 		)
-		(property "Value" "74S189"
+		(property "Value" "74S189A"
 			(at 109.22 69.85 0)
 			(effects
 				(font
@@ -14365,7 +14365,7 @@
 				)
 			)
 		)
-		(property "Value" "74S189"
+		(property "Value" "74S189A"
 			(at 165.1 69.85 0)
 			(effects
 				(font
@@ -14425,7 +14425,7 @@
 				)
 			)
 		)
-		(property "Value" "74S189"
+		(property "Value" "74S189A"
 			(at 220.98 69.85 0)
 			(effects
 				(font

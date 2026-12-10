@@ -186,9 +186,10 @@ ROWS = [
     ('fabric', 'q3_abt', 15.5, ['b:TIM>WPHN', 'b:U68>ABQN'], 'q3 の印 → 打切り（WPHN → 74S32 → P1A・P2A）'),
     ('fabric', 'port2', 22.5, ['b:P1A'], 'アクセスの始まり → port 2'),
     ('fabric', 'kil', 25.0, ['b:P1A', 'b:P2A', 'b:OPB', 'b:EVT'], 'ポートの答え → 状態'),
-    ('fabric', 'abus_cy', 28.0, ['@b:ABUS\\d+', 'b:U67>CY'], 'A バス → 桁上げ → 状態'),
-    ('fabric', 'cy_blk', 3.0, ['@b:ABUS\\d+', 'b:U67>CY', 'b:EVT'], '桁上げ → ブロックの終わり → 状態'),
-    ('fabric', 'a_sum', 3.5, ['@b:ABUS\\d+'], 'A ファイル → 和のラッチ（74S283 の線は 0.3 ns 未満）'),
+    # A ファイルの 3 行は 74S189A（tAA 25。DR-215 の前は 74S189 の 35 で、28.0・3.0・3.5）
+    ('fabric', 'abus_cy', 38.0, ['@b:ABUS\\d+', 'b:U67>CY'], 'A バス → 桁上げ → 状態'),
+    ('fabric', 'cy_blk', 13.0, ['@b:ABUS\\d+', 'b:U67>CY', 'b:EVT'], '桁上げ → ブロックの終わり → 状態'),
+    ('fabric', 'a_sum', 13.5, ['@b:ABUS\\d+'], 'A ファイル → 和のラッチ（74S283 の線は 0.3 ns 未満）'),
     ('fabric', 'b_sum', 3.0, ['b:AFC1'], 'B ファイル → 和のラッチ（74LS670・74S283 の線は 0.3 ns 未満）'),
     ('fabric', 'nx', 10.0, ['b:CST', 'b:U70>USEL', 'b:U32'], '候補の段階 → NX'),
     ('fabric', 'nx_lg', 7.5, ['b:U32', 'b:U44>LG_X', 'b:U70>LG_N', 'b:U42>LG'], '候補の段階 → LG → NX'),

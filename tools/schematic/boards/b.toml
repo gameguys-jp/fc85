@@ -106,10 +106,10 @@ flatten = ["fabric", "docb_b", "bwin", "aboard"]
 "u_fab.u_hack" = { ref = "U103", part = "PAL16R8A", pal = "tools/fabric/pal/host.pal:HACK" }   # HACK
 "u_fab.u_req0" = { ref = "U104", part = "PAL16R6A-2", pal = "tools/fabric/pal/host.pal:REQ" }   # REQ0
 "u_fab.u_req1" = { ref = "U105", part = "PAL16R6A-2", pal = "tools/fabric/pal/host.pal:REQ" }   # REQ1
-"u_fab.af0" = { ref = "U106", part = "74S189" }   # AF0
-"u_fab.af1" = { ref = "U107", part = "74S189" }   # AF1
-"u_fab.af2" = { ref = "U108", part = "74S189" }   # AF2
-"u_fab.af3" = { ref = "U109", part = "74S189" }   # AF3
+"u_fab.af0" = { ref = "U106", part = "74S189A" }   # AF0（74S189 の速い品。DR-215）
+"u_fab.af1" = { ref = "U107", part = "74S189A" }   # AF1
+"u_fab.af2" = { ref = "U108", part = "74S189A" }   # AF2
+"u_fab.af3" = { ref = "U109", part = "74S189A" }   # AF3
 "u_fab.bf0" = { ref = "U110", part = "74LS670" }   # BF0
 "u_fab.bf1" = { ref = "U111", part = "74LS670" }   # BF1
 "u_fab.bf2" = { ref = "U112", part = "74LS670" }   # BF2

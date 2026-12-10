@@ -2146,3 +2146,13 @@
 | 理由 | 負荷の容量の遅れを足すと、入力の窓の 3 行が −6.4・−2.4・−1.5 ns だった（OI-139）。どの行も、CPU の縁で替わる値が、遅い部品（PAL の tPD 25、74LS377 の 27、PAL の tCO 15）を通って同じ周期の立下りに間に合うかで決まる。IRD の中身は A1 で選ぶ 2 対 1 と 3 ステートだけなので、縁で替わる 3 bit だけを 74S257 に移せる。WQ は WSN を 1 縁遅らせただけなので、74S74 で同じものを作れる。74LS377 の /G は GND なので、74S374 にそのまま替えられる。どれもエミュレータの振る舞いを変えない |
 | 却下した案 | 読出しの間は保留とパッドの 2 段目を替えない（IRQ に入力の空きがなく、保留の立つ縁が変わるのでエミュレータも変わる）。IRD を 20 ピンの速い PAL（TIBPAL16L8-15C）2 個に分ける（PAL の 15 ns が残り、STATUS は +3.6 ns ほど）。24 ピンの B 品の PAL（1986 年の資料から。PAL.md）。D を緩衝器で分ける（PAL の後に段が増え、遅くなる）。74S03 の余りのゲートを IODTKN に並べてつなぐ（並べた出力の速さは資料にない）。U23 を、前の線をはがすのが少ない下の行の右の端に置く（IRQ・IRD から 110〜128 mm で、2 層では 7 本が残る）。ビアの重み 40 で引いた盤（ビア 169 と少ないが、CLK8 が 58 mm 延び、短い線を足せないスポーク不足が 3 か所残る） |
 | 影響 | tests/hostbus_hdl/input.v・ttl.v・input_pal.v、tools/input/pal/input.pal・input_logic.py、tools/schematic（boards/input.toml・input_place.py、models.toml、parts.toml・io.toml・era.toml・power.toml、loadtime.py、test_schematic.py）、tests/hostbus_hdl/test_hostbus_hdl.py（わざと変える式）、hardware/pcb/input、docs/spec/input.md、docs/impl/pcb.md、OI-139、LOG-72 |
+
+## DR-215　Data Fabric の A ファイルを、74S189 から同じ並びの速い品 74S189A にする
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-10 |
+| 決定 | エージェントが決めた（ユーザーが判断を任せた。要見直し）[P]。(1) A ファイルの 4 個（B の U106–U109、AF0–AF3）を National の DM74S189A にする。74S189 と同じピンの並びと働き（16×4、反転の 3 ステートの出力）で、番地からの読出しが最大 25 ns（74S189 は 35）、/CS からの読出し 17、書込みの幅 tWP 20（25）、データの準備 tDSW 20（25）、番地の準備 tASW 0 [D NS83IBL p.22-6, p.22-7]。AMD の 1984年の本も、74S189 の置き換えに Am27S03A（25 ns）を挙げる [D AMDMEM84 p.3-23]。(2) 予算（fabric.md の時間の予算）：A バスからの 3 行が 10 ns ずつ増える。A バス → 桁上げ 28 → 38、桁上げ → ブロックの終わり 3 → 13、A ファイル → 和のラッチ 3.5 → 13.5 ns。A ファイルの書込みは、幅の余裕が 6.25 → 11.25 ns（番地の余裕 6.25 は変わらない）、番地の準備を 0 と見た [V] は資料の値で閉じた。LCLK の取込みの保持は、DR-182 で作った 62.5 ns 以上のままで、速い品の最小の遅れに頼らない。(3) 負荷の容量の遅れを足すと、cy_blk −4.0 → +6.0、a_sum −0.4 → +9.6 ns。予算の負の行は 12 → 10。(4) 線は変えない。回路図は `draw.py b --update` で値だけを替えた（照合の食い違い 0、ERC は前からの 2 件）。盤は値だけを替えた写しで、DRC が元の盤と同じ（エラー 0・未接続 0、警告の数も同じ）。ユーザーの了解を得て元の盤を置き換えた（KiCad の Python の保存で、11 か所の角度の書き方が −90 から 270 になった。同じ角度）。(5) 電流：DM74S189A の ICC は最大 100 mA（74S189 は表の 110）で、B は最大で 40 mA 減る。入力の電流 IIL 0.25 mA は同じで、負荷の超過 0 |
+| 理由 | 2 行とも、A ファイルの番地からの読出し 35 ns が道の 3 割近くを占め、ABUS（最大 96 pF）と CY（68 pF）の容量の遅れ 7 ns を吸えなかった。同じ並びの速い品が 1983年の資料にあり、線を変えずに 10 ns を取り戻せる。B は部品 385 の 4 層の盤で、部品を足すと引き直しが重い |
+| 却下した案 | EVT の BLK を TIBPAL16L8-15C に分ける（入力 14・出力 2 で入るが、B に部品を足して引き直す。余裕は +5 ns ほど）。BLK の /CY の項だけを 74S の AND-OR-INVERT にする（同じく部品を足し、/CY を作る反転も要る）。ABUS を緩衝器で分ける（段が増える）。A ファイルの値が 0 かを、書くときに別の記憶に持つ（設計が大きく変わる）。74F189（74F は使わない方針） |
+| 影響 | tools/schematic（boards/b.toml、parts.toml・io.toml・era.toml・power.toml、loadtime.py、test_schematic.py）、hardware/pcb/b（fc85_b_xform.kicad_sch、fc85_b.kicad_pcb）、docs/spec/fabric.md、docs/parts/PAL.md、docs/impl/pcb.md、OI-139、LOG-73 |
