@@ -1453,12 +1453,14 @@ TIMES = {
     'ADEC': 25.0, 'LS138_G': 38.0, 'LS244': 18.0, 'LS244_EN': 30.0, 'LS245': 12.0, 'SKEW': 3.0,
     # B への CLK8 を緩衝する A の 74S244（U97、CLK8B。TI 1985 の 50 pF の最大。OI-134）
     'S244': 9.0,
-    # TI 1985 Vol 2：74S00 p.3-9、74S03、74S11、74S74、74S138、74S157、74S260 p.3-869
-    'S00': 5.0, 'S03': 7.5, 'S11': 7.5, 'S74_CQ': 9.0, 'S138_SEL': 12.0, 'S138_EN': 11.0,
+    # TI 1985 Vol 2：74S03、74S11、74S74、74S138、74S157、74S260 p.3-869
+    'S03': 7.5, 'S11': 7.5, 'S74_CQ': 9.0, 'S138_SEL': 12.0, 'S138_EN': 11.0,
     'S157_DATA': 7.5, 'S157_SEL': 15.0, 'S260': 6.0,
     # 74LS163A（CLK→Q、tSU）、74LS688（P→P=Q、G→P=Q）、74LS374（CLK→Q、tSU、/OE→Q）、
     # 74LS283（A→C4、C0→C4、C0→Σ。p.3-920）、74LS240（データ。p.3-819）
     'LS163_CQ': 27.0, 'LS163_TSU': 20.0, 'LS688_P': 30.0, 'LS688_G': 20.0,
+    # 74S163（R の上位 4 bit。CLK→Q の最大、15 pF。p.3-615。tSU は 12〜14 で 74LS163A より短い。DR-213）
+    'S163_CQ': 15.0,
     'LS374_CQ': 28.0, 'LS374_TSU': 20.0, 'LS374_PZ': 28.0,
     'LS283_AC4': 17.0, 'LS283_C0C4': 22.0, 'LS283_C0S': 24.0, 'LS240': 18.0,
     # HM6264P-10 [D MEM8403 PDF p.170]（staging_logic.py と同じ）
@@ -1489,7 +1491,8 @@ def budget():
     sk = t['SKEW']
     h = t['HDR']
     y_at_b = t['T_DIV'] + t['CHSL'] + t['ADEC'] + t['LS138_G'] + t['LS244'] + sk    # S2 の縁 → Y3N・Y4N（B）
-    cs = t['S157_SEL'] + t['S138_SEL']
+    # 書込みの番地と /CS（SEL は 74S157 の S、W は 74S138 → 74S157。DR-213）が決まるまで（q1 から、ヘッダを含む）
+    w_cs = h + max(t['PAL_TCO'] + t['S74_CQ'] + t['S157_SEL'], t['LS163_CQ'] + t['S138_SEL'] + t['S157_DATA'])
     rows = [
         # ---- 窓の答え（§03）
         ('w_asq', 'AS（S2＋t_div＋tCHSL）→ 74LS244 → BWQ の ASQ（S2 から 2 つ目の縁、tSU）',
@@ -1530,25 +1533,30 @@ def budget():
         ('t_dist', 'R（q1＋tCO）→ 74LS240 → 74LS283×4（A→C4、C0→C4×2、C0→Σ）→ 74LS374（SCLK↑、tCO の最小 0、tSU）',
          3 * P, t['LS163_CQ'] + t['LS240'] + t['LS283_AC4'] + 2 * t['LS283_C0C4'] + t['LS283_C0S']
          + t['LS374_TSU']),
-        ('t_rd_sel', 'port 7：SEL（PH0↑ ＝ q1＋tCO）→ ヘッダ → 74S74 → 74S157 の S → 74S138 → HM6264P-10（tACS）'
+        ('t_rd_sel', 'port 7：SEL（PH0↑ ＝ q1＋tCO）→ ヘッダ → 74S74 の /Q → 74S157 の S → /CS → HM6264P-10（tACS）'
          '→ ヘッダ → U56 → IL（q0、tSU）',
-         3 * P, t['PAL_TCO'] + 2 * h + t['S74_CQ'] + cs + t['RAM_TACS'] + t['U56'] + t['IL_TSU']),
-        ('t_rd_inc', 'port 7：C16 → ヘッダ → R の進め（q1＋tCO）→ 74S157 → 74S138 → HM6264P-10（tACS）→ ヘッダ → U56'
-         ' → IL（q0、tSU）',
-         3 * P, 2 * h + t['LS163_CQ'] + t['S157_DATA'] + t['S138_SEL'] + t['RAM_TACS'] + t['U56'] + t['IL_TSU']),
+         3 * P, t['PAL_TCO'] + 2 * h + t['S74_CQ'] + t['S157_SEL'] + t['RAM_TACS'] + t['U56'] + t['IL_TSU']),
+        ('t_rd_addr', 'port 7：SEL（PH0↑ ＝ q1＋tCO）→ ヘッダ → 74S74 → 74S157 の S → 番地 → HM6264P-10（tAA）'
+         '→ ヘッダ → U56 → IL（q0、tSU）',
+         3 * P, t['PAL_TCO'] + 2 * h + t['S74_CQ'] + t['S157_SEL'] + t['RAM_TAA'] + t['U56'] + t['IL_TSU']),
+        ('t_rd_inc', 'port 7：C16 → ヘッダ → R の上位の進め（74S163。q1＋tCO）→ 74S138 → 74S157 → HM6264P-10（tACS）'
+         '→ ヘッダ → U56 → IL（q0、tSU）',
+         3 * P, 2 * h + t['S163_CQ'] + t['S138_SEL'] + t['S157_DATA'] + t['RAM_TACS'] + t['U56'] + t['IL_TSU']),
+        ('t_rd_inc_a', 'port 7：C16 → ヘッダ → R の下位の進め（74LS163A。q1＋tCO）→ 74S157 → 番地 → HM6264P-10（tAA）'
+         '→ ヘッダ → U56 → IL（q0、tSU）',
+         3 * P, 2 * h + t['LS163_CQ'] + t['S157_DATA'] + t['RAM_TAA'] + t['U56'] + t['IL_TSU']),
         ('t_rd_oe', 'port 7：T7RN（q0＋OPP＋STB）→ ヘッダ → HM6264P-10（tOE）→ ヘッダ → U56 → IL（次の q0、tSU）',
          4 * P, t['OPP'] + t['STB'] + 2 * h + t['RAM_TOE'] + t['U56'] + t['IL_TSU']),
-        ('t_wr_cs', 'port 6：SEL（q1＋tCO＋ヘッダ＋74S74）・W（q1＋ヘッダ＋tCO）→ 74S157 → 74S138 → CS が /WE↓'
-         '（q2、最小）より前',
-         P, h + max(t['PAL_TCO'] + t['S74_CQ'] + cs, t['LS163_CQ'] + t['S157_DATA'] + t['S138_SEL'])),
-        ('t_wr_aw', 'port 6：番地の決まり（上の行）から /WE↑（次の q0、最小 0）まで tAW',
-         3 * P, t['PAL_TCO'] + h + t['S74_CQ'] + cs + t['RAM_TAW']),
+        ('t_wr_cs', 'port 6：SEL（q1＋tCO＋ヘッダ＋74S74）→ 74S157 の S、W（q1＋ヘッダ＋tCO）→ 74S138 → 74S157 → CS が'
+         ' /WE↓（q2、最小）より前', P, w_cs),
+        ('t_wr_aw', 'port 6：番地と /CS の決まり（上の行）から /WE↑（次の q0、最小 0）まで tAW',
+         3 * P, w_cs + t['RAM_TAW']),
         ('t_wr_wp', 'port 6：/WE の幅（q2＋TIM＋STB の最大 〜 次の q0＋0）≧ tWP',
          2 * P, t['PAL_TCO'] + t['STB'] + t['RAM_TWP']),
         ('t_wr_rec', 'port 6：/WE↑（次の q0＋TIM＋STB の最大＋ヘッダ）から番地の変化（q1、最小 0）まで tWR',
          P, t['PAL_TCO'] + t['STB'] + h + t['RAM_TWR']),
-        ('t_hold', 'HOLD（q1＋tCO）→ 74S00 → 74S138 の G1 → CS が /WE↓（q2）より前',
-         P, t['PAL_TCO'] + t['S00'] + t['S138_EN']),
+        ('t_hold', 'HOLD（q1＋tCO）→ 74S138（W の側）の /G2A → 74S157 → CS が /WE↓（q2）より前',
+         P, t['PAL_TCO'] + t['S138_EN'] + t['S157_DATA']),
         # ---- ADPCM・本体 DAC・音声クロック（§05）
         ('s_vs2', 'V̄C̄K̄・BTG の同期化：PH0↑（q1・q3＋tCO）→ 74S175 の VS2 → APS（2 つ後の縁、tSU）',
          2 * P, t['PAL_TCO'] + t['S175_CQ'] + t['PAL_TSU']),

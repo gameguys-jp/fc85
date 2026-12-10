@@ -71,7 +71,7 @@ module bwin (
                   .BD12(bd[12]), .BD13(bd[13]), .BD14(bd[14]), .BD15(bd[15]));
 endmodule
 
-// Temporal 子基板：TA・TB、HM6264P-10×8、74LS163A×8、74S157×4、74S138、74S74、74S00、74LS688×2、74LS374×6、
+// Temporal 子基板：TA・TB、HM6264P-10×8、74LS163A×7、74S163、74S157×6、74S138×2、74S74、74LS688×2、74LS374×6、
 // 74LS283×4、74LS240×2、74LS244。
 module tboard (
     input  wire        c16,
@@ -107,7 +107,8 @@ module tboard (
                 .RST6N(rst6n), .RST7N(rst7n), .VB1(vb1), .PCLRN(pclrn), .CLRRN(clrrn), .CLRWN(clrwn), .CPRN(cprn),
                 .CPWN(cpwn), .HOLD(hold), .RSYNC(rsync), .SYNC(sync), .VB2N(vb2n));
 
-    // W・R：74LS163A×4 ずつ（C16。/CLR は TB、/LOAD は CPU のストローブ、ENP は TA の IW・IR、ENT は前段の RCO）
+    // W・R：74LS163A×4 ずつ（C16。/CLR は TB、/LOAD は CPU のストローブ、ENP は TA の IW・IR、ENT は前段の RCO）。
+    // R の上位の 4 bit（ptr[3].ur）は 74S163（働きは同じで、クロックから出力まで速い。DR-213）
     wire [15:0] w, r;
     wire [3:0] wrco, rrco;
     genvar i;
@@ -130,19 +131,27 @@ module tboard (
     ttl_74s74 u74 (.clk({sclk, ph0}), .prn(2'b11), .clrn(2'b11), .d({vblank, opp0}), .q({vb1, sel}),
                    .qn({vb1n, seln}));
 
-    // 番地の切替：74S157×4（S ＝ SEL：0 で W、1 で R）
-    wire [15:0] ma;
+    // 番地の切替：74S157×4（S ＝ SEL：0 で W、1 で R）。SRAM の番地は下位 13 bit で、4 つ目は bit 12 だけ使う
+    wire [12:0] ma;
+    wire [2:0] nc_ma;
     generate
-        for (i = 0; i < 4; i = i + 1) begin : mux
+        for (i = 0; i < 3; i = i + 1) begin : mux
             ttl_74s157 um (.s(sel), .gn(1'b0), .a(w[4 * i + 3:4 * i]), .b(r[4 * i + 3:4 * i]), .y(ma[4 * i + 3:4 * i]));
         end
     endgenerate
+    ttl_74s157 um3 (.s(sel), .gn(1'b0), .a({3'b000, w[12]}), .b({3'b000, r[12]}), .y({nc_ma, ma[12]}));
 
-    // /CS1：74S138（C・B・A ＝ 番地の上位 3 bit、G1 ＝ ¬(¬SEL ∧ HOLD)。HOLD の間は書込みの側を選ばない）
-    wire [3:0] nand_y;
-    ttl_74s00 u00 (.a({3'b000, seln}), .b({3'b000, hold}), .y(nand_y));
-    wire [7:0] csn;
-    ttl_74s138 ucs (.sel(ma[15:13]), .g1(nand_y[0]), .g2an(1'b0), .g2bn(1'b0), .yn(csn));
+    // /CS1：W と R の上位 3 bit を別の 74S138 で解読し、74S157×2 で選ぶ（SEL から /CS が 74S157 の 1 段。DR-213）。
+    // W の側は /G2A ＝ HOLD（HOLD の間は書込みの側を選ばない）。74S157 の S は /SEL（74S74 の /Q）で、A が R の側。
+    wire [7:0] cswn, csrn, csn;
+    ttl_74s138 ucw (.sel(w[15:13]), .g1(1'b1), .g2an(hold), .g2bn(1'b0), .yn(cswn));
+    ttl_74s138 ucr (.sel(r[15:13]), .g1(1'b1), .g2an(1'b0), .g2bn(1'b0), .yn(csrn));
+    generate
+        for (i = 0; i < 2; i = i + 1) begin : csel
+            ttl_74s157 us (.s(seln), .gn(1'b0), .a(csrn[4 * i + 3:4 * i]), .b(cswn[4 * i + 3:4 * i]),
+                           .y(csn[4 * i + 3:4 * i]));
+        end
+    endgenerate
 
     generate
         for (i = 0; i < 8; i = i + 1) begin : ram

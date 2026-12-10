@@ -285,8 +285,8 @@ def update(name, k, old_path, dry=False):
     """結線表が変わった後で、描いた回路図を合わせる（DR-203）。前の結線表（描いたときの netlist.py の JSON。
     netlist.py を回す前に写しておく）と比べ、前からある部品のピンで（線の名前、印の種類）が変わったところだけ、
     前の印（ピンの端のラベル、短い線とグローバルラベル、つながないの印）を消して新しい印を付ける。増えた部品は
-    そのシートの下に並べてつなぎ、値の変わった部品は値を直す。部品の記号やシートが変わったとき、部品が消えた
-    ときは描き直す。--dry は、前の印が全部見つかるかだけを確かめて書かない。"""
+    そのシートの下に並べてつなぎ、値の変わった部品は値を直す。消えた部品は、ピンの印を消してから記号を消す
+    （DR-213）。部品の記号やシートが変わったときは描き直す。--dry は、前の印が全部見つかるかだけを確かめて書かない。"""
     new = json.loads((OUT / f'{name}.json').read_text(encoding='utf-8'))
     old = json.loads(pathlib.Path(old_path).read_text(encoding='utf-8'))
     root = ROOT / new['schematic']
@@ -300,25 +300,29 @@ def update(name, k, old_path, dry=False):
         raise SystemExit('シートの組が変わった（描き直す）')
     wn = {r: i for i, s in enumerate(sheets) for r in s['refs']}
     wo = {r: i for i, s in enumerate(old_sheets) for r in s['refs']}
+    removed = []
     for r, p in old['parts'].items():
         q = new['parts'].get(r)
         if q is None:
-            raise SystemExit(f'{r} が消えた（描き直す）')
+            removed.append(r)
+            continue
         if (q['symbol'], q['units']) != (p['symbol'], p['units']) or wn[r] != wo[r]:
             raise SystemExit(f'{r} の記号かシートが変わった（描き直す）')
     mo, mn = pin_states(old, wo), pin_states(new, wn)
     diff = {kk: (mo.get(kk), mn.get(kk)) for kk in set(mo) | set(mn) if mo.get(kk) != mn.get(kk)}
     added = [r for r in new['parts'] if r not in old['parts']]
+    where = {**wo, **wn}
     total = 0
     for i, s in enumerate(sheets):
         sch = str(root.parent / s['file'])
-        mine = {kk: v for kk, v in diff.items() if wn[kk[0]] == i}
+        mine = {kk: v for kk, v in diff.items() if where[kk[0]] == i}
         adds = {r: new['parts'][r] for r in added if wn[r] == i}
+        rems = [r for r in removed if wo[r] == i]
         edits = [{'reference': r, 'value': new['parts'][r]['value']} for r in s['refs']
                  if r in old['parts'] and old['parts'][r]['value'] != new['parts'][r]['value']]
-        if not (mine or adds or edits):
+        if not (mine or adds or edits or rems):
             continue
-        print(f'シート {i + 1}「{s["name"]}」：ピン {len(mine)}、足す部品 {len(adds)}、値 {len(edits)}')
+        print(f'シート {i + 1}「{s["name"]}」：ピン {len(mine)}、足す部品 {len(adds)}、値 {len(edits)}、消す部品 {len(rems)}')
         # 前の印を探す（前からある部品のピンだけ）
         olds = {kk: v[0] for kk, v in mine.items() if v[0] is not None}
         dl, dw, dn = [], [], []
@@ -363,6 +367,9 @@ def update(name, k, old_path, dry=False):
             k.call('batch_delete_schematic_wire', schematic=sch, uuids=dw)
         if dn:
             k.call('batch_delete_no_connect', schematic=sch, positions=dn)
+        if rems:
+            k.call('batch_delete_schematic_components', schematic=sch, references=rems)
+            print(f'  部品 {" ".join(sorted(rems, key=natural))} を消した')
         # 新しい印
         news = {kk: v[1] for kk, v in mine.items() if v[1] is not None}
         local = {}
@@ -379,7 +386,7 @@ def update(name, k, old_path, dry=False):
             loc = pin_locations(k, sch, {r for r, _ in ncs})
             k.call('batch_add_no_connect', schematic=sch, positions=[{'x': loc[kk][0], 'y': loc[kk][1]} for kk in ncs])
         print(f'  付けた：ラベル {sum(len(v) for v in local.values())}、グローバルラベル {len(glob)}、つながない {len(ncs)}')
-    print(f'変わったピン {total}、足した部品 {len(added)}' + ('（書いていない）' if dry else ''))
+    print(f'変わったピン {total}、足した部品 {len(added)}、消した部品 {len(removed)}' + ('（書いていない）' if dry else ''))
 
 
 def check(name, k):

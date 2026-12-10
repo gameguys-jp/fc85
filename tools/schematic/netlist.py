@@ -338,8 +338,9 @@ class Netlist:
                 k = self.key(net)
                 self.connect(ref, pin, k)
                 self.extra_keys.add(k)
-        n = (self.board.get('decouple') or [{}])[0].get('first', 40)     # パスコンの初めの番号
+        n = 40                          # パスコンの初めの番号。first があるブロックはそこから（部品を抜いても後の番号を保つ）
         for d in self.board.get('decouple', []):
+            n = d.get('first', n)
             for item in d['parts']:
                 for r in item.split('/'):
                     if r not in self.parts:

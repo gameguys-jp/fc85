@@ -398,6 +398,11 @@ src = ["TITTL85V2 p.3-589"]
 doc = "parts/PAL.md §3"
 note = ""
 
+["74S163"]
+src = ["TITTL85V2 p.3-599"]
+doc = "parts/PAL.md §3"
+note = "74LS163A と同じデータシート（電気の特性と遅れは p.3-614・3-615）"
+
 ["74S158"]
 src = ["TITTL85V2 p.3-589"]
 doc = "parts/PAL.md §3"

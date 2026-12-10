@@ -28,16 +28,15 @@ files = ["tests/bports_hdl/bports_pal.v", "tests/hostbus_hdl/ttl.v", "tests/bpor
 "ptr[0].ur" = { ref = "U15", part = "74LS163A" }
 "ptr[1].ur" = { ref = "U16", part = "74LS163A" }
 "ptr[2].ur" = { ref = "U17", part = "74LS163A" }
-"ptr[3].ur" = { ref = "U18", part = "74LS163A" }
+"ptr[3].ur" = { ref = "U18", part = "74S163" }       # R の上位 4 bit（/CS の解読の道。DR-213）
 "ueq0" = { ref = "U19", part = "74LS688" }
 "ueq1" = { ref = "U20", part = "74LS688" }
 "u74" = { ref = "U21", part = "74S74" }
 "mux[0].um" = { ref = "U22", part = "74S157" }
 "mux[1].um" = { ref = "U23", part = "74S157" }
 "mux[2].um" = { ref = "U24", part = "74S157" }
-"mux[3].um" = { ref = "U25", part = "74S157" }
-"u00" = { ref = "U26", part = "74S00" }
-"ucs" = { ref = "U27", part = "74S138" }
+"um3" = { ref = "U25", part = "74S157" }
+"ucw" = { ref = "U27", part = "74S138" }             # W の上位 3 bit の解読（DR-213。U26 の 74S00 は抜いた）
 "uinv0" = { ref = "U28", part = "74LS240" }
 "uinv1" = { ref = "U29", part = "74LS240" }
 "sub[0].ua" = { ref = "U30", part = "74LS283" }
@@ -51,6 +50,9 @@ files = ["tests/bports_hdl/bports_pal.v", "tests/hostbus_hdl/ttl.v", "tests/bpor
 "udl" = { ref = "U38", part = "74LS374" }
 "udh" = { ref = "U39", part = "74LS374" }
 "uctl" = { ref = "U40", part = "74LS244" }
+"ucr" = { ref = "U41", part = "74S138" }             # R の上位 3 bit の解読と、/CS の切替（DR-213）
+"csel[0].us" = { ref = "U42", part = "74S157" }
+"csel[1].us" = { ref = "U43", part = "74S157" }
 
 # ---------------------------------------------------------------- B 基板とのヘッダ（bports.md §02。子基板の下面の 2×30 のソケット）
 # クロック（C16・SCLK）の向かいと、Fabric の側と 68000 の側の間に GND を置く
@@ -69,10 +71,15 @@ bus = [["sd", [13, 14, 15, 16, 17, 18, 19, 20]],
 [passive]
 cp = [["C1", "22u", "+5V", "GND"], ["C2", "22u", "+5V", "GND"]]
 
-# パスコン（0.1 µF のセラミック）。番号は C10 から順に振る。
+# パスコン（0.1 µF のセラミック）。番号は C10 から順に振る（C9 ＋ 部品の番号）。U26 の C35 は抜いた（DR-213）
 [[decouple]]
 first = 10
 rails = ["+5V", "GND"]
 parts = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15", "U16", "U17",
-         "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U25", "U26", "U27", "U28", "U29", "U30", "U31", "U32", "U33",
-         "U34", "U35", "U36", "U37", "U38", "U39", "U40"]
+         "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U25"]
+
+[[decouple]]
+first = 36
+rails = ["+5V", "GND"]
+parts = ["U27", "U28", "U29", "U30", "U31", "U32", "U33", "U34", "U35", "U36", "U37", "U38", "U39", "U40", "U41",
+         "U42", "U43"]

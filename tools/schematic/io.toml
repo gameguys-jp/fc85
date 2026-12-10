@@ -168,6 +168,12 @@ note = "データの入力 2 mA、選択と許可 4 mA"
 ["74S158"]
 like = "74S157"
 
+["74S163"]
+like = "S"
+pins = { "^CET$" = { iil = 4, iih = 0.2 }, "^(CEP|~\\{PE\\}|~\\{MR\\})$" = { iil = 2, iih = 0.2 } }
+src = ["TITTL85V2 p.3-615"]
+note = "ENT（CET）の IIL は 4 mA、ほかの入力は 2 mA。ENP・ENT・LOAD・CLR の IIH は 200 µA"
+
 ["74S258"]
 like = "74S157"
 iol = 20

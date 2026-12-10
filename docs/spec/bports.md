@@ -16,7 +16,7 @@ v0.2（2026-12-03）。DR-169、DR-170。PAL の式は `tools/bports/pal/bports.
 | 窓の解読 | BDC（PAL16L8A）、74S260 | 2 つの窓の正しい番地（VSELN）、読出しの許可（03） | B |
 | 窓の答え | BWQ（PAL20R8A）、74S03、74S138 | DTACK（1 か 2 ウェイト）、書込みのストローブ 8 本（03） | B |
 | 読出しの上位 8 bit | RMX（PAL16L8A） | 2 つの窓の状態の bit（03） | B |
-| Temporal RAM | HM6264P-10×8、74LS163A×8、74S157×4、74S138、74S74、74S00 | 64 KiB、W・R のカウンタ、番地の切替、/CS（04） | Temporal 子基板 |
+| Temporal RAM | HM6264P-10×8、74LS163A×7、74S163、74S157×6、74S138×2、74S74 | 64 KiB、W・R のカウンタ、番地の切替、/CS（04） | Temporal 子基板 |
 | 一致と印 | TA（PAL20R8A）、74LS688×2 | 進め、一致の判定、OVERRUN・UNDERRUN（04） | Temporal 子基板 |
 | CTRL と消去 | TB（PAL20R8A）、74LS244 | SYNC・RSYNC・HOLD、ポインタの消去（PORT_RESET、CLEAR、VBlank）、CTRL の下位 8 bit の読出し（04） | Temporal 子基板 |
 | 読出しの写し | 74LS374×6、74LS283×4、74LS240×2 | W・R・DIST（W−R）を SCLK で取る（04） | Temporal 子基板 |
@@ -25,7 +25,7 @@ v0.2（2026-12-03）。DR-169、DR-170。PAL の式は `tools/bports/pal/bports.
 | 音声クロック | ACK（PAL20R4A）、74LS169×3、74LS273、74LS175 | AUDIO_N の値、N で割る分周器、TRIGGER 3、BTG（05） | B |
 | ADPCM の窓の下位 8 bit | 74LS253×4 | CTRL、byte 数、DAC_CTRL、DAC の語数の読出し（05） | B |
 
-- 部品は 73 個（B に 33：窓の解読と答え 6、ADPCM・本体 DAC・音声クロック 27。Temporal 子基板に 40）。ほかに MSM5205、HA17408×2、4.7 kΩ の引上げ 7 本（05）。port 2・5 の 67401（6 個）と port 2 の U55 は Data Fabric の部品表（fabric.md §09）に数える。Temporal RAM の部は、board.md §02 の見積り（HM6264×8 とカウンタの TTL 約 5、計約 13）より 27 個多い。見積りになかったのは、68000 の読出しを Fabric のアクセスと競らせないための写し（74LS374×6）と DIST の減算（74LS283×4、74LS240×2）、一致の判定と印の PAL（TA）、消去と CTRL の PAL（TB）、番地の切替（74S157×4）と /CS の解読、CTRL の読出しの緩衝器。窓の解読と答えの 6 個は、「ADPCM・本体 DAC・音声クロック」の行のブリッジ（TTL 約 12）に含めて数え、DR-170 でその行と合わせて比べる。
+- 部品は 75 個（B に 33：窓の解読と答え 6、ADPCM・本体 DAC・音声クロック 27。Temporal 子基板に 42。DR-213 の /CS の解読で 2 個増えた）。ほかに MSM5205、HA17408×2、4.7 kΩ の引上げ 7 本（05）。port 2・5 の 67401（6 個）と port 2 の U55 は Data Fabric の部品表（fabric.md §09）に数える。Temporal RAM の部は、board.md §02 の見積り（HM6264×8 とカウンタの TTL 約 5、計約 13）より 29 個多い。見積りになかったのは、68000 の読出しを Fabric のアクセスと競らせないための写し（74LS374×6）と DIST の減算（74LS283×4、74LS240×2）、一致の判定と印の PAL（TA）、消去と CTRL の PAL（TB）、番地の切替（74S157×4）と /CS の解読、CTRL の読出しの緩衝器。窓の解読と答えの 6 個は、「ADPCM・本体 DAC・音声クロック」の行のブリッジ（TTL 約 12）に含めて数え、DR-170 でその行と合わせて比べる。
 - 「ADPCM・本体 DAC・音声クロック」の部は、見積り（ブリッジ・分周器・DAC の制御 TTL 約 12）より 21 個多い 33 個（窓の 6 を含む）になった（DR-170）。見積りになかったのは、窓の下位 8 bit の読出し（74LS253×4）と DAC_DATA の読出し（74LS244×2）、STATUS の数と半分空きのための外の語数のカウンタ（74S169×4。67401 は数を出さない）、V̄C̄K̄ と拍の同期化（74S175、HD14050B）、CPU の書いた語も通す DAC の入口のラッチ（74LS298×4）、AUDIO_N の値の 12 bit（74LS273、74LS175）、取込みの順序とニブルと CTRL の PAL。
 - PAL は 11 個。BWQ・TA・TB・APS・ANB・ACT・DSQ は 16 MHz の縁ごとに、ACK は音声クロックの入力（ACLK）の縁ごとに動き、BDC・RMX・HLF は組合せ。
 - Temporal RAM の部（40 個）は、B の上の Temporal 子基板に載せる [P][V]（DR-169）。B に載せると、4 層で約 +150 cm²（中央）になり、B は約 1,016 cm² から約 1,165 cm²（約 108%）になる。子基板は約 210×130 mm、4 層。B の上面の後ろ寄り、音声子基板の隣に差し、高さはほかの子基板と同じ（部品込みで約 25 mm。下の B の部品はソケット込みで約 9 mm 以下）。外して動かす構成は仕様にしない。B は Temporal RAM の見積り（4 層で約 110 cm²）が抜け、コネクタと取付けの穴（約 15 cm²）が加わって、中央で約 920 cm²（約 85%）になる。残りは DR-170 の ADPCM・本体 DAC・音声クロックの回路で使う。配置と大きさは pcb.md §05 の 7 で確かめる（OI-113）。
@@ -57,9 +57,9 @@ v0.2（2026-12-03）。DR-169、DR-170。PAL の式は `tools/bports/pal/bports.
 
 ### 部品と信号
 
-- HM6264P-10×8（8K×8。64 KiB）。番地の下位 13 bit は 74S157×4 で W と R を切り替えて全部の SRAM に、上位 3 bit は同じ 74S157 から 74S138 に入れて 8 個の /CS1 を選ぶ。CS2 は VCC。/WE は Fabric の port 6 の書込みの信号（T6WN）、/OE は port 7 の読出しの信号（T7RN）。データは Fabric の U56 を通って IL（74LS377）へ（fabric.md）。
-- W・R は 74LS163A×4 ずつ（C16、同期の /CLR と /LOAD）。/LOAD は CPU のストローブ（TW・TR）、データは B 基板の BD、ENP は TA の IW・IR、ENT は前段の RCO。
-- 74S74 の片方（SEL）：PH0 の立上り（q1＋15、q3＋15）で Fabric の OPP0（port 7 なら 1）を取り、74S157 の S（R の側）と、/Q を 74S00 で HOLD と NAND して 74S138 の G1 にする（HOLD の間は書込みの側の /CS を出さない）。もう片方（VB1）は SCLK で VBLANK を取る。
+- HM6264P-10×8（8K×8。64 KiB）。番地の下位 13 bit は 74S157×4（4 つ目は bit 12 だけ）で W と R を切り替えて全部の SRAM に入れる。上位 3 bit は W と R を別の 74S138 で解読し、74S157×2 で 8 個の /CS1 を選ぶ（SEL から /CS が 74S157 の 1 段。DR-213）。W の側の 74S138 は /G2A が HOLD で、HOLD の間は書込みの側の /CS を出さない。CS2 は VCC。/WE は Fabric の port 6 の書込みの信号（T6WN）、/OE は port 7 の読出しの信号（T7RN）。データは Fabric の U56 を通って IL（74LS377）へ（fabric.md）。
+- W・R は 4 bit のカウンタ×4 ずつ（C16、同期の /CLR と /LOAD）。R の上位 4 bit は 74S163、ほかは 74LS163A（DR-213）。/LOAD は CPU のストローブ（TW・TR）、データは B 基板の BD、ENP は TA の IW・IR、ENT は前段の RCO。
+- 74S74 の片方（SEL）：PH0 の立上り（q1＋15、q3＋15）で Fabric の OPP0（port 7 なら 1）を取り、Q を番地の 74S157 の S（1 で R の側）に、/Q を /CS の 74S157 の S（0 で R の側）にする（74S74 の IOL 20 mA に、S の 4 mA を 4 個と 2 個に分ける）。もう片方（VB1）は SCLK で VBLANK を取る。
 - 74LS688×2 で W と R の一致（片方の出力を他方の /G へ）を EQN に出す。
 - 74LS374×6：SCLK で W、R、DIST を取る。DIST は 74LS240×2 で R を反転し、74LS283×4 で W＋¬R＋1。68000 の読出しは写しを読むので、Fabric のアクセスとぶつからない。
 
@@ -69,10 +69,10 @@ v0.2（2026-12-03）。DR-169、DR-170。PAL の式は `tools/bports/pal/bports.
 
 | 縁 | すること |
 |---|---|
-| q1(a) | SEL を替える（q1＋25.5）。番地と /CS は q1＋52.5 までに決まる（どちらもヘッダを含む。06） |
+| q1(a) | SEL を替える（q1＋25.5）。番地と /CS は q1＋48 までに決まる（どちらもヘッダを含む。06） |
 | q2(a)〜q0(a+1) | 書込みは /WE（q2＋30 から q0(a+1)＋30。STB1 は B 品。DR-175）、読出しは IL が q0(a+1) で取る |
 | q0(a+1) | TA が T6WN・T7RN を IW・IR に取る |
-| q1(a+1) | 74LS163A が進む。TA は IW・IR を CW・CR に移す |
+| q1(a+1) | カウンタが進む。TA は IW・IR を CW・CR に移す |
 | q0(a+2) | 一致の判定：CW と一致で OVERRUN、CR と一致で UNDERRUN を立てる。EQS（CTRL の bit 4）も q0 の縁ごとに取る |
 
 - q1 の縁の重なり：ポインタの消去 ＞ CPU の W・R の書込み ＞ 進め。消去か CPU の CLEAR がある q1 の縁では、その前のアクセスの判定をしない（CW・CR を立てない）。
@@ -177,7 +177,7 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 
 ## 06　時間の予算
 
-時刻は、窓の側は S2 か S4 の縁から、Temporal の側はスロットの縁から（ns）。68000 は hostbus.md §09 と同じ（t_div 9、tCHSL 60、tCLDO 70、tASI 20、tDICL 15、tSHDAH 245）。PAL の A 品は tPD 25、tCO 15、tSU 25（tCO の最小は 0）。Fabric の STB1（TIBPAL16L8-15C。DR-175）は 15、OPP は 42、W のアクセスの FD は OP から 110、Fabric の RDY は MCLK（q2＋tCO）で取る（fabric.md §03）。ADEC0 25、74LS138 の /G2A→Y 38、A と B の間の 74LS244 18・74LS245 12、コネクタと配線 3 [P]。TTL は TI の 1985 年の本の最大値（74S00 5 [D TITTL85V2 p.3-9]、74S260 6 [p.3-869]、74S03 7.5、74S11 7.5、74S74 9、74S138 12・許可 11、74S157 データ 7.5・選択 15、74LS163A CLK→Q 27・tSU 20、74LS688 P→P＝Q 30・G 20、74LS374 CLK→Q 28・tSU 20・/OE 28、74LS283 A→C4 17・C0→C4 22・C0→Σ 24 [p.3-920]、74LS240 18 [p.3-819]）。HM6264P-10 は tAA・tACS 100、tOE 50、tWP 60、tWR 5、tAW 80 [D MEM8403 p.170]。引上げの立上りは 1 kΩ で 35 [P]。B と Temporal 子基板の間のヘッダと配線は片道 1.5 [P] とし、渡る回数だけ足した（受ける側のクロックも同じく遅れる分は差し引かない）。05 の部品も同じ本の最大値（74S175 CLK→Q 17・tSU 5、74S169 CLK→Q 15・ENT→RCO 25・U/D→RCO 22・tSU ENP/ENT 14・U/D 20、74LS169（SN74LS169B）CLK→Q 25・CLK→RCO 40・ENT→RCO 25・tSU ENP/ENT 30・LOAD 35、74LS253 データ→Y 25・/G→Y 28・S→Y 45、74LS298 CLK→Q 32・tSU データ 15・WS 25、74LS21 15、74LS32 22 [D TITTL85V2]）。67401 は商用の C67401 の値で、SO↓ → OR↑（tORH）60、SO↓ → 次の語（tODS）55、SI↓ → IR↑（tIRH）45、tIDS 0 [D MMI85 p.7-19]（DR-174 までは軍用の欄の tORH 70 を使っていた。review-digital.md 付録 A.1）。`py tools/bports/bports_logic.py --budget` で同じ値を出す。
+時刻は、窓の側は S2 か S4 の縁から、Temporal の側はスロットの縁から（ns）。68000 は hostbus.md §09 と同じ（t_div 9、tCHSL 60、tCLDO 70、tASI 20、tDICL 15、tSHDAH 245）。PAL の A 品は tPD 25、tCO 15、tSU 25（tCO の最小は 0）。Fabric の STB1（TIBPAL16L8-15C。DR-175）は 15、OPP は 42、W のアクセスの FD は OP から 110、Fabric の RDY は MCLK（q2＋tCO）で取る（fabric.md §03）。ADEC0 25、74LS138 の /G2A→Y 38、A と B の間の 74LS244 18・74LS245 12、コネクタと配線 3 [P]。TTL は TI の 1985 年の本の最大値（74S260 6 [D TITTL85V2 p.3-869]、74S03 7.5、74S11 7.5、74S74 9、74S138 12・許可 11、74S157 データ 7.5・選択 15、74LS163A CLK→Q 27・tSU 20、74S163 CLK→Q 15 [p.3-615]、74LS688 P→P＝Q 30・G 20、74LS374 CLK→Q 28・tSU 20・/OE 28、74LS283 A→C4 17・C0→C4 22・C0→Σ 24 [p.3-920]、74LS240 18 [p.3-819]）。HM6264P-10 は tAA・tACS 100、tOE 50、tWP 60、tWR 5、tAW 80 [D MEM8403 p.170]。引上げの立上りは 1 kΩ で 35 [P]。B と Temporal 子基板の間のヘッダと配線は片道 1.5 [P] とし、渡る回数だけ足した（受ける側のクロックも同じく遅れる分は差し引かない）。05 の部品も同じ本の最大値（74S175 CLK→Q 17・tSU 5、74S169 CLK→Q 15・ENT→RCO 25・U/D→RCO 22・tSU ENP/ENT 14・U/D 20、74LS169（SN74LS169B）CLK→Q 25・CLK→RCO 40・ENT→RCO 25・tSU ENP/ENT 30・LOAD 35、74LS253 データ→Y 25・/G→Y 28・S→Y 45、74LS298 CLK→Q 32・tSU データ 15・WS 25、74LS21 15、74LS32 22 [D TITTL85V2]）。67401 は商用の C67401 の値で、SO↓ → OR↑（tORH）60、SO↓ → 次の語（tODS）55、SI↓ → IR↑（tIRH）45、tIDS 0 [D MMI85 p.7-19]（DR-174 までは軍用の欄の tORH 70 を使っていた。review-digital.md 付録 A.1）。`py tools/bports/bports_logic.py --budget` で同じ値を出す。
 
 | 記号 | 経路 | 使える時間 | 遅れ | 余裕 |
 |---|---|---|---|---|
@@ -198,14 +198,16 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 | t_clr | CLRWN・CLRRN（q0＋tCO）→ 74LS163A の /CLR（q1、tSU）、TA（q1、tSU） | 62.5 | 40.0 | 22.5 |
 | t_eq | ポインタ（q1＋tCO）→ 74LS688 → 74LS688 の /G → TA（次の q0 の縁、tSU） | 187.5 | 102.0 | 85.5 |
 | t_dist | R（q1＋tCO）→ 74LS240 → 74LS283×4（A→C4、C0→C4×2、C0→Σ）→ 74LS374（SCLK↑、tCO の最小 0、tSU） | 187.5 | 150.0 | 37.5 |
-| t_rd_sel | port 7：SEL（PH0↑ ＝ q1＋tCO）→ ヘッダ → 74S74 → 74S157 の S → 74S138 → HM6264P-10（tACS）→ ヘッダ → U56 → IL（q0、tSU） | 187.5 | 186.0 | 1.5 |
-| t_rd_inc | port 7：C16 → ヘッダ → R の進め（q1＋tCO）→ 74S157 → 74S138 → HM6264P-10（tACS）→ ヘッダ → U56 → IL（q0、tSU） | 187.5 | 181.5 | 6.0 |
+| t_rd_sel | port 7：SEL（PH0↑ ＝ q1＋tCO）→ ヘッダ → 74S74 の /Q → 74S157 の S → /CS → HM6264P-10（tACS）→ ヘッダ → U56 → IL（q0、tSU） | 187.5 | 174.0 | 13.5 |
+| t_rd_addr | port 7：SEL（PH0↑ ＝ q1＋tCO）→ ヘッダ → 74S74 → 74S157 の S → 番地 → HM6264P-10（tAA）→ ヘッダ → U56 → IL（q0、tSU） | 187.5 | 174.0 | 13.5 |
+| t_rd_inc | port 7：C16 → ヘッダ → R の上位の進め（74S163。q1＋tCO）→ 74S138 → 74S157 → HM6264P-10（tACS）→ ヘッダ → U56 → IL（q0、tSU） | 187.5 | 169.5 | 18.0 |
+| t_rd_inc_a | port 7：C16 → ヘッダ → R の下位の進め（74LS163A。q1＋tCO）→ 74S157 → 番地 → HM6264P-10（tAA）→ ヘッダ → U56 → IL（q0、tSU） | 187.5 | 169.5 | 18.0 |
 | t_rd_oe | port 7：T7RN（q0＋OPP＋STB）→ ヘッダ → HM6264P-10（tOE）→ ヘッダ → U56 → IL（次の q0、tSU） | 250.0 | 142.0 | 108.0 |
-| t_wr_cs | port 6：SEL（q1＋tCO＋ヘッダ＋74S74）・W（q1＋ヘッダ＋tCO）→ 74S157 → 74S138 → CS が /WE↓（q2、最小）より前 | 62.5 | 52.5 | 10.0 |
-| t_wr_aw | port 6：番地の決まり（上の行）から /WE↑（次の q0、最小 0）まで tAW | 187.5 | 132.5 | 55.0 |
+| t_wr_cs | port 6：SEL（q1＋tCO＋ヘッダ＋74S74）→ 74S157 の S、W（q1＋ヘッダ＋tCO）→ 74S138 → 74S157 → CS が /WE↓（q2、最小）より前 | 62.5 | 48.0 | 14.5 |
+| t_wr_aw | port 6：番地と /CS の決まり（上の行）から /WE↑（次の q0、最小 0）まで tAW | 187.5 | 128.0 | 59.5 |
 | t_wr_wp | port 6：/WE の幅（q2＋TIM＋STB の最大 〜 次の q0＋0）≧ tWP | 125.0 | 90.0 | 35.0 |
 | t_wr_rec | port 6：/WE↑（次の q0＋TIM＋STB の最大＋ヘッダ）から番地の変化（q1、最小 0）まで tWR | 62.5 | 36.5 | 26.0 |
-| t_hold | HOLD（q1＋tCO）→ 74S00 → 74S138 の G1 → CS が /WE↓（q2）より前 | 62.5 | 31.0 | 31.5 |
+| t_hold | HOLD（q1＋tCO）→ 74S138（W の側）の /G2A → 74S157 → CS が /WE↓（q2）より前 | 62.5 | 33.5 | 29.0 |
 | s_vs2 | V̄C̄K̄・BTG の同期化：PH0↑（q1・q3＋tCO）→ 74S175 の VS2 → APS（2 つ後の縁、tSU） | 125.0 | 57.0 | 68.0 |
 | s_bs2 | PH0↑（q3＋tCO）→ 74S175 の BS2 → DSQ（次の q0、tSU） | 62.5 | 57.0 | 5.5 |
 | s_btg | BTG：CLK8（q0・q2＋t_div）→ A の 74S244（CLK8B）→ ケーブル → ACK（tCO）→ 74S175 の BS1（PH0↑ ≧ q1、tSU） | 62.5 | 41.0 | 21.5 |
@@ -232,8 +234,8 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 | k_rco | ACK（8 MHz）：下の 74LS169 の RCO（ACLK＋CLK→RCO）→ 中の ENP・ENT、上の ENP（次の ACLK、tSU） | 125.0 | 70.0 | 55.0 |
 | k_rco2 | ACK（8 MHz）：下の RCO（ACLK＋CLK→RCO）→ 中の ENT → RCO → 上の 74LS169 の ENT（次の ACLK、tSU） | 125.0 | 95.0 | 30.0 |
 
-- 余裕の薄いところは、port 7 の読出しの SEL の道（1.5 ns。子基板のヘッダを 2 度渡る前は 4.5）、書込みの番地の保持（6.0）、R の進めの道（6.0）、WC（9.5）、DTACK（9.5）。port 7 の読出しは HM6264P-12（tACS 120）では間に合わない（−18.5）ので、Temporal RAM を HM6264P-10 にした（DR-155 の Staging RAM と同じ品。LOG-29）。
-- SEL の道が足りなくなったら、W と R の上位 3 bit を別の 74S138 で解読し、74S157×2 で /CS を選ぶ（SEL から /CS が 74S157 の 1 段になる）。部品は 2 個増え（74S138、74S157×2、74S00 が要らなくなる）、SEL の道は約 12 ns 速くなる [O]。
+- 余裕の薄いところは、書込みの番地の保持（6.0）、WC（9.5）、DTACK（9.5）。port 7 の読出しは HM6264P-12（tACS 120）では間に合わない（−18.5）ので、Temporal RAM を HM6264P-10 にした（DR-155 の Staging RAM と同じ品。LOG-29）。
+- port 7 の読出しは、前は SEL → 74S157 → 74S138 → /CS の道が 1.5 ns、R の進めの道が 6.0 ns で、負荷の容量の遅れを足すと −9.7・−3.9 ns だった（OI-139）。DR-213 で W と R の上位 3 bit を別の 74S138 で解読し、74S157×2 で /CS を選ぶ（SEL から /CS が 74S157 の 1 段。74S00 は要らなくなり、部品は 2 個増える）。R の上位 4 bit を 74S163 にする（CLK→Q 27 → 15）。/CS の道は番地の道（t_rd_addr、t_rd_inc_a）と同じ長さになった。容量の遅れを足した余裕は `tools/schematic/loadtime.py` で見る。
 - 05 の余裕の薄いところは、BS2 の道（5.5）、SI を APS・DSQ が見る道（s_si、7.5）、カウンタの許可（8.5）、本体 DAC の d_or（10。DR-174 までは tORH を軍用の 70 で数えて 0）。Fabric の port 2 の書込みの後の IR（p_ir2）は 3 ns だったが、RDY2 の 74LS32（DOC ∨）を DR-182 で省いて 25 ns になった（DOC 子基板があると本体 DAC の FIFO は書かれず空で IR が 1 なので、IR をそのまま RDY2 にする）[P]。p_ir2 が足りなければ、Fabric は port 2 の準備を 1 スロット遅れて見る（書込みの速さが落ちるだけで、語は失わない）。d_or は続くスロットで取り込むとき（8 MHz の入力で N＝2・3。標本化が 2.7〜4 MHz の Bend の領域）だけ要り、N≧4 では 1 スロット余分にあく。足りなければ ORQD が 0 になり、その取込みは UNDERRUN で前の語を保つ。ORQ を q3 の縁で取ると a_repl が 1 周期になって 2.5 ns 足りないので、q2 の縁で取る（LOG-30）。
 - ACK の道は ACLK の 1 周期に入る必要がある。いちばん長い k_rco2（95 ns）から、外部クロックの上限は約 10.5 MHz [P][V]（DR-035 のジャンパで、これより速いクロックでは分周が狂う）。
 
@@ -284,13 +286,13 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 | 74S138 | 1 | 書込みのストローブ | B |
 | 74S03 | 1 | AS の反転、DTACK（2 個余る） | B |
 | PAL20R8A | 2 | TA、TB | Temporal 子基板 |
-| 74S138 | 1 | Temporal RAM の /CS | Temporal 子基板 |
+| 74S138 | 2 | Temporal RAM の /CS（W と R の解読） | Temporal 子基板 |
 | 74LS244 | 1 | Temporal の CTRL の下位 8 bit | Temporal 子基板 |
 | HM6264P-10 | 8 | Temporal RAM | Temporal 子基板 |
-| 74LS163A | 8 | W・R | Temporal 子基板 |
-| 74S157 | 4 | 番地の切替 | Temporal 子基板 |
+| 74LS163A | 7 | W、R の下位 12 bit | Temporal 子基板 |
+| 74S163 | 1 | R の上位 4 bit | Temporal 子基板 |
+| 74S157 | 6 | 番地の切替（4。4 つ目は 3 個余る）、/CS の切替（2） | Temporal 子基板 |
 | 74S74 | 1 | SEL、VB1 | Temporal 子基板 |
-| 74S00 | 1 | HOLD（3 個余る） | Temporal 子基板 |
 | 74LS688 | 2 | 一致 | Temporal 子基板 |
 | 74LS374 | 6 | W・R・DIST の写し | Temporal 子基板 |
 | 74LS283 | 4 | DIST | Temporal 子基板 |
@@ -324,7 +326,7 @@ V̄C̄K̄ の立上りが (τ3(j−1), τ3(j)]（τ3 ＝ q3＋15、74S175 が V�
 - [V] 読出しのデータの保持：印と EQS は q0(K+3) の縁で替わりうるので、DS↑ より前に替わりうる。68000 は S6 の後の立下りでデータを取るので害はないと見る（input.md §12 と同じ）。
 - [V] tCO の最小と PAL の保持時間（0 ns）：IW・IR が T6WN・T7RN を q0 の縁で取るのは、TIM・STB1 の最小の遅れが PAL の保持時間より長いことに頼る（fabric.md と同じ）。
 - [V] HDL の模型（07）は遅れを 0 とし、PORT_RESET の早い消去を含まない。05 の模型（DR-174）は、67401 の通り抜けと HD14050B の遅れを含まず、PH0↑ の 0.5 ns 以内の縁（準安定）と、AUDIO_N の書込みの信号の終わりを、エミュレータの規則の側に置いた。
-- [V] Temporal 子基板の大きさ（約 210×130 mm）、位置、下の B の部品の高さ（02）。コネクタは 2×30 の 1 本に決めた（DR-180）。06 ではヘッダと配線を片道 1.5 ns とみた。port 7 の読出しの SEL の道の余裕（1.5 ns）はこれに頼るので、配置で TIM・U56 とヘッダの距離を確かめ、足りなければ 06 の [O] の解読にする。
+- [V] Temporal 子基板の大きさ（約 210×130 mm）、位置、下の B の部品の高さ（02）。コネクタは 2×30 の 1 本に決めた（DR-180）。06 ではヘッダと配線を片道 1.5 ns とみた。port 7 の読出しの SEL の道は、DR-213 の解読で余裕が 13.5 ns になった（負荷の容量の遅れは loadtime.py で足す）。
 - [V] 67401 の時間（05）：通り抜け（空の FIFO で SI↓ から OR↑ まで。商用の C67401 で最大 3 µs、A 品 1.6 µs [D MMI85 p.7-17〜7-19]）を、模型とエミュレータは次のスロットから読めるとした。空に近い FIFO に書いた直後の取込みは、実機では UNDERRUN になりうる。2026-12-03：d_word・d_or は資料の値（tODS・tORH）で閉じた（DR-175）。MR の幅（tMRW 35）は PRST の L の幅で足りるが、MR↑ から SI↑ まで（tMRS 35）は PORT_RESET の書込みの間の Fabric の Shift In との重なり（下）に含めて確かめていない。
 - [V] Fabric の書込みのデータの保持（DR-175）：SI5・SID↑（最大 q3＋30）から tIDH 45 の q0(a+1)＋12.5 まで FD が変わらないことは、次の SCLK の後の TIM・74LS377・ROT・ANX の最小の遅れに頼る（資料に最小がない）。
 - [V] 同期化と準安定（05）：V̄C̄K̄（384 kHz）と外部の ACLK は 16 MHz と非同期で、74S175 の取りの窓にかかる縁がどちらのスロットになるかは決まらない（エミュレータは時刻で決める）。2 段目までの 125 ns で落ち着くとみた。ORQ・ORQD が取る OR も、通り抜けで非同期に上がりうる。HD14050B の遅れ（エミュレータは V̄C̄K̄ のピンの時刻で規則を当てる）と、MSM5205 の V̄C̄K̄ の出力で HD14050B を駆動する条件も [V]。

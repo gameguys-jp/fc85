@@ -224,9 +224,15 @@ class Boards(unittest.TestCase):
     def test_temporal(self):
         n = netlist.build('temporal')
         self.assertEqual(n.errors, [])
-        self.assertEqual(len(n.parts), 83)
+        self.assertEqual(len(n.parts), 87)
         # generate の中の定数の選択（ENT ＝ 前段の RCO）が線にたたまれている
         self.assertEqual(sorted(n.nets['WRCO0']), [('U11', '15'), ('U12', '10')])
+        # /CS は W・R の解読（U27・U41）を 74S157（U42・U43）で選ぶ。S は /SEL、パスコンは U26 の C35 を抜いて番号を保つ（DR-213）
+        self.assertEqual(sorted(n.nets['SELN']), [('U21', '6'), ('U42', '1'), ('U43', '1')])
+        self.assertNotIn('U26', n.parts)
+        self.assertNotIn('C35', n.parts)
+        self.assertIn(('C36', '1'), n.nets['+5V'])
+        self.assertEqual(n.parts['U18']['value'], '74S163')
 
     def test_input(self):
         n = netlist.build('input')

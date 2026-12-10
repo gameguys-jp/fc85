@@ -258,6 +258,11 @@ symbol = "74xx:74LS163"
 footprint = "Package_DIP:DIP-16_W7.62mm"
 power = { 16 = "+5V", 8 = "GND" }
 
+[74S163]
+symbol = "74xx:74LS163"
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 16 = "+5V", 8 = "GND" }
+
 [74LS283]
 symbol = "74xx:74LS283"
 footprint = "Package_DIP:DIP-16_W7.62mm"
