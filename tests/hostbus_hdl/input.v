@@ -2,14 +2,18 @@
 // 21 個と、A に残る BUF・B 基板へのデータの緩衝器 74LS245×2。ACIA（HD6850）、PC900、MIDI の 7407、番地と制御の
 // 74LS244×3（いつも開く）、拡張の 74LS244 は入れない（ACIA の答えの VPA と選択 ACS は DEC が出すので、それを見る）。
 //
-// 部品（input.md §11）：PAL×5（input_pal.v）、74LS377×4、74LS688×2、74S258×2、74LS670×4、74LS244、74LS393、
-// 74LS74、74S03、ADC0809、74LS245×2。
+// 部品（input.md §11）：PAL×5（input_pal.v）、74LS377×2、74S374×2、74LS688×2、74S258×2、74S257、74LS670×4、
+// 74LS244、74LS393、74LS74、74S74、74S03、ADC0809、74LS245×2。
 //
-// - IRQ・SEQ は CLK8 の立上り（16 MHz の縁と ce に直した）。74LS377・74LS74 は CLK8 の立上り、74LS393 の前半は CLK8 の
-//   立下りで数え、QD（500 kHz）が ADC の CLOCK。後半は INC の立下りで数え、Q2–Q0 がチャネル。
-// - パッド：padan・padbn（押すと Low。引上げは試験台の側）→ 1 段目の 74LS377 → 2 段目 → 74S258（A1 で選び、反転）→
-//   D7–D0。74LS688 が 1 段目と 2 段目を比べて EQAN・EQBN。
-// - 74S03：A ＝ AS（ASN の反転、引上げ）、B ＝ WQ∧AS → IODTKN、C ＝ IRQ → レベル 1 の線、D は使わない。
+// - IRQ・SEQ は CLK8 の立上り（16 MHz の縁と ce に直した）。74LS377・74S374・74LS74・74S74 は CLK8 の立上り、74LS393 の
+//   前半は CLK8 の立下りで数え、QD（500 kHz）が ADC の CLOCK。後半は INC の立下りで数え、Q2–Q0 がチャネル。
+// - パッド：padan・padbn（押すと Low。引上げは試験台の側）→ 1 段目の 74LS377 → 2 段目の 74S374（DR-214）→ 74S258
+//   （A1 で選び、反転）→ D7–D0。74LS688 が 1 段目と 2 段目を比べて EQAN・EQBN。
+// - STATUS・ENABLE の D0・D1・D3（縁で替わる保留と許可）は 74S257（usel。/G ＝ IRD の SENN、S ＝ A1）が出し、D2・D4–D7
+//   は IRD が出す（DR-214）。
+// - 74S74（uwq）は IRQ の WQ と同じく WSN を 1 縁遅らせ、/Q の WQF を 74S03 に渡す（PAL の tCO 15 を通さない。DR-214）。
+//   2 つ目の FF は使わない。
+// - 74S03：A ＝ AS（ASN の反転、引上げ）、B ＝ WQF∧AS → IODTKN、C ＝ IRQ → レベル 1 の線、D は使わない。
 // - 74LS670：組 0（語 0〜3）は /GW ＝ WE0N、/GR ＝ AX0N、組 1 は WE1N・AX1N。書込みの番地 WB・WA ＝ Q1・Q0、
 //   読出しの番地 RB・RA ＝ A2・A1。下位の 4 bit と上位の 4 bit で 2 個ずつ。
 // - 74LS244：入力を接地し、/G ＝ ZRN で D15–D8 に 0。
@@ -64,9 +68,9 @@ module inp #(
     wire [7:0] s1a, s2a, s1b, s2b;
     wire eqan, eqbn;
     ttl_74ls377 u3 (.clk(clk8), .gn(1'b0), .d(padan), .q(s1a));
-    ttl_74ls377 u4 (.clk(clk8), .gn(1'b0), .d(s1a), .q(s2a));
+    ttl_74ls374 u4 (.clk(clk8), .oen(1'b0), .d(s1a), .q(s2a));
     ttl_74ls377 u5 (.clk(clk8), .gn(1'b0), .d(padbn), .q(s1b));
-    ttl_74ls377 u6 (.clk(clk8), .gn(1'b0), .d(s1b), .q(s2b));
+    ttl_74ls374 u6 (.clk(clk8), .oen(1'b0), .d(s1b), .q(s2b));
     ttl_74ls688 u7 (.gn(1'b0), .p(s1a), .q(s2a), .peqn(eqan));
     ttl_74ls688 u8 (.gn(1'b0), .p(s1b), .q(s2b), .peqn(eqbn));
     ttl_74s258 u9 (.s(a[1]), .gn(prdn), .a(s2a[3:0]), .b(s2b[3:0]), .y(d[3:0]));
@@ -78,8 +82,8 @@ module inp #(
     ttl_74s74 #(.TPD(0.0), .INIT(2'b00)) u11 (
         .clk({clk8, clk8}), .prn(2'b11), .clrn(2'b11), .d({x1, extrig}), .q({x2, x1}), .qn(u11_qn));
 
-    // ---------------------------------------------------------------- 割込み（IRQ・IRD・74S03）
-    wire fa, fb, fe, ea, eb, ee, irq, wq;
+    // ---------------------------------------------------------------- 割込み（IRQ・IRD・74S257・74S74・74S03）
+    wire fa, fb, fe, ea, eb, ee, irq, wq, senn, wqf;
     inp_irq #(
         .INIT_IRQ(1'b0), .INIT_WQ(1'b0), .INIT_EE(1'b0), .INIT_EB(1'b0), .INIT_EA(1'b0),
         .INIT_FE(1'b0), .INIT_FB(1'b0), .INIT_FA(1'b0)
@@ -88,16 +92,22 @@ module inp #(
         .EQAN(eqan), .EQBN(eqbn), .X1(x1), .X2(x2), .RSTN(rstn),
         .IRQ(irq), .WQ(wq), .EE(ee), .EB(eb), .EA(ea), .FE(fe), .FB(fb), .FA(fa));
     inp_ird u13 (
-        .ZRN(zrn), .A4(a[4]), .A3(a[3]), .A1(a[1]), .FA(fa), .FB(fb), .FE(fe), .EA(ea), .EB(eb), .EE(ee),
-        .IRQ5N(irq5n), .CARTPN(cartpn),
-        .D7(d[7]), .D6(d[6]), .D5(d[5]), .D4(d[4]), .D3(d[3]), .D2(d[2]), .D1(d[1]), .D0(d[0]));
+        .ZRN(zrn), .A4(a[4]), .A3(a[3]), .A1(a[1]), .IRQ5N(irq5n), .CARTPN(cartpn),
+        .D7(d[7]), .D6(d[6]), .D5(d[5]), .D4(d[4]), .SENN(senn), .D2(d[2]));
+    wire usel_nc;
+    ttl_74s257 usel (.s(a[1]), .gn(senn), .a({1'b0, fe, fb, fa}), .b({1'b0, ee, eb, ea}),
+                     .y({usel_nc, d[3], d[1], d[0]}));
+    wire [1:0] uwq_q;
+    wire uwq_qn1;
+    ttl_74s74 #(.TPD(0.0), .INIT(2'b00)) uwq (
+        .clk({1'b0, clk8}), .prn(2'b11), .clrn(2'b11), .d({1'b0, wsn}), .q(uwq_q), .qn({uwq_qn1, wqf}));
 `ifdef SYNTHESIS
     wire as_p;   // 回路図の道具（Yosys）は tri1 を読まない。引上げは boards/input.toml の R6
 `else
     tri1 as_p;   // AS（1 kΩ の引上げ）
 `endif
     wire [3:0] u14_y;
-    ttl_74s03 u14 (.a({1'b0, irq, wq, asn}), .b({1'b0, irq, as_p, asn}), .y(u14_y));
+    ttl_74s03 u14 (.a({1'b0, irq, wqf, asn}), .b({1'b0, irq, as_p, asn}), .y(u14_y));
     assign as_p = u14_y[0];
     assign iodtkn = u14_y[1];
     assign irq1n = u14_y[2];

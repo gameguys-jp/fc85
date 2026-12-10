@@ -74,7 +74,7 @@ module inp_dec (
     );
 endmodule
 
-// IRQ（PAL20R8A）  INPUT_IRQ_STATUS と INPUT_IRQ_ENABLE。CPU の立上り（CLK8）ごと。WQ は WSN を 1 縁遅らせたもの（書込みの DTACK。74S03 で AS と合わせて IODTKN に出す）。W（WSN が L で WQ がまだ L の縁 ＝ 書込みの最初の縁）だけで書く。A4・A3 が 1 なら 0x18（A1＝0、STATUS。D0・D1・D3 が 1 のビットを消す）か 0x1A（A1＝1、ENABLE。D0・D1・D3 を取る）。保留の FA・FB は 74LS688 の EQAN・EQBN（2 段目の 74LS377 と 1 段目が違う）で、FE は EXTRIG の立上り（74LS74 の X1 が 1、X2 が 0）で立て、同じ縁の消去より立てるほうが勝つ。RSTN（RESET。74LS14）で全部を 0 にする。IRQ は 3 つの組の OR を 1 縁遅らせたもの（74S03 でレベル 1 の開放コレクタの線に出す）（docs/spec/input.md §05）
+// IRQ（PAL20R8A）  INPUT_IRQ_STATUS と INPUT_IRQ_ENABLE。CPU の立上り（CLK8）ごと。WQ は WSN を 1 縁遅らせたもの（ピンには出すが、使うのは中の帰還だけ。書込みの DTACK は、同じ縁で WSN を取る 74S74 の写しの WQF を 74S03 で AS と合わせて IODTKN に出す。DR-214）。W（WSN が L で WQ がまだ L の縁 ＝ 書込みの最初の縁）だけで書く。A4・A3 が 1 なら 0x18（A1＝0、STATUS。D0・D1・D3 が 1 のビットを消す）か 0x1A（A1＝1、ENABLE。D0・D1・D3 を取る）。保留の FA・FB は 74LS688 の EQAN・EQBN（2 段目の 74S374 と 1 段目の 74LS377 が違う）で、FE は EXTRIG の立上り（74LS74 の X1 が 1、X2 が 0）で立て、同じ縁の消去より立てるほうが勝つ。RSTN（RESET。74LS14）で全部を 0 にする。IRQ は 3 つの組の OR を 1 縁遅らせたもの（74S03 でレベル 1 の開放コレクタの線に出す）（docs/spec/input.md §05）
 module inp_irq #(
     parameter INIT_FA = 1'b1,
     parameter INIT_FB = 1'b1,
@@ -186,49 +186,29 @@ module inp_irq #(
     assign IRQ = IRQ_q;
 endmodule
 
-// IRD（PAL20L8A）  INPUT_IRQ_STATUS（A1＝0）と INPUT_IRQ_ENABLE（A1＝1）の読出しの下位 8 bit。組合せ。ZRN の間で A4・A3 が 1（0x18・0x1A）のときだけ D7–D0 に出す。STATUS は D0 FA、D1 FB、D2 MIDI（ACIA の IRQ̄ のレベル 5 の線 IRQ5N が L）、D3 FE、D4 カートリッジ（CARTPN が L）、ENABLE は D0 EA、D1 EB、D3 EE。ほかは 0（A4 は出す間いつも 1）（docs/spec/input.md §05）
+// IRD（PAL20L8A）  INPUT_IRQ_STATUS（A1＝0）と INPUT_IRQ_ENABLE（A1＝1）の読出しの下位 8 bit。組合せ。ZRN の間で A4・A3 が 1（0x18・0x1A）のときだけ D7–D4・D2 に出し、SENN を L にする。STATUS は D0 FA、D1 FB、D2 MIDI（ACIA の IRQ̄ のレベル 5 の線 IRQ5N が L）、D3 FE、D4 カートリッジ（CARTPN が L）、ENABLE は D0 EA、D1 EB、D3 EE。ほかは 0（A4 は出す間いつも 1）。縁で替わる保留と許可の D0・D1・D3 は、SENN を /G にした 74S257（U23。A1 で選ぶ）が出す（PAL の 25 ns を通さない。DR-214）（docs/spec/input.md §05）
 module inp_ird (
     input  wire ZRN,     // ピン 1、入力
     input  wire A4,      // ピン 2、入力
     input  wire A3,      // ピン 3、入力
     input  wire A1,      // ピン 4、入力
-    input  wire FA,      // ピン 5、入力
-    input  wire FB,      // ピン 6、入力
-    input  wire FE,      // ピン 7、入力
-    input  wire EA,      // ピン 8、入力
-    input  wire EB,      // ピン 9、入力
-    input  wire EE,      // ピン 10、入力
     input  wire IRQ5N,   // ピン 11、入力
     input  wire CARTPN,  // ピン 13、入力
     output wire D7,      // ピン 15、組合せの出力
     output wire D6,      // ピン 16、組合せの出力
     output wire D5,      // ピン 17、組合せの出力
     output wire D4,      // ピン 18、組合せの出力
-    output wire D3,      // ピン 19、組合せの出力
-    output wire D2,      // ピン 20、組合せの出力
-    output wire D1,      // ピン 21、組合せの出力
-    output wire D0       // ピン 22、組合せの出力
+    output wire SENN,    // ピン 19、組合せの出力
+    output wire D2       // ピン 20、組合せの出力
 );
-    wire D0_v = ~(1'b0
-        | (~A1 & ~FA)
-        | (A1 & ~EA)
+    assign SENN = ~(1'b0
+        | (~ZRN & A4 & A3)
     );
-    assign D0 = (~ZRN & A4 & A3) ? D0_v : 1'bz;
-    wire D1_v = ~(1'b0
-        | (~A1 & ~FB)
-        | (A1 & ~EB)
-    );
-    assign D1 = (~ZRN & A4 & A3) ? D1_v : 1'bz;
     wire D2_v = ~(1'b0
         | (~A1 & IRQ5N)
         | (A1)
     );
     assign D2 = (~ZRN & A4 & A3) ? D2_v : 1'bz;
-    wire D3_v = ~(1'b0
-        | (~A1 & ~FE)
-        | (A1 & ~EE)
-    );
-    assign D3 = (~ZRN & A4 & A3) ? D3_v : 1'bz;
     wire D4_v = ~(1'b0
         | (~A1 & CARTPN)
         | (A1)

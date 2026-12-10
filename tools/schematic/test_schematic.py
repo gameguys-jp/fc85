@@ -66,6 +66,8 @@ NAMES = {
     # KiCad の 74LS258 は 9–11 番の組を d、12–14 番を c と呼ぶ（74LS157 と逆）。組の中のそろいは同じ
     'ttl_74s258': ('74xx:74LS258', {'s': ['S'], 'gn': ['OE'], 'a': ['I0a', 'I0b', 'I0d', 'I0c'],
                                     'b': ['I1a', 'I1b', 'I1d', 'I1c'], 'y': ['Za', 'Zb', 'Zd', 'Zc']}),
+    'ttl_74s257': ('74xx:74LS257', {'s': ['S'], 'gn': ['OE'], 'a': ['I0a', 'I0b', 'I0d', 'I0c'],
+                                    'b': ['I1a', 'I1b', 'I1d', 'I1c'], 'y': ['Za', 'Zb', 'Zd', 'Zc']}),
     'ttl_74ls670': ('74xx:74LS670', {'d': seq('D{}', 4, 1), 'wa': ['Wa'], 'wb': ['Wb'], 'gwn': ['~{Ew}'], 'ra': ['Ra'],
                                      'rb': ['Rb'], 'grn': ['~{Er}'], 'q': seq('Q{}', 4, 1)}),
     'ttl_74ls393': ('74xx:74LS393', {'a': ['CP', 'CP'], 'clr': ['MR', 'MR'], 'q1': seq('Q{}', 4), 'q2': seq('Q{}', 4)}),
@@ -237,7 +239,12 @@ class Boards(unittest.TestCase):
     def test_input(self):
         n = netlist.build('input')
         self.assertEqual(n.errors, [])
-        self.assertEqual(len(n.parts), 57)
+        self.assertEqual(len(n.parts), 61)
+        # STATUS・ENABLE の D0 は 74S257（U23）の Za、/G は IRD の SENN。WQF は U24 の /Q から 74S03 へ（DR-214）
+        self.assertIn(('U23', '4'), n.nets['D0'])
+        self.assertEqual(sorted(n.nets['SENN']), [('U13', '19'), ('U23', '15')])
+        self.assertEqual(sorted(n.nets['WQF']), [('U14', '4'), ('U24', '6')])
+        self.assertEqual(n.parts['U4']['value'], '74S374')
         # IRQ・SEQ のクロックのピンは CLK8（模型の 16 MHz と ce の代わり）、16 MHz の線は基板にない
         self.assertIn(('U12', '1'), n.nets['CLK8'])
         self.assertIn(('U16', '1'), n.nets['CLK8'])

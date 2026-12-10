@@ -464,6 +464,18 @@ module ttl_74s258 (
     assign y = gn ? 4'hz : ~(s ? b : a);
 endmodule
 
+// 74S257：4 個の 2 → 1 の選択（反転しない出力、3 ステート。74S258 と同じ並び）。S が Low なら A、High なら B。
+// /G が High なら z（DR-214）。
+module ttl_74s257 (
+    input  wire       s,
+    input  wire       gn,
+    input  wire [3:0] a,
+    input  wire [3:0] b,
+    output wire [3:0] y
+);
+    assign y = gn ? 4'hz : (s ? b : a);
+endmodule
+
 // 74LS670：4 語×4 bit のレジスタ（書込みと読出しの番地が別）。/GW が Low の間、語 WB・WA に D を通す（ラッチ）。
 // /GR が Low なら語 RB・RA を Q に出す（同じ語を書いている間は D が通る）。High なら z。電源投入の中身は 0。
 module ttl_74ls670 (

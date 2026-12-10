@@ -1,15 +1,17 @@
 """A 基板の入出力の部（入力の窓、INPUT_IRQ、AXIS の掃引、ACIA の解読、B 基板へのホストバスの緩衝器と拡張の窓。
 docs/spec/input.md、DR-164）の PAL の式と時間を確かめる。
 
-PAL の式は `pal/input.pal`（DEC、IRQ、IRD、SEQ、BUF）。ほかの部品（74LS377×4、74LS688×2、74LS74、74S03、
-74LS393、74LS670×4、ADC0809）は、ここで振る舞いの模型にする。
+PAL の式は `pal/input.pal`（DEC、IRQ、IRD、SEQ、BUF）。ほかの部品（74LS377×2、74S374×2、74LS688×2、74LS74、
+74S03、74S257、74S74、74LS393、74LS670×4、ADC0809）は、ここで振る舞いの模型にする。
 
-- DEC・IRD・BUF（組合せ）：入力の全部の組合せで、意図した論理と同じか。
-- 割込み（`check_irq`）：CPU の立上り（CLK8）ごとに、IRQ・74LS377×4・74LS688×2・74LS74 を回し、68000 の
+- DEC・IRD・BUF（組合せ）：入力の全部の組合せで、意図した論理と同じか。IRD は D0・D1・D3 を出す 74S257（U23）と
+  合わせて見る（DR-214）。
+- 割込み（`check_irq`）：CPU の立上り（CLK8）ごとに、IRQ・パッドの 2 段・74LS688×2・74LS74・74S74 を回し、68000 の
   バスサイクル（入力の窓の語・バイトの読み書き、ACIA、映像の窓の書込み、ほかのアクセス、内部の動作）、パッドの
   変化（縁の直前の変化は 1 段目が古い値か新しい値かを乱数で取る）、EXTRIG、RESET を乱数で混ぜる。参照の算法
   （エミュレータの規則：見える PORT が替わった縁で保留を立て、書込みの最初の縁で W1C と許可を書き、立てるほうが
-  勝つ。IRQ は保留と許可の AND の 1 縁後）と縁ごとに同じか。書込みの DTACK（WQ と AS の 74S03）が、正しい語の
+  勝つ。IRQ は保留と許可の AND の 1 縁後）と縁ごとに同じか。74S74 の写し WQF が IRQ の WQ と同じか。
+  書込みの DTACK（WQF と AS の 74S03）が、正しい語の
   書込みでだけ S4 の 1 クロック後の立下りに出て、ほかのサイクルの見る立下りには出ないか。
 - AXIS の掃引（`check_seq`）：SEQ・74LS393・ADC0809（EOC の遅れと変換の時間は乱数）・74LS670×4 を回し、
   CPU の AXIS の読出しを混ぜる。74LS670 の語 q に IN(q) の変換の結果が入るか（AXISn は語 n＋2 mod 8）、
@@ -53,11 +55,11 @@ def pal_comb(pal, env):
     return {k: (comb[k], oe[k]) for k in comb}
 
 
-def exhaustive(pal, names, intent, label):
+def exhaustive(pal, names, intent, label, ev=pal_comb):
     errors = []
     for v in range(1 << len(names)):
         e = {k: bool(v >> i & 1) for i, k in enumerate(names)}
-        got = pal_comb(pal, e)
+        got = ev(pal, e)
         for k, (val, oe) in intent(e).items():
             g = got[k]
             if g[1] != oe or (oe and g[0] != val):
@@ -107,8 +109,20 @@ def ird_intent(e):
     return {f'D{b}': (bool(v >> b & 1), en) for b in range(8)}
 
 
+def ird_read(pal, e):
+    """IRD と 74S257（U23）を合わせた D7–D0。U23 は /G ＝ SENN、S ＝ A1、A ＝ FA・FB・FE、B ＝ EA・EB・EE（DR-214）。
+    SENN は出しっぱなしの出力でなければならないので、出していなければ許可を None にして食い違わせる。"""
+    got = pal_comb(pal, e)
+    val, oe = got['SENN']
+    en = (not val) if oe else None
+    out = {k: v for k, v in got.items() if k.startswith('D')}
+    for b, (f, en_bit) in ((0, ('FA', 'EA')), (1, ('FB', 'EB')), (3, ('FE', 'EE'))):
+        out[f'D{b}'] = (e[en_bit] if e['A1'] else e[f], en)
+    return out
+
+
 def check_ird(pals):
-    return exhaustive(pals['IRD'], IRD_INPUTS, ird_intent, 'IRD')
+    return exhaustive(pals['IRD'], IRD_INPUTS, ird_intent, 'IRD', ird_read)
 
 
 BUF_INPUTS = ('IOAN', 'A18', 'A17', 'A16', 'A12', 'PRGSN', 'A23', 'A22', 'A21', 'A20', 'ASN', 'RW')
@@ -303,12 +317,16 @@ def run_irq(pals, rng, n=20000, mix=None):
                           f'IRQ {regs["IRQ"]}（{irq_ref}）')
             if len(errors) > 20:
                 break
-        # WQ の DTACK（74S03：WQ と AS）を 68000 が見る立下り
+        # 74S74（U24）の写し：同じ縁で WSN を取り、/Q が WQF（DR-214）。IRQ の WQ と同じでなければならない
+        wqf = not bus.wsn[t]
+        if wqf != regs['WQ']:
+            errors.append(f'縁 {t}：WQF {wqf}、WQ {regs["WQ"]}')
+        # WQF の DTACK（74S03：WQF と AS）を 68000 が見る立下り
         if bus.sample[t] is not None:
-            dt = regs['WQ'] and bus.as_fall[t]
+            dt = wqf and bus.as_fall[t]
             if dt != bus.sample[t]:
-                errors.append(f'縁 {t}：WQ の DTACK {dt}（期待 {bus.sample[t]}）')
-        # 同じ縁で 74LS377×4 と 74LS74 が取り込む
+                errors.append(f'縁 {t}：WQF の DTACK {dt}（期待 {bus.sample[t]}）')
+        # 同じ縁でパッドの 2 段と 74LS74 が取り込む
         pa.clock(rng)
         pb.clock(rng)
         x2 = x1
@@ -488,6 +506,10 @@ TIMES = {
     'LS393_QD': 60.0,
     # TI 1985 第 2 巻：74LS688 の P → P=Q（tPHL 30）[D TITTL85V2 p.3-1301]
     'LS688': 30.0,
+    # TI 1985 第 2 巻（DR-214）：74S257 のデータ → Y 7.5・選択 15・許可 21 [D TITTL85V2 p.3-861]、
+    # 74S374 の CLK → Q 17・tSU 5 [D p.3-1026, p.3-1027]、74S74 の CLK → Q 9・tSU 3 [D p.3-303]
+    'S257_DATA': 7.5, 'S257_SEL': 15.0, 'S257_EN': 21.0, 'S374_CQ': 17.0, 'S374_TSU': 5.0,
+    'S74_CQ': 9.0, 'S74_TSU': 3.0,
     # ADC0809（National の 1982 年の Linear Databook p.8-60〜8-62）：START の幅、ALE の前の番地のセットアップ
     'ADC_TWS': 200.0, 'ADC_TS': 50.0,
     # MC6850（1 MHz 品。MC6850.md）：番地とチップセレクトのセットアップ（E↑ の前）
@@ -512,8 +534,8 @@ def budget():
          3 * H, inp + sk + t['PAL_TPD'] + t['S11'] + t['ASI']),
         ('r_vpa', 'ACIA の VPA：同じ道 → DEC（IOVPAN）→ 74S11 → 68000（S4 の立下り、tASI）。書込みも同じ',
          3 * H, inp + sk + t['PAL_TPD'] + t['S11'] + t['ASI']),
-        ('r_port', 'PORT：2 段目の 74LS377（CLK8↑＋tCO）→ 74S258 → 68000（立下り、tDICL）。毎縁で替わりうる',
-         H - t['DICL'], sk + t['LS377_CQ'] + t['S258_DATA'] + sk),
+        ('r_port', 'PORT：2 段目の 74S374（CLK8↑＋tCO）→ 74S258 → 68000（立下り、tDICL）。毎縁で替わりうる',
+         H - t['DICL'], sk + t['S374_CQ'] + t['S258_DATA'] + sk),
         ('r_port_en', 'PORT：PRDN（S2 から）→ 74S258 の /G → 68000（S6 の後の立下り、tDICL）',
          5 * H - t['DICL'], inp + sk + t['PAL_TPD'] + t['S258_EN'] + sk),
         ('r_axis', 'AXIS：AX0N・AX1N（S2 から）→ 74LS670 の /GR → 68000（tDICL）',
@@ -522,20 +544,24 @@ def budget():
          5 * H - t['DICL'], t['CLAV'] - H + t['ABUF'] + t['LS670_RS'] + 2 * sk),
         ('r_axis_we', 'AXIS：SEQ が AS の H を見た縁（S2 の縁が最後）の /GW↓（tCO）→ 74LS670 の出力 → 68000（S6 の後の立下り、tDICL）',
          5 * H - t['DICL'], sk + t['PAL_TCO'] + t['LS670_WQ'] + sk),
-        ('r_status', 'STATUS・ENABLE：IRQ の保留（CLK8↑＋tCO）→ IRD → 68000（立下り、tDICL）',
-         H - t['DICL'], sk + t['PAL_TCO'] + t['PAL_TPD'] + sk),
+        ('r_status', 'STATUS・ENABLE：IRQ の保留（CLK8↑＋tCO）→ 74S257（U23）→ 68000（立下り、tDICL）',
+         H - t['DICL'], sk + t['PAL_TCO'] + t['S257_DATA'] + sk),
+        ('r_status_en', 'STATUS・ENABLE の許可：ZRN（S2 から）→ IRD（SENN）→ 74S257 の /G → 68000（S6 の後の立下り、tDICL）',
+         5 * H - t['DICL'], inp + sk + 2 * t['PAL_TPD'] + t['S257_EN'] + sk),
+        ('r_status_sel', 'STATUS・ENABLE の選択：A1（S0 の立下り＋tCLAV ＝ S2−62.5＋70）→ 74LS244 → 74S257 の S → 68000（tDICL）',
+         5 * H - t['DICL'], t['CLAV'] - H + t['ABUF'] + t['S257_SEL'] + 2 * sk),
         ('r_zero', '上位 8 bit の 0：ZRN（S2 から）→ 74LS244 の /G → 68000（tDICL）',
          5 * H - t['DICL'], inp + sk + t['PAL_TPD'] + t['LS244_EN'] + sk),
         # ---- 書込み（1 ウェイト）
-        ('w_wsn', '書込みの WSN：UDS・LDS（S4＋tCHSL）→ DEC → IRQ（次の CPU の立上り、tSU）',
+        ('w_wsn', '書込みの WSN：UDS・LDS（S4＋tCHSL）→ DEC → IRQ・74S74（次の CPU の立上り、IRQ の tSU）',
          P8 - t['PAL_TSU'], t['CHSL'] + sk + t['PAL_TPD']),
-        ('w_dtack', '書込みの DTACK：WQ（CLK8↑＋tCO）→ 74S03 → IODTKN → 74S11 → 68000（その立下り、tASI）',
-         H - t['ASI'], sk + t['PAL_TCO'] + t['S03'] + sk + t['S11']),
+        ('w_dtack', '書込みの DTACK：WQF（74S74、CLK8↑＋tCO）→ 74S03 → IODTKN → 74S11 → 68000（その立下り、tASI）',
+         H - t['ASI'], sk + t['S74_CQ'] + t['S03'] + sk + t['S11']),
         ('w_release', 'DTACK の戻り：AS↑ → 74LS244 → 74S03（AS）→ 74S03（IODTKN）→ 引上げ（tSHDAH）',
          t['SHDAH'], t['ABUF'] + 2 * t['S03'] + t['PULLUP_1K'] + sk),
-        ('w_next', '次のサイクル：前の書込みの WQ が S2 の縁（＋tCO）まで残り、新しい AS と 74S03 で重なると DTACK に'
-         'ひげが出うる。ひげの終わり（WQ↓ → 74S03 → 引上げ → 74S11）が S4 の立下り（tASI）より先',
-         3 * H - t['ASI'], sk + t['PAL_TCO'] + t['S03'] + t['PULLUP_1K'] + sk + t['S11']),
+        ('w_next', '次のサイクル：前の書込みの WQF が S2 の縁（＋tCO）まで残り、新しい AS と 74S03 で重なると DTACK に'
+         'ひげが出うる。ひげの終わり（WQF↓ → 74S03 → 引上げ → 74S11）が S4 の立下り（tASI）より先',
+         3 * H - t['ASI'], sk + t['S74_CQ'] + t['S03'] + t['PULLUP_1K'] + sk + t['S11']),
         ('w_wsn_off', 'WSN の戻り：AS↑（S7 の立下り＋tCLSH）→ 74LS244 → DEC → 次の S2 の縁（tSU）。WQ と W がその縁で落ちる',
          3 * H - t['PAL_TSU'], t['CLSH'] + t['ABUF'] + sk + t['PAL_TPD']),
         ('w_data', 'W1C・許可のデータ：D（S3 の立下り＋tCLDO 70）→ IRQ（S4 の 1 クロック後の立上り、tSU）',
@@ -543,7 +569,7 @@ def budget():
         # ---- 同期化と割込み
         ('pad_eq', 'パッド：1 段目の 74LS377（tCO）→ 74LS688 → IRQ（次の縁、tSU）。残りが準安定の解ける時間',
          P8 - t['PAL_TSU'], t['LS377_CQ'] + t['LS688']),
-        ('pad_s2', 'パッド：1 段目 → 2 段目の 74LS377（tSU）', P8 - t['LS377_TSU'], t['LS377_CQ']),
+        ('pad_s2', 'パッド：1 段目の 74LS377 → 2 段目の 74S374（tSU）', P8 - t['S374_TSU'], t['LS377_CQ']),
         ('x_sync', 'EXTRIG：74LS74 の X1（tCO）→ IRQ・X2（次の縁、tSU）', P8 - t['PAL_TSU'], t['LS74_CQ']),
         ('irq_out', 'IRQ（tCO）→ 74S03 → レベル 1 の線 → 74LS148（CPU は命令の境で見る。遅れは 1 縁に収まる）',
          P8, t['PAL_TCO'] + t['S03'] + sk),

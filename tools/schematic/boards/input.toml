@@ -2,6 +2,7 @@
 # （tests/hostbus_hdl/input.v の module inp）から取り、模型にない部品（ACIA、ヘッダ、コントローラの端子、引上げ、
 # パスコン）をここに書く。模型の u22–u24（BUF、74LS245×2）は A 基板なので入れない。
 # 線の名前：小文字は HDL の線の名前、大文字は新しい線（boards/doc.toml と同じ）。部品の番号は模型の u1–u21 のまま（DR-181）。
+# DR-214 で足した模型の usel（74S257）・uwq（74S74）は U23・U24。
 
 title = "入力基板"
 project = "hardware/pcb/input/fc85_input.kicad_pro"
@@ -15,9 +16,9 @@ files = ["tests/hostbus_hdl/input_pal.v", "tests/hostbus_hdl/ttl.v", "tests/host
 "u1" = { ref = "U1", part = "PAL20L8A", pal = "tools/input/pal/input.pal:DEC" }
 "u2" = { ref = "U2", part = "74LS244" }
 "u3" = { ref = "U3", part = "74LS377" }
-"u4" = { ref = "U4", part = "74LS377" }
+"u4" = { ref = "U4", part = "74S374" }
 "u5" = { ref = "U5", part = "74LS377" }
-"u6" = { ref = "U6", part = "74LS377" }
+"u6" = { ref = "U6", part = "74S374" }
 "u7" = { ref = "U7", part = "74LS688" }
 "u8" = { ref = "U8", part = "74LS688" }
 "u9" = { ref = "U9", part = "74S258" }
@@ -33,6 +34,8 @@ files = ["tests/hostbus_hdl/input_pal.v", "tests/hostbus_hdl/ttl.v", "tests/host
 "u19" = { ref = "U19", part = "74LS670" }
 "u20" = { ref = "U20", part = "74LS670" }
 "u21" = { ref = "U21", part = "74LS670" }
+"usel" = { ref = "U23", part = "74S257" }
+"uwq" = { ref = "U24", part = "74S74" }
 
 # 模型は IRQ・SEQ を 16 MHz の縁と ce（CLK8 の立上り）で回す。実物のクロックのピンは CLK8
 [hdl.override]
@@ -109,4 +112,4 @@ cp = [["C1", "22u", "+5V", "GND"], ["C2", "22u", "+5V", "GND"]]
 first = 10
 rails = ["+5V", "GND"]
 parts = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15", "U16", "U17",
-         "U18", "U19", "U20", "U21", "U22"]
+         "U18", "U19", "U20", "U21", "U22", "U23", "U24"]

@@ -433,6 +433,16 @@ src = ["TITTL85V2 p.3-857"]
 doc = "parts/PAL.md §3"
 note = ""
 
+["74S257"]
+src = ["TITTL85V2 p.3-857"]
+doc = "parts/PAL.md §3"
+note = "74S258 と同じデータシート（p.3-861 に 'S257 の切替えの特性）"
+
+["74S374"]
+src = ["TITTL85V2 p.3-1021"]
+doc = "parts/PAL.md §3"
+note = "74S373 と同じデータシート（p.3-1026・3-1027）"
+
 ["74S260"]
 src = ["TITTL85V2 p.3-867"]
 doc = "parts/PAL.md §3"

@@ -62,7 +62,8 @@ class HostBusHdlTest(unittest.TestCase):
                 pal = mutated_pal(old, new, stg, 'staging_pal_mut.v')
                 self.assertEqual(run.main(['--no-cargo', '--stg-pal', str(pal), 'random_fabric']), 1)
         for old, new in [
-            ('/WQ := WSN', '/WQ := WSN + /WQ'),
+            # DR-214 の後、書込みの DTACK は 74S74 の WQF（PAL の外）なので、STATUS の 74S257 の許可を変える
+            ('/SENN = /ZRN*A4*A3', '/SENN = /ZRN*A4'),
             ('/FA := /RSTN + /EQAN*/FA', '/FA := /EQAN*/FA'),
             (' + /PRGSN + /ASN*/A23', ' + /ASN*/A23'),
             ('/D2 = /A1*IRQ5N + A1', '/D2 = /A1*/IRQ5N + A1'),

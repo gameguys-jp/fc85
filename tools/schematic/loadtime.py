@@ -110,8 +110,8 @@ ROWS = [
     ('dspboard', 's_bio', ['dsp:DSY>BIO|INTN'], ''),
     ('dspboard', 'o_si_su', ['dsp:U18>RAMWEN', 'dsp:U15>W1N', 'dsp:U29'], ''),
     # ---- 入出力の部（input。A 基板と入力基板）
-    ('input', 'r_status', ['input:IRQ', 'input:U13>D\\d+', 'LAG_IN'], ''),
-    ('input', 'w_dtack', ['input:IRQ>WQ', 'input:U14>IODTKN', DTACK, 'LAG_IN'], ''),
+    ('input', 'r_status', ['input:IRQ', 'input:U23>D\\d+', 'LAG_IN'], 'U23 は D0・D1・D3 の 74S257（DR-214）'),
+    ('input', 'w_dtack', ['input:U24>WQF', 'input:U14>IODTKN', DTACK, 'LAG_IN'], 'U24 は WQF の 74S74（DR-214）'),
     ('input', 'r_port', ['@input:S2[AB]\\d', 'input:U9>D\\d+', 'LAG_IN'], ''),
     ('input', 'r_dtack', ['a:U201>ASN', 'a:U5>INPN', 'input:DEC>IODTKN', DTACK], ''),
     ('input', 'r_vpa', ['a:U201>ASN', 'a:U5>INPN', 'input:DEC>IOVPAN', 'a:U18>VPAN'], ''),
