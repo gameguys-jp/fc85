@@ -2,7 +2,7 @@
 // DOC などのブリッジ、入力、Staging RAM・文字 ROM・Boot ROM・カートリッジの本体）は試験台が受け持つ。
 //
 // 部品（hostbus.md §11）：PAL×5（hostbus_pal.v）、74S74×2、74LS14、7407、74LS138、74LS393×2、74LS163×3、
-// 74LS30、74S11、74LS148、74S153×4、74S32、遅延線、HM4864A-12×16。
+// 74LS30、74S11、74LS148、74S153×4、74S32、遅延線、MB8264A-10×16（DR-216。模型は ttl.v の hm4864）。
 //
 // - 74S74 の 1 個目：U1A が 16 MHz を 2 分周して CLK8（Q）と /CLK8（/Q）、U1B が HSYNC の同期化の 1 段目（HS1）。
 //   A 基板では U1B を入力基板への CLK8I に使い、DRC の HS1 は映像の HS1（U84）を分け合う（a.toml の override。OI-134）
@@ -173,7 +173,7 @@ module hostbus (
     wire casln = u19_y[1];
     wire wen = web;
 
-    // HM4864A-12×16：上位バイト（D15–D8）は CASU、下位（D7–D0）は CASL
+    // MB8264A-10×16：上位バイト（D15–D8）は CASU、下位（D7–D0）は CASL
     generate
         for (k = 0; k < 16; k = k + 1) begin : ram
             hm4864 #(.CHECK(k == 0)) chip (

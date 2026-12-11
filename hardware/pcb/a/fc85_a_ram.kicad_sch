@@ -7124,7 +7124,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 358.14 37.084 0)
 			(effects
 				(font
@@ -7186,7 +7186,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 419.1 37.084 0)
 			(effects
 				(font
@@ -7248,7 +7248,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 480.06 37.084 0)
 			(effects
 				(font
@@ -7310,7 +7310,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 58.42 110.744 0)
 			(effects
 				(font
@@ -7372,7 +7372,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 119.38 110.744 0)
 			(effects
 				(font
@@ -7434,7 +7434,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 180.34 110.744 0)
 			(effects
 				(font
@@ -7496,7 +7496,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 241.3 110.744 0)
 			(effects
 				(font
@@ -7558,7 +7558,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 302.26 110.744 0)
 			(effects
 				(font
@@ -7620,7 +7620,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 363.22 110.744 0)
 			(effects
 				(font
@@ -7682,7 +7682,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 424.18 110.744 0)
 			(effects
 				(font
@@ -7744,7 +7744,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 485.14 110.744 0)
 			(effects
 				(font
@@ -7806,7 +7806,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 58.42 164.084 0)
 			(effects
 				(font
@@ -7868,7 +7868,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 119.38 164.084 0)
 			(effects
 				(font
@@ -7930,7 +7930,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 180.34 164.084 0)
 			(effects
 				(font
@@ -7992,7 +7992,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 241.3 164.084 0)
 			(effects
 				(font
@@ -8054,7 +8054,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "HM4864A-12"
+		(property "Value" "MB8264A-10"
 			(at 302.26 164.084 0)
 			(effects
 				(font

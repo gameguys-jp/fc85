@@ -186,6 +186,7 @@ OI-004（Staging RAM の調停）への材料：
 - AS↓ からデコード 20 ns で RAS↓、tRAC 150 ns、バッファ 15 ns とすると 370 ns。約 50 ns 残る [D: 計算]。150 ns 品でゼロウェイトにできる（推定）。
 
 > 注（2026-12-01）：回路を決めると、RAS を CPU の立上りに同期させるので、RAS↓ は AS↓ の後の最初の立上り（S4）になる。150 ns 品では余裕が 74S74 の分周の遅れ（≤ 9 ns）だけになり、Main RAM は DR-151 で HM4864A-12 にした（spec/hostbus.md §09）。下の表の推奨は調査時点のもの。
+> 注（2026-12-11）：データバスの重さで DRAM の出力が遅れ、120 ns 品でも CAS からの読出しの余裕が負になった（OI-139）。Main RAM は DR-216 で富士通 MB8264A-10（100 ns、tCAC 50）にした [D FUJ84 PDF p.42–44]。日立の 1985年の本の 64K は -12 が最速 [D MEM8505 p.191]。VRAM は HM4864A-12 のまま。
 
 リフレッシュ（OI-007）：NTSC の 1 ラインは約 63.6 µs。2 ms は約 31.5 ライン。1 ライン 4 行では 128 行に 32 ライン（2.03 ms）かかり、規格を超える。1 ライン 5 行なら 25.6 ライン（1.63 ms）[D: 計算、MEM8505 p.192]。水平帰線期間に 5 行、または 15 µs ごとのタイマーにする [P]。
 
@@ -292,7 +293,7 @@ Character ROM（32 KiB）も 27256 で組める（推定）。配置は仕様書
 | AMG | C | Amagaki（hackaday.io project 203046）のログ「Were the chips available? CPU」「同 DMAC」（supply-HD63484台帳と同じ） | 2025-05 | https://hackaday.io/project/203046-amagaki-the-macintosh-killer/log/240601-were-the-chips-available-dmac | 2026-11-25 |
 | JDR8508 | B | BYTE Vol.10 No.8、JDR Microdevices の広告 p.424（PDF p.432）。68000-8、6850、8251、6844、4164、41256、HM6264LP、27256、74LS189 の価格 | 1985-08 | https://www.vintageapple.org/byte/pdf/198508_Byte_Magazine_Vol_10-08_The_Amiga.pdf | 2026-11-25 |
 | NEC85 | B | NEC Electronics, Product Selection Guide。p.3-1（DRAM）、p.3-2（SRAM）、p.3-3（マスク ROM）、p.3-4（EPROM）、p.4-4–4-5（周辺 LSI）、p.8-1（CMOS ゲートアレイ） | 1985-05 | http://bitsavers.org/components/nec/_dataBooks/1985_Product_Selection_Guide.pdf | 2026-11-25 |
-| FUJ84 | A | Fujitsu Memory Data Book。PDF p.6（互換表）、p.158（MB8168-55）、p.234（MBM27256） | 1984 | http://bitsavers.org/components/fujitsu/_dataBooks/1984_Fujitsu_Memory_Data_Book.pdf | 2026-11-25 |
+| FUJ84 | A | Fujitsu Memory Data Book。PDF p.6（互換表）、p.42–44（MB8264A。2026-12-11）、p.158（MB8168-55）、p.234（MBM27256） | 1984 | http://bitsavers.org/components/fujitsu/_dataBooks/1984_Fujitsu_Memory_Data_Book.pdf | 2026-11-25 |
 | TOS83 | A | Toshiba MOS Memory Products。p.29（TMM4164）、p.89（TMM2018D）（目次の頁） | 1983 | http://bitsavers.org/components/toshiba/_dataBook/1983_Toshiba_MOS_Memory.pdf | 2026-11-25 |
 | TOS84 | A | Toshiba Microcomputer LSI Data Book。p.v（製品一覧） | 1984 | http://bitsavers.org/components/toshiba/_dataBook/1984_Toshiba_Microcomputer_LSI_Data_Book.pdf | 2026-11-25 |
 | TI84M | A | Texas Instruments, MOS Memory Data Book。PDF p.55（TMS4161、製品予告）、p.147（TMS4464、製品予告） | 1984 | http://bitsavers.org/components/ti/_dataBooks/1984_TI_MOS_Memory_Data_Book.pdf | 2026-11-25 |

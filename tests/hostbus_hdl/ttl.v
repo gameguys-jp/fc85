@@ -207,6 +207,9 @@ endmodule
 // [D MEM8505 p.192]）。
 // CHECK が 1 の個体は、tRAS ≥ 120、tRP ≥ 90、tRAH ≥ 15（RAS の立下りの後、番地が変わらない）、tASC ≥ 0、
 // 128 行の 2 ms を確かめ、食い違いを errors に数える [D MEM8505 p.192]。
+// Main RAM は MB8264A-10（DR-216）。その最小の時間はどれも上の -12 の値以下で、厳しいのは tCRP（-12 は −10、
+// -10 は 0）と tRRH（10 → 20）だけ [D FUJ84 PDF p.43]。そこで tCRP ≥ 0（RAS の立下りで CAS が Low でない）と、
+// 読出しの tRCH ≥ 0（CAS が Low の間に WE が下がらない。tRRH と tRCH はどちらか一方でよい）も確かめる。
 module hm4864 #(
     parameter CHECK = 0
 ) (
@@ -257,6 +260,10 @@ module hm4864 #(
                 errors = errors + 1;
                 $display("DRAM tRP %0.1f ns at %0.1f", $realtime - ras_rise, $realtime);
             end
+            if (casn === 1'b0) begin
+                errors = errors + 1;
+                $display("DRAM tCRP：RAS の立下り（%0.1f）で CAS が Low", $realtime);
+            end
             ras_fall = $realtime;
             if ($realtime - last[a[6:0]] > 2.0e6) begin
                 errors = errors + 1;
@@ -283,6 +290,11 @@ module hm4864 #(
         if (CHECK && rasn === 1'b0 && a_change >= $realtime && a_change > ras_fall) begin
             errors = errors + 1;
             $display("DRAM tASC：CAS の立下り（%0.1f）と同時に番地が変わった", $realtime);
+        end
+    always @(negedge wen)
+        if (CHECK && casn === 1'b0 && out_en) begin
+            errors = errors + 1;
+            $display("DRAM tRCH：読出しの CAS が Low の間（%0.1f）に WE が下がった", $realtime);
         end
 
     // 終わりに、どの行も 2 ms の内にリフレッシュされているか

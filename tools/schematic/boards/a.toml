@@ -63,22 +63,23 @@ flatten = ["hostbus", "staging", "inp_a", "video", "vbridge"]
 "u_hb.mux[2].m" = { ref = "U16", part = "74S153" }
 "u_hb.mux[3].m" = { ref = "U17", part = "74S153" }
 "u_hb.u24" = { ref = "DL1", part = "DELAY_5TAP", value = "DL 30–70ns" }
-"u_hb.ram[0].chip" = { ref = "U25", part = "HM4864A-12" }
-"u_hb.ram[1].chip" = { ref = "U26", part = "HM4864A-12" }
-"u_hb.ram[2].chip" = { ref = "U27", part = "HM4864A-12" }
-"u_hb.ram[3].chip" = { ref = "U28", part = "HM4864A-12" }
-"u_hb.ram[4].chip" = { ref = "U29", part = "HM4864A-12" }
-"u_hb.ram[5].chip" = { ref = "U30", part = "HM4864A-12" }
-"u_hb.ram[6].chip" = { ref = "U31", part = "HM4864A-12" }
-"u_hb.ram[7].chip" = { ref = "U32", part = "HM4864A-12" }
-"u_hb.ram[8].chip" = { ref = "U33", part = "HM4864A-12" }
-"u_hb.ram[9].chip" = { ref = "U34", part = "HM4864A-12" }
-"u_hb.ram[10].chip" = { ref = "U35", part = "HM4864A-12" }
-"u_hb.ram[11].chip" = { ref = "U36", part = "HM4864A-12" }
-"u_hb.ram[12].chip" = { ref = "U37", part = "HM4864A-12" }
-"u_hb.ram[13].chip" = { ref = "U38", part = "HM4864A-12" }
-"u_hb.ram[14].chip" = { ref = "U39", part = "HM4864A-12" }
-"u_hb.ram[15].chip" = { ref = "U40", part = "HM4864A-12" }
+# Main RAM は富士通 MB8264A-10（tCAC 50。HM4864A-12 は 60）。ピンの並びは同じ（DR-216）
+"u_hb.ram[0].chip" = { ref = "U25", part = "MB8264A-10" }
+"u_hb.ram[1].chip" = { ref = "U26", part = "MB8264A-10" }
+"u_hb.ram[2].chip" = { ref = "U27", part = "MB8264A-10" }
+"u_hb.ram[3].chip" = { ref = "U28", part = "MB8264A-10" }
+"u_hb.ram[4].chip" = { ref = "U29", part = "MB8264A-10" }
+"u_hb.ram[5].chip" = { ref = "U30", part = "MB8264A-10" }
+"u_hb.ram[6].chip" = { ref = "U31", part = "MB8264A-10" }
+"u_hb.ram[7].chip" = { ref = "U32", part = "MB8264A-10" }
+"u_hb.ram[8].chip" = { ref = "U33", part = "MB8264A-10" }
+"u_hb.ram[9].chip" = { ref = "U34", part = "MB8264A-10" }
+"u_hb.ram[10].chip" = { ref = "U35", part = "MB8264A-10" }
+"u_hb.ram[11].chip" = { ref = "U36", part = "MB8264A-10" }
+"u_hb.ram[12].chip" = { ref = "U37", part = "MB8264A-10" }
+"u_hb.ram[13].chip" = { ref = "U38", part = "MB8264A-10" }
+"u_hb.ram[14].chip" = { ref = "U39", part = "MB8264A-10" }
+"u_hb.ram[15].chip" = { ref = "U40", part = "MB8264A-10" }
 "u_stg.stc" = { ref = "U41", part = "PAL16R8A", pal = "tools/staging/pal/staging.pal:STC" }
 "u_stg.cra" = { ref = "U42", part = "PAL16R8A", pal = "tools/staging/pal/staging.pal:CRA" }
 "u_stg.m158[0].m" = { ref = "U43", part = "74S158" }

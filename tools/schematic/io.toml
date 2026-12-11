@@ -446,6 +446,14 @@ cl = 100
 ksrc = "遅れは 2 TTL と 100 pF の値（MEM8505 p.193）。傾きは MOS の行 [P]"
 note = "64K の DRAM。[V]"
 
+["MB8264A-10"]
+like = "HM4864"
+cin = 5
+pins = { "^~\\{(RAS|CAS|WRITE)\\}$" = { cin = 8 }, "^DOUT$" = { cin = 7 } }
+src = ["FUJ84 PDF p.43"]
+ksrc = "傾きは MOS の行、試験の負荷は HM4864 と同じ 100 pF とみた [P][V]"
+note = "富士通の 64K の DRAM（DR-216）。A0–A7・D 5 pF、RAS・CAS・W 8 pF、Q 7 pF、IOL 4.2 mA、IOH 5 mA"
+
 ["HM6264P-10"]
 like = "MOS"
 iol = 2.1

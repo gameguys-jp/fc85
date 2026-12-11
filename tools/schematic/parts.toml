@@ -555,6 +555,12 @@ footprint = "Package_DIP:DIP-16_W7.62mm"
 power = { 8 = "+5V", 16 = "GND" }
 nc = [1]
 
+[MB8264A-10]
+symbol = "Memory_RAM:MK4164N"          # 富士通の 64K の DRAM。JEDEC の並びで HM4864A と同じ（DR-216）
+footprint = "Package_DIP:DIP-16_W7.62mm"
+power = { 8 = "+5V", 16 = "GND" }
+nc = [1]
+
 [HN27256G-30]                         # Boot ROM（EPROM のソケット。DR-034 (2)）。/CE・/OE は a.toml
 symbol = "Memory_EPROM:27256"
 footprint = "Package_DIP:DIP-28_W15.24mm_Socket"

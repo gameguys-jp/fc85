@@ -297,6 +297,9 @@ class Boards(unittest.TestCase):
         self.assertIn(('U84', '3'), n.nets['C16N'])
         self.assertIn(('U84', '11'), n.nets['C16'])
         self.assertIn(('U84', '12'), n.nets['HSB'])
+        # Main RAM は MB8264A-10、VRAM は HM4864A-12 のまま（DR-216）
+        self.assertEqual({n.parts[f'U{k}']['value'] for k in range(25, 41)}, {'MB8264A-10'})
+        self.assertEqual({n.parts[f'U{k}']['value'] for k in range(110, 126)}, {'HM4864A-12'})
         self.assertIn(('U97', '4'), n.nets['HSYNC'])
         # 分け合う 74S260（U162）の Z1 はブリッジの ADC へ。ブリッジの模型の 74S260 は載せない
         self.assertEqual(sorted(n.nets['Z1']), [('U162', '5'), ('U83', '2')])

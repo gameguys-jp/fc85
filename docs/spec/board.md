@@ -34,7 +34,7 @@
 
 | ブロック | 最終試作機の主な部品 | 試作機 | 量産計画での変化 | 量産計画 |
 |---|---|---:|---|---:|
-| CPU・メモリ | HD68000、Boot ROM 27256×2、Main RAM HM4864A×16（DR-151）、デコード・DRAM の制御・割込み・バスエラー（TTL・PAL 約26。回路では 24。[hostbus.md](hostbus.md)） | 約290 cm² | TTL 約15 | 約220 cm² |
+| CPU・メモリ | HD68000、Boot ROM 27256×2、Main RAM MB8264A-10×16（DR-151、DR-216）、デコード・DRAM の制御・割込み・バスエラー（TTL・PAL 約26。回路では 24。[hostbus.md](hostbus.md)） | 約290 cm² | TTL 約15 | 約220 cm² |
 | Staging RAM・文字 ROM | HM6264P-10×8、MBM27256-20×1、番地の切替・ラッチ・緩衝器・調停（TTL・PAL 約10。回路では 25。[staging.md](staging.md)、DR-155） | 約280 cm² | TTL 約4 | 約140 cm² |
 | 映像 | HD63484、HM4864A×16、VRAM の制御と表示のラッチ（TTL・PAL 約16。VRAM の制御は回路では 5）、ACRTC とのブリッジ（見積りになかった。回路では 14。[video.md](video.md)、DR-158）、パレット 74LS189×6 と制御（約4）、映像の割込み（74LS74・PAL 約2。DR-053）、抵抗 DAC・同期・BA7230LS。表示のラッチ・パレットと制御・割込みの約 23 は、回路では同期と映像の窓を含めて 35（パレットは Am27LS03×6。DR-161） | 約335 cm² | TTL 約16 | 約290 cm² |
 | DSP | TMS32010、HM6168H×4、分離回路・BIO・ブリッジ（TTL・PAL 約18。回路では 33：PAL 7、TTL 26。[dspboard.md](dspboard.md)、DR-171）。DSP 子基板に載せる（DR-099） | 約170 cm² | TTL 約10 | 約120 cm² |

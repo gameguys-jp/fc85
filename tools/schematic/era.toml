@@ -76,6 +76,11 @@ src = ["MEM8505 p.9", "MEM8505 p.192"]
 doc = "parts/review-digital.md §5.1"
 note = ""
 
+[MB8264A-10]
+src = ["FUJ84 PDF p.42", "FUJ84 PDF p.44"]
+doc = "spec/hostbus.md §01"
+note = "富士通の 1984年のメモリの本に -10・-12・-15 が載る。日立の 1985年の本の 64K は -12 が最速（MEM8505 p.191）。DR-216"
+
 [HM6168H-55]
 src = ["MEM8505 p.8", "MEM8505 p.112"]
 doc = "parts/review-digital.md §5.4"
