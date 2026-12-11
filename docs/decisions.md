@@ -2166,3 +2166,13 @@
 | 理由 | CAS からの読出しは、120 ns 品の余裕 20.5 ns を、CPU のローカルのデータバス（D3 で約 234 pF。DR-214 の入力基板の分を含む）の容量の遅れ約 20 ns と D の配線が食った。A は部品 419 の 4 層の盤で、部品を足すと引き直しが重い。同じ並びの 100 ns 品が 1984年の富士通の本にあり、線を変えずに 10 ns を取り戻せる。A にはすでに日立のほかの会社の品（AMD の Am27LS03、TI の TIBPAL16R8-15C など）が載る |
 | 却下した案 | DOUT を DIN から分け、74S244×2 で読出しの間だけバスに出す（A に部品を足して引き直す。74S244 の 9 ns を足し、DRAM の負荷は約 30 pF になるので、+10 ns ほど）。遅延線の CAS の口を 70 → 60 ns にする（tASC の余裕が 22 → 12 になり、型番を決めていない遅延線の誤差 [V] に食われる。線も替える）。入力基板の D を緩衝する（DR-214 で引き直したばかりで、段が増える）。HM4864A の傾きを資料で詰める（日立の本に図がなく、HM6264 の図から借りた 0.145 ns/pF [P] のまま）。TI TMS4164（1984年の本は -12・-15 だけ） |
 | 影響 | tools/schematic（boards/a.toml、parts.toml・io.toml・era.toml・power.toml、loadtime.py、test_schematic.py）、tests/hostbus_hdl（ttl.v、hostbus.v）、hardware/pcb/a（fc85_a_ram.kicad_sch、fc85_a.kicad_pcb）、docs/spec/hostbus.md・hardware.md・board.md、docs/impl/emulator.md・pcb.md、docs/parts/review-digital.md、OI-139、LOG-74 |
+
+## DR-217　OI-139 の残りの 2 行（書込みの番地の保持）は、v1 では回路を変えず、保持の目安の行として基板で測る
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-11 |
+| 決定 | エージェントが決めた（ユーザーが判断を任せた。要見直し）[P]。(1) 負荷の容量の遅れを足した予算で残った 2 行、Staging の Fabric の書込みの番地の保持（fab_write_wr、2.6 → −1.0 ns。WELN 87 pF で 3.6 ns）と、DSP 子基板の TBLW の番地の保持（t_wr、1.5 → −0.7 ns。RAMWEN 46 pF で 2.2 ns）は、v1 では回路と盤を変えない。(2) どちらも、WE↑ の後に番地が変わるまでの保持（HM6264P-10 の tWR 5、HM6168H の tWR 0）で、番地の道の最小の遅れに頼る。Staging は STC の tCO と 74S158 の最小を 0 とみ、DSP は 74LS157 を典型 9 とみて、74S244 の最小を 0 とみた。資料に最小の遅れはない [V]。番地の線の負荷（Staging の RA で最大 81 pF、DSP の RA で 31 pF）も番地の変わりを遅らせるが、決まり（loadtime.py の「-」）で数えない。2 行を、前からの 7 行と同じ保持・幅・衝突の目安の行にする（`tools/schematic/loadtime.py` の注）。(3) 作った基板で、WE↑ と RAM の番地のピンの変わりの間を測る [V]（V3・V4 の段階）。足りなければ、Staging は U65（74S11）を RAM の近くに置き直す、WE を延ばす 74S74 を負の縁の JK にして 74S04 を外す、DSP は RAM の /WE を別の門で駆動して負荷を分ける [O]。(4) 予算の負の行は 9 のまま（全部が目安の行）。OI-139 は解決とする |
+| 理由 | 部品を足さない直し方が見つからなかった。Staging の WELN は U65 から RAM まで約 21 cm で、線の最短（約 37 cm）でも 30 cm 以下という条件に届かない。U65 を RAM の近くに置き直しても、74S74 から U65 への線が延び、取り戻せるのは 1.3 ns ほど（余裕 +0.3）。WE を 74S74 で直接出す形は、CPU の WE（74S32 → 74S11）が h3 の前に CLR を離せず成り立たない。HM6264P-10 と同じ並びで tWR の小さい品は、手元の 1984〜85年の資料にない（富士通 MB8464 は -12 からの予告品）。DSP の RAMWEN は入力だけで 35 pF あり、線を 6 cm 以下にしないと足りない。どちらも 1 ns 前後のために A か DSP の 4 層の盤を引き直すより、目安の行として残し、基板で測るほうが v1 には見合う |
+| 却下した案 | U65 を置き直して A を引き直す（+1.3 ns ほどで、余裕 +0.3）。2 個目の 74S11 を RAM の近くに足す（+0.5 ns ほど）。WE を 74S74 で直接出す（CPU の WE の CLR が h3 に間に合わない）。WE の延長を負の縁の JK にする（足の並びが変わり A を引き直す。J・K の準備の余裕が減る [V]）。番地の側の負荷の遅れを数える（最小の遅れは資料にないので数えない、という loadtime.py の決まりに反する） |
+| 影響 | tools/schematic/loadtime.py（2 行の注と、Staging の番地の線の表示）、docs/spec/staging.md §06、docs/spec/dspboard.md §09、docs/impl/pcb.md、OI-139、LOG-75 |

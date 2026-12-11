@@ -242,7 +242,7 @@ v0.2（2026-12-03）。DR-171、DR-176。PAL の式は `tools/dspboard/pal/dspbo
 
 - [V] HM6168H-55 の書込みの時間（tWP・tCW・tDW・tLZ）。TBLW の書込みの幅 t_cw の余裕 5.0 ns（DR-205 の後）は tCW を 40 とみた値で、足りなければ 06 の [O]。
 - [V] TMS32010 の出力の電流（IOL 2 mA、IOH 0.3 mA）は台帳に直流の値がなく、仮の値（`tools/schematic/io.toml`）。DR-205 の後、点検（`tools/schematic/review.py`）で超えるものは 0。WE と MEN は 74S08 の入力 1 つでちょうど 1.00 倍。
-- [V] TMS32010 のバスの明け渡し（特性値）の最悪で、IN・OUT・TBLW の次のフェッチと 15〜30 ns 重なる（06）。TBLW の番地の保持（t_wr）も、74LS157 の最小の遅れに頼る。
+- [V] TMS32010 のバスの明け渡し（特性値）の最悪で、IN・OUT・TBLW の次のフェッチと 15〜30 ns 重なる（06）。TBLW の番地の保持（t_wr）も、74LS157 の最小の遅れに頼る。負荷の容量の遅れ（`tools/schematic/loadtime.py`）を足すと −0.7 ns（RAMWEN 46 pF で 2.2 ns。入力だけで 35 pF あり、線を短くしても足りない）。74S244（番地の緩衝）の最小の遅れが 0.7 ns 以上あれば閉じる。v1 は回路を変えず、作った基板で WE↑ と RAM の番地のピンの変わりを測る（DR-217）。
 - [V] 67401 の時間：2026-12-03 に資料の値（MMI85 p.7-19）で s_or・s_ir・s_ovr と port 3・4 の Fabric の側（p_ir3・p_or4）を閉じた（DR-175）。残るのは、H のままの SI・SO が空きや語が着いたときに効くこと（資料の図 4・図 9）：満杯の FIFO に OUT 1 したとき、SI4 の H の間に Fabric の Shift Out の空きが入口に着くと、その語は入る（OVERRUN の印は SI4↑ の IR で立つ）。空の FIFO の IN 0 で、SO3 の H の間に Fabric の書いた語が着くと、その語を読んで取り出す（UNDERRUN の印は SO3↑ の OR で立つ）。着くまでの時間は通り抜け（tPT、最大 3 µs、最小は資料にない）で決まり、エミュレータ（OUT 1・IN 0 のときの中身で決める）と違いうる。
 - [V] RS1 の FF（74LS175 の Q を CLKOUT↓ で取る）と、FIFO の印を取る DSY の 1 段の準安定。次の段までの 1 サイクル近くで落ち着くとみた。
 - [V] BIOZ が BIO を見る時点（DR-032）。拍の BIO と IN 2 の印の古さは、この時点で変わる。

@@ -92,7 +92,9 @@ ROWS = [
     ('dspboard', 'i_release', [], HOLD + '。前からの負（特性値。dspboard.md §07）'),
     ('dspboard', 'w_asq', AS_B, ''),
     ('dspboard', 'w_ds', DS_B, ''),
-    ('dspboard', 't_wr', ['dsp:U18>RAMWEN', '-dsp:U20'], '番地の 74LS157 の遅れの増しは典型の側で、数えない'),
+    ('dspboard', 't_wr', ['dsp:U18>RAMWEN', '-dsp:U20'],
+     '番地の 74LS157 の遅れの増しは典型の側で、数えない。' + HOLD + '。番地の道の最小の遅れに頼る保持で、v1 は回路を変えず、'
+     '作った基板で測る [V]（DR-217）'),
     ('dspboard', 'o_sel', ['dsp:U19', 'dsp:DIB>WSELN'], ''),
     ('dspboard', 't_cw', ['dsp:U18>RAMWEN', 'dsp:DIA', 'dsp:U18>RAMCSN'], ''),
     ('dspboard', 'o_hold', ['dsp:U18>RAMWEN', 'dsp:U15>W[12]N'], ''),
@@ -118,7 +120,9 @@ ROWS = [
     ('input', 'w_wsn', ['input:DEC>WSN'], 'IRQ の CLK8 の遅れは余裕を増やすが数えない'),
     ('input', 'seq_as', AS_B, ''),
     # ---- Staging RAM・文字 ROM の部（staging。A 基板）
-    ('staging', 'fab_write_wr', ['a:U61', 'a:U65>WE[LU]N'], ''),
+    ('staging', 'fab_write_wr', ['a:U61', 'a:U65>WE[LU]N', '-@a:RA\\d+'],
+     HOLD + '。番地の道（STC の tCO、74S158）の最小の遅れ（資料にない）に頼る保持で、v1 は回路を変えず、'
+     '作った基板で測る [V]（DR-217）'),
     ('staging', 'crom_cpu', ['@a:LA\\d+', '@a:ROM_A\\d+'], ''),
     ('staging', 'fab_read_hold', [], HOLD),
     ('staging', 'bct_setup', ['a:BCT>F[01]|XWN'], ''),
