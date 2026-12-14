@@ -13381,10 +13381,6 @@
 		(uuid "871d4235-3eda-458b-bf9b-4ec570f36588")
 	)
 	(no_connect
-		(at 190.5 472.44)
-		(uuid "7d1d9302-4070-4f7d-be68-d759c7bc1704")
-	)
-	(no_connect
 		(at 345.44 226.06)
 		(uuid "7ae3e63a-ad08-437b-b270-bdd98fc56839")
 	)
@@ -15253,6 +15249,27 @@
 			(xy 193.04 467.36)
 		)
 		(uuid "b1120c3f-1df5-4dcd-abb9-6aff7dc827c8")
+	)
+	(wire
+		(pts
+			(xy 43.18 514.35)
+			(xy 43.18 511.81)
+		)
+		(uuid "688e100e-2907-4cba-b8f2-b0d9e4dced3b")
+	)
+	(wire
+		(pts
+			(xy 190.5 472.44)
+			(xy 193.04 472.44)
+		)
+		(uuid "694abfe5-a048-4ead-a5fc-9acc40caab6f")
+	)
+	(wire
+		(pts
+			(xy 78.74 514.35)
+			(xy 78.74 511.81)
+		)
+		(uuid "7a273639-119c-464f-b848-0d8221404d84")
 	)
 	(label "+12V"
 		(at 78.74 346.71 0)
@@ -18165,16 +18182,6 @@
 		(uuid "3b8442ac-b0db-4ea6-8bc1-ad14be9a368a")
 	)
 	(label "GND"
-		(at 165.1 472.44 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "9b86a9fb-20b9-453a-b7d8-55b3e7a66df7")
-	)
-	(label "GND"
 		(at 386.08 455.93 0)
 		(effects
 			(font
@@ -18343,6 +18350,76 @@
 			(justify right bottom)
 		)
 		(uuid "90d21378-5895-4318-a33b-e7c082ea849a")
+	)
+	(label "C16OSC"
+		(at 165.1 472.44 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "d3df798e-d49c-4c74-a895-063e91ab2b5d")
+	)
+	(label "C16_RC10"
+		(at 185.42 514.35 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "e230ef37-93ca-438c-a482-9421f3770db5")
+	)
+	(label "C16_RC10"
+		(at 43.18 521.97 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "046b658c-1c26-4276-b0fa-a1ec013f2080")
+	)
+	(label "GND"
+		(at 185.42 521.97 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "69283a05-239c-45cd-82bd-abcc0cdb82e8")
+	)
+	(label "GND"
+		(at 220.98 521.97 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "4f168650-aadf-4104-93f8-7df7a507ac60")
+	)
+	(label "CLK8B_RC"
+		(at 78.74 521.97 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "fcabc40a-722f-4700-97d5-536cb1cec8d2")
+	)
+	(label "CLK8B_RC"
+		(at 220.98 514.35 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "cd8cc84c-f4de-4a99-9711-e0151b0e29f1")
 	)
 	(global_label "A1"
 		(shape input)
@@ -21159,6 +21236,39 @@
 			(justify left)
 		)
 		(uuid "71f7ef23-2f4b-4537-a6f1-b85b09766cc1")
+	)
+	(global_label "C16"
+		(shape input)
+		(at 43.18 511.81 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "cb64c82c-d120-45ec-b708-888ddb07bf4b")
+	)
+	(global_label "C16AE"
+		(shape input)
+		(at 193.04 472.44 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "a737f9c1-1ed5-4292-bd95-ad05240f401b")
+	)
+	(global_label "CLK8B"
+		(shape input)
+		(at 78.74 511.81 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "41c37266-a88b-4b2a-b083-5ca00443c81f")
 	)
 	(symbol
 		(lib_id "74xx:74LS74")
@@ -27841,6 +27951,250 @@
 			(project "fc85_a"
 				(path "/00000000-0000-0000-0000-000000000000/3d530161-94e5-4083-b269-abcf59f3c41f"
 					(reference "C266")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 43.18 518.16 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "cf1111c2-decf-4140-83d5-a4cebf7eaabd")
+		(property "Reference" "R33"
+			(at 45.212 518.16 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "100"
+			(at 43.18 518.16 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P2.54mm_Vertical"
+			(at 43.18 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 43.18 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Resistor"
+			(at 43.18 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(instances
+			(project "fc85_a"
+				(path "/00000000-0000-0000-0000-000000000000/3d530161-94e5-4083-b269-abcf59f3c41f"
+					(reference "R33")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 78.74 518.16 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "099b93e0-d189-4f36-9045-f0a97de398df")
+		(property "Reference" "R34"
+			(at 80.772 518.16 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "56"
+			(at 78.74 518.16 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P2.54mm_Vertical"
+			(at 78.74 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 78.74 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Resistor"
+			(at 78.74 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(instances
+			(project "fc85_a"
+				(path "/00000000-0000-0000-0000-000000000000/3d530161-94e5-4083-b269-abcf59f3c41f"
+					(reference "R34")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:C")
+		(at 185.42 518.16 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "f1b27f0c-f79e-4e67-92ac-58eb1dc71fb3")
+		(property "Reference" "C23"
+			(at 186.055 515.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "100p"
+			(at 186.055 520.7 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Capacitor_THT:C_Disc_D3.0mm_W1.6mm_P2.50mm"
+			(at 185.42 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 185.42 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Unpolarized capacitor"
+			(at 185.42 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(instances
+			(project "fc85_a"
+				(path "/00000000-0000-0000-0000-000000000000/3d530161-94e5-4083-b269-abcf59f3c41f"
+					(reference "C23")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:C")
+		(at 220.98 518.16 0)
+		(unit 1)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "d2cb70c1-d5bb-4654-aa32-96c5a7beaa63")
+		(property "Reference" "C24"
+			(at 221.615 515.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "220p"
+			(at 221.615 520.7 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Capacitor_THT:C_Disc_D3.0mm_W1.6mm_P2.50mm"
+			(at 220.98 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 220.98 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Unpolarized capacitor"
+			(at 220.98 518.16 0)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(instances
+			(project "fc85_a"
+				(path "/00000000-0000-0000-0000-000000000000/3d530161-94e5-4083-b269-abcf59f3c41f"
+					(reference "C24")
 					(unit 1)
 				)
 			)

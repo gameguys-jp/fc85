@@ -282,7 +282,7 @@ class Boards(unittest.TestCase):
     def test_a(self):
         n = netlist.build('a')
         self.assertEqual(n.errors, [])
-        self.assertEqual(len(n.parts), 419)
+        self.assertEqual(len(n.parts), 423)     # 16 MHz と CLK8B の RC の終端 4 個（OI-126）
         refs = [r for s in n.sheets for r in s['refs']]
         self.assertEqual(len(n.sheets), 7)
         self.assertEqual(sorted(refs), sorted(n.parts))
@@ -295,21 +295,26 @@ class Boards(unittest.TestCase):
         self.assertIn(('U95', '18'), n.nets['LA1'])
         self.assertIn(('U97', '18'), n.nets['C16'])
         self.assertIn(('X1', '8'), n.nets['C16OSC'])
+        # 16 MHz は 2 本：U97 の 1 個目は西の列、8 個目の C16AE は東の映像。CP・TK・CRCO で打ち合う VPC（U141）と
+        # 74LS163（U144）は同じ C16AE（OI-126、LOG-84）
+        self.assertIn(('U97', '3'), n.nets['C16AE'])
+        self.assertIn(('U141', '1'), n.nets['C16AE'])
+        self.assertIn(('U144', '2'), n.nets['C16AE'])
+        self.assertIn(('R33', '1'), n.nets['C16'])
         # 映像とブリッジが分け合う 74S74（U84）：1 個目の CLK は C16N、2 個目は 16 MHz で HSYNC を取る
         # （74S244 で緩衝した HSB。DR-203）
         self.assertIn(('U84', '3'), n.nets['C16N'])
-        self.assertIn(('U84', '11'), n.nets['C16'])
+        self.assertIn(('U84', '11'), n.nets['C16AE'])
         self.assertIn(('U84', '12'), n.nets['HSB'])
-        # C16 は U97 の 3 つの出力に分ける（DR-219）：A の中（18）、B の西と Temporal・DSP 子基板へ（7 → J2.43）、
-        # B の東へ（5 → J2.47）。8 個目（3）は使わない。前の J1.2 は GND
+        # C16 は U97 の 4 つの出力に分ける（DR-219、OI-126）：A の西（18）と東（3）、B の西と Temporal・DSP 子基板へ
+        # （7 → J2.43）、B の東へ（5 → J2.47）。前の J1.2 は GND
         self.assertEqual(sorted(n.nets['C16T']), [('J2', '43'), ('U97', '7')])
         self.assertEqual(sorted(n.nets['C16E']), [('J2', '47'), ('U97', '5')])
         self.assertIn(('U97', '18'), n.nets['C16'])
         self.assertIn(('U1', '3'), n.nets['C16'])
         self.assertIn(('J1', '2'), n.nets['GND'])
-        for p in ('2', '13', '15'):
+        for p in ('2', '13', '15', '17'):
             self.assertIn(('U97', p), n.nets['C16OSC'])
-        self.assertIn(('U97', '17'), n.nets['GND'])
         # Main RAM は MB8264A-10、VRAM は HM4864A-12 のまま（DR-216）
         self.assertEqual({n.parts[f'U{k}']['value'] for k in range(25, 41)}, {'MB8264A-10'})
         self.assertEqual({n.parts[f'U{k}']['value'] for k in range(110, 126)}, {'HM4864A-12'})

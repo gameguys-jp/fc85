@@ -6997,27 +6997,6 @@
 	)
 	(wire
 		(pts
-			(xy 43.18 40.64)
-			(xy 40.64 40.64)
-		)
-		(uuid "5f888444-512e-47a5-9b03-71cc44d5807c")
-	)
-	(wire
-		(pts
-			(xy 205.74 43.18)
-			(xy 203.2 43.18)
-		)
-		(uuid "09f815c8-848d-4098-9e05-b8f801ac54c5")
-	)
-	(wire
-		(pts
-			(xy 469.9 116.84)
-			(xy 467.36 116.84)
-		)
-		(uuid "cb4bc204-bdc1-481f-8d9f-73da497c8f3f")
-	)
-	(wire
-		(pts
 			(xy 43.18 185.42)
 			(xy 40.64 185.42)
 		)
@@ -7750,6 +7729,27 @@
 			(xy 40.64 43.18)
 		)
 		(uuid "25385f98-a5ce-4c54-b2f2-0c2974cfb925")
+	)
+	(wire
+		(pts
+			(xy 43.18 40.64)
+			(xy 40.64 40.64)
+		)
+		(uuid "870bae16-c724-4aae-a54e-8ed82c2de75d")
+	)
+	(wire
+		(pts
+			(xy 205.74 43.18)
+			(xy 203.2 43.18)
+		)
+		(uuid "d2def24d-6524-45fc-964a-4f008a95bb05")
+	)
+	(wire
+		(pts
+			(xy 469.9 116.84)
+			(xy 467.36 116.84)
+		)
+		(uuid "ff0dc74e-8ede-499a-b51f-a5d3cae40576")
 	)
 	(label "+5V"
 		(at 251.46 156.21 0)
@@ -9841,39 +9841,6 @@
 	)
 	(global_label "C16"
 		(shape input)
-		(at 40.64 40.64 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "c4b2fef9-d447-483c-87db-7e1c6e27a024")
-	)
-	(global_label "C16"
-		(shape input)
-		(at 203.2 43.18 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "bf56cba7-8315-4c0f-82aa-39515fc69506")
-	)
-	(global_label "C16"
-		(shape input)
-		(at 467.36 116.84 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "3bdcb4cc-53b5-43c0-9d9e-89a60175cd68")
-	)
-	(global_label "C16"
-		(shape input)
 		(at 40.64 185.42 180)
 		(effects
 			(font
@@ -11004,6 +10971,39 @@
 			(justify right)
 		)
 		(uuid "df0b58b4-b51c-44d4-be0e-869eaff672cc")
+	)
+	(global_label "C16AE"
+		(shape input)
+		(at 40.64 40.64 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "fe008a19-8b88-4d29-a548-d32924e5d4c6")
+	)
+	(global_label "C16AE"
+		(shape input)
+		(at 203.2 43.18 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "245b96b0-c936-47dc-8719-1d29ac59f566")
+	)
+	(global_label "C16AE"
+		(shape input)
+		(at 467.36 116.84 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "6b0d2955-97e7-4eff-8eb1-126d0c1d2f28")
 	)
 	(symbol
 		(lib_id "Logic_Programmable:PAL16R8")

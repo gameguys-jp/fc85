@@ -79,6 +79,18 @@ def graph(segs, padpts):
         for ex, ey in ends:
             if math.hypot(ex - px, ey - py) < PAD_MM:
                 edge(('pad',) + name, _key(ex, ey), 0, 0)
+        for x1, y1, x2, y2, layer in segs:          # 線の途中に乗ったパッド（線がパッドの上を通る）
+            dx, dy = x2 - x1, y2 - y1
+            l2 = dx * dx + dy * dy
+            if l2 == 0:
+                continue
+            u = ((px - x1) * dx + (py - y1) * dy) / l2
+            if 0.001 < u < 0.999 and abs((px - x1) * dy - (py - y1) * dx) / math.sqrt(l2) < PAD_MM:
+                v = V_OUT if layer in ('F.Cu', 'B.Cu') else V_IN
+                q = _key(x1 + u * dx, y1 + u * dy)
+                edge(q, _key(x1, y1), u * math.sqrt(l2), v)
+                edge(q, _key(x2, y2), (1 - u) * math.sqrt(l2), v)
+                edge(('pad',) + name, q, 0, 0)
     return g
 
 

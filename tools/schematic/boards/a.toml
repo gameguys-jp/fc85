@@ -210,7 +210,7 @@ flatten = ["hostbus", "staging", "inp_a", "video", "vbridge"]
 [hdl.override]
 "u_hb.u6.clk" = "clk8"                 # BCT は CPU の立上り（模型は 16 MHz と ce＝/CLK8）
 "u_vb.u_cs.clk[0]" = "u_stg.c16n"      # CS の 74S74 は C16N（Staging の 74S04。模型は ~c16）
-"u_vb.u_cs.clk[1]" = "c16"             # 2 個目は映像の HS1（HSYNC を 16 MHz で取る。video.md §08）
+"u_vb.u_cs.clk[1]" = "C16AE"           # 2 個目は映像の HS1（HSYNC を 16 MHz で取る。video.md §08）。C16 の東の列（OI-126）
 "u_vb.u_cs.d[1]" = "hsb"               # HSYNC は U97 で緩衝して取る（DR-203）
 "u_vb.u_cs.q[1]" = "u_vid.hs1"
 "u_vb.u_adc.Z1" = "z1"
@@ -240,6 +240,20 @@ flatten = ["hostbus", "staging", "inp_a", "video", "vbridge"]
 "u_mb.y[5]" = "C16T"
 "u_mb.a[6]" = "c16osc"
 "u_mb.y[6]" = "C16E"
+# A の C16 を 2 本に分ける（OI-126、LOG-82〜LOG-84）。U97 の 1 個目の C16 は U23 から西の列（ホストバスと Staging）の
+# 数珠つなぎ。空いていた 8 個目（2Y4）の C16AE は東の列（U93・U82・U84・U141）から、U141 の先で U155・U158 と
+# U63・U144 の 2 本に分かれる（U141 と U144 は CP・TK・CRCO で 1 縁ごとに打ち合うので、同じ網の近い所に置く）。
+# 終端は西の列の U10 のそばの RC だけ。U94 のそばの RC は、作った線で見積もると U7 の戻りをかえって深くした。
+# 東は 8 個の短い木で、盤の縁の RC（U158 の先・U144 の先）を付けると、かえって戻りが帯を二度越えた（LOG-84）
+"u_mb.a[7]" = "c16osc"
+"u_mb.y[7]" = "C16AE"
+"u_vid.u_cpy.clk" = "C16AE"
+"u_stg.s04.a[0]" = "C16AE"
+"u_vb.u_sa.clk" = "C16AE"
+"u_vb.u_abr.clk" = "C16AE"
+"u_vid.u_vpc.clk" = "C16AE"
+"u_vid.u_vpr.clk" = "C16AE"
+"u_vid.u_cmp.clk" = "C16AE"
 
 # ---------------------------------------------------------------- 68000 と Boot ROM（hostbus.md §01・§04）
 [[part]]   # BR・BGACK は引上げ（バスを渡す相手はない）。BG と FC2 はつながない（解読は FC1・FC0）
@@ -522,11 +536,15 @@ r = [["R1", "2.0k", "rgb[11]", "DAC_R"],
      ["R30", "100", "LOUTL", "LOUTL_C"],
      ["R31", "100", "LOUTR", "LOUTR_C"],
      ["R32", "10k", "+5V", "irq5n"]]
+r_v = [["R33", "100", "c16", "C16_RC10"],    # C16 の終端（OI-126、LOG-83）。空きが狭いので立てて付ける。U10 のそば
+     ["R34", "56", "CLK8B", "CLK8B_RC"]]     # CLK8B の終端：J1.4 のそばの線の上（落ち着くまで 70 → 21 ns）
 c = [["C1", "100p", "SC_R", "SC_VC"],
      ["C2", "82p", "SC_VC", "GND"],
      ["C3", "0.33u", "+12V", "GND"],
      ["C4", "0.1u", "+5VA", "GND"],
-     ["C5", "0.1u", "+5VA", "GND"]]
+     ["C5", "0.1u", "+5VA", "GND"],
+     ["C23", "100p", "C16_RC10", "GND"],
+     ["C24", "220p", "CLK8B_RC", "GND"]]
 c_film = [["C6", "1u", "Y_DL", "Y_IN"],
      ["C7", "1u", "BY_OUT", "BY_IN"],
      ["C8", "1u", "RY_OUT", "RY_IN"],
@@ -580,7 +598,7 @@ parts = ["U95", "U96", "U97", "U98"]
 [[sheet]]
 name = "CPU とクロック"
 file = "fc85_a_cpu.kicad_sch"
-refs = ["U1-U13", "U18-U22", "U201-U203", "X1", "J5", "J18", "J19", "NT1", "RN1-RN4", "R21-R23", "C15-C20", "C22", "D1", "U95-U97", "R32", "RN7"]
+refs = ["U1-U13", "U18-U22", "U201-U203", "X1", "J5", "J18", "J19", "NT1", "RN1-RN4", "R21-R23", "C15-C20", "C22", "D1", "U95-U97", "R32", "RN7", "R33-R34", "C23-C24"]
 
 [[sheet]]
 name = "Main RAM"

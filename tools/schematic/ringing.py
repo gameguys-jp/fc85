@@ -9,7 +9,8 @@
 A と B の間の平らなケーブルは CABLE_MM の線路を足す。線の容量は lines.py・review.py と同じ 1 pF/cm、速さは外層・
 内層・ケーブルの値で、インダクタンスは速さと容量から決める（外層 約 61 Ω、内層 約 71 Ω、ケーブル 約 106 Ω）[P]。
 損失は鳴りの周波数での表皮効果の抵抗の目安だけ入れる（OHM_MM）。受け手は入力の容量（io.toml）と、GND への留めの
-ダイオード（−0.5 V から 5 Ω）。駆動は型番ごとの出口の抵抗と縁の時間 [P]。High の側はエミッタフォロワなので電流を
+ダイオード（−0.5 V から 5 Ω）。盤の交流の終端（抵抗の先が GND へのコンデンサ 1 個だけのもの）は、抵抗のパッドの節に
+R＋C で入れる。駆動は型番ごとの出口の抵抗と縁の時間 [P]。High の側はエミッタフォロワなので電流を
 吸わない（線が出口より高いと切れる）。縁は 0.3 ⇄ 3.5 V を直線で変える。開放コレクタは、立下りは 5 V から Low の側
 だけで引き、立上りは駆動を切って引上げの抵抗で上げる。
 
@@ -65,6 +66,34 @@ def edge_ns(value):
     return _lookup(EDGE, value, (4.0, 3.0))
 
 
+SI = {'p': 1e-12, 'n': 1e-9, 'u': 1e-6, 'µ': 1e-6, 'm': 1e-3, 'k': 1e3, 'M': 1e6}
+
+
+def si(v):
+    """'100' → 100、'2.0k' → 2000、'220p' → 2.2e-10。"""
+    m = re.fullmatch(r'([0-9.]+)\s*([pnuµmkM]?)', v.strip())
+    return float(m.group(1)) * SI.get(m.group(2), 1.0) if m else None
+
+
+def rc_terms(s, padnode):
+    """盤の交流の終端（ネットの抵抗の先が、GND へのコンデンサ 1 個だけのもの）：{節: (Ω, pF)}。"""
+    out = {}
+    for (b, ref, pn), k in padnode.items():
+        fn = s.far_end(b, ref, pn)
+        if fn is None or fn not in s.data[b]['nets']:
+            continue
+        other = [(r2, n2) for r2, n2 in s.data[b]['nets'][fn] if r2 != ref]
+        if len(other) != 1 or not s.part(b, other[0][0])['symbol'].startswith('Device:C'):
+            continue
+        cref, cn = other[0]
+        if s.netof.get((b, cref, '2' if cn == '1' else '1')) != 'GND':
+            continue
+        r, c = si(s.part(b, ref)['value']), si(s.part(b, cref)['value'])
+        if r and c:
+            out[k] = (r, c * 1e12)
+    return out
+
+
 def build(L, i):
     """ネット i の網：(節の数, 枝 [(a, b, L nH, mm, R Ω)], 節の容量 pF, パッドの節 {(盤, 記号, ピン): 節})。"""
     s = L.s
@@ -90,6 +119,8 @@ def build(L, i):
         for net in nets:
             sg = segs.get(net, [])
             ends = [(x, y) for x1, y1, x2, y2, _ in sg for x, y in ((x1, y1), (x2, y2))]
+            pp = [(ref, n, px, py) for (ref, n), (px, py, nn) in pads.items() if nn == net]
+            mids = []                                 # 線の途中に乗ったパッド（線がパッドの上を通る）
             for x1, y1, x2, y2, layer in sg:
                 v = lines.V_OUT if layer in ('F.Cu', 'B.Cu') else lines.V_IN
                 dx, dy = x2 - x1, y2 - y1
@@ -102,13 +133,18 @@ def build(L, i):
                     u = ((px - x1) * dx + (py - y1) * dy) / l2
                     if 0.001 < u < 0.999 and abs((px - x1) * dy - (py - y1) * dx) / math.sqrt(l2) < 0.01:
                         us[u] = (px, py)
+                for ref, n, px, py in pp:
+                    u = ((px - x1) * dx + (py - y1) * dy) / l2
+                    if 0.001 < u < 0.999 and abs((px - x1) * dy - (py - y1) * dx) / math.sqrt(l2) < lines.PAD_MM:
+                        us[u] = (x1 + u * dx, y1 + u * dy)
+                        mids.append((ref, n, us[u]))
                 ks = sorted(us)
                 for u0, u1 in zip(ks, ks[1:]):
                     a, c = us[u0], us[u1]
                     edges.append(((b, lines._key(*a)), (b, lines._key(*c)), (u1 - u0) * math.sqrt(l2), v, PF_MM))
-            for (ref, n), (px, py, nn) in pads.items():
-                if nn != net:
-                    continue
+            for ref, n, q in mids:
+                union((b, 'pad', ref, n), (b, lines._key(*q)))
+            for ref, n, px, py in pp:
                 for ex, ey in ends:
                     if math.hypot(ex - px, ey - py) < lines.PAD_MM:
                         union((b, 'pad', ref, n), (b, lines._key(ex, ey)))
@@ -316,12 +352,13 @@ def run_net(L, i, rss, keep=False):
     t_end = T_END if not (oc and up) else max(T_END, 3.0 * ctot / up * 1e-3)
     pp = drvpin[4] if drvpin else {}
     extra = review.extra_delay(pp, ctot - pp.get('cin', 0)) if pp else None
+    term = rc_terms(s, padnode)
     res = []
     for rs in rss:
         per, waves = {}, {}
         for e, ramp in (('rise', er), ('fall', ef)):
             rn, out, dt, t15 = simulate(n, br, cap, (padnode[d], rout(value)), recv, rs, edge=e, ramp=ramp,
-                                        oc=oc, pull=pull, t_end=t_end)
+                                        oc=oc, pull=pull, t_end=t_end, term=term)
             per[e] = [(judge(out[:, j], dt, e, t15), names[k], k in clk) for j, k in enumerate(rn)]
             if keep:
                 waves[e] = (dt, out, [names[k] for k in rn])

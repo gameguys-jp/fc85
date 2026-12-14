@@ -349,7 +349,7 @@ class Netlist:
             for pin in p.get('nc', []):
                 self.nc.add((ref, str(pin)))
         pas = self.board.get('passive', {})
-        for kind, part in (('r', 'R'), ('c', 'C'), ('c_film', 'C_FILM'), ('c_ps', 'C_PS'), ('cp', 'CP')):
+        for kind, part in (('r', 'R'), ('r_v', 'R_V'), ('c', 'C'), ('c_film', 'C_FILM'), ('c_ps', 'C_PS'), ('cp', 'CP')):
             for ref, value, n1, n2 in pas.get(kind, []):
                 self.add_part(ref, part, value)
                 for pin, net in (('1', n1), ('2', n2)):

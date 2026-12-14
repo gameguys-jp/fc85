@@ -452,6 +452,10 @@ footprint = "Crystal:Resonator-2Pin_W10.0mm_H5.0mm"
 symbol = "Device:R"
 footprint = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal"
 
+[R_V]                                 # 立てて付ける抵抗（盤の空きの狭い所。クロックの終端、OI-126）
+symbol = "Device:R"
+footprint = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P2.54mm_Vertical"
+
 [RN8]                                 # 8 個の抵抗、1 番が共通（SIP-9）
 symbol = "Device:R_Network08"
 footprint = "Resistor_THT:R_Array_SIP9"
