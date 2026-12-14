@@ -3,8 +3,12 @@
   <KiCad の python> kicad_preview.py import <元の盤> <SES または -> <写しの盤>
       元の盤（と .kicad_pro）を写し、写しに SES を入れて保存する（盤にある線とビアは SES のものに替わる。- なら写すだけ）。
       写しの盤が元の盤と同じなら、写さずにその盤に入れる（preview.py --apply。KiCad で開いていない盤だけ）。
-  <KiCad の python> kicad_preview.py nets <元の盤> <回路図の結線表（kicadxml）> <写しの盤>
+  <KiCad の python> kicad_preview.py nets <元の盤> <回路図の結線表（kicadxml）> <写しの盤> [網 ...]
       元の盤を写し、写しのパッドの網を回路図のとおりに付け替える（パッドを失った網の線ははがす。do_nets）。
+      後ろに並べた網は、面のある網と同じく、失ったパッドに触る線だけをはがす（出口に抵抗を足すときなど）。
+  <KiCad の python> kicad_preview.py add <元の盤> <回路図の結線表（kicadxml）> <写しの盤> 記号:x:y:向き[:B] ...
+      元の盤を写し、回路図にあって盤にない部品の足を、ライブラリから読んで写しに置く（x・y は足の原点、向きは度、
+      B は裏）。FPID・値・回路図の記号への path は結線表から取る。網は付けないので、続けて nets を回す。
   <KiCad の python> kicad_preview.py layers <盤> <銅の層の数> [網:層:層 ...] [層=signal|power ...]
       銅の層の数を変え、その網の面を前の層から後の層へ移し、層の種類を決める（その盤を書き換える）。
   <KiCad の python> kicad_preview.py stubs <塗った写しの盤> <出力の盤> <SES の断片> x,y,層 ...
@@ -149,7 +153,50 @@ def do_layers(path, count, specs):
     return 0
 
 
-def do_nets(src, netfile, cp):
+def fp_dir(board_path, lib):
+    """足のライブラリのフォルダ。盤のフォルダの fp-lib-table にあればそれ、なければ KiCad 同梱の footprints。"""
+    import re
+    table = os.path.join(os.path.dirname(os.path.abspath(board_path)), 'fp-lib-table')
+    if os.path.exists(table):
+        with open(table, encoding='utf-8') as f:
+            for m in re.finditer(r'\(lib \(name "?([^")\s]+)"?\).*?\(uri "?([^")\s]+)"?\)', f.read()):
+                if m.group(1) == lib:
+                    return m.group(2).replace('${KIPRJMOD}', os.path.dirname(os.path.abspath(board_path)))
+    base = os.environ.get('KICAD10_FOOTPRINT_DIR') or os.path.join(
+        os.path.dirname(os.path.dirname(sys.executable)), 'share', 'kicad', 'footprints')
+    return os.path.join(base, lib + '.pretty')
+
+
+def do_add(src, netfile, cp, specs):
+    import xml.etree.ElementTree as ET
+    do_import(src, '-', cp)
+    board = pcbnew.LoadBoard(cp)
+    comps = {c.get('ref'): c for c in ET.parse(netfile).getroot().iter('comp')}
+    for spec in specs:
+        f = spec.split(':')
+        ref, x, y, rot = f[0], float(f[1]), float(f[2]), float(f[3])
+        if board.FindFootprintByReference(ref) is not None:
+            raise SystemExit(f'{ref} はもう盤にある')
+        c = comps[ref]
+        lib, name = c.findtext('footprint').split(':', 1)
+        fp = pcbnew.FootprintLoad(fp_dir(src, lib), name)
+        if fp is None:
+            raise SystemExit(f'{lib}:{name} が読めない')
+        fp.SetFPID(pcbnew.LIB_ID(lib, name))
+        fp.SetReference(ref)
+        fp.SetValue(c.findtext('value'))
+        fp.SetPath(pcbnew.KIID_PATH(c.find('sheetpath').get('tstamps') + c.findtext('tstamps')))
+        board.Add(fp)
+        fp.SetPosition(pcbnew.VECTOR2I(MM(x), MM(y)))
+        fp.SetOrientationDegrees(rot)
+        if len(f) > 4 and f[4] == 'B':
+            fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+        print('置いた', ref, f'{lib}:{name}', c.findtext('value'), f'({x},{y}) {rot}°', 'B' if len(f) > 4 else 'F')
+    board.Save(cp)
+    return 0
+
+
+def do_nets(src, netfile, cp, keep=()):
     """回路図の結線表（kicad-cli sch export netlist --format kicadxml）のとおりに、写しのパッドの網を付け替える。
     名前だけ変わった網（パッドの組が同じ）は線・ビア・面ごと名前を替える。パッドを失った網は、面のない網なら線と
     ビアを全部はがし（失ったパッドへの線が別の網とつながるのを防ぐ）、面のある網（電源）は失ったパッドに触る線だけ
@@ -181,7 +228,7 @@ def do_nets(src, netfile, cp):
     moved = [k for k, p in pads.items() if new[k] != rename.get(p.GetNetname(), p.GetNetname())]
     lost = {pads[k].GetNetname() for k in moved}
     zones = list(board.Zones())          # 線を外した後に Zones() をたどると型を失う（KiCad 10 の swig）
-    zone_nets = {z.GetNetname() for z in zones}
+    zone_nets = {z.GetNetname() for z in zones} | set(keep)
     lost_pads = collections.defaultdict(list)
     for k in moved:
         lost_pads[pads[k].GetNetname()].append(pads[k])
@@ -225,7 +272,9 @@ if __name__ == '__main__':
     if sys.argv[1] == 'import':
         sys.exit(do_import(*sys.argv[2:5]))
     if sys.argv[1] == 'nets':
-        sys.exit(do_nets(*sys.argv[2:5]))
+        sys.exit(do_nets(*sys.argv[2:5], keep=sys.argv[5:]))
+    if sys.argv[1] == 'add':
+        sys.exit(do_add(*sys.argv[2:5], sys.argv[5:]))
     if sys.argv[1] == 'layers':
         sys.exit(do_layers(sys.argv[2], sys.argv[3], sys.argv[4:]))
     sys.exit(do_stubs(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]))
