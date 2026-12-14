@@ -11085,34 +11085,6 @@
 	)
 	(wire
 		(pts
-			(xy 165.1 101.6)
-			(xy 162.56 101.6)
-		)
-		(uuid "68497b0f-8cb3-4e89-926a-ebe06906f674")
-	)
-	(wire
-		(pts
-			(xy 220.98 104.14)
-			(xy 218.44 104.14)
-		)
-		(uuid "58c6e0ce-d10a-4c7c-9d44-b32fdfaa9837")
-	)
-	(wire
-		(pts
-			(xy 226.06 66.04)
-			(xy 223.52 66.04)
-		)
-		(uuid "4f42a441-42ee-48b3-9c0b-ce6daa234b7c")
-	)
-	(wire
-		(pts
-			(xy 287.02 66.04)
-			(xy 284.48 66.04)
-		)
-		(uuid "a2458622-1fb2-4c46-a783-8dd5898df776")
-	)
-	(wire
-		(pts
 			(xy 284.48 198.12)
 			(xy 281.94 198.12)
 		)
@@ -12587,6 +12559,34 @@
 			(xy 213.36 317.5)
 		)
 		(uuid "d51797df-a7b2-48e7-bb29-b705f4689dcf")
+	)
+	(wire
+		(pts
+			(xy 165.1 101.6)
+			(xy 162.56 101.6)
+		)
+		(uuid "fe55a826-2ab7-4836-9fe3-df08876914ab")
+	)
+	(wire
+		(pts
+			(xy 220.98 104.14)
+			(xy 218.44 104.14)
+		)
+		(uuid "6fd86e7b-b401-43fe-8323-c6bf53c733d2")
+	)
+	(wire
+		(pts
+			(xy 226.06 66.04)
+			(xy 223.52 66.04)
+		)
+		(uuid "913e8ba2-14d0-4503-9718-d869623f4db3")
+	)
+	(wire
+		(pts
+			(xy 287.02 66.04)
+			(xy 284.48 66.04)
+		)
+		(uuid "f8163419-0dc3-4a0d-b205-a0a079117c05")
 	)
 	(label "+12V"
 		(at 284.48 243.84 180)
@@ -17319,50 +17319,6 @@
 		)
 		(uuid "88b9e15f-aa65-4159-bedc-c399f1257f69")
 	)
-	(global_label "C16"
-		(shape input)
-		(at 162.56 101.6 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "c727d843-d23d-481e-8a65-01ccd41f1e07")
-	)
-	(global_label "C16"
-		(shape input)
-		(at 218.44 104.14 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "9e3f92e5-2b19-4030-9374-1bdc9cea57b0")
-	)
-	(global_label "C16"
-		(shape input)
-		(at 223.52 66.04 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "647926ef-d4ea-4ddc-9c14-694a4a519dd0")
-	)
-	(global_label "C16"
-		(shape input)
-		(at 284.48 66.04 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "b64bfe13-e00f-4af4-a1c5-2dd74606c164")
-	)
 	(global_label "CLK8"
 		(shape input)
 		(at 281.94 198.12 180)
@@ -19628,6 +19584,50 @@
 			(justify left)
 		)
 		(uuid "1a7ea6cc-9bdb-4ecc-970f-2ed457648be4")
+	)
+	(global_label "C16E"
+		(shape input)
+		(at 162.56 101.6 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "72b27105-0625-42e4-b616-6ee08c1ca970")
+	)
+	(global_label "C16E"
+		(shape input)
+		(at 218.44 104.14 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "7efd0465-d3ae-4325-b01c-2d6a1bef5fe6")
+	)
+	(global_label "C16E"
+		(shape input)
+		(at 223.52 66.04 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "3be2d059-9bd2-4142-a929-2cd7a5667baf")
+	)
+	(global_label "C16E"
+		(shape input)
+		(at 284.48 66.04 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "dd80fe7b-6f92-4039-81dd-09414b1e7d92")
 	)
 	(symbol
 		(lib_id "74xx:74LS245")

@@ -20010,13 +20010,6 @@
 	)
 	(wire
 		(pts
-			(xy 970.28 322.58)
-			(xy 972.82 322.58)
-		)
-		(uuid "8bbbd839-dbb2-4720-b735-2cc7899cc969")
-	)
-	(wire
-		(pts
 			(xy 668.02 327.66)
 			(xy 665.48 327.66)
 		)
@@ -23396,6 +23389,20 @@
 		)
 		(uuid "bab8a83e-c0ea-4470-9ee8-70d397960dd5")
 	)
+	(wire
+		(pts
+			(xy 1005.84 375.92)
+			(xy 1003.3 375.92)
+		)
+		(uuid "5bca0cd2-b279-4a47-9884-4020509d689b")
+	)
+	(wire
+		(pts
+			(xy 1005.84 381)
+			(xy 1003.3 381)
+		)
+		(uuid "107ff3bf-e9a8-41cd-92f2-3ffc7df702a0")
+	)
 	(label "+12V"
 		(at 1054.1 337.82 180)
 		(effects
@@ -26277,16 +26284,6 @@
 		(uuid "e90a14e2-7983-419a-ac34-44be23941513")
 	)
 	(label "GND"
-		(at 1005.84 375.92 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "3c55e434-f2ac-4da3-9619-4dcf414e68e6")
-	)
-	(label "GND"
 		(at 1018.54 375.92 0)
 		(effects
 			(font
@@ -26315,16 +26312,6 @@
 			(justify left bottom)
 		)
 		(uuid "d960195a-c3aa-4e40-82f2-e2f5f355c503")
-	)
-	(label "GND"
-		(at 1005.84 381 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "d16b6f1d-1777-4839-9501-80fd1bd6216e")
 	)
 	(label "GND"
 		(at 1018.54 381 0)
@@ -29826,6 +29813,76 @@
 		)
 		(uuid "c1002b75-6e45-4b38-b69d-c36c6bc69520")
 	)
+	(label "+5V"
+		(at 299.72 464.82 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "46c3c8cf-5f86-42db-affb-ed1826ea264f")
+	)
+	(label "+5V"
+		(at 299.72 467.36 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "e71f54cf-348e-4c58-b2ea-e53138e0e52b")
+	)
+	(label "+5V"
+		(at 299.72 469.9 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "54b25a96-de79-4b72-89b1-b8779f7815e8")
+	)
+	(label "GND"
+		(at 299.72 472.44 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "cb9782ac-d0ef-4ac6-b7d2-8c096ef50466")
+	)
+	(label "GND"
+		(at 299.72 474.98 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "9a693ba6-e4ec-4962-87c5-d1ec0219e6c5")
+	)
+	(label "GND"
+		(at 299.72 477.52 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "15255a1c-a2d2-4015-a1b2-4a84dc074efe")
+	)
+	(label "GND"
+		(at 970.28 322.58 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "49549f80-e9a3-4c1c-80a9-b5ff43bf8aaa")
+	)
 	(global_label "A1"
 		(shape input)
 		(at 955.04 360.68 180)
@@ -31464,17 +31521,6 @@
 			(justify left)
 		)
 		(uuid "9f74e95e-e956-4f1c-9bb2-c244fc3b55bd")
-	)
-	(global_label "C16"
-		(shape input)
-		(at 972.82 322.58 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left)
-		)
-		(uuid "5caf594d-9566-45a2-8b06-9505c2a3052d")
 	)
 	(global_label "C16"
 		(shape input)
@@ -36679,42 +36725,28 @@
 		)
 		(uuid "b3ecff8c-3371-492d-9082-7991481bf0d8")
 	)
-  (label "+5V"
-    (at 299.72 464.82 180)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify right bottom))
-    (uuid "46c3c8cf-5f86-42db-affb-ed1826ea264f")
-  )
-  (label "+5V"
-    (at 299.72 467.35999999999996 180)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify right bottom))
-    (uuid "e71f54cf-348e-4c58-b2ea-e53138e0e52b")
-  )
-  (label "+5V"
-    (at 299.72 469.9 180)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify right bottom))
-    (uuid "54b25a96-de79-4b72-89b1-b8779f7815e8")
-  )
-  (label "GND"
-    (at 299.72 472.44 180)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify right bottom))
-    (uuid "cb9782ac-d0ef-4ac6-b7d2-8c096ef50466")
-  )
-  (label "GND"
-    (at 299.72 474.97999999999996 180)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify right bottom))
-    (uuid "9a693ba6-e4ec-4962-87c5-d1ec0219e6c5")
-  )
-  (label "GND"
-    (at 299.72 477.52 180)
-    (fields_autoplaced yes)
-    (effects (font (size 1.27 1.27)) (justify right bottom))
-    (uuid "15255a1c-a2d2-4015-a1b2-4a84dc074efe")
-  )
+	(global_label "C16"
+		(shape input)
+		(at 1003.3 375.92 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "e16bc7a8-0bc2-4c90-8823-019620f194c1")
+	)
+	(global_label "C16E"
+		(shape input)
+		(at 1003.3 381 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "bd1378d3-ee51-4a0a-b021-94eb9c2a1a1a")
+	)
 	(symbol
 		(lib_id "74xx:74LS244")
 		(at 55.88 55.88 0)

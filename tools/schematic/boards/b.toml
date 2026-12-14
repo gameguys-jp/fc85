@@ -206,13 +206,31 @@ flatten = ["fabric", "docb_b", "bwin", "aboard"]
 "u_aud.k1" = { ref = "U237", part = "74LS169" }
 "u_aud.k2" = { ref = "U238", part = "74LS169" }
 
+# C16 を分ける（OI-126、DR-219）。B の東（B の窓の BWQ、音声、DOC のブリッジ）は、A の U97 の別の出力から
+# J2.47 で来る C16E で数える。J2.43 の C16 は B の西（Fabric の TIM・HACK・P1A、U68）と Temporal・DSP 子基板。
+# どちらも A の U97 に近い J2 から来る（前の J1.2 は GND にした）。模型は変えない
+[hdl.override]
+"u_win.u_bwq.clk" = "C16E"
+"u_aud.aps.clk" = "C16E"
+"u_aud.dsq.clk" = "C16E"
+"u_aud.anb.clk" = "C16E"
+"u_aud.act.clk" = "C16E"
+"u_aud.c5h.clk" = "C16E"
+"u_aud.c5l.clk" = "C16E"
+"u_aud.c2h.clk" = "C16E"
+"u_aud.c2l.clk" = "C16E"
+"u_docb.u_p2a.clk" = "C16E"
+"u_docb.u48.clk" = "C16E"
+"u_docb.u49.clk" = "C16E"
+"u_docb.u_syn.clk[0]" = "C16E"
+
 # ---------------------------------------------------------------- A 基板とのケーブル（50 芯の平らなケーブル×4。DR-184）
-# 2 本ごとに GND（ケーブルの芯の順＝ピンの番号の順）。クロック（C16、CLK8、SCLK、WPHN）は両隣を GND に。
+# 2 本ごとに GND（ケーブルの芯の順＝ピンの番号の順）。クロック（C16、CLK8、SCLK、WPHN、C16E）は両隣を GND に。
 
 [[part]]   # ホストバスの制御と番地
 ref = "J1"
 part = "IDC_2x25"
-pins = [[1, "GND"], [2, "c16"], [3, "GND"], [4, "clk8"], [5, "GND"], [6, "resn"], [7, "rstn"], [8, "GND"], [9,
+pins = [[1, "GND"], [2, "GND"], [3, "GND"], [4, "clk8"], [5, "GND"], [6, "resn"], [7, "rstn"], [8, "GND"], [9,
         "asn"], [10, "udsn"], [11, "GND"], [12, "ldsn"], [13, "rw"], [14, "GND"], [15, "dcsn"], [16, "y2n"], [17,
         "GND"], [18, "y3n"], [19, "y4n"], [20, "GND"], [21, "fcsn"], [22, "prgsn"], [23, "GND"], [24, "iodtkn"], [25,
         "brgn"], [26, "GND"], [27, "irq2n"], [28, "irq3n"], [29, "GND"], [30, "irq4n"], [31, "a[1]"], [32, "GND"],
@@ -228,8 +246,8 @@ pins = [[1, "GND"], [2, "bd[0]"], [3, "bd[1]"], [4, "GND"], [5, "bd[2]"], [6, "b
         [17, "bd[10]"], [18, "bd[11]"], [19, "GND"], [20, "bd[12]"], [21, "bd[13]"], [22, "GND"], [23, "bd[14]"],
         [24, "bd[15]"], [25, "GND"], [26, "vblank"], [27, "hblank"], [28, "GND"], [29, "extrig"], [30, "rq0n"], [31,
         "GND"], [32, "rq9n"], [33, "opw"], [34, "GND"], [35, "opword"], [36, "dackn"], [37, "GND"], [38, "dts"], [39,
-        "dnf"], [40, "GND"], [41, "rdy1"], [42, "GND"], [43, "GND"], [44, "GND"], [45, "GND"], [46, "GND"], [47,
-        "GND"], [48, "GND"], [49, "GND"], [50, "GND"]]
+        "dnf"], [40, "GND"], [41, "rdy1"], [42, "GND"], [43, "c16"], [44, "GND"], [45, "GND"], [46, "GND"], [47,
+        "C16E"], [48, "GND"], [49, "GND"], [50, "GND"]]
 
 [[part]]   # port 0・1・9 のデータと番地
 ref = "J3"

@@ -300,6 +300,16 @@ class Boards(unittest.TestCase):
         self.assertIn(('U84', '3'), n.nets['C16N'])
         self.assertIn(('U84', '11'), n.nets['C16'])
         self.assertIn(('U84', '12'), n.nets['HSB'])
+        # C16 は U97 の 3 つの出力に分ける（DR-219）：A の中（18）、B の西と Temporal・DSP 子基板へ（7 → J2.43）、
+        # B の東へ（5 → J2.47）。8 個目（3）は使わない。前の J1.2 は GND
+        self.assertEqual(sorted(n.nets['C16T']), [('J2', '43'), ('U97', '7')])
+        self.assertEqual(sorted(n.nets['C16E']), [('J2', '47'), ('U97', '5')])
+        self.assertIn(('U97', '18'), n.nets['C16'])
+        self.assertIn(('U1', '3'), n.nets['C16'])
+        self.assertIn(('J1', '2'), n.nets['GND'])
+        for p in ('2', '13', '15'):
+            self.assertIn(('U97', p), n.nets['C16OSC'])
+        self.assertIn(('U97', '17'), n.nets['GND'])
         # Main RAM は MB8264A-10、VRAM は HM4864A-12 のまま（DR-216）
         self.assertEqual({n.parts[f'U{k}']['value'] for k in range(25, 41)}, {'MB8264A-10'})
         self.assertEqual({n.parts[f'U{k}']['value'] for k in range(110, 126)}, {'HM4864A-12'})

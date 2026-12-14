@@ -232,6 +232,14 @@ flatten = ["hostbus", "staging", "inp_a", "video", "vbridge"]
 "u_stg.cra.CLK8" = "CLK8B"
 "u_vb.u_abr.CLK8" = "CLK8B"
 "u_vid.u_vpc.CLK8" = "CLK8B"
+# C16 を 3 本に分ける（OI-126、DR-219、LOG-78・LOG-79）。U97 の 6・7 個目（2Y2・2Y3）も 16 MHz の発振器で駆動し、
+# B へは U97 に近い J2 から出す：C16T は J2.43 から B の西と Temporal・DSP 子基板へ、C16E は J2.47 から B の東へ。
+# U97 の 1 個目の C16 は A の 18 個だけ（前の J1.2 は GND にした）。A の中を 2 区画に分ける線は、A の今の配置では
+# 引けなかった（LOG-79）。模型は変えない（ゼロ遅れで同じ動き）
+"u_mb.a[5]" = "c16osc"
+"u_mb.y[5]" = "C16T"
+"u_mb.a[6]" = "c16osc"
+"u_mb.y[6]" = "C16E"
 
 # ---------------------------------------------------------------- 68000 と Boot ROM（hostbus.md §01・§04）
 [[part]]   # BR・BGACK は引上げ（バスを渡す相手はない）。BG と FC2 はつながない（解読は FC1・FC0）
@@ -385,7 +393,7 @@ rename = { "clk8" = "CLK8B", "resn" = "bresn", "rstn" = "brstn", "asn" = "basn",
 ref = "J2"
 part = "IDC_2x25"
 mate = "b:J2"
-rename = { "extrig" = "EXTRIG", "dackn" = "dkfn", "dnf" = "dns" }
+rename = { "c16" = "C16T", "extrig" = "EXTRIG", "dackn" = "dkfn", "dnf" = "dns" }
 
 [[part]]   # port 0・1・9 のデータと番地
 ref = "J3"

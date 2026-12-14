@@ -282,6 +282,30 @@ class Netlist:
                             self.nc.add((ref, pin))
         for k in set(override) - used_override:
             self.errors.append(f'使われない override：{k}')
+        # ほかの基板の部品で、出力がこの基板では override で全部つなぎ替えた口にしか行かないもの（DR-219 の C16 の
+        # ように、模型の 1 本の線を基板で別の出力に分けたときの元の駆動）は、境に数えない
+        self.replaced = set()
+        for cname, c in cells.items():
+            if cname in board_cells or cname in shared:
+                continue
+            dirs = c.get('port_directions', {})
+            outs = {b for port, bits in c['connections'].items() if dirs.get(port) == 'output'
+                    for b in bits if isinstance(b, int)}
+            ok = bool(outs)
+            for b in outs:
+                if b in portbits:
+                    ok = False
+                for c2 in touch[b] - {cname}:
+                    if c2 not in board_cells:
+                        ok = False
+                        continue
+                    for port, bits in cells[c2]['connections'].items():
+                        for i, bb in enumerate(bits):
+                            k = f'{c2}.{port}' if len(bits) == 1 else f'{c2}.{port}[{i}]'
+                            if bb == b and k not in override:
+                                ok = False
+            if ok:
+                self.replaced.add(cname)
         self.touch = touch
         self.portbits = portbits
         self.board_cell_names = set(board_cells)
@@ -376,7 +400,7 @@ class Netlist:
         # 基板の境：この基板の HDL の部品につながる線が、ほかの部品か最上位のポートにもつながるなら、定義の部品が受ける
         probes = {self.byname[p] for p in self.board.get('hdl', {}).get('probe', [])} if hasattr(self, 'byname') else set()
         for b in sorted(getattr(self, 'board_bits', ())):
-            off = [c for c in self.touch[b] if c not in self.board_cell_names]
+            off = [c for c in self.touch[b] if c not in self.board_cell_names and c not in self.replaced]
             if (off or (b in self.portbits and b not in probes)) and b not in self.extra_keys:
                 why = ', '.join(sorted(off)[:4]) or '最上位のポート'
                 self.errors.append(f'基板の境の抜け：{self.keyname.get(b, b)}（{why}）')
