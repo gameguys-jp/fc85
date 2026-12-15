@@ -137,6 +137,15 @@ pub struct Bends {
     /// 同期化の段の数（`sync`、DR-088）。
     #[serde(default)]
     pub sync: SyncStages,
+    /// 表示のラッチ（74LS377×2）の D 入力。VRAM から表示に読んだ語の線（`vdata`、DR-223）。
+    #[serde(default)]
+    pub vdata: BusLines,
+    /// エンコーダの前の RGB の 12 本の線（抵抗の DAC の入力、`rgb`、DR-223）。
+    #[serde(default)]
+    pub rgb: BusLines,
+    /// ACRTC のデータのピン DB0–DB15（68000 と DMA の読み書き、`acrtcbus`、DR-223）。
+    #[serde(default)]
+    pub acrtc_db: BusLines,
 }
 
 impl Bends {
@@ -150,6 +159,9 @@ impl Bends {
             && self.doc_lines.is_normal()
             && !self.refresh_hsync_only
             && self.sync == SyncStages::default()
+            && self.vdata.is_normal()
+            && self.rgb.is_normal()
+            && self.acrtc_db.is_normal()
     }
 
     /// 1 行の命令で設定を変える。形は次のとおり（大文字・小文字は区別しない）。
@@ -166,6 +178,9 @@ impl Bends {
     /// - `docbus A3=0,A4=A5,A5=A4,D7=1,A9=Z`：DOC 子基板のバスのテストピン（`normal` で戻す。`DocLines::parse`）
     /// - `sync doc 2|1`・`sync acrtc 2|1|0`・`sync normal`：同期化の段の数（DR-088。判定点の個体と温度は
     ///   `dram unit`・`dram temp`）
+    /// - `vdata D3=0,D4=D5,D5=D4,D12=Z`：表示のラッチの D 入力（D0〜D15。`normal` で戻す。DR-223）
+    /// - `rgb R3=B3,B3=R3,G0=1`：エンコーダの前の RGB の線（R0〜R3・G0〜G3・B0〜B3。DR-223）
+    /// - `acrtcbus D0=Z,D15=0`：ACRTC のデータのピン DB0〜DB15（D0〜D15。DR-223）
     /// - `factory`：設定を全部工場出荷に戻す（モードは変えない）
     pub fn command(&mut self, line: &str) -> Result<(), String> {
         let line = line.trim();
@@ -185,6 +200,9 @@ impl Bends {
             }
             "char" => self.char_lines.parse(rest)?,
             "docbus" => self.doc_lines.parse(rest)?,
+            "vdata" => self.vdata.parse(rest, &D16_PINS)?,
+            "rgb" => self.rgb.parse(rest, &RGB_PINS)?,
+            "acrtcbus" => self.acrtc_db.parse(rest, &D16_PINS)?,
             "clock" => {
                 let mut f = rest.split_whitespace();
                 let (Some(which), Some(hz)) = (f.next(), f.next()) else {
@@ -303,7 +321,7 @@ impl Bends {
             }
             _ => {
                 return Err(format!(
-                    "知らない命令（mode・char・clock・fifo・sig・dram・docbus・sync・factory）: {line}"
+                    "知らない命令（mode・char・clock・fifo・sig・dram・docbus・sync・vdata・rgb・acrtcbus・factory）: {line}"
                 ));
             }
         }
@@ -357,6 +375,15 @@ impl Bends {
         }
         if self.sync.acrtc != s.acrtc {
             v.push(format!("ACRTC の同期化 {} 段", self.sync.acrtc));
+        }
+        for (lines, name) in [
+            (&self.vdata, "表示のデータ線"),
+            (&self.rgb, "RGB の線"),
+            (&self.acrtc_db, "ACRTC のデータ線"),
+        ] {
+            if !lines.is_normal() {
+                v.push(name.into());
+            }
         }
         v.join("、")
     }
@@ -514,6 +541,130 @@ impl RomLines {
             (Some(k), Some(n)) => Ok((k, n)),
             _ => Err(format!("ピンの名前でない（A0〜A14・D0〜D7）: {s}")),
         }
+    }
+}
+
+/// 表示のラッチの D 入力（`vdata`）と ACRTC のデータのピン（`acrtcbus`）の名前（bit の順）。
+pub const D16_PINS: [&str; 16] = [
+    "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D13", "D14",
+    "D15",
+];
+/// エンコーダの前の RGB の線（`rgb`）の名前（`$0RGB` の bit の順）。
+pub const RGB_PINS: [&str; 12] = [
+    "B0", "B1", "B2", "B3", "G0", "G1", "G2", "G3", "R0", "R1", "R2", "R3",
+];
+
+/// 1 本のバスのソケットのピンのつなぎ方（DR-223）。受け手のピン k に `wires[k]` が来る（`DocLines`・
+/// `RomLines` と同じ数え方）。`wires` が空なら手を加えていない。浮かせた線は、通るたびに 16 bit の LFSR で
+/// 値を決める [P]（実機の値は不定 [V]）。ピンの名前はバスごとの表（`D16_PINS` など）で決める。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusLines {
+    pub wires: Vec<Wire>,
+    #[serde(default = "noise_seed")]
+    noise: u16,
+}
+
+fn noise_seed() -> u16 {
+    0xACE1
+}
+
+impl BusLines {
+    /// 手を加えていないか。
+    pub fn is_normal(&self) -> bool {
+        self.wires
+            .iter()
+            .enumerate()
+            .all(|(k, w)| *w == Wire::Line(k as u8))
+    }
+
+    /// 浮かせた線があるか（あると、同じ値でも通るたびに変わる）。
+    pub fn has_float(&self) -> bool {
+        self.wires.contains(&Wire::Float)
+    }
+
+    fn noise_bit(&mut self) -> u32 {
+        if self.noise == 0 {
+            self.noise = noise_seed();
+        }
+        let b = u32::from(self.noise & 1);
+        self.noise >>= 1;
+        if b != 0 {
+            self.noise ^= 0xB400;
+        }
+        b
+    }
+
+    /// 送り手の値 `v` が、受け手に届く値。バスより上の bit はそのまま通す。
+    pub fn route(&mut self, v: u32) -> u32 {
+        let n = self.wires.len();
+        let mut out = if n >= 32 { 0 } else { v & !((1u32 << n) - 1) };
+        for k in 0..n {
+            let b = match self.wires[k] {
+                Wire::Line(m) => (v >> m) & 1,
+                Wire::Low => 0,
+                Wire::High => 1,
+                Wire::Float => self.noise_bit(),
+            };
+            out |= b << k;
+        }
+        out
+    }
+
+    /// `route` と同じだが、浮かせた線は 0 として、状態を変えない（表を作るとき）。
+    pub fn route_fixed(&self, v: u32) -> u32 {
+        let n = self.wires.len();
+        let mut out = if n >= 32 { 0 } else { v & !((1u32 << n) - 1) };
+        for (k, w) in self.wires.iter().enumerate() {
+            let b = match *w {
+                Wire::Line(m) => (v >> m) & 1,
+                Wire::High => 1,
+                Wire::Low | Wire::Float => 0,
+            };
+            out |= b << k;
+        }
+        out
+    }
+
+    /// `D3=0,D5=D4,D4=D5,D12=Z` の形を読む。左がピン、右が `0`（GND）・`1`（+5 V）・`Z`（浮かせ）か、
+    /// 同じバスの線の名前。`normal` は手を加えていない形に戻す。`pins` はバスのピンの名前（bit の順）。
+    pub fn parse(&mut self, spec: &str, pins: &[&str]) -> Result<(), String> {
+        let find = |s: &str| {
+            let s = s.trim().to_ascii_uppercase();
+            pins.iter()
+                .position(|p| *p == s)
+                .ok_or_else(|| format!("ピンの名前でない（{}）: {s}", pins.join("・")))
+        };
+        for item in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if item.eq_ignore_ascii_case("normal") {
+                self.wires.clear();
+                continue;
+            }
+            let (pin, src) = item
+                .split_once('=')
+                .ok_or_else(|| format!("「ピン=つなぎ先」の形でない: {item}"))?;
+            let k = find(pin)?;
+            let w = match src.trim().to_ascii_uppercase().as_str() {
+                "0" => Wire::Low,
+                "1" => Wire::High,
+                "Z" => Wire::Float,
+                s => Wire::Line(find(s)? as u8),
+            };
+            if self.wires.len() < pins.len() {
+                let n = self.wires.len();
+                self.wires
+                    .extend((n..pins.len()).map(|m| Wire::Line(m as u8)));
+            }
+            self.wires[k] = w;
+        }
+        if self.is_normal() {
+            self.wires.clear();
+        }
+        Ok(())
+    }
+
+    /// 回路に入れる写し（手を加えていなければ `None`）。
+    pub fn active(&self) -> Option<BusLines> {
+        (!self.is_normal()).then(|| self.clone())
     }
 }
 
@@ -680,6 +831,68 @@ mod tests {
         let mut l = RomLines::default();
         for s in ["A15=0", "D8=1", "A1=D1", "X1=0", "A1", "A1=Q"] {
             assert!(l.parse(s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn bus_lines_route_tie_swap_and_float() {
+        let mut l = BusLines::default();
+        assert!(l.is_normal());
+        assert_eq!(l.route(0x1234_5678), 0x1234_5678);
+        // R と B の 4 本ずつを入れ替え、G0 を +5 V に
+        l.parse(
+            "R0=B0,R1=B1,R2=B2,R3=B3,B0=R0,B1=R1,B2=R2,B3=R3,g0=1",
+            &RGB_PINS,
+        )
+        .unwrap();
+        assert!(!l.is_normal() && !l.has_float());
+        // R＝F・G＝2・B＝0 → R＝0・G＝3・B＝F
+        assert_eq!(l.route(0x0F20), 0x003F);
+        assert_eq!(l.route_fixed(0x0F20), 0x003F);
+        // 上の bit はそのまま通す
+        assert_eq!(l.route(0xA000), 0xA010);
+        l.parse("normal", &RGB_PINS).unwrap();
+        assert!(l.is_normal() && l.wires.is_empty());
+        // 自分の線につなぐのは手を加えていないのと同じ
+        l.parse("D3=D3", &D16_PINS).unwrap();
+        assert!(l.is_normal());
+        // 浮かせ：保存して戻しても同じ列が続き、0 と 1 が出る
+        l.parse("D0=Z", &D16_PINS).unwrap();
+        assert!(l.has_float());
+        let mut copy = l.clone();
+        let a: Vec<u32> = (0..64).map(|_| l.route(0)).collect();
+        let b: Vec<u32> = (0..64).map(|_| copy.route(0)).collect();
+        assert_eq!(a, b);
+        assert!(a.contains(&0) && a.contains(&1) && a.iter().all(|v| *v <= 1));
+        for s in ["D16=0", "R4=1", "D1=R1", "D1", "D1=Q", "X=0"] {
+            assert!(l.parse(s, &D16_PINS).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn video_line_commands() {
+        let mut b = Bends::default();
+        b.command("vdata D0=0,D4=D5").unwrap();
+        b.command("RGB r3=b3").unwrap();
+        b.command("acrtcbus D15=Z").unwrap();
+        assert!(!b.is_factory());
+        let s = b.summary();
+        for n in ["表示のデータ線", "RGB の線", "ACRTC のデータ線"] {
+            assert!(s.contains(n), "{s}");
+        }
+        assert_eq!(b.vdata.wires[0], Wire::Low);
+        assert_eq!(b.vdata.wires[4], Wire::Line(5));
+        assert_eq!(b.rgb.wires[11], Wire::Line(3));
+        assert_eq!(b.acrtc_db.wires[15], Wire::Float);
+        b.command("vdata normal").unwrap();
+        b.command("rgb normal").unwrap();
+        b.command("acrtcbus normal").unwrap();
+        assert!(b.is_factory());
+        b.command("rgb B0=0").unwrap();
+        b.command("factory").unwrap();
+        assert!(b.is_factory());
+        for bad in ["vdata D16=0", "rgb X0=1", "acrtcbus D0"] {
+            assert!(b.command(bad).is_err(), "{bad}");
         }
     }
 }

@@ -41,7 +41,91 @@ use serde::{Deserialize, Serialize};
 
 use crate::access::AccessTime;
 use crate::acrtc::VramMem;
+use crate::bend::BusLines;
 use crate::vclock::hsync_request;
+
+/// 映像の線のベンド（DR-223）：表示のラッチ（74LS377×2）の D 入力、エンコーダの前の RGB の 12 本の線
+/// （パレットの出力から抵抗の DAC の入力まで）、ACRTC のデータのピン DB0–DB15。Bend モードで手を加えたとき
+/// だけ `Video::bend` に入る（ACRTC のデータ線もここに置き、ブリッジの構造体は大きくしない）。
+/// RGB の線は表示の区間の画素にだけ効く（ブランキングは DAC の後で黒に落とす [P]）。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VideoBend {
+    pub vdata: Option<BusLines>,
+    pub rgb: Option<BusLines>,
+    /// ACRTC のデータのピン。68000 の読み書きと DMA の語が通り、受け手の側で数える（書込みは ACRTC、
+    /// 読出しは 68000・Fabric が受け手）。
+    pub db: Option<BusLines>,
+    /// `rgb` に浮かせた線があるか（画素ごとに値が変わり、表は使えない）。
+    rgb_float: bool,
+    /// 浮かせた線のない `rgb` の表（$0RGB → $0RGB）。保存には入れず、使うときに作る。
+    #[serde(skip)]
+    lut: Vec<u16>,
+}
+
+impl PartialEq for VideoBend {
+    fn eq(&self, o: &Self) -> bool {
+        self.vdata == o.vdata && self.rgb == o.rgb && self.db == o.db
+    }
+}
+
+impl Eq for VideoBend {}
+
+impl VideoBend {
+    /// どれも手を加えていなければ `None`。
+    pub fn new(
+        vdata: Option<BusLines>,
+        rgb: Option<BusLines>,
+        db: Option<BusLines>,
+    ) -> Option<Box<Self>> {
+        if vdata.is_none() && rgb.is_none() && db.is_none() {
+            return None;
+        }
+        let rgb_float = rgb.as_ref().is_some_and(BusLines::has_float);
+        Some(Box::new(Self {
+            vdata,
+            rgb,
+            db,
+            rgb_float,
+            lut: Vec::new(),
+        }))
+    }
+
+    /// ACRTC のデータのピンを通った語。
+    #[cold]
+    #[inline(never)]
+    pub fn data(&mut self, v: u16) -> u16 {
+        match &mut self.db {
+            Some(l) => l.route(u32::from(v)) as u16,
+            None => v,
+        }
+    }
+
+    /// 表示のラッチが受ける語。ベンドの道は熱い関数（`tick`・`shift_out`・`run_plain`）に入れない。
+    #[cold]
+    #[inline(never)]
+    fn word(&mut self, w: u16) -> u16 {
+        match &mut self.vdata {
+            Some(l) => l.route(u32::from(w)) as u16,
+            None => w,
+        }
+    }
+
+    /// DAC が受ける色。
+    #[cold]
+    #[inline(never)]
+    fn color(&mut self, c: u16) -> u16 {
+        let Some(l) = &mut self.rgb else {
+            return c;
+        };
+        if self.rgb_float {
+            return l.route(u32::from(c & 0x0FFF)) as u16;
+        }
+        if self.lut.is_empty() {
+            self.lut = (0..4096u32).map(|v| l.route_fixed(v) as u16).collect();
+        }
+        self.lut[usize::from(c & 0x0FFF)]
+    }
+}
 
 /// 画面の横（2CLK）。案B の 1 ライン（HC 171×2＝342）を入れる。
 pub const RASTER_W: usize = 342;
@@ -193,6 +277,9 @@ pub struct Video {
     /// HDL の模型に渡す記録（DR-167）。`Some` の間だけ取る。保存には入れない。
     #[serde(skip)]
     pub probe: Option<Box<Probe>>,
+    /// 映像の線のベンド（DR-223）。手を加えていなければ `None`。
+    #[serde(default)]
+    pub bend: Option<Box<VideoBend>>,
 }
 
 impl Default for Video {
@@ -237,6 +324,7 @@ impl Video {
             frame_at: 0,
             frame_prev: 0,
             probe: None,
+            bend: None,
         }
     }
 
@@ -295,10 +383,14 @@ impl Video {
             if self.attr & ATTR_BLINK1 != 0 {
                 i &= 7;
             }
-            match self.palette_address(m) {
+            let c = match self.palette_address(m) {
                 Some(Some(n)) => self.front[n],
                 Some(None) => 0,
                 None => self.front[i],
+            };
+            match &mut self.bend {
+                Some(b) => b.color(c),
+                None => c,
             }
         } else {
             0
@@ -372,7 +464,11 @@ impl Video {
             }
         }
         if let Some(a) = o.fetch {
-            self.pend = Some(read.read(vram.0[(a & 0xFFFF) as usize], || 0xFFFF));
+            let w = read.read(vram.0[(a & 0xFFFF) as usize], || 0xFFFF);
+            self.pend = Some(match &mut self.bend {
+                Some(b) => b.word(w),
+                None => w,
+            });
             if self.loads < 4 {
                 let due = 4 - ((self.attr >> 8) & 3);
                 let n = usize::from((self.head + self.loads) & 3);
@@ -488,6 +584,7 @@ impl Video {
             && self.copy.is_none()
             && self.writes.is_empty()
             && self.probe.is_none()
+            && !self.bend.as_ref().is_some_and(|b| b.rgb_float)
     }
 
     /// `Hd63484::run_plain` で進めた `n` 個の 2CLK（`o` はそのピン。区間の中は同じ）を、`tick` を続けて
@@ -512,7 +609,11 @@ impl Video {
             let a = usize::from(first).min(RASTER_W);
             let b = (usize::from(last) + 1).min(RASTER_W);
             if a < b {
-                let color = if o.disp1 || o.disp2 { self.front[i] } else { 0 };
+                let color = match (&mut self.bend, o.disp1 || o.disp2) {
+                    (_, false) => 0,
+                    (Some(bd), true) => bd.color(self.front[i]),
+                    (None, true) => self.front[i],
+                };
                 self.frame[base + a..base + b].fill(color);
             }
         }

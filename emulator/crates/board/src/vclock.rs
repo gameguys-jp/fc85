@@ -112,6 +112,13 @@ impl System {
         } else {
             PERIOD_21M
         });
+        // 映像の線と ACRTC のデータ線（DR-223）：通常モードは何もつながない
+        let b = &self.bends;
+        a.video.bend = if on {
+            crate::video::VideoBend::new(b.vdata.active(), b.rgb.active(), b.acrtc_db.active())
+        } else {
+            None
+        };
         // VRAM のアクセス時間（DR-083）：通常モードは個体 0・25 °C
         a.set_access_env(if on { env } else { DramEnv::default() });
         a.dram.set_env(env);

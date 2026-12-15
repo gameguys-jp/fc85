@@ -491,7 +491,7 @@ Audio IN（DR-129）
 
 ### ベンド点と Bend モード
 
-コードは `emulator/crates/board/src/bend.rs`（設定 `Bends`、文字 ROM の線 `RomLines`）、`fifo.rs`（テストピン）、`analog.rs`（`SigWiring`）、`doc.rs`（DOC 子基板のバスの線 `DocLines`）、`console.rs`（`System::apply_bends`・`bend`）。仕様書 §11 のベンド点の表と、DR-011、DR-034、DR-035、DR-063、DR-065。
+コードは `emulator/crates/board/src/bend.rs`（設定 `Bends`、文字 ROM の線 `RomLines`、どのバスにも使う線の模型 `BusLines`）、`fifo.rs`（テストピン）、`analog.rs`（`SigWiring`）、`doc.rs`（DOC 子基板のバスの線 `DocLines`）、`video.rs`（映像の線 `VideoBend`）、`console.rs`（`System::apply_bends`・`bend`）。仕様書 §11 のベンド点の表と、DR-011、DR-034、DR-035、DR-063、DR-065、DR-223。
 
 | ベンド点 | 実装での扱い | 理由 | 影響 |
 |---|---|---|---|
@@ -504,6 +504,9 @@ Audio IN（DR-129）
 | 同期化の段 | `sync doc 1`：DOC の E の 1 段目（74ALS74）を飛ばし、P2A の 2 段目と、E の立下りを使う P2A と HACK の 3 つの登録が E を直接取る。`sync acrtc 1`・`sync acrtc 0`：ACRTC の DREQ・DTACK の段を 1 つか 2 つ飛ばす（0 段では DONE も直接取る）。`sync normal` で戻す。個体と温度は `dram unit`・`dram temp` | 仕様書 §11、DR-088。模型は §03 の「同期化の FF とメタステーブル」 | DOC：本体のクロックでは変わらない。外部のクロック（約 8.07 MHz、20 万スロット、E の立下り約 5 万回）では、3 つの登録が個体 0 で約 40 回、個体 3 で約 7,200 回食い違う。食い違うと、どれかが立下りを E の 1 周期遅れて知るか、16 MHz の 1 クロック離れて 2 回知り、68000 と P2A が同じ窓を取りうる（バスの衝突は作らず、両方のアクセスを行う [V]）。ACRTC：16 語の DWT のアクセスの計が 48 スロットから 43（1 段）、45（0 段）に縮み、語は正しく届く |
 | DOC 出力の片側（SIG± のジャンパ） | `sig one` で SIG− の I/V を切り、SIG+ だけを S/H に通す。`--doc-sig one` は短い形 | DR-011、§03 の「音声のアナログの段」 | 振幅が半分になり、音量の特性（§03 の「SIG± の配線」）に比例した直流が乗る。直流は結合容量で切れるが、音量の包絡の変化は低い音として残る |
 | 映像のクロック | 21.47727 MHz の周期を替える（`clock video HZ`、0 で止める）。2CLK はその 4 倍で、HSYNC・VSYNC・色副搬送波・パレットの写しの始まり・ACRTC のアクセスの待ちが一緒に動く（写しそのものは 16 MHz の縁で 4.0 µs。DR-162）。速くするときは次の立上りを新しい周期の内に寄せ、遅くするときは決まっている次の立上りから新しい周期で数える [P]。止めている間も ACRTC の中の状態は保つ [V]。Bend モードの間は Main RAM と VRAM の保持を追跡する。画面は機械の外のテレビの模型を通す | 仕様書 §11、DR-035 (1)・(5)、DR-026、DR-052、DR-072 | 下の一覧。DOC・DSP・ADPCM・音声のクロックと違い、値は周波数（mHz）で持ち、機械は時刻の単位（約 66 ps）に丸めた周期で動く |
+| 表示のデータ線 | `vdata D3=0,D4=D5,D5=D4,D12=Z`。表示のラッチ（74LS377×2）の D 入力 D0〜D15 ごとに、そのまま、固定、入替え、浮かせ。`vdata normal` で戻す。VRAM から表示に読んだ語（アクセス時間の崩れの後）を、ラッチに入る前に通す。浮かせは通るたびに 16 bit の LFSR [P] | 仕様書 §11、DR-223。数え方は DR-063 と同じ | VRAM と描画は変わらず、映る絵だけが崩れる。1 語は 4 画素なので、D3 と D4 の入替えは隣の画素の間で bit が入れ替わる |
+| RGB の線 | `rgb R3=B3,B3=R3,G0=1`。パレットの出力から抵抗の DAC の入力までの 12 本（R0〜R3・G0〜G3・B0〜B3。`$0RGB` の bit の順）。表示の区間の画素だけに効く（ブランキングの黒は DAC の後で落とす [P]）。浮かせた線がなければ 4096 の表を引き、あれば画素ごとに LFSR で決め、そのときは速い道（`run_plain`）を使わない | 仕様書 §11、DR-223 | R と B の入替え、色の段の固定（黒も上がる）、浮かせた線の色の粒 |
+| ACRTC のデータ線 | `acrtcbus D0=Z,D15=0`。ACRTC のデータのピン DB0〜DB15。68000 のレジスタの読み書きと、DMA の語の両方の向きが通る。受け手の側で数える（書込みは ACRTC、読出しは 68000・Fabric）| 仕様書 §11、DR-223 | 描画の命令・番地・値が化け、絵が暴れる。FIFO の語数が狂うと ACRTC が止まることがある。設定は `VideoBend` に置き、ブリッジの構造体は大きくしない |
 | 規約違反（DR-016、DR-030） | 両方のモードで実行する。警告はホストが通常モードのときだけ出す | DR-065 | — |
 
 映像のクロックの模型（コードは `vclock.rs`、`tv.rs`、`acrtc.rs`、`console.rs`）：
@@ -753,6 +756,18 @@ SST と合わない 5735 件の内訳（§03 の [V] の行）：
 | 速い CLK | `access_time.rs` の `an_overclocked_doc_reads_the_high_address_byte` | DR-083：20 MHz（tCAC に 0 ns）で、頁 $12 の表は $12 を読んで鳴り続け、頁 0 の表は 0 を読んで止まる。一部の bit が間に合わない周波数では、頁 $FF の表の間に合わない bit が 1 | 合格 |
 | 際 | `access_time.rs` の `the_marginal_band_fizzes_and_survives_a_snapshot` | 個体 0 の DOC の際（12.409 MHz で際の bit $08）で、際の bit は 0 と 1 の両方が出て、ほかの bit は決まった値。途中で保存して戻すと、同じ列を読み続ける（`AccessTime` と子基板ごと） | 合格 |
 | 保存 | `snapshot_round_trip_with_bent_lines_and_decay` | テストピン（浮かせを含む）、CLK 200 kHz、90 °C、Bend モードで 30 ms 動かした途中で保存して戻すと、同じ子基板の状態で続く | 合格 |
+
+映像の線（DR-223）の試験は `emulator/crates/board/tests/video_lines.rs` と、`bend.rs` の単体の試験（`bus_lines_route_tie_swap_and_float`・`video_line_commands`）。画面は 16 色のパレットと、語 i を i×$1357 にした VRAM の案B（256×192、4bpp）。
+
+| 分野 | テスト | 判定基準 | 状況 |
+|---|---|---|---|
+| 線の模型 | `bus_lines_route_tie_swap_and_float` | R と B の 4 本ずつの入替えと G0＝1 で $0F20 が $003F。バスより上の bit はそのまま。自分の線につなぐのは手を加えていないのと同じ。浮かせは保存した写しと同じ列で、0 と 1 が出る。ほかのバスの名前と形の違う指定は誤り | 合格 |
+| 命令 | `video_line_commands` | `vdata`・`rgb`・`acrtcbus` が設定に入り、まとめの表示に出る。`normal` と `factory` で工場出荷に戻る | 合格 |
+| 表示のデータ線 | `display_data_lines_change_the_picture_but_not_vram` | 各画素の bit 0（D0・D4・D8・D12）を GND にすると、通常モードでは変わらず、Bend モードでは表示の区間の画素がみなパレットの偶数番の色になり（4 分の 1 より多くが変わる）、表示の外と VRAM は変わらない。通常モードに戻すと元の絵 | 合格 |
+| 入替え | `swapped_display_lines_move_bits_between_neighbouring_pixels` | D3 と D4 の入替えで、左の画素の bit 3 と右の画素の bit 0 が入れ替わる（表示の全部の組） | 合格 |
+| 浮かせ | `a_floating_display_line_sprinkles_the_picture` | D0 を浮かせると、各画素は元の色か bit 0 の違う色で、フレームごとに 1000 画素より多くが変わり、1000 画素より多くが元の色 | 合格 |
+| RGB の線 | `rgb_lines_swap_red_and_blue_inside_the_display_only` | R と B の入替えは表示の区間だけで、外は変わらない。G3＝1 で表示の区間の全部の画素に $080 が立つ（黒も）。R3 を浮かせると、ほかの 11 本は元のままで、R3 の 1 は 5000 画素より多く、全部より 5000 少ない | 合格 |
+| ACRTC のデータ線 | `acrtc_data_lines_bend_register_reads_and_writes` | D15＝1・D0＝D1 で状態のレジスタの読出しが bit 15 が 1、bit 0 が元の bit 1 になり、戻すと元の値。案B の設定の前に D1＝0・D9＝1 にすると、レジスタの番号と値が化けて絵が変わる | 合格 |
 
 ### 同期化の FF とメタステーブル（DR-088）
 

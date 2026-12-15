@@ -46,7 +46,7 @@ use crate::dram::{Dram, DramEnv};
 use crate::fabric::{Access, Dir, PortReply};
 use crate::sync::{CalmHint, Family, Line, Reg, SETTLE, Span, SyncFf};
 use crate::vclock::{self, TrackedVram};
-use crate::video::{VIRQ_HBL_EN, VIRQ_VBL_EN, Video};
+use crate::video::{VIRQ_HBL_EN, VIRQ_VBL_EN, Video, VideoBend};
 use fc85_chips::hd63484::{Hd63484, Vram};
 use fc85_core::time::{Clock, PERIOD_2CLK, PERIOD_16M, PERIOD_21M, SLOT, Time};
 use serde::{Deserialize, Serialize};
@@ -302,6 +302,15 @@ pub struct AcrtcBridge {
     /// HDL の模型に渡すブリッジの記録（DR-168）。`Some` の間だけ取る。保存には入れない。
     #[serde(skip)]
     pub probe: Option<Box<BridgeProbe>>,
+}
+
+/// ACRTC のデータのピン DB0–DB15 を通った語（DR-223。設定は `Video::bend` に置く）。
+#[inline(always)]
+fn db_route(bend: &mut Option<Box<VideoBend>>, v: u16) -> u16 {
+    match bend {
+        Some(b) => b.data(v),
+        None => v,
+    }
 }
 
 fn board_21m() -> Time {
@@ -858,7 +867,7 @@ impl AcrtcBridge {
             let v = if self.bus_write {
                 0
             } else {
-                self.acrtc.dma_data()
+                db_route(&mut self.video.bend, self.acrtc.dma_data())
             };
             self.reply = Some((v, done));
             self.reply_edge = q as u8;
@@ -959,8 +968,8 @@ impl AcrtcBridge {
             && c.t1.is_some_and(|t1| t1 <= e)
         {
             match c.write {
-                Some(v) => self.acrtc.write(c.rs, v),
-                None => c.read = self.acrtc.read(c.rs),
+                Some(v) => self.acrtc.write(c.rs, db_route(&mut self.video.bend, v)),
+                None => c.read = db_route(&mut self.video.bend, self.acrtc.read(c.rs)),
             }
             c.done = true;
             let ev = BridgeEvent::Take {
@@ -972,7 +981,12 @@ impl AcrtcBridge {
             self.note(ev);
         }
         let dack = self.dack.value(e.saturating_sub(T_DAKS));
-        self.acrtc.set_dack(dack, self.bus_write, self.bus_data);
+        let data = if dack && self.bus_write {
+            db_route(&mut self.video.bend, self.bus_data)
+        } else {
+            self.bus_data
+        };
+        self.acrtc.set_dack(dack, self.bus_write, data);
         if self.dram.tracking() || self.vram_read.bits() | self.vram_write.bits() != 0 {
             self.tick_tracked(e);
         } else {
