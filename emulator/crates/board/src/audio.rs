@@ -18,6 +18,7 @@
 //!   q2(h−1) と q0(h) の拍がスロット h に入り、N＝1 では取り込まない（2 つずつ打ち消す）。`FabricPorts` が
 //!   `run_split` で数える。
 
+use crate::bend::BusLines;
 use crate::fifo::Fifo;
 use fc85_core::time::{Clock, PERIOD_8M, PERIOD_16M, Time};
 use serde::{Deserialize, Serialize};
@@ -135,6 +136,13 @@ impl AudioClock {
     }
 }
 
+/// ベンドした DAC の線を通す（熱い道に入れない）。
+#[cold]
+#[inline(never)]
+fn bent_out(l: &mut BusLines, v: u16) -> u16 {
+    l.route(u32::from(v)) as u16
+}
+
 /// スロットの頭から、74S175 が BTG を取る時刻のうち DSQ が見るもの（q1＋15 ns。PH0↑）。
 pub const DAC_SIGMA: Time = PERIOD_16M + 227;
 
@@ -152,6 +160,10 @@ pub struct MainDac {
     /// CTRL の DIRECT（DR-053）：拍で FIFO を読まず、CPU が DATA に書いた値を出す。
     #[serde(default)]
     pub direct: bool,
+    /// ラッチ（74LS298×4）と HA17408×2 の間の線のベンド（`dac`、DR-225）。手を加えていなければ `None`。
+    /// ラッチの値（`latch`、DATA の読出し）は変わらず、DAC が受ける値（`out`）だけが変わる。
+    #[serde(default)]
+    pub lines: Option<Box<BusLines>>,
 }
 
 impl MainDac {
@@ -170,6 +182,15 @@ impl MainDac {
         } else {
             self.underrun = true;
             self.underruns += 1;
+        }
+    }
+
+    /// DAC が受ける語（上位 byte が L、下位 byte が R）。浮かせた線は読むたびに値が変わる。
+    #[inline]
+    pub fn out(&mut self) -> u16 {
+        match &mut self.lines {
+            None => self.latch,
+            Some(l) => bent_out(l, self.latch),
         }
     }
 

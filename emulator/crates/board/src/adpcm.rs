@@ -20,11 +20,14 @@
 //! - TRIGGER 5 は V̄C̄K̄ のピンのレベル（DR-018）。
 //! - S1＝S2＝H（V̄C̄K̄ が入力になる Bend のモード）では V̄C̄K̄ を駆動しないので、取込みは起きない [V]。
 //! - CTRL は構造体の値で持つ（ビットは console.rs の窓）。
+//! - Bend モードの MSM5205 のソケットの線（`adpcm`、DR-225）：アダプタは元の値のまま動き、MSM5205 の D3〜D0 と
+//!   RESET だけが線を通った値を受ける。浮かせた線は、ニブルを置くたびと CTRL を書いたときに値を決める [P]。
 //! - DA OUT（段階 4、analog.rs の入力）：V̄C̄K̄ の立下りから 2 クロック（5.2 µs）後に、そのときの DAC の符号
 //!   （前の周期に取り込んだニブルを復号した値）に変わる（台帳 MSM5205.md §3.2 の図。段数は [V]）。取込みは
 //!   立下りの 6 クロック後なので、取り込んだ値が DA OUT に出るのは、次の周期の立下りの 2 クロック後
 //!   （8 kHz で 44 クロック、114.6 µs 後）。デジタルの出力（DR-054）は遅れのない `dac_code` のまま。
 
+use crate::bend::BusLines;
 use crate::fifo::Fifo;
 use fc85_chips::msm5205::{Edge, Msm5205};
 use fc85_core::time::{Clock, PERIOD_16M, PERIOD_384K, SLOT, Time};
@@ -104,6 +107,18 @@ pub struct AdpcmPort {
     /// DA OUT が変わるまでの残りのクロック数（0 は待っていない）。
     #[serde(default)]
     da_wait: u8,
+    /// MSM5205 のソケットの D0〜D3 と RESET の線のベンド（`adpcm`、DR-225）。手を加えていなければ `None`。
+    #[serde(default)]
+    bend: Option<Box<AdpcmBend>>,
+}
+
+/// MSM5205 のソケットの線（DR-225）。アダプタ（ANB・APS・CTRL のラッチ）は元の値のまま動き、MSM5205 だけが
+/// 線を通った値を受ける。値は bit 0〜3 がニブル、bit 4 が RESET（`bend::ADPCM_PINS`）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct AdpcmBend {
+    lines: BusLines,
+    /// アダプタが D3〜D0 に置いたニブル（線を通る前）。
+    nibble: u8,
 }
 
 impl Default for AdpcmPort {
@@ -129,6 +144,7 @@ impl AdpcmPort {
             da_out: 0,
             da_at: 0,
             da_wait: 0,
+            bend: None,
         };
         a.set_ctrl(AdpcmCtrl::default());
         a
@@ -146,6 +162,41 @@ impl AdpcmPort {
         if ctrl.reset {
             self.second = false;
         }
+        if self.bend.is_some() {
+            self.drive_pins(None);
+        }
+    }
+
+    /// MSM5205 のソケットの線（DR-225。`None` は挿したまま）。
+    pub fn set_lines(&mut self, lines: Option<BusLines>) {
+        let nibble = self
+            .bend
+            .as_ref()
+            .map_or_else(|| self.msm.data(), |b| b.nibble);
+        self.bend = lines.map(|lines| Box::new(AdpcmBend { lines, nibble }));
+        if self.bend.is_some() {
+            self.drive_pins(None);
+        } else {
+            self.msm.set_data(nibble);
+            self.msm.set_reset(self.ctrl.reset);
+        }
+    }
+
+    /// 線を通した D3〜D0 と RESET を MSM5205 に入れる（`nibble` はアダプタが新しく置いたニブル）。浮かせた線は
+    /// ここで値を決める（ニブルを置くたびと、CTRL を書いたとき）。
+    #[cold]
+    #[inline(never)]
+    fn drive_pins(&mut self, nibble: Option<u8>) {
+        let Some(b) = self.bend.as_mut() else {
+            return;
+        };
+        if let Some(n) = nibble {
+            b.nibble = n & 0x0F;
+        }
+        let v = u32::from(b.nibble) | (u32::from(self.ctrl.reset) << 4);
+        let o = b.lines.route(v);
+        self.msm.set_data((o & 0x0F) as u8);
+        self.msm.set_reset(o & 0x10 != 0);
     }
 
     /// 発振の周期（既定は 384 kHz）。
@@ -232,6 +283,9 @@ impl AdpcmPort {
     fn act(&mut self, fifo: &mut Fifo) {
         if self.ctrl.reset {
             self.second = false;
+            if self.bend.is_some() {
+                self.drive_pins(None);
+            }
             return;
         }
         let nibble = if self.second {
@@ -256,7 +310,11 @@ impl AdpcmPort {
             self.other = other;
             first
         };
-        self.msm.set_data(nibble);
+        if self.bend.is_some() {
+            self.drive_pins(Some(nibble));
+        } else {
+            self.msm.set_data(nibble);
+        }
         self.second = !self.second;
     }
 }

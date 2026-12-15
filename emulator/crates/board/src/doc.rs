@@ -73,7 +73,7 @@
 use crate::access::{AccessTime, Path};
 use crate::acrtc::T_OUT;
 use crate::analog::{ADC_IDLE_CODE, Hold, SigWiring, sh_alpha_q16};
-use crate::bend::Wire;
+use crate::bend::{BusLines, Wire};
 use crate::dram::{Dram, DramEnv};
 use crate::fabric::{Access, Dir, PortReply};
 use crate::sync::{Family, Line, Reg, SETTLE, Span, SyncFf};
@@ -554,6 +554,17 @@ pub struct DocBoard {
     /// 試験の記録（DR-177）。既定は `None`。
     #[serde(skip)]
     pub trace: Option<DocTrace>,
+    /// DOC の CA0〜CA3（出力段のマルチプレクサの番地）の線のベンド（`docca`、DR-225）。手を加えていなければ
+    /// `None`。
+    #[serde(default)]
+    ca_lines: Option<Box<BusLines>>,
+}
+
+/// ベンドした CA の線を通す（熱い道に入れない）。
+#[cold]
+#[inline(never)]
+fn bent_channel(l: &mut BusLines, ca: u8) -> usize {
+    (l.route(u32::from(ca & 15)) & 15) as usize
 }
 
 fn default_sh_alpha() -> u32 {
@@ -662,6 +673,27 @@ impl DocBoard {
             dram: wave_dram(),
             wave_time: AccessTime::default(),
             trace: None,
+            ca_lines: None,
+        }
+    }
+
+    /// DOC の CA0〜CA3 の線（DR-225。`None` は何もつながない）。出力段のマルチプレクサが受ける番地だけが
+    /// 変わり、DOC のレジスタの CA は変わらない。
+    pub fn set_ca_lines(&mut self, lines: Option<BusLines>) {
+        self.ca_lines = lines.map(Box::new);
+    }
+
+    /// CA の線をベンドしたときのストローブ（熱い道に入れない）。
+    #[cold]
+    #[inline(never)]
+    fn bent_strobe(&mut self, t: Time, tick: &fc85_chips::es5503::Tick) {
+        let Some(l) = self.ca_lines.as_deref_mut() else {
+            return;
+        };
+        let c = bent_channel(l, tick.channel);
+        self.chan[c] = tick.sig;
+        if let Slot::Osc { n, .. } = tick.slot {
+            self.sample_hold(t, c, tick.sig, n);
         }
     }
 
@@ -1164,10 +1196,14 @@ impl DocBoard {
         }
         self.last_sig = tick.sig;
         if tick.strobe {
-            let c = usize::from(tick.channel & 15);
-            self.chan[c] = tick.sig;
-            if let Slot::Osc { n, .. } = tick.slot {
-                self.sample_hold(t, c, tick.sig, n);
+            if self.ca_lines.is_none() {
+                let c = usize::from(tick.channel & 15);
+                self.chan[c] = tick.sig;
+                if let Slot::Osc { n, .. } = tick.slot {
+                    self.sample_hold(t, c, tick.sig, n);
+                }
+            } else {
+                self.bent_strobe(t, &tick);
             }
         }
         for (s, &c) in self.chan_sum.iter_mut().zip(&self.chan) {

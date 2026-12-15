@@ -163,6 +163,15 @@ pub struct Bends {
     /// VSY の HSYNC・VSYNC の入力（`csync`、DR-224）。
     #[serde(default)]
     pub csync: CsyncPins,
+    /// 本体 DAC のラッチ（74LS298×4）と HA17408×2 の間の 16 本（`dac`、DR-225）。
+    #[serde(default)]
+    pub dac: BusLines,
+    /// MSM5205 のソケットの D0〜D3 と RESET（`adpcm`、DR-225）。
+    #[serde(default)]
+    pub adpcm: BusLines,
+    /// DOC のチャネルの番号のピン CA0〜CA3（S/H のマルチプレクサの番地、`docca`、DR-225）。
+    #[serde(default)]
+    pub doc_ca: BusLines,
 }
 
 impl Bends {
@@ -180,6 +189,9 @@ impl Bends {
             && self.rgb.is_normal()
             && self.acrtc_db.is_normal()
             && self.csync == CsyncPins::default()
+            && self.dac.is_normal()
+            && self.adpcm.is_normal()
+            && self.doc_ca.is_normal()
     }
 
     /// 1 行の命令で設定を変える。形は次のとおり（大文字・小文字は区別しない）。
@@ -201,6 +213,9 @@ impl Bends {
     /// - `vdata D3=0,D4=D5,D5=D4,D12=Z`：表示のラッチの D 入力（D0〜D15。`normal` で戻す。DR-223）
     /// - `rgb R3=B3,B3=R3,G0=1`：エンコーダの前の RGB の線（R0〜R3・G0〜G3・B0〜B3。DR-223）
     /// - `acrtcbus D0=Z,D15=0`：ACRTC のデータのピン DB0〜DB15（D0〜D15。DR-223）
+    /// - `dac L7=0,R0=Z,L0=R0`：本体 DAC のラッチと HA17408 の間の線（L0〜L7・R0〜R7。`normal` で戻す。DR-225）
+    /// - `adpcm D3=RESET,RESET=Z`：MSM5205 のソケットの D0〜D3 と RESET（DR-225）
+    /// - `docca CA0=CA1,CA3=0`：DOC のチャネルの番号のピン CA0〜CA3（DR-225）
     /// - `factory`：設定を全部工場出荷に戻す（モードは変えない）
     pub fn command(&mut self, line: &str) -> Result<(), String> {
         let line = line.trim();
@@ -223,6 +238,9 @@ impl Bends {
             "vdata" => self.vdata.parse(rest, &D16_PINS)?,
             "rgb" => self.rgb.parse(rest, &RGB_PINS)?,
             "acrtcbus" => self.acrtc_db.parse(rest, &D16_PINS)?,
+            "dac" => self.dac.parse(rest, &DAC_PINS)?,
+            "adpcm" => self.adpcm.parse(rest, &ADPCM_PINS)?,
+            "docca" => self.doc_ca.parse(rest, &DOCCA_PINS)?,
             "clock" => {
                 let mut f = rest.split_whitespace();
                 let (Some(which), Some(hz)) = (f.next(), f.next()) else {
@@ -372,7 +390,7 @@ impl Bends {
             }
             _ => {
                 return Err(format!(
-                    "知らない命令（mode・char・clock・fifo・sig・dram・docbus・sync・vdata・rgb・acrtcbus・csync・factory）: {line}"
+                    "知らない命令（mode・char・clock・fifo・sig・dram・docbus・sync・vdata・rgb・acrtcbus・csync・dac・adpcm・docca・factory）: {line}"
                 ));
             }
         }
@@ -443,6 +461,9 @@ impl Bends {
             (&self.vdata, "表示のデータ線"),
             (&self.rgb, "RGB の線"),
             (&self.acrtc_db, "ACRTC のデータ線"),
+            (&self.dac, "本体 DAC の線"),
+            (&self.adpcm, "MSM5205 の線"),
+            (&self.doc_ca, "DOC のチャネルの線"),
         ] {
             if !lines.is_normal() {
                 v.push(name.into());
@@ -616,6 +637,14 @@ pub const D16_PINS: [&str; 16] = [
 pub const RGB_PINS: [&str; 12] = [
     "B0", "B1", "B2", "B3", "G0", "G1", "G2", "G3", "R0", "R1", "R2", "R3",
 ];
+/// 本体 DAC のラッチと HA17408 の間の線（`dac`）の名前（ラッチの語の bit の順：下位 byte が R、上位が L）。
+pub const DAC_PINS: [&str; 16] = [
+    "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7",
+];
+/// MSM5205 のソケットの D0〜D3 と RESET（`adpcm`）。値は bit 0〜3 がニブル、bit 4 が RESET。
+pub const ADPCM_PINS: [&str; 5] = ["D0", "D1", "D2", "D3", "RESET"];
+/// DOC のチャネルの番号のピン CA0〜CA3（`docca`）。
+pub const DOCCA_PINS: [&str; 4] = ["CA0", "CA1", "CA2", "CA3"];
 
 /// 1 本のバスのソケットのピンのつなぎ方（DR-223）。受け手のピン k に `wires[k]` が来る（`DocLines`・
 /// `RomLines` と同じ数え方）。`wires` が空なら手を加えていない。浮かせた線は、通るたびに 16 bit の LFSR で
@@ -955,6 +984,33 @@ mod tests {
         b.command("factory").unwrap();
         assert!(b.is_factory());
         for bad in ["vdata D16=0", "rgb X0=1", "acrtcbus D0"] {
+            assert!(b.command(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn audio_line_commands() {
+        let mut b = Bends::default();
+        b.command("dac L7=0,R0=Z").unwrap();
+        b.command("ADPCM d3=reset,RESET=1").unwrap();
+        b.command("docca CA0=CA1,CA1=CA0").unwrap();
+        assert!(!b.is_factory());
+        let s = b.summary();
+        for n in ["本体 DAC の線", "MSM5205 の線", "DOC のチャネルの線"] {
+            assert!(s.contains(n), "{s}");
+        }
+        assert_eq!(b.dac.wires[15], Wire::Low);
+        assert_eq!(b.dac.wires[0], Wire::Float);
+        assert_eq!(b.adpcm.wires[3], Wire::Line(4));
+        assert_eq!(b.adpcm.wires[4], Wire::High);
+        assert_eq!(b.doc_ca.wires[..2], [Wire::Line(1), Wire::Line(0)]);
+        // ニブル 8（D3 が 1）、RESET 0 を入れると、D3 は RESET の線の 0 になり、RESET は +5 V の 1
+        assert_eq!(b.adpcm.route_fixed(0x08), 0x10);
+        b.command("dac normal").unwrap();
+        b.command("adpcm normal").unwrap();
+        b.command("docca normal").unwrap();
+        assert!(b.is_factory());
+        for bad in ["dac L8=0", "adpcm D4=1", "docca CA4=0", "adpcm RESET"] {
             assert!(b.command(bad).is_err(), "{bad}");
         }
     }

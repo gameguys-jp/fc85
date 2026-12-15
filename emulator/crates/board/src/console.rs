@@ -1450,8 +1450,9 @@ impl System {
             l /= 4;
             r /= 4;
         } else {
-            l += (i32::from(p.main_dac.left()) - 128) << 7;
-            r += (i32::from(p.main_dac.right()) - 128) << 7;
+            let o = p.main_dac.out();
+            l += (i32::from((o >> 8) as u8) - 128) << 7;
+            r += (i32::from(o as u8) - 128) << 7;
         }
         let a = i32::from(p.adpcm_port.msm.dac_code()) << 3;
         l += a / 2;
@@ -1475,11 +1476,8 @@ impl System {
             }
             let p = &mut self.ports;
             let a = &mut self.analog;
-            for (h, u) in a
-                .dac
-                .iter_mut()
-                .zip([p.main_dac.left(), p.main_dac.right()])
-            {
+            let o = p.main_dac.out();
+            for (h, u) in a.dac.iter_mut().zip([(o >> 8) as u8, o as u8]) {
                 let v = i64::from(u) - 128;
                 if v != h.value() {
                     let at = p.audio.beat_at().filter(|&b| b + TICK > t).unwrap_or(t);
@@ -1565,6 +1563,17 @@ impl System {
         });
         p.adpcm_port.set_input_period(adpcm);
         p.audio.set_input_period(audio);
+        // 音の線（DR-225）：通常モードは何もつながない
+        let b = &self.bends;
+        p.main_dac.lines = if on {
+            b.dac.active().map(Box::new)
+        } else {
+            None
+        };
+        p.adpcm_port
+            .set_lines(if on { b.adpcm.active() } else { None });
+        p.doc_board
+            .set_ca_lines(if on { b.doc_ca.active() } else { None });
         let pins = if on {
             self.bends.fifos
         } else {

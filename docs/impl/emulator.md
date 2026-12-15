@@ -491,7 +491,7 @@ Audio IN（DR-129）
 
 ### ベンド点と Bend モード
 
-コードは `emulator/crates/board/src/bend.rs`（設定 `Bends`、文字 ROM の線 `RomLines`、どのバスにも使う線の模型 `BusLines`）、`fifo.rs`（テストピン）、`analog.rs`（`SigWiring`）、`doc.rs`（DOC 子基板のバスの線 `DocLines`）、`video.rs`（映像の線 `VideoBend`）、`console.rs`（`System::apply_bends`・`bend`）。仕様書 §11 のベンド点の表と、DR-011、DR-034、DR-035、DR-063、DR-065、DR-223。
+コードは `emulator/crates/board/src/bend.rs`（設定 `Bends`、文字 ROM の線 `RomLines`、どのバスにも使う線の模型 `BusLines`）、`fifo.rs`（テストピン）、`analog.rs`（`SigWiring`）、`doc.rs`（DOC 子基板のバスの線 `DocLines`）、`video.rs`（映像の線 `VideoBend`）、`audio.rs`・`adpcm.rs`・`doc.rs`（音の線）、`console.rs`（`System::apply_bends`・`bend`）。仕様書 §11 のベンド点の表と、DR-011、DR-034、DR-035、DR-063、DR-065、DR-223、DR-225。
 
 | ベンド点 | 実装での扱い | 理由 | 影響 |
 |---|---|---|---|
@@ -509,6 +509,9 @@ Audio IN（DR-129）
 | ACRTC のデータ線 | `acrtcbus D0=Z,D15=0`。ACRTC のデータのピン DB0〜DB15。68000 のレジスタの読み書きと、DMA の語の両方の向きが通る。受け手の側で数える（書込みは ACRTC、読出しは 68000・Fabric）| 仕様書 §11、DR-223 | 描画の命令・番地・値が化け、絵が暴れる。FIFO の語数が狂うと ACRTC が止まることがある。設定は `VideoBend` に置き、ブリッジの構造体は大きくしない |
 | 同期の入力 | `csync hsync=1 vsync=0` の形（値は 0・1・z・normal）、`csync normal`。VSY の HSYNC・VSYNC の入力のピン。テレビの模型（`tv.rs`）だけが見る（`System::csync_pins`）：VSYNC を H にすると垂直が自走し、水平と色はそのまま。HSYNC を H にすると水平が自走し、色を消す。どちらかを L にすると同期がない | 仕様書 §11、DR-224。CSYNC・BFP は video.md §06 の VSY の式から | 機械の中（ラスタの番号、割込み、リフレッシュ）は変わらない。映像入力基板の輪は追従しない（OI-141） |
 | 色副搬送波 | `clock sc HZ`（0 で止める、`off` で ÷6 に戻す）。値は mHz で持ち、テレビの模型の色の引込みだけが見る（`System::subcarrier_hz`） | 仕様書 §11、DR-224 | 同期と画素は変わらない。コンポジットの鎖（DR-141）は、色相が 0 でなくなるとテレビの模型に戻る |
+| 本体 DAC の線 | `dac L7=0,R0=Z,L0=R0`。ラッチの語の 16 本（R0〜R7 が下位 byte、L0〜L7 が上位 byte）。DAC が受ける値（`MainDac::out`）だけを通し、`latch`（DATA の読出し）は変わらない。LINE の刻み（192 kHz）とデジタルの標本の両方が `out` を読み、浮かせた線はそれぞれで LFSR を引く [P] | 仕様書 §11、DR-225 | 子基板がないときだけ聞こえる。浮かせた下位の線は細かい雑音、上位の線は大きな雑音になる |
+| MSM5205 の線 | `adpcm D3=RESET,RESET=Z`。ソケットの D0〜D3 と RESET の 5 本（値の bit 4 が RESET）。アダプタ（ANB・APS・CTRL）は元の値のまま動き、MSM5205 だけが線を通った値を受ける。値を決めるのは、アダプタがニブルを置くたびと CTRL を書いたとき（浮かせた線はそこで LFSR を引く）[P] | 仕様書 §11、DR-225。MSM5205 は取込みのたびに RESET のレベルを見る（台帳 MSM5205.md） | RESET を +5 V にすると、FIFO は減り続けて音は黙る。`normal` に戻すと、アダプタが置いていたニブルと CTRL の RESET がそのまま入る |
+| DOC のチャネルの線 | `docca CA0=CA1,CA3=0`。CSTRB̄ の S/H の番号（CA0〜CA3）だけを通し、DOC のレジスタの CA は変わらない | 仕様書 §11、DR-225 | 偶数は L、奇数は R に足すので、CA0 の固定・浮かせは左右を動かす |
 | 規約違反（DR-016、DR-030） | 両方のモードで実行する。警告はホストが通常モードのときだけ出す | DR-065 | — |
 
 映像のクロックの模型（コードは `vclock.rs`、`tv.rs`、`acrtc.rs`、`console.rs`）：
@@ -774,6 +777,16 @@ SST と合わない 5735 件の内訳（§03 の [V] の行）：
 | HSYNC の入力 | `video_sync.rs` の `a_tied_hsync_input_tears_the_picture_but_keeps_it_upright` | HSYNC＝1 は、水平が自走、垂直が同期、色を消し、絵は全部灰色。HSYNC＝0・VSYNC＝0 はどちらも同期がない | 合格 |
 | 色副搬送波 | `video_sync.rs` の `an_external_subcarrier_moves_the_colour_but_not_the_sync` | 3579545.4545 Hz は工場出荷と同じ。＋200 Hz は色相 asin(0.4)＝23.58°で同期はそのまま。3580100 Hz（＋554.55 Hz）は唸り √(554.55²−500²)＝239.83 Hz。0 は色を消す。映像のクロック 22 MHz（水平は＋382 Hz で同期）でも、副搬送波を水晶どおりにすれば色相 0 で色が残り、÷6 に戻すと消える。通常モードは ÷6 | 合格 |
 | ACRTC のデータ線 | `acrtc_data_lines_bend_register_reads_and_writes` | D15＝1・D0＝D1 で状態のレジスタの読出しが bit 15 が 1、bit 0 が元の bit 1 になり、戻すと元の値。案B の設定の前に D1＝0・D9＝1 にすると、レジスタの番号と値が化けて絵が変わる | 合格 |
+
+音の線（DR-225）の試験は `emulator/crates/board/tests/audio_lines.rs` と、`bend.rs` の単体の試験（`audio_line_commands`）。
+
+| 分野 | テスト | 判定基準 | 状況 |
+|---|---|---|---|
+| 命令 | `audio_line_commands` | `dac`・`adpcm`・`docca` が設定に入り、まとめの表示に出る。RESET を D3 につなぎ +5 V を RESET に入れると、ニブル 8 が RESET だけ 1 の値になる。`normal` で工場出荷に戻る。ほかのピンの名前と形の違う指定は誤り | 合格 |
+| 本体 DAC の線 | `dac_lines_change_what_the_dac_hears_but_not_the_latch` | DIRECT の $C020 で、通常モードは変わらず、Bend モードで L7＝0・R6＝1 はデジタルの出力が (−64, −32)×128、ラッチは $C020 のまま。L と R の上位 4 本の入替えで (L, R)＝($20, $C0)。R0 を浮かせると R は −96 と −95 の両方が出て、ほかは出ない。`factory` で元どおり | 合格 |
+| MSM5205 のデータ線 | `msm5205_data_lines_bend_the_nibbles` | $99 で D3＝0 にすると、取り込むニブルが 9 から 1 になり、復号した値は負から正に変わる。D0 と D3 の入替えで $33 のニブルは 10 | 合格 |
+| MSM5205 の RESET | `msm5205_reset_pin_holds_or_follows_a_data_line` | RESET＝1 は FIFO が減り続けて符号が 0 のまま。RESET＝D0 はニブル 7 で 0 のまま、6 で動く。浮かせると、符号が 0 に戻る取込みが挿したままより 20 回より多い。戻すとアダプタのニブル 6 が入る | 合格 |
+| DOC のチャネルの線 | `doc_channel_lines_move_the_voice_to_another_sample_hold` | CA＝2 の声が、CA1＝0・CA0＝1 で S/H 1 に移り（2 は 0 のまま）、DOC のレジスタの CA は 2 のまま。CA0 を浮かせると S/H 2 と 3 の両方に入る | 合格 |
 
 ### 同期化の FF とメタステーブル（DR-088）
 
