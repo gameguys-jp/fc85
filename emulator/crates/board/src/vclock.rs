@@ -32,11 +32,15 @@ use fc85_core::time::{PERIOD_16M, PERIOD_21M, Time, UNITS_PER_SECOND};
 use serde::{Deserialize, Serialize};
 
 use crate::access::AccessTime;
-use crate::bend::{CsyncPins, Mode, video_period_of};
+use crate::acrtc::AcrtcBridge;
+use crate::analog::Analog;
+use crate::bend::{CsyncPins, Mode, VIDEO_CLOCK_HZ, video_period_of};
 use crate::console::System;
 use crate::dram::{Dram, DramEnv};
 use crate::video::{RASTER_H, VideoScope};
 
+/// 映像系のクロックの公称の周波数（基板の 21.47727 MHz の発振器。Hz）。
+pub const VIDEO_NOMINAL_HZ: f64 = UNITS_PER_SECOND as f64 / PERIOD_21M as f64;
 /// 色副搬送波の公称の周波数（基板の 21.47727 MHz の ÷6。Hz）。
 pub const SC_NOMINAL_HZ: f64 = UNITS_PER_SECOND as f64 / (6 * PERIOD_21M) as f64;
 
@@ -107,24 +111,50 @@ impl System {
 
     /// 色副搬送波の周波数（Hz。0 は止まっている）。Bend モードで ÷6（U163）のソケットに外の発振器をつないだ
     /// （`clock sc`、DR-224）ならその値、ほかは映像系のクロックの ÷6。発振器を音で動かす（`vco sc`、DR-227）
-    /// なら、その中心（`clock sc` がなければ公称の 3.579545 MHz）。
+    /// なら、その中心（`clock sc` がなければ公称の 3.579545 MHz）。映像系のクロックを音で動かす（`vco video`、
+    /// DR-228）なら、その中心の ÷6。
     pub fn subcarrier_hz(&self) -> f64 {
         let bend = self.bends.mode == Mode::Bend;
         match self.bends.clocks.sc {
             Some(m) if bend => m as f64 / 1000.0,
             None if bend && self.bends.vco.sc > 0 => SC_NOMINAL_HZ,
-            _ => self.video_clock_hz() / 6.0,
+            _ => match self.video_vco() {
+                Some((center, _)) => center / 6.0,
+                None => self.video_clock_hz() / 6.0,
+            },
         }
     }
 
-    /// 色副搬送波の発振器を LINE OUT の L で動かしている（`vco sc`、DR-227）なら、中心の周波数（Hz）と感度
-    /// （Hz/V）。発振器が止まっている（`clock sc 0`）か、Bend モードでなければ `None`。テレビの模型が見る。
+    /// 色副搬送波が LINE OUT の L で動いているなら、中心の周波数（Hz）と感度（Hz/V）。外の発振器を動かす
+    /// （`vco sc`、DR-227）か、÷6 のままで映像系のクロックを動かす（`vco video`、DR-228。中心と感度の ÷6）。
+    /// 外の発振器が止まっている（`clock sc 0`）か、一定の外の発振器か、Bend モードでなければ `None`。テレビの
+    /// 模型が見る。
     pub fn sc_vco(&self) -> Option<(f64, f64)> {
-        if self.bends.mode != Mode::Bend || self.bends.vco.sc == 0 {
+        let b = &self.bends;
+        if b.mode != Mode::Bend {
             return None;
         }
+        if b.clocks.sc.is_none() && b.vco.sc == 0 {
+            return self.video_vco().map(|(c, k)| (c / 6.0, k / 6.0));
+        }
         let center = self.subcarrier_hz();
-        (center > 0.0).then(|| (center, f64::from(self.bends.vco.sc)))
+        (b.vco.sc > 0 && center > 0.0).then(|| (center, f64::from(b.vco.sc)))
+    }
+
+    /// 映像系のクロックの外部入力を LINE OUT の L で動かしている（`vco video`、DR-228）なら、中心の周波数
+    /// （`clock video`、なければ 21.47727 MHz。Hz）と感度（Hz/V）。止めている（`clock video 0`）か、Bend
+    /// モードでなければ `None`。
+    pub fn video_vco(&self) -> Option<(f64, f64)> {
+        let b = &self.bends;
+        if b.mode != Mode::Bend || b.vco.video == 0 {
+            return None;
+        }
+        let center = match b.clocks.video {
+            Some(0) => return None,
+            Some(m) => m as f64 / 1000.0,
+            None => VIDEO_NOMINAL_HZ,
+        };
+        Some((center, f64::from(b.vco.video)))
     }
 
     /// VSY の HSYNC・VSYNC の入力のテストピン（`csync`、DR-224）。通常モードはソケットに挿したまま。
@@ -161,9 +191,9 @@ impl System {
         } else {
             None
         };
-        // 音と映像の混ぜ（DR-226）と、音で動かす色副搬送波（DR-227）：通常モードはどちらもつながない。テレビの
-        // 模型が見る記録（ラインの始まりと LINE OUT の L）は、つないだときに空から始める
-        let logs = on && (b.amix != [0; 3] || b.vco.sc > 0);
+        // 音と映像の混ぜ（DR-226）と、音で動かす色副搬送波・映像のクロック（DR-227、DR-228）：通常モードは
+        // どれもつながない。テレビの模型が見る記録（ラインの始まりと LINE OUT の L）は、つないだときに空から始める
+        let logs = on && (b.amix != [0; 3] || b.vco.sc > 0 || b.vco.video > 0);
         if logs != a.video.line_t.is_some() {
             a.video.line_t = logs.then(|| vec![0; RASTER_H]);
         }
@@ -191,6 +221,18 @@ impl System {
             self.main_dram.dram.stop();
         }
     }
+}
+
+/// 映像系のクロックを、今の LINE OUT の L の電圧に合わせる（`vco video`、DR-228）。`vco` は中心（Hz）と感度
+/// （Hz/V）。発振器は中心の 1/4〜4 倍で頭打ちにする [P]。周期は時刻の単位に丸める（21.47727 MHz の近くで約
+/// 30 kHz の段）。音の刻みの道から呼ぶので、`System` ごとは借りない（借りると、刻みの道で読んだ値を呼んだ後に
+/// 読み直すことになり、遅くなる）。
+#[cold]
+#[inline(never)]
+pub(crate) fn steer_video_clock(analog: &Analog, acrtc: &mut AcrtcBridge, (center, k): (f64, f64)) {
+    let (lo, hi) = VIDEO_CLOCK_HZ;
+    let f = (center + k * analog.output().0).clamp(lo.max(center / 4.0), hi.min(center * 4.0));
+    acrtc.set_video_period(video_period_of(Some((f * 1000.0).round() as u64)));
 }
 
 /// Main RAM のリフレッシュの回路（DR-026、DR-081）と保持の模型。

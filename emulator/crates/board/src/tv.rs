@@ -8,7 +8,8 @@
 //! （ACRTC のレジスタ、クロックの周期、画面の配列、時刻）から毎回絵を作る。
 //!
 //! - 水平：ラインの周波数が中心（この機械の工場出荷の 15.6998 kHz に H-HOLD を合わせた [P]）から ±500 Hz の
-//!   内なら引き込む。差に比例して絵が横にずれ、端で 4 µs [P][V]。外れると水平の発振は自走し、テレビの
+//!   内なら引き込む。差に比例して絵が横にずれ、端で 4 µs [P][V]。入力が速いと、テレビの発振は遅れて追うので
+//!   絵は左にずれる（DR-228 で向きを直した）。外れると水平の発振は自走し、テレビの
 //!   1 ラインに機械の信号の別の時刻が入る：絵は斜めの帯に裂け、帯は流れる。
 //! - 垂直：フィールドの周波数が 55〜66 Hz の内なら引き込む（垂直の発振は 55 Hz で自走し、同期はそれより速い
 //!   信号だけを引き込む [P][V]）。外れると絵が縦に流れる（帰線の黒い帯が動く）。
@@ -30,6 +31,10 @@
 //! Bend モードで色副搬送波の発振器を LINE OUT の L で動かすと（`vco sc`、DR-227）、色の引込みをラインごとに
 //! 解く（`ScVco`）。引込みの範囲の内では音の電圧に合わせて色相がずれ、外では虹の帯が回り、大きく揺らすと
 //! カラーキラーが色を消す。
+//!
+//! Bend モードで映像系のクロックを LINE OUT の L で動かすと（`vco video`、DR-228）、機械のラインの長さが
+//! ラインごとに変わるので、水平の引込みもラインごとに解く（`HVco`）。範囲の内では絵が音に合わせて横に
+//! 揺れ、外では裂ける。色副搬送波も ÷6 で動くので、色は `ScVco` で解く。
 //!
 //! 引込みと外れの間の履歴（ヒステリシス）、PLL の過渡、偏向の振幅の変化は作らない。工場出荷のクロックで
 //! 案B（HC 171、VC 262）なら、絵は画面の配列（`Video::frame`）をそのまま `rgb888` にしたものと同じ。
@@ -264,8 +269,10 @@ impl<'a> ScVco<'a> {
         let log = sys.analog.out_log.as_deref()?;
         let dot = 4 * a.video_period();
         let fr = a.acrtc.frame();
+        // 1 mHz より小さい差（浮動小数の誤差。`Tv::status` と同じ）は 0
+        let offset = center - tv.sc_center;
         Some(Self {
-            offset: center - tv.sc_center,
+            offset: if offset.abs() < 1e-3 { 0.0 } else { offset },
             k,
             range: tv.sc_range,
             kill: tv.sc_kill,
@@ -350,6 +357,196 @@ impl<'a> ScVco<'a> {
     }
 }
 
+/// 一定の色の引込み（`Tv::status`）の、テレビのラインの時刻 `t`（秒）の色相の回し（cos、sin、色の強さ）。
+/// 回さないなら `None`。
+fn static_tint(chroma: Chroma, t: f64) -> Option<(f64, f64, f64)> {
+    match chroma {
+        Chroma::Locked { hue: 0.0 } => None,
+        Chroma::Locked { hue } => Some((hue.cos(), hue.sin(), 1.0)),
+        Chroma::Beat { hz } => {
+            let ph = (hz * t).fract() * std::f64::consts::TAU;
+            Some((ph.cos(), ph.sin(), 1.0))
+        }
+        Chroma::Killed => Some((1.0, 0.0, 0.0)),
+    }
+}
+
+/// ラインの引込み `h`（DR-227）で、ドット `d` の画素 `c` の色相を回す。
+fn shade(c: [f64; 3], h: Hue, d: f64, burst_dot: f64) -> u32 {
+    if h.killed {
+        tint01(c, 1.0, 0.0, 0.0)
+    } else if h.phase == 0.0 && h.drift == 0.0 {
+        pack01(c)
+    } else {
+        let ph = h.phase + h.drift * (d - burst_dot);
+        tint01(c, ph.cos(), ph.sin(), 1.0)
+    }
+}
+
+/// 映像系のクロックを音で動かす（`vco video`、DR-228）ときの、テレビの水平の引込み。機械のラインの長さが
+/// ラインごとに変わるので、テレビの水平の発振をラインごとに進める。テレビのラインの頭 τ と、いちばん近い
+/// 機械の HSYNC の始まり s の差 e＝τ−s を比べ（のこぎり波の比較で、±`h_shift` で頭打ち）、次の周期を
+/// 自走の周期より e÷`h_shift`×（引込みの端の周期の差）だけ縮める。機械のラインが一定なら、e は
+/// `Tv::status` の定常の横のずれになる（入力が速いとテレビは遅れて追い、絵は左にずれる）。範囲を外れると
+/// e が 1 ラインを回り、絵が裂ける。テレビの横の走査は自走のラインを `RASTER_W` に分けた速さで、機械の
+/// ドットの長さとは違う（機械のクロックが上がると絵は横に縮む）。縦は、フィールドの頭（垂直が同期していれば
+/// VSYNC、流れていれば自走の格子）からの時間でテレビの行を決める（`rows`）。|e|≦`h_shift` のラインだけ
+/// バーストを取って色を出す。時刻はどれも時刻の単位 [P][V]。
+struct HVco {
+    /// 機械のラインの始まりの時刻とラスタ（時刻の順。記録の 1 フレーム分）。
+    syncs: Vec<(f64, usize)>,
+    /// 機械の 1 ラインのドットの数、1 フレームのラスタの数と長さ。
+    dots: f64,
+    rasters: f64,
+    frame: f64,
+    /// テレビの自走のラインの周期、引込みの端の周期の差、比較の頭打ち。
+    th0: f64,
+    dtmax: f64,
+    hs: f64,
+    now: f64,
+    /// 今と前のフレームの始まり（VSYNC）。垂直の自走の周期。
+    tf: f64,
+    tf_prev: f64,
+    tv0: f64,
+    v_locked: bool,
+}
+
+impl HVco {
+    fn new(sys: &System, tv: &Tv, v_locked: bool) -> Option<Self> {
+        sys.video_vco()?;
+        // HSYNC の入力を H にした（DR-224）ら、テレビの水平は自走のまま（一定の模型で描く）
+        if sys.csync_pins().hsync == Pin::High {
+            return None;
+        }
+        let a = &sys.ports.acrtc;
+        let mut syncs: Vec<(f64, usize)> = a
+            .video
+            .line_t
+            .as_deref()?
+            .iter()
+            .enumerate()
+            .filter(|&(_, &t)| t > 0)
+            .map(|(r, &t)| (t as f64, r))
+            .collect();
+        if syncs.len() < 2 {
+            return None;
+        }
+        syncs.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let fr = a.acrtc.frame();
+        let (tf, tf_prev) = (a.video.frame_at as f64, a.video.frame_prev as f64);
+        let n = syncs.len();
+        let frame = if tf_prev > 0.0 && tf > tf_prev {
+            tf - tf_prev
+        } else {
+            (syncs[n - 1].0 - syncs[0].0) / (n - 1) as f64 * f64::from(fr.rasters.max(1))
+        };
+        let th0 = UPS / tv.h_center;
+        Some(Self {
+            syncs,
+            dots: f64::from(fr.line.max(1)),
+            rasters: f64::from(fr.rasters.max(1)),
+            frame,
+            th0,
+            dtmax: th0 - UPS / (tv.h_center + tv.h_range),
+            hs: tv.h_shift * UPS,
+            now: sys.now() as f64,
+            tf,
+            tf_prev,
+            tv0: UPS / tv.v_free,
+            v_locked,
+        })
+    }
+
+    /// 時刻 `t` の機械の信号のラスタとドット（記録の 1 フレームに折り返す）。
+    fn at(&self, t: f64) -> (usize, usize) {
+        let s0 = self.syncs[0].0;
+        let t = s0 + (t - s0).rem_euclid(self.frame);
+        let i = self.syncs.partition_point(|s| s.0 <= t).max(1) - 1;
+        let (s, r) = self.syncs[i];
+        let next = self.syncs.get(i + 1).map_or(s0 + self.frame, |n| n.0);
+        // 浮動小数の誤差（工場出荷の周期でドットの境に来る）で 1 つ前のドットにならないよう、ごく少し足す
+        let d = ((t - s) / ((next - s) / self.dots) + 1e-6).floor();
+        (r, if d >= 0.0 { d as usize } else { usize::MAX })
+    }
+
+    /// 時刻 `tau` にいちばん近い機械の HSYNC の始まり（記録の後は最後のラインの長さで延ばす）。
+    fn nearest(&self, tau: f64) -> f64 {
+        let n = self.syncs.len();
+        let t = |i: usize| self.syncs[i].0;
+        let i = self.syncs.partition_point(|s| s.0 <= tau);
+        let (before, after) = if i == 0 {
+            (t(0) - (t(1) - t(0)), t(0))
+        } else if i == n {
+            let tl = t(n - 1) - t(n - 2);
+            let k = ((tau - t(n - 1)) / tl).floor();
+            (t(n - 1) + k * tl, t(n - 1) + (k + 1.0) * tl)
+        } else {
+            (t(i - 1), t(i))
+        };
+        if tau - before <= after - tau {
+            before
+        } else {
+            after
+        }
+    }
+
+    /// テレビのラインの頭 `tau` が入るフィールドの頭。
+    fn field_start(&self, tau: f64) -> f64 {
+        if !self.v_locked {
+            return (tau / self.tv0).floor() * self.tv0;
+        }
+        let h = self.th0 / 2.0;
+        if tau >= self.tf - h {
+            self.tf
+        } else if tau >= self.tf_prev - h {
+            self.tf_prev
+        } else {
+            self.tf_prev - self.frame
+        }
+    }
+
+    /// テレビの行ごとの、ラインの頭の時刻と、水平が引き込んでいるか。記録の最初のラインから今まで、テレビの
+    /// 水平の発振を進める（最初は、そのラインの長さの定常の差から）。行は、フィールドの頭からの時間を機械の
+    /// このフレームの平均のラインの長さで割って決める（一定の模型と同じく、平均の長さが変わっても縦には
+    /// 伸び縮みしない。フレームの中でラインの長さが揺れると、その分だけ行が詰まり、間が空く）。空なら描けない。
+    fn rows(&self) -> Vec<(f64, bool)> {
+        let t0 = self.syncs[0].0;
+        let d0 = self.th0 - (self.syncs[1].0 - t0);
+        let mut e = if d0.abs() <= self.dtmax {
+            d0 / self.dtmax * self.hs
+        } else {
+            0.0
+        };
+        let mut tau = t0 + e;
+        let mut rows: Vec<Option<(f64, bool)>> = vec![None; RASTER_H];
+        let mean = self.frame / self.rasters;
+        while tau <= self.now {
+            e = tau - self.nearest(tau);
+            let y = ((tau - self.field_start(tau)) / mean + 0.5).floor();
+            if (0.0..RASTER_H as f64).contains(&y) {
+                rows[y as usize] = Some((tau, e.abs() <= self.hs));
+            }
+            tau += self.th0 - (e / self.hs).clamp(-1.0, 1.0) * self.dtmax;
+        }
+        // 埋まらなかった行（テレビのラインが長くて飛んだ行と、記録より前の行）は、隣の行から 1 ラインずつ
+        let Some(k) = rows.iter().position(Option::is_some) else {
+            return Vec::new();
+        };
+        let (mut last, mut last_y) = (rows[k].unwrap_or_default(), k);
+        let mut out = Vec::with_capacity(RASTER_H);
+        for (y, row) in rows.iter().enumerate() {
+            match *row {
+                Some(x) => {
+                    (last, last_y) = (x, y);
+                    out.push(x);
+                }
+                None => out.push((last.0 + (y as f64 - last_y as f64) * mean, last.1)),
+            }
+        }
+        out
+    }
+}
+
 /// `$0RGB` を 0〜1 の RGB にする。
 fn rgb01(c: u16) -> [f64; 3] {
     rgb888(c).map(|v| f64::from(v) / 255.0)
@@ -422,7 +619,7 @@ impl Tv {
         } else if dh.abs() <= self.h_range {
             let dot = 4.0 / f21;
             Hsync::Locked {
-                shift: (dh / self.h_range * self.h_shift / dot).round() as i32,
+                shift: (-dh / self.h_range * self.h_shift / dot).round() as i32,
             }
         } else {
             Hsync::Free
@@ -468,7 +665,7 @@ impl Tv {
         let f = &v.frame;
         let mix = RgbMix::new(sys);
         let vco = ScVco::new(sys, self);
-        if st.normal() && mix.is_none() && vco.is_none() {
+        if st.normal() && mix.is_none() && vco.is_none() && sys.video_vco().is_none() {
             for (o, &c) in out.iter_mut().zip(f.iter()) {
                 *o = plain(c);
             }
@@ -496,6 +693,35 @@ impl Tv {
         let rasters = usize::from(fr.rasters).max(1);
         let now = sys.now() as f64 / UPS;
         let tf = v.frame_at as f64 / UPS;
+        let burst_dot = (Time::from(fr.hsync) + BURST_DOTS) as f64;
+        // 映像のクロックを音で動かす（DR-228）：テレビの水平の引込みをラインごとに解く
+        if st.h != Hsync::None
+            && let Some(h) = HVco::new(sys, self, st.v_locked)
+        {
+            let rows = h.rows();
+            if !rows.is_empty() {
+                let hues = vco.as_ref().map(ScVco::hues);
+                let dot_tv = h.th0 / RASTER_W as f64;
+                for (y, &(tau, locked)) in rows.iter().enumerate() {
+                    let fixed = static_tint(st.chroma, tau / UPS);
+                    for x in 0..RASTER_W {
+                        let (r, d) = h.at(tau + x as f64 * dot_tv);
+                        let c = color(r, d);
+                        out[y * RASTER_W + x] = if !locked {
+                            tint01(c, 1.0, 0.0, 0.0)
+                        } else {
+                            match hues.as_ref().and_then(|v| v.get(r).copied()) {
+                                Some(hue) => shade(c, hue, d as f64, burst_dot),
+                                None => {
+                                    fixed.map_or(pack01(c), |(cos, sin, g)| tint01(c, cos, sin, g))
+                                }
+                            }
+                        };
+                    }
+                }
+                return;
+            }
+        }
         match st.h {
             Hsync::None => {
                 // 入力の今の値（出力段が保つ画素）の輝度
@@ -519,20 +745,10 @@ impl Tv {
                 let vs = ((t0 - tf) / line).floor() as i64;
                 // 音で動かす色副搬送波（DR-227）：ラスタごとの引込み。画素の色相はバーストからのドットで進む
                 let hues = vco.as_ref().map(ScVco::hues);
-                let burst_dot = (Time::from(fr.hsync) + BURST_DOTS) as f64;
                 for y in 0..RASTER_H {
                     let r = (y as i64 + vs).rem_euclid(rasters as i64) as usize;
                     let hue = hues.as_ref().and_then(|h| h.get(r).copied());
-                    let (cos, sin, gain) = match st.chroma {
-                        Chroma::Locked { hue } => (hue.cos(), hue.sin(), 1.0),
-                        Chroma::Beat { hz } => {
-                            let t = t0 + y as f64 * line;
-                            let ph = (hz * t).fract() * std::f64::consts::TAU;
-                            (ph.cos(), ph.sin(), 1.0)
-                        }
-                        Chroma::Killed => (1.0, 0.0, 0.0),
-                    };
-                    let plain_row = matches!(st.chroma, Chroma::Locked { hue: 0.0 });
+                    let fixed = static_tint(st.chroma, t0 + y as f64 * line);
                     for x in 0..RASTER_W {
                         let d = x as i64 - i64::from(shift);
                         let c = if d >= 0 {
@@ -540,15 +756,10 @@ impl Tv {
                         } else {
                             [0.0; 3]
                         };
-                        out[y * RASTER_W + x] = match hue {
-                            None if plain_row => pack01(c),
-                            None => tint01(c, cos, sin, gain),
-                            Some(h) if h.killed => tint01(c, 1.0, 0.0, 0.0),
-                            Some(h) if h.phase == 0.0 && h.drift == 0.0 => pack01(c),
-                            Some(h) => {
-                                let ph = h.phase + h.drift * (d as f64 - burst_dot);
-                                tint01(c, ph.cos(), ph.sin(), 1.0)
-                            }
+                        out[y * RASTER_W + x] = match (hue, fixed) {
+                            (Some(h), _) => shade(c, h, d as f64, burst_dot),
+                            (None, None) => pack01(c),
+                            (None, Some((cos, sin, gain))) => tint01(c, cos, sin, gain),
                         };
                     }
                 }
@@ -614,6 +825,94 @@ mod tests {
             line: LINE,
             burst: (26 + BURST_DOTS) * PERIOD_2CLK,
         }
+    }
+
+    /// 1 フレームのラインの始まりを並べた水平の引込み（垂直は同期）。ライン r の長さは `tm(r)`（時刻の単位）。
+    /// 今は最後のラインの中ほど。
+    fn hvco(tm: impl Fn(usize) -> f64) -> HVco {
+        let tv = Tv::default();
+        let th0 = UPS / tv.h_center;
+        let t0 = 1000.0 * th0;
+        let mut syncs = Vec::new();
+        let mut t = t0;
+        for r in 0..RASTER_H {
+            syncs.push((t, r));
+            t += tm(r);
+        }
+        let frame = t - t0;
+        HVco {
+            syncs,
+            dots: 342.0,
+            rasters: RASTER_H as f64,
+            frame,
+            th0,
+            dtmax: th0 - UPS / (tv.h_center + tv.h_range),
+            hs: tv.h_shift * UPS,
+            now: t - tm(RASTER_H - 1) / 2.0,
+            tf: t0,
+            tf_prev: t0 - frame,
+            tv0: UPS / tv.v_free,
+            v_locked: true,
+        }
+    }
+
+    #[test]
+    fn a_steady_line_rate_settles_to_the_static_shift() {
+        // ライン 0.6% 短い（約 +95 Hz）：どの行も引き込み、ずれは `Tv::status` の定常（左に約 4 ドット）と 0.5 ドット
+        // の内で同じ。行 y はラスタ y を映す
+        let tv = Tv::default();
+        let th0 = UPS / tv.h_center;
+        let tm = th0 * 0.994;
+        let h = hvco(|_| tm);
+        let rows = h.rows();
+        assert_eq!(rows.len(), RASTER_H);
+        let dh = UPS / tm - tv.h_center;
+        let dot = tm / 342.0;
+        let shift = -dh / tv.h_range * tv.h_shift * UPS / dot;
+        for (y, &(tau, locked)) in rows.iter().enumerate() {
+            assert!(locked, "{y}");
+            let e = tau - h.nearest(tau);
+            assert!((e / dot + shift).abs() < 0.5, "{y} {} {shift}", e / dot);
+            assert_eq!(h.at(tau).0, y);
+        }
+        assert!(shift < -3.5, "{shift}");
+    }
+
+    #[test]
+    fn the_tv_follows_a_change_of_the_line_rate_within_a_few_lines() {
+        // 50 ラインごとに ±0.6% を入れ替える：入れ替えの 10 ライン後には、新しい定常のずれに 1% まで寄る
+        let tv = Tv::default();
+        let th0 = UPS / tv.h_center;
+        let tm = |r: usize| {
+            th0 * if (r / 50).is_multiple_of(2) {
+                0.994
+            } else {
+                1.006
+            }
+        };
+        let h = hvco(tm);
+        let rows = h.rows();
+        for y in [60, 99, 110, 149, 160, 199] {
+            let tau = rows[y].0;
+            let e = tau - h.nearest(tau);
+            let want = (th0 - tm(y - 1)) / h.dtmax * h.hs;
+            assert!((e / want - 1.0).abs() < 0.01, "{y} {e} {want}");
+            assert!(rows[y].1);
+        }
+    }
+
+    #[test]
+    fn out_of_range_the_lines_tear() {
+        // ライン 5% 短い（約 +826 Hz。範囲は ±500 Hz）：テレビは追い切れず、行の頭のラスタが飛ぶ（裂ける）
+        let tv = Tv::default();
+        let th0 = UPS / tv.h_center;
+        let h = hvco(|_| th0 * 0.95);
+        let rows = h.rows();
+        let unlocked = rows.iter().filter(|r| !r.1).count();
+        assert!(unlocked > 10 && unlocked < RASTER_H - 10, "{unlocked}");
+        let first: Vec<usize> = rows.iter().map(|&(tau, _)| h.at(tau).0).collect();
+        let tears = first.windows(2).filter(|w| w[1] != w[0] + 1).count();
+        assert!(tears >= 2, "{tears}");
     }
 
     #[test]

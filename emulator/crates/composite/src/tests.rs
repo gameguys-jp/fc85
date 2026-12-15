@@ -98,4 +98,9 @@ fn does_not_apply_to_a_subcarrier_moved_by_the_sound() {
     sys.bend("vco sc 300").unwrap();
     assert!(Tv::default().status(&sys).normal());
     assert!(!applies(&sys, &Tv::default()));
+    // 映像のクロックを動かしても（DR-228）。外の色副搬送波を公称にしても
+    sys.bend("vco sc off").unwrap();
+    sys.bend("clock sc 3579545.4545").unwrap();
+    sys.bend("vco video 1000").unwrap();
+    assert!(!applies(&sys, &Tv::default()));
 }

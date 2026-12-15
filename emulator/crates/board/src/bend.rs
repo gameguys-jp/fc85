@@ -194,9 +194,13 @@ pub struct Vco {
     /// 色副搬送波の ÷6（U163）のソケットにつなぐ発振器（DR-227）。中心は `clock sc`、なければ 3.579545 MHz。
     #[serde(default)]
     pub sc: u32,
+    /// 映像系の 21.47727 MHz の外部入力（J17、JP1 を 2–3）につなぐ発振器（DR-228）。中心は `clock video`、
+    /// なければ 21.47727 MHz。
+    #[serde(default)]
+    pub video: u32,
 }
 
-/// `vco` の感度の範囲（Hz/V）[P]。小さい側は水晶を引く VCXO、大きい側は 74LS624 と C。
+/// `vco` の感度の範囲（Hz/V）[P]。小さい側は水晶を引く VCXO、大きい側は 74LS624・74S124 と C。
 pub const VCO_HZ_PER_V: (f64, f64) = (1.0, 1.0e6);
 
 /// `amix`・`vmix` の利得（0〜1）を ×1000 の整数にする。
@@ -291,6 +295,7 @@ impl Bends {
     /// - `amix r=<0〜1> g=… b=…`・`amix off`：LINE OUT の L を BA7230LS の R・G・B の入力に混ぜる（DR-226）
     /// - `vmix on|<0〜1>|off`：VIDEO OUT を AUDIO IN に挿す（数は減衰。DR-226）
     /// - `vco sc <Hz/V>|off`：色副搬送波の発振器を LINE OUT の L で動かす（感度。DR-227）
+    /// - `vco video <Hz/V>|off`：映像系のクロックの外部入力の発振器を LINE OUT の L で動かす（DR-228）
     /// - `factory`：設定を全部工場出荷に戻す（モードは変えない）
     pub fn command(&mut self, line: &str) -> Result<(), String> {
         let line = line.trim();
@@ -493,7 +498,7 @@ impl Bends {
                 }
             }
             "vco" => {
-                const USE: &str = "vco sc <Hz/V>|off";
+                const USE: &str = "vco sc|video <Hz/V>|off";
                 let mut f = rest.split_whitespace();
                 let (Some(which), Some(v), None) = (f.next(), f.next(), f.next()) else {
                     return Err(format!("{USE}: {line}"));
@@ -510,6 +515,7 @@ impl Bends {
                 };
                 match which.to_ascii_lowercase().as_str() {
                     "sc" => self.vco.sc = k,
+                    "video" => self.vco.video = k,
                     _ => return Err(format!("{USE}: {line}")),
                 }
             }
@@ -619,6 +625,12 @@ impl Bends {
         }
         if self.vco.sc > 0 {
             v.push(format!("色副搬送波を音で揺らす（{} Hz/V）", self.vco.sc));
+        }
+        if self.vco.video > 0 {
+            v.push(format!(
+                "映像のクロックを音で揺らす（{} Hz/V）",
+                self.vco.video
+            ));
         }
         v.join("、")
     }
@@ -1295,7 +1307,18 @@ mod tests {
         );
         b.command("vco sc off").unwrap();
         assert!(b.is_factory());
+        b.command("vco video 1e5").unwrap();
+        assert_eq!(b.vco.video, 100_000);
+        assert!(
+            b.summary()
+                .contains("映像のクロックを音で揺らす（100000 Hz/V）"),
+            "{}",
+            b.summary()
+        );
+        b.command("vco video off").unwrap();
+        assert!(b.is_factory());
         b.command("vco sc 1000").unwrap();
+        b.command("vco video 1000").unwrap();
         b.command("factory").unwrap();
         assert!(b.is_factory());
         for bad in [
@@ -1306,6 +1329,7 @@ mod tests {
             "vco sc -5",
             "vco sc 300 1",
             "vco dsp 300",
+            "vco video 0",
         ] {
             assert!(b.command(bad).is_err(), "{bad}");
         }

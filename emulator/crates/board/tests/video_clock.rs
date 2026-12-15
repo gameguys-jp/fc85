@@ -514,17 +514,17 @@ fn the_tv_pulls_in_and_loses_lock() {
     // 引き込み、唸りが 300 Hz を超えると色を消す。ライン＝入力÷1368（342 ドット×4）、フィールド＝÷262、
     // 色副搬送波＝÷6
     let mut c = colorful();
-    // 20.7943 MHz：ライン 15200.51 Hz（−499.25 Hz）で水平は引き込む。横のずれは −499.25÷500×4 µs を
-    // ドット（4÷20.7943e6）で割り −20.77 → −21。色副搬送波の差は −112 kHz で色を消す
+    // 20.7943 MHz：ライン 15200.51 Hz（−499.25 Hz）で水平は引き込む。横のずれは 499.25÷500×4 µs を
+    // ドット（4÷20.7943e6）で割り 20.77 → 21（入力が遅いと右。DR-228）。色副搬送波の差は −112 kHz で色を消す
     let st = status_at(&mut c, "20.7943e6");
-    assert_eq!(st.h, Hsync::Locked { shift: -21 });
+    assert_eq!(st.h, Hsync::Locked { shift: 21 });
     assert!(st.v_locked);
     assert_eq!(st.chroma, Chroma::Killed);
     // 20.79 MHz：ライン 15197.37 Hz（−502.39 Hz）で外れる
     assert_eq!(status_at(&mut c, "20.79e6").h, Hsync::Free);
-    // 21 MHz：ライン 15350.88 Hz（−348.9 Hz）、ずれ −348.9÷500×4e-6×5.25e6＝−14.65 → −15
+    // 21 MHz：ライン 15350.88 Hz（−348.9 Hz）、ずれ 348.9÷500×4e-6×5.25e6＝14.65 → 15
     let st = status_at(&mut c, "21e6");
-    assert_eq!(st.h, Hsync::Locked { shift: -15 });
+    assert_eq!(st.h, Hsync::Locked { shift: 15 });
     // 垂直：55 Hz はライン 14410 Hz、入力 19.71288 MHz。19.72 MHz は 55.02 Hz で引き込み、19.70 MHz は
     // 54.96 Hz で流れる。66 Hz は入力 23.6556 MHz。23.65 MHz は 65.98 Hz、23.67 MHz は 66.04 Hz
     for (hz, locked) in [
@@ -577,7 +577,8 @@ fn the_tv_pictures_follow_the_lock() {
     let tv = Tv::default();
     let mut pic = Vec::new();
     let gray = |p: u32| (p >> 16) & 0xFF == p & 0xFF && (p >> 8) & 0xFF == p & 0xFF;
-    // 21 MHz：水平は −15 ドットずれて引き込み、色は消える。テレビの横 x はフレームのドット x＋15
+    // 21 MHz：水平は 15 ドット右にずれて引き込み（入力が遅いと右。DR-228）、色は消える。テレビの横 x は
+    // フレームのドット x−15
     let mut c = colorful();
     status_at(&mut c, "21e6");
     c.idle(2 * frame_clocks(4 * 720));
@@ -585,13 +586,14 @@ fn the_tv_pictures_follow_the_lock() {
     let f = &c.sys.ports.acrtc.video.frame;
     assert!(pic.iter().all(|&p| gray(p)));
     for y in 0..RASTER_H {
-        for x in 0..RASTER_W - 15 {
+        for x in 15..RASTER_W {
             assert_eq!(
                 pic[y * RASTER_W + x] != 0,
-                f[y * RASTER_W + x + 15] != 0,
+                f[y * RASTER_W + x - 15] != 0,
                 "({x}, {y})"
             );
         }
+        assert!((0..15).all(|x| pic[y * RASTER_W + x] == 0), "{y}");
     }
     // 21.4757 MHz：色相だけが −31.6° 回る。灰色は灰色のまま、色のある画素は変わる
     status_at(&mut c, "21.4757e6");

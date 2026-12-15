@@ -34,7 +34,7 @@ use crate::dsp::{BioSel, DspCtrl};
 use crate::fabric::{Fabric, HostReply, HostStart, SlotRecord};
 use crate::ports::FabricPorts;
 use crate::regmap;
-use crate::vclock::{MainRamRefresh, RefreshRequests, hsync_request, main_ram_start};
+use crate::vclock::{self, MainRamRefresh, RefreshRequests, hsync_request, main_ram_start};
 
 /// Boot ROM（64 KiB）と Main RAM（128 KiB）の大きさ。
 pub const BOOT_ROM_BYTES: usize = 0x1_0000;
@@ -1469,6 +1469,8 @@ impl System {
     fn line(&mut self) {
         let now = self.ports.now();
         self.ports.catch_up_doc();
+        // 映像系のクロックを LINE OUT で動かす（`vco video`、DR-228）。設定はこの間に変わらない
+        let vco = self.video_vco();
         loop {
             let t = self.analog.next_tick(self.next_sample);
             if t >= now {
@@ -1525,6 +1527,9 @@ impl System {
             // DOC 子基板の A/D の段の出力を、A/D の入力の線に（変換の終わりに DOC が取る）
             if a.line.used {
                 p.doc_board.doc.set_ad_input(a.line.code);
+            }
+            if let Some(v) = vco {
+                vclock::steer_video_clock(a, &mut p.acrtc, v);
             }
         }
     }

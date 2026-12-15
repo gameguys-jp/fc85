@@ -1,10 +1,12 @@
-//! 仕様書 §11 のベンド点「音で色を揺らす」（DR-227）の試験：色副搬送波の発振器を LINE OUT の L で動かすと、
-//! テレビの色の引込みの範囲の内では色相が音に合わせてずれ、大きく揺らすとカラーキラーが色を消す。音が
-//! なければ絵は変わらない。
+//! 仕様書 §11 のベンド点「音で色を揺らす」（DR-227）と「音で絵を揺らす」（DR-228）の試験：色副搬送波の
+//! 発振器を LINE OUT の L で動かすと、テレビの色の引込みの範囲の内では色相が音に合わせてずれ、大きく揺らすと
+//! カラーキラーが色を消す。映像系のクロックを動かすと、機械のクロックが音に合わせて変わり、テレビの絵が
+//! 横に揺れる。音がなければ絵は変わらない。
 
 use fc85_board::console::System;
 use fc85_board::tv::Tv;
 use fc85_chips::hd68000::{Bus, BusReply, Size, fc};
+use fc85_core::time::PERIOD_21M;
 
 /// 試験の CPU（feedback_mix.rs と同じ）。
 struct Cpu {
@@ -175,9 +177,85 @@ fn a_wide_swing_turns_the_picture_grey() {
 fn vco_stays_out_of_normal_mode() {
     let mut c = color_machine();
     c.bend("vco sc 100000");
+    c.bend("vco video 100000");
     square(&mut c, 1000.0, 16, 0.05);
     assert!(c.sys.sc_vco().is_none());
+    assert!(c.sys.video_vco().is_none());
     assert!(c.sys.analog.out_log.is_none());
     assert!(c.sys.ports.acrtc.video.line_t.is_none());
+    assert_eq!(c.sys.ports.acrtc.video_period(), PERIOD_21M);
     assert!(colored(&picture(&c.sys)) > 0);
+}
+
+/// 画素の輝度（YIQ の Y。0〜255）。
+fn luma(x: u32) -> f64 {
+    let (r, g, b) = ((x >> 16) & 0xFF, (x >> 8) & 0xFF, x & 0xFF);
+    0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b)
+}
+
+/// 行 y の絵 `a` が、もとの絵 `b` の同じ行を何ドット右にずらしたものに近いか（−20〜20。輝度で比べる）。
+fn row_shift(a: &[u32], b: &[u32], y: usize) -> i64 {
+    let w = 342;
+    let row = |p: &[u32], x: i64| luma(p[y * w + x as usize]);
+    (-20i64..=20)
+        .min_by(|&s, &t| {
+            let cost =
+                |s: i64| -> f64 { (60..280).map(|x| (row(a, x) - row(b, x - s)).abs()).sum() };
+            cost(s).total_cmp(&cost(t))
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_quiet_video_vco_leaves_the_picture_alone() {
+    let mut c = color_machine();
+    let plain = picture(&c.sys);
+    c.bend("mode bend");
+    c.bend("vco video 1000000");
+    c.seconds(0.05);
+    assert!(c.sys.video_vco().is_some());
+    assert_eq!(c.sys.ports.acrtc.video_period(), PERIOD_21M);
+    assert_eq!(changed(&picture(&c.sys), &plain), 0);
+}
+
+#[test]
+fn the_video_clock_follows_the_sound() {
+    let mut c = color_machine();
+    c.bend("mode bend");
+    c.bend("vco video 1000000");
+    // 矩形の上と下で、映像系のクロックの周期が工場出荷の上と下に分かれる
+    let mut periods = Vec::new();
+    for k in 0..12 {
+        let b: u16 = if k % 2 == 0 { 0x90 } else { 0x70 };
+        c.sys.ports.main_dac.latch = (b << 8) | b;
+        c.seconds(0.01);
+        periods.push(c.sys.ports.acrtc.video_period());
+    }
+    assert!(periods.iter().any(|&p| p < PERIOD_21M), "{periods:?}");
+    assert!(periods.iter().any(|&p| p > PERIOD_21M), "{periods:?}");
+    // 外すと基板の周期に戻る
+    c.bend("vco video off");
+    assert_eq!(c.sys.ports.acrtc.video_period(), PERIOD_21M);
+}
+
+#[test]
+fn a_wobbling_clock_shifts_the_lines_both_ways() {
+    let mut c = color_machine();
+    let plain = picture(&c.sys);
+    c.bend("mode bend");
+    c.bend("vco video 1000000");
+    // 30 Hz の矩形：フレームの上と下でラインの長さが違い、テレビは片方で右、片方で左にずらして追う。
+    // 色副搬送波も ÷6 で数十 kHz 動くので、色は消える
+    square(&mut c, 30.0, 16, 0.1);
+    let v = c.peak_volts(0.05);
+    // 機械のラインは ±1e6×v÷1368 Hz。テレビの範囲（±500 Hz）の内
+    assert!(v > 0.05 && v * 1.0e6 / 1368.0 < 450.0, "{v}");
+    let wobbled = picture(&c.sys);
+    assert_eq!(colored(&wobbled), 0);
+    let shifts: Vec<i64> = (40..220)
+        .step_by(4)
+        .map(|y| row_shift(&wobbled, &plain, y))
+        .collect();
+    assert!(shifts.iter().any(|&s| s >= 2), "{shifts:?}");
+    assert!(shifts.iter().any(|&s| s <= -2), "{shifts:?}");
 }
