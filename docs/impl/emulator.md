@@ -491,7 +491,7 @@ Audio IN（DR-129）
 
 ### ベンド点と Bend モード
 
-コードは `emulator/crates/board/src/bend.rs`（設定 `Bends`、文字 ROM の線 `RomLines`、どのバスにも使う線の模型 `BusLines`）、`fifo.rs`（テストピン）、`analog.rs`（`SigWiring`）、`doc.rs`（DOC 子基板のバスの線 `DocLines`）、`video.rs`（映像の線 `VideoBend`）、`audio.rs`・`adpcm.rs`・`doc.rs`（音の線）、`analog.rs`・`video.rs`・`tv.rs`（帰還と混ぜ）、`console.rs`（`System::apply_bends`・`bend`）。仕様書 §11 のベンド点の表と、DR-011、DR-034、DR-035、DR-063、DR-065、DR-223、DR-225、DR-226。
+コードは `emulator/crates/board/src/bend.rs`（設定 `Bends`、文字 ROM の線 `RomLines`、どのバスにも使う線の模型 `BusLines`）、`fifo.rs`（テストピン）、`analog.rs`（`SigWiring`）、`doc.rs`（DOC 子基板のバスの線 `DocLines`）、`video.rs`（映像の線 `VideoBend`）、`audio.rs`・`adpcm.rs`・`doc.rs`（音の線）、`analog.rs`・`video.rs`・`tv.rs`（帰還と混ぜ）、`vclock.rs`・`tv.rs`（音で色を揺らす）、`console.rs`（`System::apply_bends`・`bend`）。仕様書 §11 のベンド点の表と、DR-011、DR-034、DR-035、DR-063、DR-065、DR-223、DR-225、DR-226、DR-227。
 
 | ベンド点 | 実装での扱い | 理由 | 影響 |
 |---|---|---|---|
@@ -515,6 +515,7 @@ Audio IN（DR-129）
 | 音の帰還 | `fb doc 4700`・`fb dac 1000 1e-8`・`fb off`（抵抗は 100 Ω〜10 MΩ、コンデンサは 1 nF〜100 µF で、省けば 0.1 µF）。192 kHz の刻みごとに、前の刻みのミキサの出力（結合容量の前）を、コンデンサと抵抗の 1 次の HPF に通し、行き先の段の入力の電圧に換算して足す（入力抵抗÷可変抵抗）。行き先は DOC の反転加算（39 kΩ の節。子基板があるときだけ）か、本体 DAC の MFB（3.6 kΩ の節。子基板がないときだけ）。つないだ刻みに 1 mV の段を 1 回乗せ、輪の種にする [P] | 仕様書 §11、DR-226 | 輪の利得が 1 を超えると発振し、オペアンプの飽和（±10.5 V）で止まる。DOC の加算に 4.7 kΩ で約 720 Hz、8.2 kΩ で約 850 Hz、10 kΩ で鳴かない。MFB に 1 kΩ で約 3 kHz、2.2 kΩ で鳴かない。MFB の節の抵抗と、1 刻みの遅れの位相は近似 [P] |
 | 音を映像に | `amix r=0.3 g=0 b=0.1`・`amix off`（0〜1。可変抵抗の位置）。LINE OUT の L の電圧を刻みごとに記録し（`OutLog`、8192 刻み）、テレビの模型（`tv.rs` の `RgbMix`）が画素の時刻の電圧から、そのラインのクランプの時刻（HSYNC の終わりから 10 ドット）の電圧を引き、利得÷0.7 V を掛けて R・G・B（0〜1）に足す。ラインの始まりの時刻は映像の段が記録する（`Video::line_t`）[P] | 仕様書 §11、DR-226。BA7230LS の入力のクランプ（台帳 BA7230LS.md） | 画面の配列（機械の中）は変わらず、テレビの模型の絵だけが変わる。混ぜている間はコンポジットの鎖（DR-141）を使わない。テレビの模型が絵を作るときの記録を引くので、絵は描いたフレームの音と同じ時刻の音を見る |
 | 映像を音に | `vmix on`・`vmix 0.5`・`vmix off`。映像の段が 2CLK ごとの VIDEO OUT（CSYNC が L なら −40 IRE、ほかは画素の Y。ブランキングは 0 IRE）を音の刻みの区間ごとに平均して記録し（`VideoScope`）、音の段が Audio IN の L・R の入力に使う（140 IRE が 2 V）。ホストの音の入力は取って捨てる。記録の間は映像の速い道（`run_plain`）を使わない [P] | 仕様書 §11、DR-226 | 水平の周波数（15.7 kHz）と垂直（60 Hz）の唸り。水平の倍音は 48 kHz の標本で折り返す（ホストへの出力の限り。実機の LINE OUT には折り返しはない）。バーストと色差は刻みの平均で消える |
+| 音で色を揺らす | `vco sc 1000`・`vco sc off`（感度 1〜10⁶ Hz/V）。色副搬送波の発振器の周波数を、中心（`clock sc`、なければ 3.579545 MHz）に LINE OUT の L の電圧×感度を足したものにする。テレビの模型（`tv.rs` の `ScVco`）が、色の引込みを 1 次の PLL（Adler の式）としてラインごとに解く（1 ラインを 4 つに分け、記録の最初のラインの 64 本前から始める）。画素の色相はバーストからのドットの分だけ進める。カラーキラーは定常の唸りを 10 ms でならして決める [P][V]。LINE OUT とラインの始まりの記録は `amix` と共通 | 仕様書 §11、DR-227、DR-224 | Δf が一定なら `clock sc` の定常の値と同じ。画面の配列は変わらず、テレビの模型の絵だけが変わる。揺らしている間はコンポジットの鎖（DR-141）を使わない。テレビの状態の表示（`Tv::status`）は中心の周波数で数える |
 | 規約違反（DR-016、DR-030） | 両方のモードで実行する。警告はホストが通常モードのときだけ出す | DR-065 | — |
 
 映像のクロックの模型（コードは `vclock.rs`、`tv.rs`、`acrtc.rs`、`console.rs`）：
@@ -804,6 +805,20 @@ SST と合わない 5735 件の内訳（§03 の [V] の行）：
 | 映像を音に | `video_into_audio_in_buzzes_at_the_line_rate` | `vmix on` で、LINE OUT の水平の周波数の成分が挿さないときの 100 倍より大きく、その 0.7 倍の周波数の 5 倍より大きい。Audio IN の段が動く。`vmix off` の 0.5 秒後に 10 より小さい | 合格 |
 | 減衰 | `the_cable_attenuator_scales_the_buzz` | `vmix 0.5` の水平の周波数の成分は `vmix on` の半分（±2%） | 合格 |
 | 保存 | `feedback_and_cable_resume_after_a_snapshot` | 帰還とケーブルをつないで 30 ms 動かした途中で保存して戻すと、同じ LINE OUT とアナログの段の状態で続く | 合格 |
+
+音で色を揺らす（DR-227）の試験は `emulator/crates/board/tests/vco.rs`、`tv.rs` の単体の試験（色の引込みの解き方。記録を作って渡す）、`bend.rs` の単体の試験（`vco_commands`）、composite の `does_not_apply_to_a_subcarrier_moved_by_the_sound`。絵は色のパレットで見る（灰色は色相が動いても変わらない）。
+
+| 分野 | テスト | 判定基準 | 状況 |
+|---|---|---|---|
+| 命令 | `vco_commands` | `vco sc` の感度が設定に入り、まとめの表示に出る。`off` と `factory` で戻る。0、1,000,000 Hz/V より大きい値、負の値、知らない発振器は誤り | 合格 |
+| 範囲の内の段 | `a_step_inside_the_range_settles_to_the_static_hue` | 0.5 V×600 Hz/V（300 Hz）をラスタ 50 で入れると、前は位相差 0、60 ライン後からは asin(0.6) に 10⁻³ まで落ち着き、ラインの中で進まない | 合格 |
+| 範囲の外 | `outside_the_range_the_hue_rolls_at_the_beat` | 520 Hz で、1 周の時間から求めた回りの速さが √(520²−500²)＝143 Hz の ±3%。色は消えない | 合格 |
+| カラーキラー | `a_wide_swing_kills_the_colour_after_the_killer_time` | 5 kHz をラスタ 50 で入れると、50〜55 は色が残り（ラインの中で 1 rad より回る）、64 からは消える | 合格 |
+| 音のないとき | `a_quiet_vco_leaves_the_picture_alone` | 音が静かなら、`vco sc 600` の絵は揺らさない絵と 1 画素も違わない | 合格 |
+| 小さく揺らす | `a_small_swing_sways_the_hue_and_keeps_the_colour` | 30 Hz の矩形（尖りが 500 Hz/600 より小さい）で、半分より多い画素の色が変わり、色のある画素は 9 割より多く残る | 合格 |
+| 大きく揺らす | `a_wide_swing_turns_the_picture_grey` | `vco sc 100000` と 1 kHz の矩形で、色のある画素が 0。外すと戻る | 合格 |
+| 通常モード | `vco_stays_out_of_normal_mode` | 通常モードでは `sc_vco` がなく、記録もせず、色はそのまま | 合格 |
+| コンポジットの鎖 | `does_not_apply_to_a_subcarrier_moved_by_the_sound` | 中心が公称のままでも、`vco sc` の間は鎖を使わない | 合格 |
 
 ### 同期化の FF とメタステーブル（DR-088）
 

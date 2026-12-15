@@ -27,6 +27,10 @@
 //! Bend モードで LINE OUT を BA7230LS の RGB の入力に混ぜると（`amix`、DR-226）、画素にその時刻の電圧が足される。
 //! エンコーダがラインごとにクランプするので、残るのはクランプの時刻からの変化で、低い音はほとんど映らない。
 //!
+//! Bend モードで色副搬送波の発振器を LINE OUT の L で動かすと（`vco sc`、DR-227）、色の引込みをラインごとに
+//! 解く（`ScVco`）。引込みの範囲の内では音の電圧に合わせて色相がずれ、外では虹の帯が回り、大きく揺らすと
+//! カラーキラーが色を消す。
+//!
 //! 引込みと外れの間の履歴（ヒステリシス）、PLL の過渡、偏向の振幅の変化は作らない。工場出荷のクロックで
 //! 案B（HC 171、VC 262）なら、絵は画面の配列（`Video::frame`）をそのまま `rgb888` にしたものと同じ。
 
@@ -209,6 +213,143 @@ impl<'a> RgbMix<'a> {
     }
 }
 
+/// バーストの中ほど：HSYNC の終わりから 8 ドット（VSY の BFP は 2〜14。video.md §06）。
+const BURST_DOTS: Time = 8;
+/// カラーキラーの検出の時定数（秒）[P][V]。
+const KILL_TAU: f64 = 0.01;
+/// 引込みを、記録の最初のラインのこの本数前から解き始める（位相差が落ち着くのは 5 ラインほど）。
+const SC_WARMUP: Time = 64;
+/// 1 ラインを分けて解く数。
+const SC_STEPS: Time = 4;
+/// バーストの間がこのライン数より空いたら、その時刻の定常の値から解き直す（表示を止めていたなど）。
+const SC_GAP: Time = 8;
+
+/// 絵のラインの色の引込み（`vco sc`、DR-227）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Hue {
+    /// バーストの時刻の位相差（ラジアン）。
+    phase: f64,
+    /// ラインの中で位相差が進む速さ（ラジアン／ドット）。
+    drift: f64,
+    /// カラーキラーが色を消した。
+    killed: bool,
+}
+
+/// 色副搬送波の発振器を音で動かす（`vco sc`、DR-227）ときの、テレビの色の引込み。テレビの色の発振（水晶）は
+/// バーストごとに位相差 φ の正弦で直され、その間は直した周波数のまま走る：1 次の PLL（Adler の式）
+/// dφ/dt＝2π（Δf − 範囲×sin φ）。Δf は機械の色副搬送波と水晶の差で、発振器の中心と、LINE OUT の L の電圧×感度
+/// で動く。Δf が一定なら `Tv::status` の定常の値（範囲の内で sin φ＝Δf/範囲、外で唸り √(Δf²−範囲²)）になる。
+/// ラインの中の画素は、バーストからの時間だけ位相差が進む。カラーキラーは定常の唸りを `KILL_TAU` でならして
+/// 決める（Δf が一定なら `Tv::status` と同じ）[P][V]。テレビの模型は状態を持たないので、記録の最初のラインより
+/// `SC_WARMUP` 本前から、その時刻の Δf の定常の値で解き始める。
+struct ScVco<'a> {
+    /// 発振器の中心と水晶の差（Hz）と、感度（Hz/V）。
+    offset: f64,
+    k: f64,
+    range: f64,
+    kill: f64,
+    log: &'a OutLog,
+    line_t: &'a [Time],
+    /// ドットとラインの周期、ラインの始まりからバーストまで（時刻の単位）。
+    dot: Time,
+    line: Time,
+    burst: Time,
+}
+
+impl<'a> ScVco<'a> {
+    fn new(sys: &'a System, tv: &Tv) -> Option<Self> {
+        let (center, k) = sys.sc_vco()?;
+        let a = &sys.ports.acrtc;
+        let line_t = a.video.line_t.as_deref()?;
+        let log = sys.analog.out_log.as_deref()?;
+        let dot = 4 * a.video_period();
+        let fr = a.acrtc.frame();
+        Some(Self {
+            offset: center - tv.sc_center,
+            k,
+            range: tv.sc_range,
+            kill: tv.sc_kill,
+            log,
+            line_t,
+            dot,
+            line: Time::from(fr.line).max(1) * dot,
+            burst: (Time::from(fr.hsync) + BURST_DOTS) * dot,
+        })
+    }
+
+    /// 時刻 `t` の Δf（Hz）。
+    fn df(&self, t: Time) -> f64 {
+        self.offset + self.k * self.log.at_time(t)
+    }
+
+    /// Δf の定常の唸り（Hz。範囲の内は 0）。
+    fn beat(&self, df: f64) -> f64 {
+        (df * df - self.range * self.range).max(0.0).sqrt()
+    }
+
+    /// 時刻 `t` の Δf の定常の位相差（唸りなら、時刻で回した位相）。
+    fn steady(&self, df: f64, t: Time) -> f64 {
+        if df.abs() <= self.range {
+            (df / self.range).asin()
+        } else {
+            (self.beat(df) * t as f64 / UPS).fract() * std::f64::consts::TAU * df.signum()
+        }
+    }
+
+    /// 位相差 `phi` とならした唸り `lp` を、時刻 `from` から `to` まで進める（1 ラインを `SC_STEPS` に分ける）。
+    fn step(&self, phi: &mut f64, lp: &mut f64, from: Time, to: Time) {
+        use std::f64::consts::{PI, TAU};
+        let n = (to - from).div_ceil((self.line / SC_STEPS).max(1)).max(1);
+        let h = (to - from) as f64 / n as f64;
+        let dt = h / UPS;
+        let a = 1.0 - (-dt / KILL_TAU).exp();
+        for i in 0..n {
+            let df = self.df(from + ((i as f64 + 0.5) * h) as Time);
+            *phi += dt * TAU * (df - self.range * phi.sin());
+            *lp += (self.beat(df) - *lp) * a;
+        }
+        *phi = (*phi + PI).rem_euclid(TAU) - PI;
+    }
+
+    /// ラスタごとの引込み（`RASTER_H` 本）。まだ始まっていないラスタは、音のないときの定常の値。
+    fn hues(&self) -> Vec<Hue> {
+        let still = Hue {
+            phase: self.steady(self.offset, 0),
+            drift: 0.0,
+            killed: self.beat(self.offset) > self.kill,
+        };
+        let mut out = vec![still; RASTER_H];
+        let mut order: Vec<usize> = (0..self.line_t.len().min(RASTER_H))
+            .filter(|&r| self.line_t[r] > 0)
+            .collect();
+        order.sort_by_key(|&r| self.line_t[r]);
+        let Some(&first) = order.first() else {
+            return out;
+        };
+        let start = (self.line_t[first] + self.burst).saturating_sub(SC_WARMUP * self.line);
+        let mut t = start;
+        let mut phi = self.steady(self.df(t), t);
+        let mut lp = self.beat(self.df(t));
+        let ws = std::f64::consts::TAU * self.dot as f64 / UPS;
+        for r in order {
+            let tb = self.line_t[r] + self.burst;
+            if tb > t + SC_GAP * self.line {
+                phi = self.steady(self.df(tb), tb);
+                lp = self.beat(self.df(tb));
+            } else if tb > t {
+                self.step(&mut phi, &mut lp, t, tb);
+            }
+            t = tb.max(t);
+            out[r] = Hue {
+                phase: phi,
+                drift: ws * (self.df(tb + self.line / 2) - self.range * phi.sin()),
+                killed: lp > self.kill,
+            };
+        }
+        out
+    }
+}
+
 /// `$0RGB` を 0〜1 の RGB にする。
 fn rgb01(c: u16) -> [f64; 3] {
     rgb888(c).map(|v| f64::from(v) / 255.0)
@@ -326,7 +467,8 @@ impl Tv {
         let v = &a.video;
         let f = &v.frame;
         let mix = RgbMix::new(sys);
-        if st.normal() && mix.is_none() {
+        let vco = ScVco::new(sys, self);
+        if st.normal() && mix.is_none() && vco.is_none() {
             for (o, &c) in out.iter_mut().zip(f.iter()) {
                 *o = plain(c);
             }
@@ -375,8 +517,12 @@ impl Tv {
                     ((now / tv0).floor() - 1.0) * tv0
                 };
                 let vs = ((t0 - tf) / line).floor() as i64;
+                // 音で動かす色副搬送波（DR-227）：ラスタごとの引込み。画素の色相はバーストからのドットで進む
+                let hues = vco.as_ref().map(ScVco::hues);
+                let burst_dot = (Time::from(fr.hsync) + BURST_DOTS) as f64;
                 for y in 0..RASTER_H {
                     let r = (y as i64 + vs).rem_euclid(rasters as i64) as usize;
+                    let hue = hues.as_ref().and_then(|h| h.get(r).copied());
                     let (cos, sin, gain) = match st.chroma {
                         Chroma::Locked { hue } => (hue.cos(), hue.sin(), 1.0),
                         Chroma::Beat { hz } => {
@@ -394,10 +540,15 @@ impl Tv {
                         } else {
                             [0.0; 3]
                         };
-                        out[y * RASTER_W + x] = if plain_row {
-                            pack01(c)
-                        } else {
-                            tint01(c, cos, sin, gain)
+                        out[y * RASTER_W + x] = match hue {
+                            None if plain_row => pack01(c),
+                            None => tint01(c, cos, sin, gain),
+                            Some(h) if h.killed => tint01(c, 1.0, 0.0, 0.0),
+                            Some(h) if h.phase == 0.0 && h.drift == 0.0 => pack01(c),
+                            Some(h) => {
+                                let ph = h.phase + h.drift * (d as f64 - burst_dot);
+                                tint01(c, ph.cos(), ph.sin(), 1.0)
+                            }
                         };
                     }
                 }
@@ -427,5 +578,92 @@ impl Tv {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analog::TICK;
+
+    const LINE: Time = 342 * PERIOD_2CLK;
+    /// 記録の最初のラスタの始まり（その前に 100 ライン分の記録がある）。
+    const T0: Time = 100 * LINE;
+
+    /// ラスタ r は T0＋r ラインに始まり、LINE OUT の L は、ラスタ `from` の始まりまで 0 V、その後 `v` V。
+    fn setup(v: f64, from: usize) -> (OutLog, Vec<Time>) {
+        let line_t: Vec<Time> = (0..RASTER_H as Time).map(|r| T0 + r * LINE).collect();
+        let mut log = OutLog::new();
+        let step = line_t[from];
+        for k in 0..(T0 + (RASTER_H as Time + 2) * LINE) / TICK {
+            log.put(k, if k * TICK < step { 0.0 } else { v });
+        }
+        (log, line_t)
+    }
+
+    fn vco<'a>(log: &'a OutLog, line_t: &'a [Time], k: f64) -> ScVco<'a> {
+        let tv = Tv::default();
+        ScVco {
+            offset: 0.0,
+            k,
+            range: tv.sc_range,
+            kill: tv.sc_kill,
+            log,
+            line_t,
+            dot: PERIOD_2CLK,
+            line: LINE,
+            burst: (26 + BURST_DOTS) * PERIOD_2CLK,
+        }
+    }
+
+    #[test]
+    fn a_step_inside_the_range_settles_to_the_static_hue() {
+        // 0.5 V×600 Hz/V＝300 Hz：範囲（±500 Hz）の内。定常は asin(0.6)。ラスタ 50 で入れる
+        let (log, lt) = setup(0.5, 50);
+        let h = vco(&log, &lt, 600.0).hues();
+        assert!(h[..50].iter().all(|h| h.phase == 0.0 && h.drift == 0.0));
+        // 時定数は 1/(2π×500 Hz×cos φ)≒0.4 ms（6 ライン）。60 ライン後には落ち着き、ラインの中で進まない
+        let want = 0.6f64.asin();
+        for (r, x) in h.iter().enumerate().skip(110) {
+            assert!((x.phase - want).abs() < 1e-3, "{r} {x:?}");
+            assert!(x.drift.abs() < 1e-6, "{r} {x:?}");
+            assert!(!x.killed);
+        }
+        // 入れた直後は、まだ向かっている途中
+        assert!(h[51].phase > 0.0 && h[51].phase < want * 0.9, "{:?}", h[51]);
+    }
+
+    #[test]
+    fn outside_the_range_the_hue_rolls_at_the_beat() {
+        // 520 Hz：唸りは √(520²−500²)＝143 Hz で、キラーの 300 Hz より下
+        use std::f64::consts::{PI, TAU};
+        let (log, lt) = setup(1.0, 0);
+        let h = vco(&log, &lt, 520.0).hues();
+        // 回りは一様でない（φ≒90° の近くで遅い）ので、1 周ごとの時刻で測る
+        let mut turn = 0.0;
+        let mut laps = Vec::new();
+        for (r, w) in h.windows(2).enumerate() {
+            turn += (w[1].phase - w[0].phase + PI).rem_euclid(TAU) - PI;
+            if turn >= TAU * (laps.len() + 1) as f64 {
+                laps.push(r + 1);
+            }
+        }
+        assert!(laps.len() >= 2, "{laps:?}");
+        let hz = UPS / ((laps[1] - laps[0]) as f64 * LINE as f64);
+        let beat = (520.0f64 * 520.0 - 500.0 * 500.0).sqrt();
+        assert!((hz / beat - 1.0).abs() < 0.03, "{hz} {beat} {laps:?}");
+        assert!(h.iter().all(|x| !x.killed));
+    }
+
+    #[test]
+    fn a_wide_swing_kills_the_colour_after_the_killer_time() {
+        // 5 kHz：唸り 4975 Hz。ならした唸りが 300 Hz を超えるのは −τ ln(1−300/4975)≒0.62 ms（約 10 ライン）後
+        let (log, lt) = setup(1.0, 50);
+        let h = vco(&log, &lt, 5000.0).hues();
+        assert!(h[..50].iter().all(|x| !x.killed));
+        assert!(h[50..56].iter().all(|x| !x.killed));
+        assert!(h[64..].iter().all(|x| x.killed));
+        // 消える前のラインでは、ラインの中で色相が回る（256 ドットで約 2π×4.5 kHz×186 ns×256≒1.3 rad）
+        assert!(h[52].drift.abs() * 256.0 > 1.0, "{:?}", h[52]);
     }
 }

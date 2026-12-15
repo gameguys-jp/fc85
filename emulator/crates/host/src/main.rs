@@ -38,7 +38,7 @@
 //! `adpcm D3=RESET,RESET=Z`（MSM5205 のソケットの D0〜D3 と RESET）、`docca CA0=CA1`（DOC のチャネルの番号の
 //! ピン CA0〜CA3。どれも DR-225、`normal` で戻す）、`fb doc|dac OHMS [F]`・`fb off`（ミキサの出力からの帰還）、
 //! `amix r=G g=G b=G`・`amix off`（LINE OUT を RGB の入力に）、`vmix on|G|off`（VIDEO OUT を AUDIO IN に。
-//! どれも DR-226）、`factory`。ベンド点を
+//! どれも DR-226）、`vco sc HZ_PER_V|off`（色副搬送波の発振器を LINE OUT で動かす。DR-227）、`factory`。ベンド点を
 //! 1 つでも設定すると Bend モードで始まる（`--bend "mode normal"` で通常モードから始め、F2 で入れる）。
 //! `--bend-script` は「フレーム 命令」の行の台本で、そのフレームの頭で実行する。
 //! `--*-clock HZ` は `--bend "clock … HZ"`、`--char-bend SPEC` は `--bend "char SPEC"`、`--doc-sig one`
@@ -273,7 +273,8 @@ fn parse_args() -> Args {
                      docca CA0=CA1（DOC のチャネルの番号のピン）、\
                      fb doc|dac 4700 [1e-7]・fb off（ミキサの出力から段の入力への帰還）、\
                      amix r=0.3 g=0 b=0.1・amix off（LINE OUT を RGB の入力に）、\
-                     vmix on|0.5|off（VIDEO OUT を AUDIO IN に）、factory\n\
+                     vmix on|0.5|off（VIDEO OUT を AUDIO IN に）、\
+                     vco sc 1000・vco sc off（色副搬送波の発振器を LINE OUT で動かす。Hz/V）、factory\n\
                      画面は機械の外のテレビの模型を通す（同期と色の引込み。工場出荷のクロックでは画面の配列そのまま）\n\
                      --composite DIR：CompositeSim のバンドルのコンポジットの鎖を通す（機能 composite で組んだとき。DR-141）\n\
                      --video-in loop：映像入力基板を挿し、VIDEO OUT を VIDEO IN に戻す（DR-209）。間の機器の利得と直流は \

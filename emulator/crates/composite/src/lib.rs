@@ -41,13 +41,14 @@ pub fn codes(frame: &[u16], out: &mut Vec<u8>) {
 }
 
 /// 鎖が表せる信号か：工場出荷のクロック（テレビの模型で同期と色がずれない）で、ACRTC のタイミングが
-/// バンドルに焼き込んだ値。音を RGB に混ぜている（`amix`、DR-226）間は、鎖の入力（DAC のコード）に
-/// 表せないのでテレビの模型に戻す。
+/// バンドルに焼き込んだ値。音を RGB に混ぜている（`amix`、DR-226）間と、色副搬送波を音で動かしている
+/// （`vco sc`、DR-227）間は、鎖の入力（DAC のコードと一定の副搬送波）に表せないのでテレビの模型に戻す。
 pub fn applies(sys: &System, tv: &Tv) -> bool {
     let f = sys.ports.acrtc.acrtc.frame();
     (f.line, f.hsync, f.rasters, f.vsync) == TIMING
         && tv.status(sys).normal()
         && sys.rgb_mix().is_none()
+        && sys.sc_vco().is_none()
 }
 
 /// 鎖の表示（RGBA8、R が下位の byte）を 0RGB にする。

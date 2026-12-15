@@ -89,3 +89,13 @@ fn does_not_apply_to_a_bent_video_clock() {
     sys.sync(t);
     assert!(!applies(&sys, &Tv::default()));
 }
+
+/// 色副搬送波を音で動かすと（DR-227）、中心が公称のままでもテレビの模型に戻す。
+#[test]
+fn does_not_apply_to_a_subcarrier_moved_by_the_sound() {
+    let mut sys = system_with(&CASE_B);
+    sys.bend("mode bend").unwrap();
+    sys.bend("vco sc 300").unwrap();
+    assert!(Tv::default().status(&sys).normal());
+    assert!(!applies(&sys, &Tv::default()));
+}

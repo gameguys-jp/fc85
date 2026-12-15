@@ -37,6 +37,9 @@ use crate::console::System;
 use crate::dram::{Dram, DramEnv};
 use crate::video::{RASTER_H, VideoScope};
 
+/// 色副搬送波の公称の周波数（基板の 21.47727 MHz の ÷6。Hz）。
+pub const SC_NOMINAL_HZ: f64 = UNITS_PER_SECOND as f64 / (6 * PERIOD_21M) as f64;
+
 /// 行のまとまり（128 行のリフレッシュ）の数。
 pub const GROUPS: usize = 128;
 /// Main RAM の HSYNC ごとのリフレッシュの行の数（DR-026）。
@@ -103,12 +106,25 @@ impl System {
     }
 
     /// 色副搬送波の周波数（Hz。0 は止まっている）。Bend モードで ÷6（U163）のソケットに外の発振器をつないだ
-    /// （`clock sc`、DR-224）ならその値、ほかは映像系のクロックの ÷6。
+    /// （`clock sc`、DR-224）ならその値、ほかは映像系のクロックの ÷6。発振器を音で動かす（`vco sc`、DR-227）
+    /// なら、その中心（`clock sc` がなければ公称の 3.579545 MHz）。
     pub fn subcarrier_hz(&self) -> f64 {
+        let bend = self.bends.mode == Mode::Bend;
         match self.bends.clocks.sc {
-            Some(m) if self.bends.mode == Mode::Bend => m as f64 / 1000.0,
+            Some(m) if bend => m as f64 / 1000.0,
+            None if bend && self.bends.vco.sc > 0 => SC_NOMINAL_HZ,
             _ => self.video_clock_hz() / 6.0,
         }
+    }
+
+    /// 色副搬送波の発振器を LINE OUT の L で動かしている（`vco sc`、DR-227）なら、中心の周波数（Hz）と感度
+    /// （Hz/V）。発振器が止まっている（`clock sc 0`）か、Bend モードでなければ `None`。テレビの模型が見る。
+    pub fn sc_vco(&self) -> Option<(f64, f64)> {
+        if self.bends.mode != Mode::Bend || self.bends.vco.sc == 0 {
+            return None;
+        }
+        let center = self.subcarrier_hz();
+        (center > 0.0).then(|| (center, f64::from(self.bends.vco.sc)))
     }
 
     /// VSY の HSYNC・VSYNC の入力のテストピン（`csync`、DR-224）。通常モードはソケットに挿したまま。
@@ -145,12 +161,13 @@ impl System {
         } else {
             None
         };
-        // 音と映像の混ぜ（DR-226）：通常モードはどちらもつながない。記録はつないだときに空から始める
-        let amix = on && b.amix != [0; 3];
-        if amix != a.video.line_t.is_some() {
-            a.video.line_t = amix.then(|| vec![0; RASTER_H]);
+        // 音と映像の混ぜ（DR-226）と、音で動かす色副搬送波（DR-227）：通常モードはどちらもつながない。テレビの
+        // 模型が見る記録（ラインの始まりと LINE OUT の L）は、つないだときに空から始める
+        let logs = on && (b.amix != [0; 3] || b.vco.sc > 0);
+        if logs != a.video.line_t.is_some() {
+            a.video.line_t = logs.then(|| vec![0; RASTER_H]);
         }
-        self.analog.set_out_log(amix);
+        self.analog.set_out_log(logs);
         let cable = (on && b.vmix > 0).then_some((b.csync, b.vmix));
         match (a.video.scope.as_deref_mut(), cable) {
             (Some(s), Some((pins, gain))) => {

@@ -572,7 +572,7 @@ impl OutLog {
         }
     }
 
-    fn put(&mut self, k: u64, v: f64) {
+    pub(crate) fn put(&mut self, k: u64, v: f64) {
         let n = OUT_LOG_LEN as u64;
         let x = (v * 1000.0).round().clamp(-32768.0, 32767.0) as i16;
         if let Some(l) = self.last

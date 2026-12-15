@@ -182,7 +182,22 @@ pub struct Bends {
     /// VIDEO OUT を AUDIO IN に挿すケーブルの減衰（×1000。0 は挿さない。`vmix`、DR-226）。
     #[serde(default)]
     pub vmix: u16,
+    /// LINE OUT の L で動かす発振器（`vco`、DR-227）。
+    #[serde(default)]
+    pub vco: Vco,
 }
+
+/// LINE OUT の L を、結合コンデンサと抵抗で外の発振器の制御の入力に入れる（電圧で周波数が動く発振器、VCO）。
+/// 値は感度（Hz/V。0 はつながない）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vco {
+    /// 色副搬送波の ÷6（U163）のソケットにつなぐ発振器（DR-227）。中心は `clock sc`、なければ 3.579545 MHz。
+    #[serde(default)]
+    pub sc: u32,
+}
+
+/// `vco` の感度の範囲（Hz/V）[P]。小さい側は水晶を引く VCXO、大きい側は 74LS624 と C。
+pub const VCO_HZ_PER_V: (f64, f64) = (1.0, 1.0e6);
 
 /// `amix`・`vmix` の利得（0〜1）を ×1000 の整数にする。
 fn mix_gain(v: &str) -> Result<u16, String> {
@@ -246,6 +261,7 @@ impl Bends {
             && self.fb.is_none()
             && self.amix == [0; 3]
             && self.vmix == 0
+            && self.vco == Vco::default()
     }
 
     /// 1 行の命令で設定を変える。形は次のとおり（大文字・小文字は区別しない）。
@@ -274,6 +290,7 @@ impl Bends {
     ///   可変抵抗と、直列のコンデンサ（省けば 0.1 µF。DR-226）
     /// - `amix r=<0〜1> g=… b=…`・`amix off`：LINE OUT の L を BA7230LS の R・G・B の入力に混ぜる（DR-226）
     /// - `vmix on|<0〜1>|off`：VIDEO OUT を AUDIO IN に挿す（数は減衰。DR-226）
+    /// - `vco sc <Hz/V>|off`：色副搬送波の発振器を LINE OUT の L で動かす（感度。DR-227）
     /// - `factory`：設定を全部工場出荷に戻す（モードは変えない）
     pub fn command(&mut self, line: &str) -> Result<(), String> {
         let line = line.trim();
@@ -475,6 +492,27 @@ impl Bends {
                     v => mix_gain(v).map_err(|e| format!("vmix on|<0〜1>|off（{e}）"))?,
                 }
             }
+            "vco" => {
+                const USE: &str = "vco sc <Hz/V>|off";
+                let mut f = rest.split_whitespace();
+                let (Some(which), Some(v), None) = (f.next(), f.next(), f.next()) else {
+                    return Err(format!("{USE}: {line}"));
+                };
+                let k = if v.eq_ignore_ascii_case("off") {
+                    0
+                } else {
+                    let k: f64 = v.parse().map_err(|_| format!("感度でない: {v}"))?;
+                    let (lo, hi) = VCO_HZ_PER_V;
+                    if !(lo..=hi).contains(&k) {
+                        return Err(format!("感度は {lo}〜{hi} Hz/V: {v}"));
+                    }
+                    k.round() as u32
+                };
+                match which.to_ascii_lowercase().as_str() {
+                    "sc" => self.vco.sc = k,
+                    _ => return Err(format!("{USE}: {line}")),
+                }
+            }
             "factory" => {
                 *self = Self {
                     mode: self.mode,
@@ -483,7 +521,7 @@ impl Bends {
             }
             _ => {
                 return Err(format!(
-                    "知らない命令（mode・char・clock・fifo・sig・dram・docbus・sync・vdata・rgb・acrtcbus・csync・dac・adpcm・docca・fb・amix・vmix・factory）: {line}"
+                    "知らない命令（mode・char・clock・fifo・sig・dram・docbus・sync・vdata・rgb・acrtcbus・csync・dac・adpcm・docca・fb・amix・vmix・vco・factory）: {line}"
                 ));
             }
         }
@@ -578,6 +616,9 @@ impl Bends {
                 "映像を AUDIO IN に（{}）",
                 f64::from(self.vmix) / 1000.0
             ));
+        }
+        if self.vco.sc > 0 {
+            v.push(format!("色副搬送波を音で揺らす（{} Hz/V）", self.vco.sc));
         }
         v.join("、")
     }
@@ -1234,6 +1275,37 @@ mod tests {
             "csync csync=1",
             "clock sc -1",
             "clock sc 2e8",
+        ] {
+            assert!(b.command(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn vco_commands() {
+        let mut b = Bends::default();
+        b.command("vco sc 300").unwrap();
+        assert_eq!(b.vco.sc, 300);
+        b.command("VCO SC 2.5e4").unwrap();
+        assert_eq!(b.vco.sc, 25_000);
+        assert!(!b.is_factory());
+        assert!(
+            b.summary().contains("色副搬送波を音で揺らす（25000 Hz/V）"),
+            "{}",
+            b.summary()
+        );
+        b.command("vco sc off").unwrap();
+        assert!(b.is_factory());
+        b.command("vco sc 1000").unwrap();
+        b.command("factory").unwrap();
+        assert!(b.is_factory());
+        for bad in [
+            "vco",
+            "vco sc",
+            "vco sc 0",
+            "vco sc 2e6",
+            "vco sc -5",
+            "vco sc 300 1",
+            "vco dsp 300",
         ] {
             assert!(b.command(bad).is_err(), "{bad}");
         }
