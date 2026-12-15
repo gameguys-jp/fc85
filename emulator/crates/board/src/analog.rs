@@ -38,6 +38,10 @@
 //! - 電源投入時のアナログの状態は、入力が中央で落ち着いた状態（コンデンサの直流は中央の値）[P]。電源の
 //!   立上りのポップは作らない。
 //! - 状態の f64 はビット列で保存するので、保存して戻すと同じ値になる。
+//! - Bend モードの帰還（`fb`、DR-226）：ミキサの出力を、コンデンサと可変抵抗で DOC の反転加算の入力か本体
+//!   DAC の MFB の入力に戻す。どちらもミキサの反転と段の反転で正帰還になり、利得が 1 を超えると発振する。
+//!   輪は前の刻みのミキサの出力で閉じる（1 刻み 5.2 µs の遅れ。5 kHz で約 9° の位相）[P]。
+//! - LINE OUT の L の記録（`amix`、DR-226）：テレビの模型が、画素の時刻の電圧を引く。
 
 use std::sync::OnceLock;
 
@@ -470,6 +474,138 @@ impl LineIn {
     }
 }
 
+// ---------------------------------------------------------------------- 帰還と記録（DR-226）
+
+/// ミキサの出力から戻す帰還の行き先（`fb`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FbTo {
+    /// DOC 子基板の反転加算の入力（S/H の 39 kΩ と同じ節）。子基板があるときだけ輪になる。
+    Doc,
+    /// 本体 DAC の MFB の入力の節。子基板がないときだけ輪になる（あれば 4066 が MFB の出力を切る）。
+    Dac,
+}
+
+/// 帰還の可変抵抗と、直列のコンデンサ（`fb`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feedback {
+    pub to: FbTo,
+    /// 可変抵抗（Ω）。
+    pub ohms: u32,
+    /// 直列のコンデンサ（pF）。
+    pub pf: u32,
+}
+
+/// つないだ瞬間に乗る小さな段（V）。輪の種で、どの源も鳴っていなくても発振が始まる [P]。
+const FB_KICK: f64 = 1.0e-3;
+
+/// 帰還の道：ミキサの出力（前の刻み）→ コンデンサ → 可変抵抗 → 段の入力の節。段の入力の電圧に換算して
+/// 足す（入力抵抗÷可変抵抗）。コンデンサの HPF は可変抵抗とで 1/(2πRC)（MFB の節の抵抗は無視する [P]）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct FbPath {
+    set: Feedback,
+    gain: F,
+    b0: F,
+    a1: F,
+    hpf: [State; 2],
+    kick: F,
+}
+
+impl FbPath {
+    fn new(set: Feedback) -> Self {
+        let r_in = match set.to {
+            FbTo::Doc => parts::DOC_SUM_R_IN,
+            FbTo::Dac => parts::DAC_MFB_R,
+        };
+        let r = f64::from(set.ohms.max(1));
+        let c = f64::from(set.pf.max(1)) * 1.0e-12;
+        let s = Section::highpass1(rc_corner(r, c), TICK_RATE);
+        Self {
+            set,
+            gain: F(r_in / r),
+            b0: F(s.b0),
+            a1: F(s.a1),
+            hpf: [State::default(); 2],
+            kick: F(FB_KICK),
+        }
+    }
+
+    /// 前の刻みのミキサの出力から、L・R の段の入力に足す電圧。
+    fn run(&mut self, mixer: [F; 2]) -> [f64; 2] {
+        let s = Section {
+            b0: self.b0.0,
+            b1: -self.b0.0,
+            b2: 0.0,
+            a1: self.a1.0,
+            a2: 0.0,
+        };
+        let k = std::mem::take(&mut self.kick.0);
+        let g = self.gain.0;
+        let l = self.hpf[0].run(&s, mixer[0].0 + k) * g;
+        let r = self.hpf[1].run(&s, mixer[1].0 + k) * g;
+        [l, r]
+    }
+}
+
+/// LINE OUT の記録の長さ（刻み。約 42.7 ms で、2 フレームより長い）。
+pub const OUT_LOG_LEN: usize = 8192;
+
+/// LINE OUT の L の記録（`amix`：音を映像に混ぜる。テレビの模型が画素の時刻の電圧を引く）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutLog {
+    /// 最後に書いた刻みの番号。
+    last: Option<u64>,
+    /// 刻み k の電圧（mV）を k mod 長さに。
+    mv: Vec<i16>,
+}
+
+impl Default for OutLog {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OutLog {
+    pub fn new() -> Self {
+        Self {
+            last: None,
+            mv: vec![0; OUT_LOG_LEN],
+        }
+    }
+
+    fn put(&mut self, k: u64, v: f64) {
+        let n = OUT_LOG_LEN as u64;
+        let x = (v * 1000.0).round().clamp(-32768.0, 32767.0) as i16;
+        if let Some(l) = self.last
+            && k > l + 1
+        {
+            // 飛んだ刻み（始めたばかりの刻み）は前の値で埋める
+            let prev = self.mv[(l % n) as usize];
+            for j in (l + 1).max(k.saturating_sub(n))..k {
+                self.mv[(j % n) as usize] = prev;
+            }
+        }
+        self.mv[(k % n) as usize] = x;
+        self.last = Some(k);
+    }
+
+    /// 刻み k の電圧（V）。記録の外は端の値。
+    pub fn at(&self, k: u64) -> f64 {
+        let Some(l) = self.last else {
+            return 0.0;
+        };
+        let n = OUT_LOG_LEN as u64;
+        let k = k.min(l).max(l.saturating_sub(n - 1));
+        f64::from(self.mv[(k % n) as usize]) / 1000.0
+    }
+
+    /// 時刻 `t` の電圧（V）。刻み k の値は区間の中ほど（k−½）×`TICK` の値とみて、間を直線で結ぶ。
+    pub fn at_time(&self, t: Time) -> f64 {
+        let u = t + TICK / 2;
+        let (k, f) = (u / TICK, (u % TICK) as f64 / TICK as f64);
+        self.at(k) * (1.0 - f) + self.at(k + 1) * f
+    }
+}
+
 /// アナログの段の状態と、48 kHz の LINE OUT の標本を作るところ。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Analog {
@@ -498,6 +634,12 @@ pub struct Analog {
     /// Audio IN と DOC の A/D の段（DR-129）。使っていなければ保存しない。
     #[serde(default, skip_serializing_if = "LineIn::is_idle")]
     pub line: LineIn,
+    /// ミキサの出力からの帰還（`fb`、DR-226）。Bend モードで手を加えていなければ `None`。
+    #[serde(default)]
+    fb: Option<Box<FbPath>>,
+    /// LINE OUT の L の記録（`amix`、DR-226）。使っていなければ `None`。
+    #[serde(default)]
+    pub out_log: Option<Box<OutLog>>,
 }
 
 /// 電圧を 16 bit の標本にする（±`LINE_FULL_SCALE` V で切る）。
@@ -510,6 +652,20 @@ pub fn to_sample(v: f64) -> i16 {
 impl Analog {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 帰還の可変抵抗をつなぐか外す（DR-226）。設定が同じなら道の状態を保つ。
+    pub fn set_feedback(&mut self, fb: Option<Feedback>) {
+        if self.fb.as_ref().map(|f| f.set) != fb {
+            self.fb = fb.map(|s| Box::new(FbPath::new(s)));
+        }
+    }
+
+    /// LINE OUT の L を記録するか（DR-226）。始めるときは空から。
+    pub fn set_out_log(&mut self, on: bool) {
+        if on != self.out_log.is_some() {
+            self.out_log = on.then(|| Box::new(OutLog::new()));
+        }
     }
 
     /// 次の刻みの時刻。始めていなければ、`start`（48 kHz の標本の時刻）から始める。
@@ -579,12 +735,25 @@ impl Analog {
             None if self.line.used => Some(self.line.tick(c, [0.0; 2])),
             None => None,
         };
+        // 帰還（DR-226）：前の刻みのミキサの出力を、行き先の段の入力に足す
+        let mixer = self.mixer;
+        let (fb_doc, fb_dac) = match self.fb.as_deref_mut() {
+            None => ([0.0; 2], [0.0; 2]),
+            Some(f) => {
+                let v = f.run(mixer);
+                match f.set.to {
+                    FbTo::Doc if !inp.dac_on => (v, [0.0; 2]),
+                    FbTo::Doc => ([0.0; 2], [0.0; 2]),
+                    FbTo::Dac => ([0.0; 2], v),
+                }
+            }
+        };
         for i in 0..2 {
             // DOC：反転加算 → SK
-            let d = clip(self.doc_sum[i].run(&c.doc_sum, inp.doc[i] * c.doc_volts));
+            let d = clip(self.doc_sum[i].run(&c.doc_sum, inp.doc[i] * c.doc_volts + fb_doc[i]));
             let d = self.doc_sk[i].run(&c.doc_sk, d);
             // 本体 DAC：I/V → MFB
-            let m = self.dac_mfb[i].run(&c.dac_mfb, inp.dac[i] * c.dac_volts);
+            let m = self.dac_mfb[i].run(&c.dac_mfb, inp.dac[i] * c.dac_volts + fb_dac[i]);
             let m = if inp.dac_on { m } else { 0.0 };
             // ミキサ → 結合容量
             let mut sum = c.mix_doc * d + c.mix_dac * m + c.mix_ad * a;
@@ -599,6 +768,9 @@ impl Analog {
         }
         if clipped {
             self.clips += 1;
+        }
+        if let Some(log) = self.out_log.as_deref_mut() {
+            log.put(k, self.out[0].0);
         }
         self.phase += 1;
         if self.phase < TICKS_PER_SAMPLE {

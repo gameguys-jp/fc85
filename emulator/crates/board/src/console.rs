@@ -1496,10 +1496,18 @@ impl System {
             if a.starts_sample() {
                 self.line_in_now = self.line_in.pop_front();
             }
-            let line = self.line_in_now.map(|(l, r)| {
-                let k = analog::parts::LIN_V_FS / 32768.0;
-                [f64::from(l) * k, f64::from(r) * k]
-            });
+            let line = match p.acrtc.video.scope.as_deref() {
+                // VIDEO OUT を AUDIO IN に挿したケーブル（`vmix`、DR-226）：L と R の両方に（ホストの音は
+                // 取って捨てる。プラグを抜いたのと同じ）
+                Some(s) => {
+                    let v = s.volts(t / TICK);
+                    Some([v, v])
+                }
+                None => self.line_in_now.map(|(l, r)| {
+                    let k = analog::parts::LIN_V_FS / 32768.0;
+                    [f64::from(l) * k, f64::from(r) * k]
+                }),
+            };
             let inp = analog::Inputs {
                 doc: if p.doc {
                     [doc[0] as f64 / span, doc[1] as f64 / span]
@@ -1574,6 +1582,8 @@ impl System {
             .set_lines(if on { b.adpcm.active() } else { None });
         p.doc_board
             .set_ca_lines(if on { b.doc_ca.active() } else { None });
+        // ミキサの出力からの帰還（DR-226）
+        self.analog.set_feedback(if on { b.fb } else { None });
         let pins = if on {
             self.bends.fifos
         } else {

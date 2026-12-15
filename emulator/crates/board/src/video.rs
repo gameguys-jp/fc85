@@ -41,7 +41,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::access::AccessTime;
 use crate::acrtc::VramMem;
-use crate::bend::BusLines;
+use crate::analog::TICK;
+use crate::bend::{BusLines, CsyncPins, Pin};
 use crate::vclock::hsync_request;
 
 /// 映像の線のベンド（DR-223）：表示のラッチ（74LS377×2）の D 入力、エンコーダの前の RGB の 12 本の線
@@ -124,6 +125,95 @@ impl VideoBend {
             self.lut = (0..4096u32).map(|v| l.route_fixed(v) as u16).collect();
         }
         self.lut[usize::from(c & 0x0FFF)]
+    }
+}
+
+/// VIDEO OUT の記録の長さ（音の刻み。約 42.7 ms で、まとめて進めた映像が音より先に進む分より長い）。
+const SCOPE_LEN: usize = 8192;
+
+/// VIDEO OUT を AUDIO IN に挿したケーブル（`vmix`、DR-226）のための、VIDEO OUT の記録。2CLK ごとの値を、音の
+/// 刻み（`analog::TICK`）の区間ごとに平均する。値は IRE の 10 倍：CSYNC が L なら −40 IRE、ほかは画素の
+/// 輝度（RGB の各 4 bit を 0〜100 IRE とした NTSC の Y）。ブランキングは 0 IRE。バーストと色差は刻み
+/// （5.2 µs）の平均で消えるので入れない [P]。CSYNC は VSY の式（video.md §06：HSYNC と VSYNC のどちらか一方
+/// だけが L）で、`csync` のベンド（DR-224）を通す。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoScope {
+    /// VSY の HSYNC・VSYNC の入力。
+    pub pins: CsyncPins,
+    /// ケーブルの間の減衰（×1000。1000 で直結）。
+    pub gain: u16,
+    /// 今の刻みの番号と、その間の値の和と数。
+    cur: u64,
+    sum: i64,
+    n: u32,
+    /// 終わった刻みの平均を、刻みの番号と組で（番号 mod 長さに）。
+    ring: Vec<(u64, i16)>,
+    /// 最後に終わった刻みの値。
+    held: i16,
+}
+
+impl VideoScope {
+    pub fn new(pins: CsyncPins, gain: u16) -> Self {
+        Self {
+            pins,
+            gain,
+            cur: 0,
+            sum: 0,
+            n: 0,
+            ring: vec![(u64::MAX, 0); SCOPE_LEN],
+            held: 0,
+        }
+    }
+
+    /// 2CLK（立上りの時刻 `t`）の VIDEO OUT。`sync` は ACRTC の HSYNC・VSYNC のピンが L か。
+    #[cold]
+    #[inline(never)]
+    fn push(&mut self, t: Time, sync: (bool, bool), color: u16) {
+        let pin = |p: Pin, low: bool| match p {
+            Pin::Open => low,
+            Pin::Low => true,
+            Pin::High => false,
+        };
+        let (hs, vs) = (pin(self.pins.hsync, sync.0), pin(self.pins.vsync, sync.1));
+        let level = if hs != vs {
+            -400
+        } else {
+            let c = |s: u16| i64::from((color >> s) & 15);
+            (299 * c(8) + 587 * c(4) + 114 * c(0)) / 15
+        };
+        let k = t.div_ceil(TICK);
+        if k != self.cur {
+            if self.n > 0 {
+                let v = (self.sum / i64::from(self.n)) as i16;
+                self.ring[(self.cur % SCOPE_LEN as u64) as usize] = (self.cur, v);
+                self.held = v;
+            }
+            self.cur = k;
+            self.sum = 0;
+            self.n = 0;
+        }
+        self.sum += level;
+        self.n += 1;
+    }
+
+    /// 音の刻み k（区間 ((k−1)×TICK, k×TICK]）の VIDEO OUT（IRE）。まだ終わっていない刻みは途中までの平均、
+    /// 記録のない刻み（映像のクロックが止まった間）は最後の値。
+    pub fn ire(&self, k: u64) -> f64 {
+        let v = if k >= self.cur && self.n > 0 {
+            (self.sum / i64::from(self.n)) as i16
+        } else {
+            match self.ring[(k % SCOPE_LEN as u64) as usize] {
+                (key, v) if key == k => v,
+                _ => self.held,
+            }
+        };
+        f64::from(v) / 10.0
+    }
+
+    /// AUDIO IN の RCA の電圧（V）。VIDEO OUT は 75 Ω の後で、AUDIO IN（47 kΩ）では終端しないので、
+    /// 140 IRE が約 2 V [P]。
+    pub fn volts(&self, k: u64) -> f64 {
+        self.ire(k) * (2.0 / 140.0) * f64::from(self.gain) / 1000.0
     }
 }
 
@@ -280,6 +370,12 @@ pub struct Video {
     /// 映像の線のベンド（DR-223）。手を加えていなければ `None`。
     #[serde(default)]
     pub bend: Option<Box<VideoBend>>,
+    /// ラスタごとのラインの始まり（2CLK 0 の時刻）。音を映像に混ぜる（`amix`、DR-226）ときだけ持つ。
+    #[serde(default)]
+    pub line_t: Option<Vec<Time>>,
+    /// VIDEO OUT の記録（`vmix`、DR-226）。ケーブルを挿したときだけ持つ。記録の間は `run_plain` を使わない。
+    #[serde(default)]
+    pub scope: Option<Box<VideoScope>>,
 }
 
 impl Default for Video {
@@ -325,6 +421,8 @@ impl Video {
             frame_prev: 0,
             probe: None,
             bend: None,
+            line_t: None,
+            scope: None,
         }
     }
 
@@ -338,8 +436,8 @@ impl Video {
         if !acrtc.display_running() {
             // STR＝0：DISP1 が出ないので HBlank は 1。HSYNC が来ないので VBlank と LINE は保つ [P]
             self.hblank_edge(true);
-            if self.probe.is_some() {
-                self.record(acrtc, t, 0);
+            if self.probe.is_some() | self.scope.is_some() {
+                self.tap(acrtc, t, 0);
             }
             return;
         }
@@ -363,6 +461,11 @@ impl Video {
             self.vblank = vb;
             self.seen = false;
             self.start_copy(t);
+            if let Some(lt) = self.line_t.as_mut()
+                && let Some(x) = lt.get_mut(usize::from(raster))
+            {
+                *x = t;
+            }
         } else {
             self.raster = raster;
         }
@@ -399,8 +502,20 @@ impl Video {
             self.frame[usize::from(raster) * RASTER_W + usize::from(dot)] = color;
         }
         self.hblank_edge(!o.disp1);
+        if self.probe.is_some() | self.scope.is_some() {
+            self.tap(acrtc, t, color);
+        }
+    }
+
+    /// 試験の記録（DR-167）と VIDEO OUT の記録（`vmix`、DR-226）に、この 2CLK を渡す（熱い道に入れない）。
+    #[cold]
+    #[inline(never)]
+    fn tap(&mut self, acrtc: &Hd63484, t: Time, color: u16) {
         if self.probe.is_some() {
             self.record(acrtc, t, color);
+        }
+        if let Some(s) = self.scope.as_deref_mut() {
+            s.push(t, acrtc.sync_pins(), color);
         }
     }
 
@@ -584,6 +699,7 @@ impl Video {
             && self.copy.is_none()
             && self.writes.is_empty()
             && self.probe.is_none()
+            && self.scope.is_none()
             && !self.bend.as_ref().is_some_and(|b| b.rgb_float)
     }
 

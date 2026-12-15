@@ -24,11 +24,15 @@
 //! 固定すると（`csync vsync=1`）、水平と色は同期したまま垂直だけが自走して縦に流れる。HSYNC の入力を H に
 //! 固定すると水平が自走し、バーストも出ないので色を消す。どちらかを L に固定すると同期がない。
 //!
+//! Bend モードで LINE OUT を BA7230LS の RGB の入力に混ぜると（`amix`、DR-226）、画素にその時刻の電圧が足される。
+//! エンコーダがラインごとにクランプするので、残るのはクランプの時刻からの変化で、低い音はほとんど映らない。
+//!
 //! 引込みと外れの間の履歴（ヒステリシス）、PLL の過渡、偏向の振幅の変化は作らない。工場出荷のクロックで
 //! 案B（HC 171、VC 262）なら、絵は画面の配列（`Video::frame`）をそのまま `rgb888` にしたものと同じ。
 
-use fc85_core::time::{PERIOD_2CLK, PERIOD_21M, UNITS_PER_SECOND};
+use fc85_core::time::{PERIOD_2CLK, PERIOD_21M, Time, UNITS_PER_SECOND};
 
+use crate::analog::OutLog;
 use crate::bend::Pin;
 use crate::console::System;
 use crate::video::{RASTER_H, RASTER_W, rgb888};
@@ -149,20 +153,88 @@ impl Status {
 
 /// `$0RGB` を、色相を回し（`cos`、`sin`）色の強さを `gain` 倍して 0RGB の u32 にする（YIQ）。
 fn tint(c: u16, cos: f64, sin: f64, gain: f64) -> u32 {
-    let [r, g, b] = rgb888(c).map(|v| f64::from(v) / 255.0);
-    let y = 0.299 * r + 0.587 * g + 0.114 * b;
-    let i = 0.596 * r - 0.274 * g - 0.322 * b;
-    let q = 0.211 * r - 0.523 * g + 0.312 * b;
-    let (i, q) = (gain * (i * cos - q * sin), gain * (i * sin + q * cos));
-    let px = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-    (px(y + 0.956 * i + 0.621 * q) << 16)
-        | (px(y - 0.272 * i - 0.647 * q) << 8)
-        | px(y - 1.106 * i + 1.703 * q)
+    tint01(rgb01(c), cos, sin, gain)
 }
 
 fn plain(c: u16) -> u32 {
     let [r, g, b] = rgb888(c);
     (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+}
+
+/// RGB の入力の全振幅（BA7230LS の AR・AG・AB。0〜0.7 V。台帳 BA7230LS.md §2.3）。
+const RGB_FULL_V: f64 = 0.7;
+/// クランプのパルス（PCP）の中ほど：HSYNC の終わりから 10 ドット（VSY は 6〜14。video.md §06）。
+const PCP_DOTS: Time = 10;
+
+/// 音を RGB の入力に混ぜる（`amix`、DR-226）ときの、画素ごとの足し分。LINE OUT の L を、抵抗とコンデンサで
+/// BA7230LS の AR・AG・AB に足す。BA7230LS は Y・R−Y・B−Y をラインごとに PCP でクランプするので（行列は
+/// 線形なので RGB で数えても同じ）、残るのはクランプの時刻からの変化だけになる：画素の時刻の電圧から、その
+/// ラインのクランプの時刻の電圧を引く [P]。
+struct RgbMix<'a> {
+    /// R・G・B の利得を全振幅で割ったもの（1 V あたりの 0〜1 の単位）。
+    gains: [f64; 3],
+    line_t: &'a [Time],
+    log: &'a OutLog,
+    dot: Time,
+    clamp: Time,
+}
+
+impl<'a> RgbMix<'a> {
+    fn new(sys: &'a System) -> Option<Self> {
+        let gains = sys.rgb_mix()?;
+        let a = &sys.ports.acrtc;
+        let line_t = a.video.line_t.as_deref()?;
+        let log = sys.analog.out_log.as_deref()?;
+        let dot = 4 * a.video_period();
+        let clamp = (Time::from(a.acrtc.frame().hsync) + PCP_DOTS) * dot;
+        Some(Self {
+            gains: gains.map(|g| g / RGB_FULL_V),
+            line_t,
+            log,
+            dot,
+            clamp,
+        })
+    }
+
+    /// ラスタ r・ドット d の画素の R・G・B の足し分（0〜1 の単位）。まだ始まっていないラインは 0。
+    fn at(&self, r: usize, d: usize) -> [f64; 3] {
+        match self.line_t.get(r) {
+            Some(&lt) if lt > 0 => {
+                let v =
+                    self.log.at_time(lt + d as Time * self.dot) - self.log.at_time(lt + self.clamp);
+                self.gains.map(|g| g * v)
+            }
+            _ => [0.0; 3],
+        }
+    }
+}
+
+/// `$0RGB` を 0〜1 の RGB にする。
+fn rgb01(c: u16) -> [f64; 3] {
+    rgb888(c).map(|v| f64::from(v) / 255.0)
+}
+
+fn add3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+/// 0〜1 の RGB を 0RGB の u32 に（範囲の外は端に）。
+fn pack01([r, g, b]: [f64; 3]) -> u32 {
+    let px = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (px(r) << 16) | (px(g) << 8) | px(b)
+}
+
+/// `tint` の 0〜1 の RGB の形。
+fn tint01([r, g, b]: [f64; 3], cos: f64, sin: f64, gain: f64) -> u32 {
+    let y = 0.299 * r + 0.587 * g + 0.114 * b;
+    let i = 0.596 * r - 0.274 * g - 0.322 * b;
+    let q = 0.211 * r - 0.523 * g + 0.312 * b;
+    let (i, q) = (gain * (i * cos - q * sin), gain * (i * sin + q * cos));
+    pack01([
+        y + 0.956 * i + 0.621 * q,
+        y - 0.272 * i - 0.647 * q,
+        y - 1.106 * i + 1.703 * q,
+    ])
 }
 
 impl Tv {
@@ -253,7 +325,8 @@ impl Tv {
         let a = &sys.ports.acrtc;
         let v = &a.video;
         let f = &v.frame;
-        if st.normal() {
+        let mix = RgbMix::new(sys);
+        if st.normal() && mix.is_none() {
             for (o, &c) in out.iter_mut().zip(f.iter()) {
                 *o = plain(c);
             }
@@ -267,6 +340,14 @@ impl Tv {
             }
         };
         let gray = |c: u16| tint(c, 1.0, 0.0, 0.0);
+        // 画素の色（0〜1 の RGB）。音を混ぜていれば、その画素の時刻の足し分を足す
+        let color = |r: usize, d: usize| -> [f64; 3] {
+            let c = rgb01(pixel(r, d));
+            match &mix {
+                Some(m) if r < RASTER_H && d < RASTER_W => add3(c, m.at(r, d)),
+                _ => c,
+            }
+        };
         let p21 = a.video_period();
         let fr = a.acrtc.frame();
         let dots = usize::from(fr.line).max(1);
@@ -308,11 +389,15 @@ impl Tv {
                     let plain_row = matches!(st.chroma, Chroma::Locked { hue: 0.0 });
                     for x in 0..RASTER_W {
                         let d = x as i64 - i64::from(shift);
-                        let c = if d >= 0 { pixel(r, d as usize) } else { 0 };
-                        out[y * RASTER_W + x] = if plain_row {
-                            plain(c)
+                        let c = if d >= 0 {
+                            color(r, d as usize)
                         } else {
-                            tint(c, cos, sin, gain)
+                            [0.0; 3]
+                        };
+                        out[y * RASTER_W + x] = if plain_row {
+                            pack01(c)
+                        } else {
+                            tint01(c, cos, sin, gain)
                         };
                     }
                 }
@@ -337,7 +422,7 @@ impl Tv {
                         let u = (t - tf).rem_euclid(frame);
                         let r = (u / line) as usize;
                         let d = ((u - r as f64 * line) / dot) as usize;
-                        out[y * RASTER_W + x] = gray(pixel(r, d));
+                        out[y * RASTER_W + x] = tint01(color(r, d), 1.0, 0.0, 0.0);
                     }
                 }
             }

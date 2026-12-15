@@ -491,7 +491,7 @@ Audio IN（DR-129）
 
 ### ベンド点と Bend モード
 
-コードは `emulator/crates/board/src/bend.rs`（設定 `Bends`、文字 ROM の線 `RomLines`、どのバスにも使う線の模型 `BusLines`）、`fifo.rs`（テストピン）、`analog.rs`（`SigWiring`）、`doc.rs`（DOC 子基板のバスの線 `DocLines`）、`video.rs`（映像の線 `VideoBend`）、`audio.rs`・`adpcm.rs`・`doc.rs`（音の線）、`console.rs`（`System::apply_bends`・`bend`）。仕様書 §11 のベンド点の表と、DR-011、DR-034、DR-035、DR-063、DR-065、DR-223、DR-225。
+コードは `emulator/crates/board/src/bend.rs`（設定 `Bends`、文字 ROM の線 `RomLines`、どのバスにも使う線の模型 `BusLines`）、`fifo.rs`（テストピン）、`analog.rs`（`SigWiring`）、`doc.rs`（DOC 子基板のバスの線 `DocLines`）、`video.rs`（映像の線 `VideoBend`）、`audio.rs`・`adpcm.rs`・`doc.rs`（音の線）、`analog.rs`・`video.rs`・`tv.rs`（帰還と混ぜ）、`console.rs`（`System::apply_bends`・`bend`）。仕様書 §11 のベンド点の表と、DR-011、DR-034、DR-035、DR-063、DR-065、DR-223、DR-225、DR-226。
 
 | ベンド点 | 実装での扱い | 理由 | 影響 |
 |---|---|---|---|
@@ -512,6 +512,9 @@ Audio IN（DR-129）
 | 本体 DAC の線 | `dac L7=0,R0=Z,L0=R0`。ラッチの語の 16 本（R0〜R7 が下位 byte、L0〜L7 が上位 byte）。DAC が受ける値（`MainDac::out`）だけを通し、`latch`（DATA の読出し）は変わらない。LINE の刻み（192 kHz）とデジタルの標本の両方が `out` を読み、浮かせた線はそれぞれで LFSR を引く [P] | 仕様書 §11、DR-225 | 子基板がないときだけ聞こえる。浮かせた下位の線は細かい雑音、上位の線は大きな雑音になる |
 | MSM5205 の線 | `adpcm D3=RESET,RESET=Z`。ソケットの D0〜D3 と RESET の 5 本（値の bit 4 が RESET）。アダプタ（ANB・APS・CTRL）は元の値のまま動き、MSM5205 だけが線を通った値を受ける。値を決めるのは、アダプタがニブルを置くたびと CTRL を書いたとき（浮かせた線はそこで LFSR を引く）[P] | 仕様書 §11、DR-225。MSM5205 は取込みのたびに RESET のレベルを見る（台帳 MSM5205.md） | RESET を +5 V にすると、FIFO は減り続けて音は黙る。`normal` に戻すと、アダプタが置いていたニブルと CTRL の RESET がそのまま入る |
 | DOC のチャネルの線 | `docca CA0=CA1,CA3=0`。CSTRB̄ の S/H の番号（CA0〜CA3）だけを通し、DOC のレジスタの CA は変わらない | 仕様書 §11、DR-225 | 偶数は L、奇数は R に足すので、CA0 の固定・浮かせは左右を動かす |
+| 音の帰還 | `fb doc 4700`・`fb dac 1000 1e-8`・`fb off`（抵抗は 100 Ω〜10 MΩ、コンデンサは 1 nF〜100 µF で、省けば 0.1 µF）。192 kHz の刻みごとに、前の刻みのミキサの出力（結合容量の前）を、コンデンサと抵抗の 1 次の HPF に通し、行き先の段の入力の電圧に換算して足す（入力抵抗÷可変抵抗）。行き先は DOC の反転加算（39 kΩ の節。子基板があるときだけ）か、本体 DAC の MFB（3.6 kΩ の節。子基板がないときだけ）。つないだ刻みに 1 mV の段を 1 回乗せ、輪の種にする [P] | 仕様書 §11、DR-226 | 輪の利得が 1 を超えると発振し、オペアンプの飽和（±10.5 V）で止まる。DOC の加算に 4.7 kΩ で約 720 Hz、8.2 kΩ で約 850 Hz、10 kΩ で鳴かない。MFB に 1 kΩ で約 3 kHz、2.2 kΩ で鳴かない。MFB の節の抵抗と、1 刻みの遅れの位相は近似 [P] |
+| 音を映像に | `amix r=0.3 g=0 b=0.1`・`amix off`（0〜1。可変抵抗の位置）。LINE OUT の L の電圧を刻みごとに記録し（`OutLog`、8192 刻み）、テレビの模型（`tv.rs` の `RgbMix`）が画素の時刻の電圧から、そのラインのクランプの時刻（HSYNC の終わりから 10 ドット）の電圧を引き、利得÷0.7 V を掛けて R・G・B（0〜1）に足す。ラインの始まりの時刻は映像の段が記録する（`Video::line_t`）[P] | 仕様書 §11、DR-226。BA7230LS の入力のクランプ（台帳 BA7230LS.md） | 画面の配列（機械の中）は変わらず、テレビの模型の絵だけが変わる。混ぜている間はコンポジットの鎖（DR-141）を使わない。テレビの模型が絵を作るときの記録を引くので、絵は描いたフレームの音と同じ時刻の音を見る |
+| 映像を音に | `vmix on`・`vmix 0.5`・`vmix off`。映像の段が 2CLK ごとの VIDEO OUT（CSYNC が L なら −40 IRE、ほかは画素の Y。ブランキングは 0 IRE）を音の刻みの区間ごとに平均して記録し（`VideoScope`）、音の段が Audio IN の L・R の入力に使う（140 IRE が 2 V）。ホストの音の入力は取って捨てる。記録の間は映像の速い道（`run_plain`）を使わない [P] | 仕様書 §11、DR-226 | 水平の周波数（15.7 kHz）と垂直（60 Hz）の唸り。水平の倍音は 48 kHz の標本で折り返す（ホストへの出力の限り。実機の LINE OUT には折り返しはない）。バーストと色差は刻みの平均で消える |
 | 規約違反（DR-016、DR-030） | 両方のモードで実行する。警告はホストが通常モードのときだけ出す | DR-065 | — |
 
 映像のクロックの模型（コードは `vclock.rs`、`tv.rs`、`acrtc.rs`、`console.rs`）：
@@ -787,6 +790,20 @@ SST と合わない 5735 件の内訳（§03 の [V] の行）：
 | MSM5205 のデータ線 | `msm5205_data_lines_bend_the_nibbles` | $99 で D3＝0 にすると、取り込むニブルが 9 から 1 になり、復号した値は負から正に変わる。D0 と D3 の入替えで $33 のニブルは 10 | 合格 |
 | MSM5205 の RESET | `msm5205_reset_pin_holds_or_follows_a_data_line` | RESET＝1 は FIFO が減り続けて符号が 0 のまま。RESET＝D0 はニブル 7 で 0 のまま、6 で動く。浮かせると、符号が 0 に戻る取込みが挿したままより 20 回より多い。戻すとアダプタのニブル 6 が入る | 合格 |
 | DOC のチャネルの線 | `doc_channel_lines_move_the_voice_to_another_sample_hold` | CA＝2 の声が、CA1＝0・CA0＝1 で S/H 1 に移り（2 は 0 のまま）、DOC のレジスタの CA は 2 のまま。CA0 を浮かせると S/H 2 と 3 の両方に入る | 合格 |
+
+帰還と混ぜ（DR-226）の試験は `emulator/crates/board/tests/feedback_mix.rs` と、`bend.rs` の単体の試験（`feedback_and_mix_commands`）。音は LINE OUT の L、絵はテレビの模型（`Tv::picture`）で見る。
+
+| 分野 | テスト | 判定基準 | 状況 |
+|---|---|---|---|
+| 命令 | `feedback_and_mix_commands` | `fb`・`amix`・`vmix` が設定に入り、まとめの表示に出る。`off` と `factory` で戻る。範囲の外と形の違う指定は誤り | 合格 |
+| DOC の加算への帰還 | `feedback_into_the_doc_summer_howls` | 子基板を挿してどの声も黙らせ、通常モードでは `fb doc 4700` が回路に入らない。Bend モードでは振幅が 10,000 を超え、0 を横切る周波数が 100 Hz〜20 kHz。`fb off` で 0.3 秒後に 100 より小さい | 合格 |
+| 弱い帰還 | `a_weak_feedback_dies_away` | 100 kΩ（輪の利得 0.1）では、つないだときの種が消えて 50 より小さい | 合格 |
+| MFB への帰還 | `feedback_into_the_dac_filter_needs_the_dac_path` | 子基板なしで `fb dac 1000` は振幅が 10,000 を超え、子基板があると鳴かない | 合格 |
+| 音を映像に | `audio_into_red_draws_bands_that_follow_the_sound` | 4 kHz の矩形を `amix r=1` で混ぜると、R の違う画素が 20,000 より多く、G と B は変わらない。30 Hz では R の違う画素が 4 kHz の 10 分の 1 より少ない（クランプが消す） | 合格 |
+| 通常モード | `amix_stays_out_of_normal_mode` | 通常モードでは `rgb_mix` がなく、LINE OUT とラインの始まりを記録しない | 合格 |
+| 映像を音に | `video_into_audio_in_buzzes_at_the_line_rate` | `vmix on` で、LINE OUT の水平の周波数の成分が挿さないときの 100 倍より大きく、その 0.7 倍の周波数の 5 倍より大きい。Audio IN の段が動く。`vmix off` の 0.5 秒後に 10 より小さい | 合格 |
+| 減衰 | `the_cable_attenuator_scales_the_buzz` | `vmix 0.5` の水平の周波数の成分は `vmix on` の半分（±2%） | 合格 |
+| 保存 | `feedback_and_cable_resume_after_a_snapshot` | 帰還とケーブルをつないで 30 ms 動かした途中で保存して戻すと、同じ LINE OUT とアナログの段の状態で続く | 合格 |
 
 ### 同期化の FF とメタステーブル（DR-088）
 

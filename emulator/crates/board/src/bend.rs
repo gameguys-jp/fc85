@@ -8,7 +8,7 @@
 //! port 9 から読んでも、同じソケットの線を通る。番号は ROM のピンの番号で、68000 の番地では
 //! ROM の A0 が 68000 の A1 に当たる（仕様書 §08）。
 
-use crate::analog::SigWiring;
+use crate::analog::{FbTo, Feedback, SigWiring};
 use crate::doc::DocLines;
 use crate::dram::DramEnv;
 use fc85_core::time::{PERIOD_8M, PERIOD_20M, PERIOD_21M, PERIOD_384K, Time, UNITS_PER_SECOND};
@@ -172,6 +172,57 @@ pub struct Bends {
     /// DOC のチャネルの番号のピン CA0〜CA3（S/H のマルチプレクサの番地、`docca`、DR-225）。
     #[serde(default)]
     pub doc_ca: BusLines,
+    /// ミキサの出力から段の入力に戻す可変抵抗とコンデンサ（`fb`、DR-226）。
+    #[serde(default)]
+    pub fb: Option<Feedback>,
+    /// LINE OUT の L を BA7230LS の R・G・B の入力に混ぜる可変抵抗の位置（×1000。0 はつながない。`amix`、
+    /// DR-226）。
+    #[serde(default)]
+    pub amix: [u16; 3],
+    /// VIDEO OUT を AUDIO IN に挿すケーブルの減衰（×1000。0 は挿さない。`vmix`、DR-226）。
+    #[serde(default)]
+    pub vmix: u16,
+}
+
+/// `amix`・`vmix` の利得（0〜1）を ×1000 の整数にする。
+fn mix_gain(v: &str) -> Result<u16, String> {
+    let g: f64 = v.parse().map_err(|_| format!("利得でない: {v}"))?;
+    if (0.0..=1.0).contains(&g) {
+        Ok((g * 1000.0).round() as u16)
+    } else {
+        Err(format!("利得は 0〜1（受け身の可変抵抗）: {v}"))
+    }
+}
+
+/// `fb` の値：抵抗（Ω）と、省けば 0.1 µF のコンデンサ（F）。
+fn feedback(rest: &str) -> Result<Option<Feedback>, String> {
+    const USE: &str = "fb doc|dac <Ω> [<F>]、fb off";
+    let mut f = rest.split_whitespace();
+    let to = match f.next().map(str::to_ascii_lowercase).as_deref() {
+        Some("off") => return Ok(None),
+        Some("doc") => FbTo::Doc,
+        Some("dac") => FbTo::Dac,
+        _ => return Err(format!("{USE}: {rest}")),
+    };
+    let ohms: f64 = f
+        .next()
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| format!("{USE}: {rest}"))?;
+    if !(100.0..=10.0e6).contains(&ohms) {
+        return Err(format!("抵抗は 100 Ω〜10 MΩ: {rest}"));
+    }
+    let farads: f64 = match f.next() {
+        None => 1.0e-7,
+        Some(v) => v.parse().map_err(|_| format!("{USE}: {rest}"))?,
+    };
+    if !(1.0e-9..=1.0e-4).contains(&farads) {
+        return Err(format!("コンデンサは 1 nF〜100 µF: {rest}"));
+    }
+    Ok(Some(Feedback {
+        to,
+        ohms: ohms.round() as u32,
+        pf: (farads * 1.0e12).round() as u32,
+    }))
 }
 
 impl Bends {
@@ -192,6 +243,9 @@ impl Bends {
             && self.dac.is_normal()
             && self.adpcm.is_normal()
             && self.doc_ca.is_normal()
+            && self.fb.is_none()
+            && self.amix == [0; 3]
+            && self.vmix == 0
     }
 
     /// 1 行の命令で設定を変える。形は次のとおり（大文字・小文字は区別しない）。
@@ -216,6 +270,10 @@ impl Bends {
     /// - `dac L7=0,R0=Z,L0=R0`：本体 DAC のラッチと HA17408 の間の線（L0〜L7・R0〜R7。`normal` で戻す。DR-225）
     /// - `adpcm D3=RESET,RESET=Z`：MSM5205 のソケットの D0〜D3 と RESET（DR-225）
     /// - `docca CA0=CA1,CA3=0`：DOC のチャネルの番号のピン CA0〜CA3（DR-225）
+    /// - `fb doc|dac <Ω> [<F>]`・`fb off`：ミキサの出力から DOC の加算の入力か本体 DAC の MFB の入力に戻す
+    ///   可変抵抗と、直列のコンデンサ（省けば 0.1 µF。DR-226）
+    /// - `amix r=<0〜1> g=… b=…`・`amix off`：LINE OUT の L を BA7230LS の R・G・B の入力に混ぜる（DR-226）
+    /// - `vmix on|<0〜1>|off`：VIDEO OUT を AUDIO IN に挿す（数は減衰。DR-226）
     /// - `factory`：設定を全部工場出荷に戻す（モードは変えない）
     pub fn command(&mut self, line: &str) -> Result<(), String> {
         let line = line.trim();
@@ -382,6 +440,41 @@ impl Bends {
                     }
                 }
             }
+            "fb" => self.fb = feedback(rest)?,
+            "amix" => {
+                if rest.eq_ignore_ascii_case("off") {
+                    self.amix = [0; 3];
+                    return Ok(());
+                }
+                let items: Vec<_> = rest
+                    .split([',', ' ', '\t'])
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if items.is_empty() {
+                    return Err(format!("amix r=<0〜1> g=… b=…、amix off: {line}"));
+                }
+                let mut amix = self.amix;
+                for item in items {
+                    let (c, v) = item
+                        .split_once('=')
+                        .ok_or_else(|| format!("r=…・g=…・b=…: {item}"))?;
+                    let k = match c.to_ascii_lowercase().as_str() {
+                        "r" => 0,
+                        "g" => 1,
+                        "b" => 2,
+                        _ => return Err(format!("r・g・b: {item}")),
+                    };
+                    amix[k] = mix_gain(v)?;
+                }
+                self.amix = amix;
+            }
+            "vmix" => {
+                self.vmix = match rest.to_ascii_lowercase().as_str() {
+                    "on" => 1000,
+                    "off" => 0,
+                    v => mix_gain(v).map_err(|e| format!("vmix on|<0〜1>|off（{e}）"))?,
+                }
+            }
             "factory" => {
                 *self = Self {
                     mode: self.mode,
@@ -390,7 +483,7 @@ impl Bends {
             }
             _ => {
                 return Err(format!(
-                    "知らない命令（mode・char・clock・fifo・sig・dram・docbus・sync・vdata・rgb・acrtcbus・csync・dac・adpcm・docca・factory）: {line}"
+                    "知らない命令（mode・char・clock・fifo・sig・dram・docbus・sync・vdata・rgb・acrtcbus・csync・dac・adpcm・docca・fb・amix・vmix・factory）: {line}"
                 ));
             }
         }
@@ -468,6 +561,23 @@ impl Bends {
             if !lines.is_normal() {
                 v.push(name.into());
             }
+        }
+        if let Some(f) = self.fb {
+            let to = match f.to {
+                FbTo::Doc => "DOC の加算",
+                FbTo::Dac => "本体 DAC の MFB",
+            };
+            v.push(format!("帰還 {to} {} Ω", f.ohms));
+        }
+        if self.amix != [0; 3] {
+            let [r, g, b] = self.amix.map(|g| f64::from(g) / 1000.0);
+            v.push(format!("音を RGB に（R {r} G {g} B {b}）"));
+        }
+        if self.vmix > 0 {
+            v.push(format!(
+                "映像を AUDIO IN に（{}）",
+                f64::from(self.vmix) / 1000.0
+            ));
         }
         v.join("、")
     }
@@ -1011,6 +1121,68 @@ mod tests {
         b.command("docca normal").unwrap();
         assert!(b.is_factory());
         for bad in ["dac L8=0", "adpcm D4=1", "docca CA4=0", "adpcm RESET"] {
+            assert!(b.command(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn feedback_and_mix_commands() {
+        let mut b = Bends::default();
+        b.command("fb doc 4700").unwrap();
+        assert_eq!(
+            b.fb,
+            Some(Feedback {
+                to: FbTo::Doc,
+                ohms: 4700,
+                pf: 100_000
+            })
+        );
+        b.command("FB dac 2.2e3 1e-8").unwrap();
+        assert_eq!(
+            b.fb,
+            Some(Feedback {
+                to: FbTo::Dac,
+                ohms: 2200,
+                pf: 10_000
+            })
+        );
+        b.command("amix r=0.3,b=1").unwrap();
+        b.command("amix g=0.05").unwrap();
+        assert_eq!(b.amix, [300, 50, 1000]);
+        b.command("vmix 0.5").unwrap();
+        assert_eq!(b.vmix, 500);
+        b.command("vmix on").unwrap();
+        assert_eq!(b.vmix, 1000);
+        assert!(!b.is_factory());
+        let s = b.summary();
+        for n in [
+            "帰還 本体 DAC の MFB 2200 Ω",
+            "音を RGB に",
+            "映像を AUDIO IN に",
+        ] {
+            assert!(s.contains(n), "{s}");
+        }
+        b.command("fb off").unwrap();
+        b.command("amix off").unwrap();
+        b.command("vmix off").unwrap();
+        assert!(b.is_factory());
+        b.command("fb doc 1000").unwrap();
+        b.command("vmix on").unwrap();
+        b.command("factory").unwrap();
+        assert!(b.is_factory());
+        for bad in [
+            "fb",
+            "fb doc",
+            "fb mixer 1000",
+            "fb doc 10",
+            "fb doc 1000 1",
+            "amix",
+            "amix r=2",
+            "amix y=0.5",
+            "amix r",
+            "vmix",
+            "vmix -1",
+        ] {
             assert!(b.command(bad).is_err(), "{bad}");
         }
     }

@@ -35,6 +35,7 @@ use crate::access::AccessTime;
 use crate::bend::{CsyncPins, Mode, video_period_of};
 use crate::console::System;
 use crate::dram::{Dram, DramEnv};
+use crate::video::{RASTER_H, VideoScope};
 
 /// 行のまとまり（128 行のリフレッシュ）の数。
 pub const GROUPS: usize = 128;
@@ -119,6 +120,13 @@ impl System {
         }
     }
 
+    /// LINE OUT の L を BA7230LS の R・G・B の入力に混ぜる利得（V/V。`amix`、DR-226）。Bend モードで混ぜて
+    /// いなければ `None`。テレビの模型が見る。
+    pub fn rgb_mix(&self) -> Option<[f64; 3]> {
+        (self.bends.mode == Mode::Bend && self.bends.amix != [0; 3])
+            .then(|| self.bends.amix.map(|g| f64::from(g) / 1000.0))
+    }
+
     /// 映像のクロックのジャンパと、DRAM（Main RAM・VRAM）の保持の追跡を回路に入れる（`apply_bends` から）。
     /// 通常モードは基板の発振器で、追跡しない。
     pub(crate) fn apply_video_bends(&mut self, on: bool) {
@@ -137,6 +145,22 @@ impl System {
         } else {
             None
         };
+        // 音と映像の混ぜ（DR-226）：通常モードはどちらもつながない。記録はつないだときに空から始める
+        let amix = on && b.amix != [0; 3];
+        if amix != a.video.line_t.is_some() {
+            a.video.line_t = amix.then(|| vec![0; RASTER_H]);
+        }
+        self.analog.set_out_log(amix);
+        let cable = (on && b.vmix > 0).then_some((b.csync, b.vmix));
+        match (a.video.scope.as_deref_mut(), cable) {
+            (Some(s), Some((pins, gain))) => {
+                s.pins = pins;
+                s.gain = gain;
+            }
+            (_, cable) => {
+                a.video.scope = cable.map(|(pins, gain)| Box::new(VideoScope::new(pins, gain)));
+            }
+        }
         // VRAM のアクセス時間（DR-083）：通常モードは個体 0・25 °C
         a.set_access_env(if on { env } else { DramEnv::default() });
         a.dram.set_env(env);
