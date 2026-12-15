@@ -507,6 +507,8 @@ Audio IN（DR-129）
 | 表示のデータ線 | `vdata D3=0,D4=D5,D5=D4,D12=Z`。表示のラッチ（74LS377×2）の D 入力 D0〜D15 ごとに、そのまま、固定、入替え、浮かせ。`vdata normal` で戻す。VRAM から表示に読んだ語（アクセス時間の崩れの後）を、ラッチに入る前に通す。浮かせは通るたびに 16 bit の LFSR [P] | 仕様書 §11、DR-223。数え方は DR-063 と同じ | VRAM と描画は変わらず、映る絵だけが崩れる。1 語は 4 画素なので、D3 と D4 の入替えは隣の画素の間で bit が入れ替わる |
 | RGB の線 | `rgb R3=B3,B3=R3,G0=1`。パレットの出力から抵抗の DAC の入力までの 12 本（R0〜R3・G0〜G3・B0〜B3。`$0RGB` の bit の順）。表示の区間の画素だけに効く（ブランキングの黒は DAC の後で落とす [P]）。浮かせた線がなければ 4096 の表を引き、あれば画素ごとに LFSR で決め、そのときは速い道（`run_plain`）を使わない | 仕様書 §11、DR-223 | R と B の入替え、色の段の固定（黒も上がる）、浮かせた線の色の粒 |
 | ACRTC のデータ線 | `acrtcbus D0=Z,D15=0`。ACRTC のデータのピン DB0〜DB15。68000 のレジスタの読み書きと、DMA の語の両方の向きが通る。受け手の側で数える（書込みは ACRTC、読出しは 68000・Fabric）| 仕様書 §11、DR-223 | 描画の命令・番地・値が化け、絵が暴れる。FIFO の語数が狂うと ACRTC が止まることがある。設定は `VideoBend` に置き、ブリッジの構造体は大きくしない |
+| 同期の入力 | `csync hsync=1 vsync=0` の形（値は 0・1・z・normal）、`csync normal`。VSY の HSYNC・VSYNC の入力のピン。テレビの模型（`tv.rs`）だけが見る（`System::csync_pins`）：VSYNC を H にすると垂直が自走し、水平と色はそのまま。HSYNC を H にすると水平が自走し、色を消す。どちらかを L にすると同期がない | 仕様書 §11、DR-224。CSYNC・BFP は video.md §06 の VSY の式から | 機械の中（ラスタの番号、割込み、リフレッシュ）は変わらない。映像入力基板の輪は追従しない（OI-141） |
+| 色副搬送波 | `clock sc HZ`（0 で止める、`off` で ÷6 に戻す）。値は mHz で持ち、テレビの模型の色の引込みだけが見る（`System::subcarrier_hz`） | 仕様書 §11、DR-224 | 同期と画素は変わらない。コンポジットの鎖（DR-141）は、色相が 0 でなくなるとテレビの模型に戻る |
 | 規約違反（DR-016、DR-030） | 両方のモードで実行する。警告はホストが通常モードのときだけ出す | DR-065 | — |
 
 映像のクロックの模型（コードは `vclock.rs`、`tv.rs`、`acrtc.rs`、`console.rs`）：
@@ -757,7 +759,7 @@ SST と合わない 5735 件の内訳（§03 の [V] の行）：
 | 際 | `access_time.rs` の `the_marginal_band_fizzes_and_survives_a_snapshot` | 個体 0 の DOC の際（12.409 MHz で際の bit $08）で、際の bit は 0 と 1 の両方が出て、ほかの bit は決まった値。途中で保存して戻すと、同じ列を読み続ける（`AccessTime` と子基板ごと） | 合格 |
 | 保存 | `snapshot_round_trip_with_bent_lines_and_decay` | テストピン（浮かせを含む）、CLK 200 kHz、90 °C、Bend モードで 30 ms 動かした途中で保存して戻すと、同じ子基板の状態で続く | 合格 |
 
-映像の線（DR-223）の試験は `emulator/crates/board/tests/video_lines.rs` と、`bend.rs` の単体の試験（`bus_lines_route_tie_swap_and_float`・`video_line_commands`）。画面は 16 色のパレットと、語 i を i×$1357 にした VRAM の案B（256×192、4bpp）。
+映像の線（DR-223）と同期と色（DR-224）の試験は `emulator/crates/board/tests/video_lines.rs`・`video_sync.rs` と、`bend.rs` の単体の試験（`bus_lines_route_tie_swap_and_float`・`video_line_commands`・`sync_input_and_subcarrier_commands`）。画面は 16 色のパレットと、語 i を i×$1357 にした VRAM の案B（256×192、4bpp）。
 
 | 分野 | テスト | 判定基準 | 状況 |
 |---|---|---|---|
@@ -767,6 +769,10 @@ SST と合わない 5735 件の内訳（§03 の [V] の行）：
 | 入替え | `swapped_display_lines_move_bits_between_neighbouring_pixels` | D3 と D4 の入替えで、左の画素の bit 3 と右の画素の bit 0 が入れ替わる（表示の全部の組） | 合格 |
 | 浮かせ | `a_floating_display_line_sprinkles_the_picture` | D0 を浮かせると、各画素は元の色か bit 0 の違う色で、フレームごとに 1000 画素より多くが変わり、1000 画素より多くが元の色 | 合格 |
 | RGB の線 | `rgb_lines_swap_red_and_blue_inside_the_display_only` | R と B の入替えは表示の区間だけで、外は変わらない。G3＝1 で表示の区間の全部の画素に $080 が立つ（黒も）。R3 を浮かせると、ほかの 11 本は元のままで、R3 の 1 は 5000 画素より多く、全部より 5000 少ない | 合格 |
+| 同期と色の命令 | `sync_input_and_subcarrier_commands` | `csync` の 0・1・z・normal（z は 1 と同じ）、`csync normal` で戻る。`clock sc` は mHz で持ち、0 で止め、`off` で戻る。値のない形、ほかのピンの名前、範囲の外は誤り | 合格 |
+| VSYNC の入力 | `video_sync.rs` の `a_tied_vsync_input_rolls_the_picture_in_colour` | 通常モードでは回路に入らない。Bend モードで VSYNC＝1 は、水平が 0 ドットで同期、垂直が流れ、色相 0 で同期し、絵の 10,000 画素より多くが色を持つ。z も同じ。`csync normal` で元どおり | 合格 |
+| HSYNC の入力 | `video_sync.rs` の `a_tied_hsync_input_tears_the_picture_but_keeps_it_upright` | HSYNC＝1 は、水平が自走、垂直が同期、色を消し、絵は全部灰色。HSYNC＝0・VSYNC＝0 はどちらも同期がない | 合格 |
+| 色副搬送波 | `video_sync.rs` の `an_external_subcarrier_moves_the_colour_but_not_the_sync` | 3579545.4545 Hz は工場出荷と同じ。＋200 Hz は色相 asin(0.4)＝23.58°で同期はそのまま。3580100 Hz（＋554.55 Hz）は唸り √(554.55²−500²)＝239.83 Hz。0 は色を消す。映像のクロック 22 MHz（水平は＋382 Hz で同期）でも、副搬送波を水晶どおりにすれば色相 0 で色が残り、÷6 に戻すと消える。通常モードは ÷6 | 合格 |
 | ACRTC のデータ線 | `acrtc_data_lines_bend_register_reads_and_writes` | D15＝1・D0＝D1 で状態のレジスタの読出しが bit 15 が 1、bit 0 が元の bit 1 になり、戻すと元の値。案B の設定の前に D1＝0・D9＝1 にすると、レジスタの番号と値が化けて絵が変わる | 合格 |
 
 ### 同期化の FF とメタステーブル（DR-088）

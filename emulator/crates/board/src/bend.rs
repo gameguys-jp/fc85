@@ -63,6 +63,10 @@ pub struct Clocks {
     /// 外部入力に何もつながず、止まっている。範囲は `VIDEO_CLOCK_HZ`。
     #[serde(default)]
     pub video: Option<u64>,
+    /// 色副搬送波の ÷6（U163、74S175）のソケットにつないだ外の発振器（mHz。`None` は映像系の ÷6、`Some(0)` は
+    /// 止まっている。DR-224）。BA7230LS の SC IN だけに行き、同期と画素は変わらない。範囲は `VIDEO_CLOCK_HZ`。
+    #[serde(default)]
+    pub sc: Option<u64>,
 }
 
 /// `clock video` で受ける周波数の範囲（0 は止める）。下は 1 周期が 1000 秒、上は 2CLK が 25 MHz [P]。
@@ -113,6 +117,16 @@ impl Default for SyncStages {
     }
 }
 
+/// VSY（PAL16R8A）のソケットの HSYNC・VSYNC の入力のピン（`csync`、DR-224）。足を曲げてソケットから出し、
+/// テストピンにする。VSY は ACRTC の HSYNC・VSYNC から CSYNC・BFP・PCP を作り、BA7230LS に渡す
+/// （video.md §06）。ACRTC の HSYNC・VSYNC のほかの行き先（ラスタの番号、割込み、属性、リフレッシュ）は
+/// 変わらない。`Open` はソケットに挿したまま。浮かせは TTL の入力なので H と同じ [P]。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CsyncPins {
+    pub hsync: Pin,
+    pub vsync: Pin,
+}
+
 /// ベンド点の設定とモード（DR-065）。保存と復元に入る。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bends {
@@ -146,6 +160,9 @@ pub struct Bends {
     /// ACRTC のデータのピン DB0–DB15（68000 と DMA の読み書き、`acrtcbus`、DR-223）。
     #[serde(default)]
     pub acrtc_db: BusLines,
+    /// VSY の HSYNC・VSYNC の入力（`csync`、DR-224）。
+    #[serde(default)]
+    pub csync: CsyncPins,
 }
 
 impl Bends {
@@ -162,6 +179,7 @@ impl Bends {
             && self.vdata.is_normal()
             && self.rgb.is_normal()
             && self.acrtc_db.is_normal()
+            && self.csync == CsyncPins::default()
     }
 
     /// 1 行の命令で設定を変える。形は次のとおり（大文字・小文字は区別しない）。
@@ -170,6 +188,8 @@ impl Bends {
     /// - `char A1=A2,A2=A1,D6=0,D2=Z`（`char normal` で戻す。`RomLines::parse`）
     /// - `clock doc|dsp|adpcm|audio <Hz>`（`off` で基板の発振器に戻す。`6e6` の形も読む）
     /// - `clock video <Hz>`：映像系の 21.47727 MHz の外部入力（`off` で基板の発振器、`0` で止める）
+    /// - `clock sc <Hz>`：色副搬送波の ÷6 のソケットにつなぐ外の発振器（`off` で ÷6 に戻す、`0` で止める。DR-224）
+    /// - `csync hsync=0|1|z|normal vsync=0|1|z|normal`・`csync normal`：VSY の HSYNC・VSYNC の入力（DR-224）
     /// - `fifo dac|dsp_in|dsp_out|adpcm empty=0|1|open full=0|1|open`（`open` だけで両方を外す）
     /// - `sig both|one`：DOC の SIG± の配線（`one` は SIG+ だけの初期の片側の配線。DR-011）
     /// - `dram unit <N>`・`dram temp <°C>`：DRAM の個体と温度（リフレッシュが遅れたときの崩れ方。DR-072）
@@ -207,11 +227,15 @@ impl Bends {
                 let mut f = rest.split_whitespace();
                 let (Some(which), Some(hz)) = (f.next(), f.next()) else {
                     return Err(format!(
-                        "clock <doc|dsp|adpcm|audio|video> <Hz|off>: {line}"
+                        "clock <doc|dsp|adpcm|audio|video|sc> <Hz|off>: {line}"
                     ));
                 };
                 if which.eq_ignore_ascii_case("video") {
                     self.clocks.video = video_clock(hz)?;
+                    return Ok(());
+                }
+                if which.eq_ignore_ascii_case("sc") {
+                    self.clocks.sc = video_clock(hz)?;
                     return Ok(());
                 }
                 let period = if hz.eq_ignore_ascii_case("off") {
@@ -313,6 +337,33 @@ impl Bends {
                     }
                 }
             }
+            "csync" => {
+                if rest.is_empty() {
+                    return Err(format!(
+                        "csync hsync=0|1|z|normal vsync=0|1|z|normal、csync normal: {line}"
+                    ));
+                }
+                for item in rest.split_whitespace().map(str::to_ascii_lowercase) {
+                    if item == "normal" {
+                        self.csync = CsyncPins::default();
+                        continue;
+                    }
+                    let (pin, v) = item
+                        .split_once('=')
+                        .ok_or_else(|| format!("hsync=… か vsync=…: {item}"))?;
+                    let v = match v {
+                        "0" => Pin::Low,
+                        "1" | "z" => Pin::High,
+                        "normal" => Pin::Open,
+                        _ => return Err(format!("0・1・z・normal: {item}")),
+                    };
+                    match pin {
+                        "hsync" => self.csync.hsync = v,
+                        "vsync" => self.csync.vsync = v,
+                        _ => return Err(format!("hsync か vsync: {item}")),
+                    }
+                }
+            }
             "factory" => {
                 *self = Self {
                     mode: self.mode,
@@ -321,7 +372,7 @@ impl Bends {
             }
             _ => {
                 return Err(format!(
-                    "知らない命令（mode・char・clock・fifo・sig・dram・docbus・sync・vdata・rgb・acrtcbus・factory）: {line}"
+                    "知らない命令（mode・char・clock・fifo・sig・dram・docbus・sync・vdata・rgb・acrtcbus・csync・factory）: {line}"
                 ));
             }
         }
@@ -351,6 +402,18 @@ impl Bends {
             Some(0) => v.push("映像のクロックを止めた".into()),
             Some(m) => v.push(format!("映像 {:.3} Hz", m as f64 / 1000.0)),
             None => {}
+        }
+        match c.sc {
+            Some(0) => v.push("色副搬送波を止めた".into()),
+            Some(m) => v.push(format!("色副搬送波 {:.3} Hz", m as f64 / 1000.0)),
+            None => {}
+        }
+        for (name, p) in [("HSYNC", self.csync.hsync), ("VSYNC", self.csync.vsync)] {
+            match p {
+                Pin::Open => {}
+                Pin::Low => v.push(format!("VSY の {name} を GND")),
+                Pin::High => v.push(format!("VSY の {name} を +5 V")),
+            }
         }
         for (n, p) in FIFO_NAMES.iter().zip(self.fifos) {
             if p != FifoPins::default() {
@@ -389,7 +452,7 @@ impl Bends {
     }
 }
 
-/// `clock video` の値：`off` は基板の発振器（`None`）、`0` は止める（`Some(0)`）、ほかは周波数（mHz）。
+/// `clock video`・`clock sc` の値：`off` は基板の回路（`None`）、`0` は止める（`Some(0)`）、ほかは周波数（mHz）。
 fn video_clock(hz: &str) -> Result<Option<u64>, String> {
     if hz.eq_ignore_ascii_case("off") {
         return Ok(None);
@@ -401,7 +464,7 @@ fn video_clock(hz: &str) -> Result<Option<u64>, String> {
     } else if (lo..=hi).contains(&f) {
         Ok(Some((f * 1000.0).round() as u64))
     } else {
-        Err(format!("映像のクロックは 0 か {lo}〜{hi} Hz: {hz}"))
+        Err(format!("外部のクロックは 0 か {lo}〜{hi} Hz: {hz}"))
     }
 }
 
@@ -892,6 +955,58 @@ mod tests {
         b.command("factory").unwrap();
         assert!(b.is_factory());
         for bad in ["vdata D16=0", "rgb X0=1", "acrtcbus D0"] {
+            assert!(b.command(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sync_input_and_subcarrier_commands() {
+        let mut b = Bends::default();
+        b.command("csync vsync=1").unwrap();
+        b.command("CSYNC hsync=z").unwrap();
+        assert_eq!(
+            b.csync,
+            CsyncPins {
+                hsync: Pin::High,
+                vsync: Pin::High
+            }
+        );
+        b.command("csync hsync=0 vsync=normal").unwrap();
+        assert_eq!(
+            b.csync,
+            CsyncPins {
+                hsync: Pin::Low,
+                vsync: Pin::Open
+            }
+        );
+        assert!(
+            b.summary().contains("VSY の HSYNC を GND"),
+            "{}",
+            b.summary()
+        );
+        assert!(!b.is_factory());
+        b.command("csync normal").unwrap();
+        assert!(b.is_factory());
+        // 色副搬送波は mHz で持つ。0 は止める、off は ÷6
+        b.command("clock sc 3579745.4545").unwrap();
+        assert_eq!(b.clocks.sc, Some(3_579_745_455));
+        assert!(
+            b.summary().contains("色副搬送波 3579745.455 Hz"),
+            "{}",
+            b.summary()
+        );
+        b.command("clock sc 0").unwrap();
+        assert!(b.summary().contains("色副搬送波を止めた"));
+        b.command("clock sc off").unwrap();
+        assert!(b.is_factory());
+        for bad in [
+            "csync",
+            "csync hsync",
+            "csync hsync=2",
+            "csync csync=1",
+            "clock sc -1",
+            "clock sc 2e8",
+        ] {
             assert!(b.command(bad).is_err(), "{bad}");
         }
     }

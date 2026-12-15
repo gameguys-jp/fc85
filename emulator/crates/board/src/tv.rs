@@ -19,11 +19,17 @@
 //! - 同期がない（クロックが止まった、STR＝0 で HSYNC が L のまま、ラインがテレビの自走の 10 倍より長い）：
 //!   両方の発振が自走し、入力の今の値（出力段が保っている画素。帰線なら黒）の輝度が一様に出る。色は消す [P][V]。
 //!
+//! Bend モードでは、同期と色を別々に崩せる（DR-224）。色副搬送波の ÷6 のソケットに外の発振器をつなぐと
+//! （`clock sc`）、色の引込みはその周波数で決まり、同期は映像系のクロックのまま。VSY の VSYNC の入力を H に
+//! 固定すると（`csync vsync=1`）、水平と色は同期したまま垂直だけが自走して縦に流れる。HSYNC の入力を H に
+//! 固定すると水平が自走し、バーストも出ないので色を消す。どちらかを L に固定すると同期がない。
+//!
 //! 引込みと外れの間の履歴（ヒステリシス）、PLL の過渡、偏向の振幅の変化は作らない。工場出荷のクロックで
 //! 案B（HC 171、VC 262）なら、絵は画面の配列（`Video::frame`）をそのまま `rgb888` にしたものと同じ。
 
 use fc85_core::time::{PERIOD_2CLK, PERIOD_21M, UNITS_PER_SECOND};
 
+use crate::bend::Pin;
 use crate::console::System;
 use crate::video::{RASTER_H, RASTER_W, rgb888};
 
@@ -181,8 +187,15 @@ impl Tv {
         let line = (dots * 4) as f64 / f21;
         let line_hz = 1.0 / line;
         let field_hz = line_hz / rasters as f64;
-        let sc_hz = f21 / 6.0;
-        if line > self.h_sync_max / self.h_center {
+        let sc_hz = sys.subcarrier_hz();
+        // VSY の入力（DR-224）：GND に固定すると CSYNC はもう一方の反転か L のままで、同期として分けられない
+        // [P][V]。HSYNC を H に固定すると CSYNC は VSYNC だけになり、K が数え終わったまま BFP も出ない
+        // （水平は自走し、色を消す）。VSYNC を H に固定すると CSYNC は HSYNC だけで、BFP は毎ライン（垂直だけが自走）
+        let pins = sys.csync_pins();
+        if line > self.h_sync_max / self.h_center
+            || pins.hsync == Pin::Low
+            || pins.vsync == Pin::Low
+        {
             return Status {
                 line_hz,
                 field_hz,
@@ -191,7 +204,9 @@ impl Tv {
             };
         }
         let dh = line_hz - self.h_center;
-        let h = if dh.abs() <= self.h_range {
+        let h = if pins.hsync == Pin::High {
+            Hsync::Free
+        } else if dh.abs() <= self.h_range {
             let dot = 4.0 / f21;
             Hsync::Locked {
                 shift: (dh / self.h_range * self.h_shift / dot).round() as i32,
@@ -199,7 +214,7 @@ impl Tv {
         } else {
             Hsync::Free
         };
-        let v_locked = (self.v_free..=self.v_max).contains(&field_hz);
+        let v_locked = pins.vsync != Pin::High && (self.v_free..=self.v_max).contains(&field_hz);
         // 1 mHz より小さい差（浮動小数の誤差）は 0
         let ds = sc_hz - self.sc_center;
         let ds = if ds.abs() < 1e-3 { 0.0 } else { ds };

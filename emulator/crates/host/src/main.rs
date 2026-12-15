@@ -33,7 +33,8 @@
 //! `docbus A3=0,A4=A5,A5=A4,D7=1,A9=Z`（DOC 子基板のバスのテストピン。A0〜A7 と A8〜A15＝D0〜D7。
 //! `normal` で戻す）、`vdata D3=0,D4=D5`（表示のラッチの D 入力 D0〜D15）、`rgb R3=B3,G0=1`（エンコーダの前の
 //! RGB の線 R0〜R3・G0〜G3・B0〜B3）、`acrtcbus D15=Z`（ACRTC のデータのピン D0〜D15。どれも DR-223、`normal` で
-//! 戻す）、`factory`。ベンド点を
+//! 戻す）、`clock sc HZ|0|off`（色副搬送波の ÷6 のソケットに外の発振器）、`csync hsync=0|1|z|normal
+//! vsync=0|1|z|normal`（VSY の同期の入力。どちらも DR-224）、`factory`。ベンド点を
 //! 1 つでも設定すると Bend モードで始まる（`--bend "mode normal"` で通常モードから始め、F2 で入れる）。
 //! `--bend-script` は「フレーム 命令」の行の台本で、そのフレームの頭で実行する。
 //! `--*-clock HZ` は `--bend "clock … HZ"`、`--char-bend SPEC` は `--bend "char SPEC"`、`--doc-sig one`
@@ -262,7 +263,8 @@ fn parse_args() -> Args {
                      fifo dac|dsp_in|dsp_out|adpcm empty=0|1|open full=0|1|open、sig both|one、dram unit N|temp C|refresh hsync|auto、\
                      docbus A3=0,A4=A5,D7=1,A9=Z（DOC のバスのテストピン。normal で戻す）、\
                      vdata D3=0,D4=D5（表示のラッチの D 入力）、rgb R3=B3,G0=1（エンコーダの前の RGB の線）、\
-                     acrtcbus D15=Z（ACRTC のデータのピン）、factory\n\
+                     acrtcbus D15=Z（ACRTC のデータのピン）、clock sc HZ|0|off（色副搬送波の外の発振器）、\
+                     csync hsync=0|1|z|normal vsync=0|1|z|normal（VSY の同期の入力）、factory\n\
                      画面は機械の外のテレビの模型を通す（同期と色の引込み。工場出荷のクロックでは画面の配列そのまま）\n\
                      --composite DIR：CompositeSim のバンドルのコンポジットの鎖を通す（機能 composite で組んだとき。DR-141）\n\
                      --video-in loop：映像入力基板を挿し、VIDEO OUT を VIDEO IN に戻す（DR-209）。間の機器の利得と直流は \

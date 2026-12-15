@@ -32,7 +32,7 @@ use fc85_core::time::{PERIOD_16M, PERIOD_21M, Time, UNITS_PER_SECOND};
 use serde::{Deserialize, Serialize};
 
 use crate::access::AccessTime;
-use crate::bend::{Mode, video_period_of};
+use crate::bend::{CsyncPins, Mode, video_period_of};
 use crate::console::System;
 use crate::dram::{Dram, DramEnv};
 
@@ -98,6 +98,24 @@ impl System {
                 m as f64 / 1000.0
             }
             _ => UNITS_PER_SECOND as f64 / p as f64,
+        }
+    }
+
+    /// 色副搬送波の周波数（Hz。0 は止まっている）。Bend モードで ÷6（U163）のソケットに外の発振器をつないだ
+    /// （`clock sc`、DR-224）ならその値、ほかは映像系のクロックの ÷6。
+    pub fn subcarrier_hz(&self) -> f64 {
+        match self.bends.clocks.sc {
+            Some(m) if self.bends.mode == Mode::Bend => m as f64 / 1000.0,
+            _ => self.video_clock_hz() / 6.0,
+        }
+    }
+
+    /// VSY の HSYNC・VSYNC の入力のテストピン（`csync`、DR-224）。通常モードはソケットに挿したまま。
+    pub fn csync_pins(&self) -> CsyncPins {
+        if self.bends.mode == Mode::Bend {
+            self.bends.csync
+        } else {
+            CsyncPins::default()
         }
     }
 
