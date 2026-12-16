@@ -2416,3 +2416,13 @@
 | 理由 | 部品ごとの模型はエミュレータとスロットごとに一致しているので、その写しを同じ試験台で確かめれば、FPGA 版の正しさを模型の確かめに乗せられる。RDY・トリガをスロットの終わりで取るのは、エミュレータの約束（ポートの向こうをスロットの終わりまで進めてから見る）と同じにするためで、回路の q2 との違いはエミュレータと回路の間の課題として残す |
 | 却下した案 | エミュレータの fabric.rs をそのまま HDL に書く（スロットの中の信号が回路と別物になり、部品ごとの模型の試験台が使えない）。RDY を回路どおり q2 で取る（エミュレータと 1 スロット食い違いうる） |
 | 影響 | hardware/fpga/common/fabric_fpga.v・staging_fpga.v・fc85_host.v・io_stub.v、hardware/fpga/tang20k/fc85_hdmi.v・cpu_test.v、hardware/fpga/build.py、tests/fabric_hdl/fpga_wrap.v・run.py・test_fabric_hdl.py・README.md、docs/impl/fpga.md §03・§04、OI-147、LOG-99 |
+
+## DR-242　FPGA 版の VRAM をブロック RAM に置く口を足し、描画の読出しを列の先頭に入れる縁で頼む
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-16 |
+| 決定 | エージェントが決めた（段 4。要見直し）[P]。(1) `fc85_hdmi` に口 VRAM_BRAM（`common/vram_bram.v`。64K 語のブロック RAM。口は mem_arb.v のもう一方の口と同じで、2 周期に 1 つ答える）。模擬は 1（138K 向け）、20K の組立ては 0（VRAM は SDRAM）。模擬の top（`sim/fc85_sim.sv`）に DRAW_EXT・DSP・FABRIC・VRAM_BRAM の口を通し、`sim.py --t20k` で 20K の組立てと同じ口にする。(2) DR-241 の (6) の見立ては誤りだった：VRAM をブロック RAM にしても（答えは 1 周期）、SAMPLE 6 の SCPY の止まりは 30 フレームで 296 回と同じに残り、同じバスサイクルで分かれた。原因は描画（`common/acrtc_draw.v`）の作りで、行の頭で点の生成に周期を使った tick では、列の先頭に入った項の処理が tick の終わり近くになり、次の tick の処理までが 3〜4 周期しかない。読出しは、先頭に入った次の周期に頼み、答えを読んだ語の置き場に入れ、さらに次の周期に rd_data に移すので、間に合わなかった。(3) 直し：(a) 先頭の項の語の値が rd_data に移る前でも、最後に書いた語、読んだ語の置き場、その周期に来た読出しの答えにあれば、その周期に使う（移すのと同じ値）。(b) 空の列の先頭に入れる項は、入れるのと同じ縁で読出しを頼む（書込みの列に同じ番地がなく、最後に書いた語と置き場にないとき）。(4) 結果：描画の試験台（`acrtc_tb.v`）はエミュレータと一致のまま。SAMPLE 6 は模擬の 30 フレームの CRC と 716,150 のバスサイクルが時刻・待ちまで全部一致し、止まり 0。20K の口（`--t20k`）でも SAMPLE 4 の 60 フレームの CRC と 84,572 のバスサイクルが一致（SDRAM の読出しの止まり 7 は時刻に出ない） |
+| 理由 | 138K ではローカルメモリが全部ブロック RAM に入る（impl/fpga.md §03）ので、模擬の既定をそれに合わせ、SDRAM の待ちと描画の作りの問題を分けて見られるようにする。描画の止まりは tick を 1 つ遅らせ、68000 が SR を読む時刻とずれるので、なくす |
+| 却下した案 | 2 つ目の tick の処理を、tick の中で読出しの答えまで待たせる（tick の処理が済む時点が動き、68000 が読む SR などとの前後が変わりうる）。ACRTC の VRAM の口（acrtc.v）の段を減らす（表示の先読みとの調停を作り直すことになる） |
+| 影響 | hardware/fpga/common/vram_bram.v・acrtc_draw.v、hardware/fpga/tang20k/fc85_hdmi.v、hardware/fpga/sim/fc85_sim.sv、hardware/fpga/sim.py・build.py、docs/impl/fpga.md §04、DR-238、DR-241、LOG-100 |

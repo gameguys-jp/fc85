@@ -363,7 +363,13 @@ module acrtc_draw #(
     // 読んだ語に点を合わせる（OPM）。SCPY は sv を MASK で切って、OPM の 0〜3（置換・OR・AND・EOR）で合わせる
     reg [15:0] rd_data = 0;
     reg rd_valid = 1'b0;             // 列の先頭の項の語の値が rd_data にある
-    wire [15:0] pv = rd_data & oq_m0;
+    // 先頭の項の語の値が、まだ rd_data に移していなくても、最後に書いた語か読んだ語の置き場にあれば、その周期に
+    // 使う（移すのと同じ値。移す 1 周期を待つと、行の頭で生成に周期を使った tick の次の tick に読出しが間に
+    // 合わないことがある）
+    wire lw_hit0, rb_hit0, ar_hit0;
+    wire have0 = rd_valid || lw_hit0 || rb_hit0 || ar_hit0;
+    wire [15:0] rd_eff;
+    wire [15:0] pv = rd_eff & oq_m0;
     wire [15:0] cv = oq_s0 ? (sv & oq_m0) : oq_d0;
     wire [15:0] cmpv = ccmp & oq_m0;
     reg [15:0] vv;
@@ -379,7 +385,7 @@ module acrtc_draw #(
             default: vv = (pv > cv) ? cv : pv;
         endcase
     end
-    wire [15:0] w_merge = oq_rmw0 ? ((rd_data & ~oq_m0) | vv) : oq_s0 ? sv : oq_d0;
+    wire [15:0] w_merge = oq_rmw0 ? ((rd_eff & ~oq_m0) | vv) : oq_s0 ? sv : oq_d0;
 
     // ---------------------------------------------------------------- メモリの頼み
     // 書込みの列（8 つ）と、点の語の読出し 1 つ。読出しを先に出す。VRAM に書くのは描画だけなので、読む語が
@@ -415,7 +421,8 @@ module acrtc_draw #(
     // 列の中の書込みに、先頭の点（0）と次の点（1）の語と同じ番地があるか（出している書込みも、答えまでは
     // 列に残る）
     reg wq_hit0, wq_hit1;
-    integer wi;
+    reg wq_hitp;                     // 列に入れる項の語（oq_pa）と同じ番地の書込みが列にある（下の always で決める）
+    integer wi, wj;
     always @* begin
         wq_hit0 = 1'b0; wq_hit1 = 1'b0; pq_hit = 1'b0;
         for (wi = 0; wi < 8; wi = wi + 1)
@@ -429,6 +436,10 @@ module acrtc_draw #(
     wire rd_on0 = (rq_v && rq_a == oq_a0) || (pr == 2'd1 && pr_a == oq_a0);
     wire rd_on1 = (rq_v && rq_a == oq_a1) || (pr == 2'd1 && pr_a == oq_a1);
     wire head_need = oq_v0 && (oq_rmw0 || oq_ro0) && !rd_valid;
+    assign lw_hit0 = lw_v && lw_a == oq_a0;
+    assign rb_hit0 = rb_v && rb_a == oq_a0;
+    assign ar_hit0 = m_ack && pr == 2'd1 && pr_ep == epoch && pr_a == oq_a0;   // 読出しの答えがこの周期に来た
+    assign rd_eff = rd_valid ? rd_data : lw_hit0 ? lw_d : rb_hit0 ? rb_d : m_rdata;
 
     // ---------------------------------------------------------------- 実行の値
     // SQ_EXEC で差を取り、SQ_EXEC2 で絶対値と大きさを、SQ_EXEC3 で面積を出す（1 周期の道を短くする）
@@ -961,15 +972,15 @@ module acrtc_draw #(
                             else dd <= dd + spare;
                         end else if (oq_ro0) begin
                             // 語の読出しのサイクルの終わり：値を sv に置く
-                            if (!rd_valid) stalls <= stalls + 16'd1;
+                            if (!have0) stalls <= stalls + 16'd1;
                             else begin
                                 half <= 1'b0;
-                                sv <= rd_data;
+                                sv <= rd_eff;
                                 oq_pop = 1'b1;
                                 dd <= dd + spare;
                                 if (!oq_v1 && gen_done && !oq_push) ops_after = 1'b0;
                             end
-                        end else if ((oq_rmw0 && !rd_valid) || mq_full) begin
+                        end else if ((oq_rmw0 && !have0) || mq_full) begin
                             stalls <= stalls + 16'd1;   // 読んだ値がまだ来ない：次の tick に
                         end else begin
                             // 書込みが VRAM に入る
@@ -1002,6 +1013,15 @@ module acrtc_draw #(
         // 2 点分前から使える）。値の出どころは、最後に書いた語（その語へのいちばん新しい書込み）、読んだ語の
         // 置き場、SDRAM の順。次の点の語が先頭の点と同じなら、先頭の点の書込みの後に最後に書いた語から取る。
         // 前の点の書込みは、その点を列から出す周期に書込みの列に積む
+        // 空の列の先頭に入れる項は、入れるのと同じ縁で読出しを頼む（行の頭では、生成に周期を使った tick の次の
+        // tick までが短い）
+        wq_hitp = 1'b0;
+        for (wj = 0; wj < 8; wj = wj + 1)
+            if ({1'b0, (wj[2:0] - mq_rd) & 3'd7} < mq_n && mq_a[wj] == oq_pa) wq_hitp = 1'b1;
+        if (oq_push && !oq_v0 && !oq_pop && (oq_prmw || oq_pro) && !oq_pid && !rq_v &&
+            !(pr == 2'd1 && pr_a == oq_pa) && !(lw_v && lw_a == oq_pa) && !(rb_v && rb_a == oq_pa) && !wq_hitp) begin
+            rq_v <= 1'b1; rq_a <= oq_pa; rq_ep <= epoch;
+        end
         if (!oq_pop && !mq_push) begin
             if (head_need) begin
                 if (lw_v && lw_a == oq_a0) begin

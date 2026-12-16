@@ -16,8 +16,10 @@ module fc85_hdmi #(
     parameter integer DRAW_EXT = 1,    // 描画の CPY・SCPY・APLL を置く（acrtc_draw.v。20K の組立てでは 0）
     parameter integer DSP = 1,         // DSP 子基板と音声クロック（dsp_port.v、audio_clk.v。20K の組立てでは 0
                                        // で、DSP bridge の窓は仮の答え）
-    parameter integer FABRIC = 1       // Data Fabric と、ブロック RAM の Staging RAM（fabric_fpga.v、staging_fpga.v。
+    parameter integer FABRIC = 1,      // Data Fabric と、ブロック RAM の Staging RAM（fabric_fpga.v、staging_fpga.v。
                                        // 20K の組立てでは 0 で、Fabric の窓は仮の答え、Staging RAM は SDRAM）
+    parameter integer VRAM_BRAM = 1    // VRAM をブロック RAM に置く（vram_bram.v。138K 向け。20K の組立てでは 0
+                                       // で、VRAM は SDRAM）
 ) (
     input  wire        clk,             // 27 MHz
     output wire [5:0]  led,
@@ -80,18 +82,28 @@ module fc85_hdmi #(
     wire [21:0] c_addr;
     wire [15:0] c_wdata;
     wire [1:0] c_wmask;
-    wire v_req, v_we, v_ack;
-    wire [15:0] v_addr, v_wdata;
+    wire v_req, v_we, v_ack, va_ack;
+    wire [15:0] v_addr, v_wdata, v_rdata;
     mem_arb arb (
         .clk(sys),
         .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_wdata(c_wdata), .c_wmask(c_wmask), .c_ok2(c_ok2),
         .c_busy(c_busy), .c_ack(c_ack),
         // VRAM は SDRAM の語の番地 $100000 から（68000 の番地では I/O の窓 $200000 の所で、Main RAM などと重ならない）
-        .v_req(v_req), .v_we(v_we), .v_addr({6'b010000, v_addr}), .v_wdata(v_wdata), .v_wmask(2'b11),
-        .v_ack(v_ack),
+        .v_req(v_req && VRAM_BRAM == 0), .v_we(v_we), .v_addr({6'b010000, v_addr}), .v_wdata(v_wdata),
+        .v_wmask(2'b11), .v_ack(va_ack),
         .s_req(s_req), .s_we(s_we), .s_addr(s_addr), .s_wdata(s_wdata), .s_wmask(s_wmask), .s_busy(s_busy),
         .s_ack(s_ack)
     );
+    generate
+        if (VRAM_BRAM != 0) begin : g_vbram
+            vram_bram vram (
+                .clk(sys), .req(v_req), .we(v_we), .addr(v_addr), .wdata(v_wdata), .ack(v_ack), .rdata(v_rdata)
+            );
+        end else begin : g_vsdram
+            assign v_ack = va_ack;
+            assign v_rdata = s_rdata;
+        end
+    endgenerate
 
     // ---------------------------------------------------------------- 68000 と CPU・メモリ部
     wire [23:1] a;
@@ -149,7 +161,7 @@ module fc85_hdmi #(
         .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .disp2(disp2), .cud(cud),
         .fetch(fetch), .fword(fword), .attr_we(attr_we), .attr_blink1(attr_blink1), .attr_hz(attr_hz),
         .attr_sda(attr_sda), .hsync_n(hsync_n), .hsync_la(hsync_la), .vsync_n(vsync_n), .late(late),
-        .v_req(v_req), .v_we(v_we), .v_addr(v_addr), .v_wdata(v_wdata), .v_ack(v_ack), .v_rdata(s_rdata),
+        .v_req(v_req), .v_we(v_we), .v_addr(v_addr), .v_wdata(v_wdata), .v_ack(v_ack), .v_rdata(v_rdata),
         .cmds(cmds), .vwrites(vwrites), .stalls(stalls), .dbg(dbg)
     );
 

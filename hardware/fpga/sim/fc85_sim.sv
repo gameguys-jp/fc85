@@ -9,7 +9,12 @@
 
 module fc85_sim #(
     parameter integer ROM_AW = 13,
-    parameter integer CART_AW = 0
+    parameter integer CART_AW = 0,
+    // fc85_hdmi の口（既定は 138K 向け。sim.py --t20k で 20K の組立てと同じにする）
+    parameter integer DRAW_EXT = 1,
+    parameter integer DSP = 1,
+    parameter integer FABRIC = 1,
+    parameter integer VRAM_BRAM = 1
 );
     reg clk = 1'b0;
     always #10 clk = ~clk;
@@ -23,7 +28,8 @@ module fc85_sim #(
     wire uart_tx, tmds_clk_p, tmds_clk_n;
     wire [2:0] tmds_d_p, tmds_d_n;
 
-    fc85_hdmi #(.ROM_AW(ROM_AW), .CART_AW(CART_AW)) dut (
+    fc85_hdmi #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(DRAW_EXT), .DSP(DSP), .FABRIC(FABRIC),
+                .VRAM_BRAM(VRAM_BRAM)) dut (
         .clk(clk), .led(led), .uart_tx(uart_tx),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .O_sdram_clk(sclk), .O_sdram_cke(cke), .O_sdram_cs_n(cs_n), .O_sdram_cas_n(cas_n),
@@ -51,10 +57,10 @@ module fc85_sim #(
         if (dsq == 3'd6 && dut.ac.draw.ops_active && !dut.ac.draw.gap_now) begin
             if (dut.ac.draw.cmp_unknown) sc = sc + 1;
             if (dut.ac.draw.free_t && !dut.ac.draw.half && !dut.ac.draw.oq_v0 && !dut.ac.draw.gen_done) sg = sg + 1;
-            if (dut.ac.draw.free_t && dut.ac.draw.half && dut.ac.draw.oq_ro0 && !dut.ac.draw.rd_valid) sv = sv + 1;
+            if (dut.ac.draw.free_t && dut.ac.draw.half && dut.ac.draw.oq_ro0 && !dut.ac.draw.have0) sv = sv + 1;
             if (dut.ac.draw.free_t && dut.ac.draw.half && !dut.ac.draw.oq_ro0 &&
                 !(dut.ac.draw.oq_rmw0 && !dut.ac.draw.phase) &&
-                ((dut.ac.draw.oq_rmw0 && !dut.ac.draw.rd_valid) || dut.ac.draw.mq_full)) begin
+                ((dut.ac.draw.oq_rmw0 && !dut.ac.draw.have0) || dut.ac.draw.mq_full)) begin
                 sr = sr + 1;
                 if (dut.ac.draw.mq_full) sf = sf + 1;
             end

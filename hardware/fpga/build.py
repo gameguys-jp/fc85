@@ -92,15 +92,15 @@ DESIGNS = {
                             "hardware/fpga/common/tms32010.v", "hardware/fpga/common/fifo64.v",
                             "hardware/fpga/common/dsp_port.v", "hardware/fpga/common/audio_clk.v",
                             "tests/fabric_hdl/fabric_pal.v", "hardware/fpga/common/fabric_fpga.v",
-                            "hardware/fpga/common/staging_fpga.v",
+                            "hardware/fpga/common/staging_fpga.v", "hardware/fpga/common/vram_bram.v",
                             "hardware/fpga/common/tmds_encoder.v", "hardware/fpga/tang20k/pll48.v",
                             "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/tang20k/fc85_hdmi.v"],
         "data": FX68K_DATA,
         "roms": [ROM_BOOT, ROM_CHAR],
         "cart": True,
-        # 20K に収めるため、描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric を外す（模擬の sim.py は外さない。
-        # DR-238、DR-240、DR-241）
-        "params": [("DRAW_EXT", 0), ("DSP", 0), ("FABRIC", 0)],
+        # 20K に収めるため、描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric を外し、VRAM は SDRAM に置く（模擬の
+        # sim.py は外さず、VRAM もブロック RAM。--t20k で同じにする。DR-238、DR-240、DR-241、DR-242）
+        "params": [("DRAW_EXT", 0), ("DSP", 0), ("FABRIC", 0), ("VRAM_BRAM", 0)],
         "freq": 48,
     },
     # 68000 だけを合成して大きさを見る（--synth）

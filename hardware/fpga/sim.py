@@ -7,6 +7,7 @@
   py hardware/fpga/sim.py [フレーム数] --bus    68000 のバスサイクルを、エミュレータの試験 hostbus_trace の
                                                  記録（筋書き bios）と時刻・待ちまで突き合わせる
   --cart <イメージ> でカートリッジを差す（模擬とエミュレータの両方）。
+  口は既定で 138K 向け（描画の全部、DSP 子基板、Data Fabric、VRAM はブロック RAM）。--t20k で 20K の組立てと同じ。
 
 ソースは build.py の fc85_hdmi と同じものを同じ直しで写し、Gowin の部品と HDMI の側は sim/sim_stubs.v に、
 SDRAM は模型（sim/sdram_chip.v）に替える。top は sim/fc85_sim.sv。道具は OSS CAD Suite の Verilator と、
@@ -35,14 +36,17 @@ def verilator_env():
     return e
 
 
-def compile_sim(cart=None):
-    """写して Verilator で組む。実行ファイルの道と、動かすフォルダを返す。"""
+def compile_sim(cart=None, t20k=False):
+    """写して Verilator で組む。実行ファイルの道と、動かすフォルダを返す。t20k なら、口を 20K の組立てと同じにする
+    （描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric を外し、VRAM を SDRAM に置く）。"""
     src = os.path.join(SIM, "src")
     names = build.stage(SOURCES, src)
     build.stage(build.DESIGNS["fc85_hdmi"].get("data", []), src)
     params = [p for p in (build.make_rom(r, src) for r in build.roms("fc85_hdmi", cart)) if p]
     if not cart:
         params.append(("CART_AW", 0))
+    if t20k:
+        params += build.DESIGNS["fc85_hdmi"].get("params", [])
     obj = os.path.join(SIM, "obj_dir")
     args = [build.tool("verilator_bin"), "--binary", "--timing", "-j", "0", "--top-module", "fc85_sim",
             "-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-TIMESCALEMOD", "-Wno-MULTIDRIVEN",
@@ -61,8 +65,8 @@ def compile_sim(cart=None):
     return exe, src
 
 
-def run_sim(frames, plus=(), cart=None):
-    exe, src = compile_sim(cart)
+def run_sim(frames, plus=(), cart=None, t20k=False):
+    exe, src = compile_sim(cart, t20k)
     r = subprocess.run([exe, f"+frames={frames}"] + [f"+{p}" for p in plus], cwd=src, env=verilator_env(),
                        capture_output=True,
                        encoding="utf-8", errors="replace")
@@ -161,9 +165,12 @@ def main(argv=None):
     ap.add_argument("--btrace", action="store_true", help="68000 のバスサイクルを build/sim/src/btrace.txt に出す")
     ap.add_argument("--bus", action="store_true", help="バスサイクルをエミュレータの記録と突き合わせる（--btrace を含む）")
     ap.add_argument("--cart", help="カートリッジのイメージを差す（例 sdk/samples/video/build/video.bin）")
+    ap.add_argument("--t20k", action="store_true",
+                    help="20K の組立てと同じ口で組む（CPY・SCPY・APLL、DSP、Fabric なし、VRAM は SDRAM）")
     a = ap.parse_args(argv)
     try:
-        lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []), a.cart)
+        lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []), a.cart,
+                        a.t20k)
     except build.BuildError as e:
         print(e, file=sys.stderr)
         return 1
