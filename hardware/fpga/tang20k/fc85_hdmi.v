@@ -120,8 +120,9 @@ module fc85_hdmi #(
     reg [15:0] io_rdata;
     wire iodtkn, iovpan;
     wire [7:1] irqn;
-    wire bct_clk8, bct_f1, bct_f0, bct_xwn, cra_fdoen, fab_rq0n, fab_rq9n, fab_opw;
-    wire [15:0] stg_q;
+    wire bct_clk8, bct_f1, bct_f0, bct_xwn, cra_fdoen, cra_rboen, fab_rq0n, fab_rq9n, fab_opw;
+    wire [15:0] stg_q, fab_pa;
+    wire [7:0] crom_fq;
     fc85_host #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .STG_EXT(FABRIC != 0)) host (
         .clk(sys), .por(por), .en16(en16), .hsync(hsync_la),
         .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .dout(dout), .fc(fc), .win_n(win_n), .prgsn(prgsn),
@@ -131,7 +132,8 @@ module fc85_hdmi #(
         .mem_req(c_req), .mem_ref_ok(s_ref_ok), .mem_ok2(c_ok2), .mem_we(c_we), .mem_addr(c_addr),
         .mem_wdata(c_wdata), .mem_wmask(c_wmask), .mem_busy(c_busy), .mem_ack(c_ack), .mem_rdata(s_rdata),
         .bct_clk8(bct_clk8), .bct_f1(bct_f1), .bct_f0(bct_f0), .bct_xwn(bct_xwn), .stg_q(stg_q),
-        .fab_rq0n(fab_rq0n), .fab_rq9n(fab_rq9n), .fab_opw(fab_opw), .cra_fdoen(cra_fdoen),
+        .fab_rq0n(fab_rq0n), .fab_rq9n(fab_rq9n), .fab_opw(fab_opw), .fab_pa(fab_pa[14:0]), .cra_fdoen(cra_fdoen),
+        .cra_rboen(cra_rboen), .crom_fq(crom_fq),
         .dtackn(dtackn), .berrn(berrn), .vpan(vpan), .iackn(iackn), .haltedn(haltedn)
     );
 
@@ -236,16 +238,23 @@ module fc85_hdmi #(
     generate
         if (FABRIC != 0) begin : g_fab
             wire [15:0] pa, stg_fd, fd_out;
-            wire fd_wen, opword;
+            wire fd_wen, opword, abhn, abln, absn;
+            assign fab_pa = pa;
+            // A 基板の FD の線と B 基板の FD の間の U45–U47（74LS245。STB0 の ABHN・ABLN・ABSN。向きは OPW）：
+            // U45 は上位どうし、U46 は下位どうし、U47 は B の下位と A の上位。port 0 の 8 bit の偶数番地と port 9 は
+            // A の上位の線を使う（fabric.md §07、DR-046 (3)。DR-246）
+            wire [15:0] a_wr = {!absn ? fab_fd[7:0] : fab_fd[15:8], fab_fd[7:0]};
+            wire [15:0] a_rd = !cra_fdoen ? stg_fd : !cra_rboen ? {crom_fq, 8'hFF} : 16'hFFFF;
             staging_fpga stg (
                 .clk(sys), .en16(en16), .clk8(bct_clk8), .f1(bct_f1), .f0(bct_f0), .xwn(bct_xwn), .a(a[15:1]),
                 .udsn(udsn), .ldsn(ldsn), .din(dout), .cpu_q(stg_q), .rq0n(fab_rq0n), .opw(fab_opw),
-                .opword(opword), .pa(pa), .fd(fab_fd), .fd_q(stg_fd)
+                .opword(opword), .pa(pa), .fd(a_wr), .fd_q(stg_fd)
             );
-            // FD に出すポート：port 0 の FD のラッチ（CRA の FDOEN）、port 4 の U51–U52（OE4N）、port 7 の Temporal
-            // RAM（T7RN。上位は 0）。ほかのポート（port 9 の文字 ROM など）はまだつないでいない（0）
-            wire [15:0] fd_in = !cra_fdoen ? stg_fd : !fab_oe4n ? p4_q :
-                                (TEMPORAL != 0 && !fab_t7rn) ? {8'h00, tmp_fq} : 16'd0;
+            // B 基板の側で FD に出すポート：port 4 の U51–U52（OE4N）、port 7 の Temporal RAM（T7RN。上位は 0）。
+            // A 基板のポート（0、9）は U45–U47 を通す
+            wire [15:0] b_fd = !fab_oe4n ? p4_q : (TEMPORAL != 0 && !fab_t7rn) ? {8'h00, tmp_fq} : 16'd0;
+            wire [15:0] fd_in = {!abhn ? a_rd[15:8] : b_fd[15:8],
+                                 !abln ? a_rd[7:0] : !absn ? a_rd[15:8] : b_fd[7:0]};
             // トリガ：1 VBlank、2 HBlank（vtrig。q1 の縁で取る）、3 音声クロック、5 ADPCM の V̄C̄K̄
             fabric_fpga fab (
                 .clk(sys), .en16(en16), .en16p(en16p), .resn(resn), .cpu_a(a[11:1]), .cpu_rw(rw),
@@ -258,7 +267,8 @@ module fc85_hdmi #(
                 .p1rn(1'b1), .p2rn(1'b1),
                 .p1mn(1'b1), .abqn(), .id(), .waudn(), .rstn(), .port_rst(fab_prst), .slot_end(fab_slot_end),
                 .sclk(), .lclk(), .wphn(), .ph1(), .ph0(), .opldn(), .opvd(), .nxlg(), .nxp0(), .nxw(), .opp(),
-                .rq0n(fab_rq0n), .rq9n(fab_rq9n), .abhn(), .abln(), .absn(), .t67n(), .xsn(), .opw(fab_opw),
+                .rq0n(fab_rq0n), .rq9n(fab_rq9n), .abhn(abhn), .abln(abln), .absn(absn), .t67n(), .xsn(),
+                .opw(fab_opw),
                 .sid(fab_sid), .si3(fab_si3), .si5(fab_si5), .so4(fab_so4), .oe4n(fab_oe4n), .t6wn(fab_t6wn),
                 .t7rn(fab_t7rn),
                 .oe2n(), .syn1(1'b0), .syn2n(1'b1), .dcsn(1'b1), .bwn(), .bcn(), .b374oen(), .brgn(),
@@ -266,6 +276,7 @@ module fc85_hdmi #(
             );
         end else begin : g_nofab
             assign stg_q = 16'hFFFF;
+            assign fab_pa = 16'd0;
             assign fab_rq0n = 1'b1;
             assign fab_rq9n = 1'b1;
             assign fab_opw = 1'b1;

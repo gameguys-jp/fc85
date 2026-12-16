@@ -135,6 +135,24 @@ module fc85_sim #(
                       bseen ? "B" : vseen ? "V" : "D", nlow);
     end
 
+    // +btrace で、Data Fabric の port 0・9 のアクセスのスロットも出す（エミュレータの記録 <名前>.fab と同じ形）：
+    //   F <スロット> <ポート> <RW> <番地> <語> <終わり> <データ>
+    // スロットの終わりの縁で OP にあるアクセス。データは、書込みは FD に出した値、読出しはその縁で IL が取る FD
+    // （DR-246）
+    generate
+        if (FABRIC != 0) begin : g_ftr
+            longint fe = 0;          // 時刻 0 からの 48 MHz の縁の番号（スロット k の終わりは 12(k＋1)）
+            always @(posedge clk) begin
+                fe = dut.t0 ? 0 : fe + 1;
+                if (btr != 0 && dut.g_fab.fab.sclk_ce && dut.g_fab.fab.op_v &&
+                    (dut.g_fab.fab.op_port == 4'd0 || dut.g_fab.fab.op_port == 4'd9))
+                    $fdisplay(btr, "F %0d %0d %0d %04X %0d %0d %04X", fe / 12 - 1, dut.g_fab.fab.op_port,
+                              !dut.g_fab.fab.op_w, dut.g_fab.fab.pa, dut.g_fab.fab.op_w16, dut.g_fab.fab.ODN,
+                              dut.g_fab.fab.fd);
+            end
+        end
+    endgenerate
+
     // +vlog で、描画が VRAM に書いた語（番地と値）を vlog.txt に順に出す。68000 から ACRTC へのアクセスは
     //   acc <A1> <書込み> <値> <T1 の 2CLK の縁の時刻>
     // フレームの終わりは frame <n>

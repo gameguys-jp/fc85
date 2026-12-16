@@ -18,7 +18,8 @@
 // - ACRTC・DOC のブリッジの時間切れの線（BRGN）は 1。
 // - STG_EXT が 1 なら、Staging RAM は外（staging_fpga.v。Data Fabric の port 0 と分ける）に置き、読出しは stg_q
 //   （CPU の読出しのラッチ）を取る。SDRAM は使わない。文字 ROM の調停（CRA）には Data Fabric の RQ0N・RQ9N・OPW を
-//   入れ、FD のラッチの /OE（FDOEN）を出す。STG_EXT が 0 なら、それらの入力は使わない。
+//   入れ、FD のラッチの /OE（FDOEN）を出す。port 9 には、MS の間 Fabric の PA で読んだ文字 ROM の値（crom_fq）と、
+//   それを FD の上位の線に出す許可（RBOEN）を出す。STG_EXT が 0 なら、それらの入力は使わない。
 `default_nettype none
 
 module fc85_host #(
@@ -73,7 +74,10 @@ module fc85_host #(
     input  wire        fab_rq0n,
     input  wire        fab_rq9n,
     input  wire        fab_opw,
+    input  wire [14:0] fab_pa,     // Fabric の PA14–PA0（port 9 の文字 ROM の番地）
     output wire        cra_fdoen,
+    output wire        cra_rboen,  // 文字 ROM の値を FD の上位の線に出す（74LS245。port 9）
+    output wire [7:0]  crom_fq,    // 文字 ROM の出力（MS の間は Fabric の番地）
     // 観察
     output wire        dtackn,
     output wire        berrn,
@@ -188,7 +192,7 @@ module fc85_host #(
         .clk(clk), .ce(cpu_rise), .ASN(asn), .RW(rw), .W1N(w1n), .STGN(stgn), .C63N(c63n), .BRGN(1'b1),
         .RESN(resn), .F1(f1), .F0(f0), .ASQN(asqn), .DTKN(bct_dtkn), .BERRN(berrn), .XWN(xwn));
     // 文字 ROM の調停（STG_EXT＝0 なら Fabric の port 0・9 は動かない）
-    wire cra_ms, cra_k1n, cra_k0, cra_aq, cra_cle, cra_dtkn, cra_rboen;
+    wire cra_ms, cra_k1n, cra_k0, cra_aq, cra_cle, cra_dtkn;
     stg_cra u40 (
         .clk(clk), .ce(en16), .CLK8(clk8), .F0(f0), .RQ9N(STG_EXT != 0 ? fab_rq9n : 1'b1),
         .RQ0N(STG_EXT != 0 ? fab_rq0n : 1'b1), .OPW(STG_EXT != 0 ? fab_opw : 1'b1), .ASN(asn),
@@ -235,11 +239,19 @@ module fc85_host #(
     end
     wire [15:0] rom_q = rom_hi ? 16'hFFFF : rom_raw;
 
-    // 文字 ROM（バイト。上位レーン。下位レーンは 74LS244 が FF を出す）
+    // 文字 ROM（バイト。上位レーン。下位レーンは 74LS244 が FF を出す）。番地は 74S157 で、MS が High なら Fabric の
+    // PA14–PA0、Low なら CPU の A15–A1。CPU の側は 74LS373（CLE が High の間は通し、Low で閉じる）を通す
+    // （staging.md §04）
     reg [7:0] crom [0:32767];
     initial $readmemh(CROM_HEX, crom);
-    reg [7:0] crom_q = 8'hFF;
-    always @(posedge clk) crom_q <= crom[a[15:1]];
+    reg [7:0] crom_q = 8'hFF, crom_l = 8'hFF;
+    wire [14:0] crom_a = (STG_EXT != 0 && cra_ms) ? fab_pa : a[15:1];
+    always @(posedge clk) begin
+        crom_q <= crom[crom_a];
+        if (cra_cle) crom_l <= crom_q;
+    end
+    wire [7:0] crom_cpu = cra_cle ? crom_q : crom_l;
+    assign crom_fq = crom_q;
 
     // カートリッジ（語）。2^CART_AW 語より先は FFFF
     wire [15:0] cart_q;
@@ -307,7 +319,7 @@ module fc85_host #(
     reg [15:0] idata = 16'hFFFF;
     always @(posedge clk)
         if (!romn) idata <= rom_q;
-        else if (!cromn) idata <= {crom_q, 8'hFF};
+        else if (!cromn) idata <= {crom_cpu, 8'hFF};
         else if (!cartn && CART_AW > 0) idata <= cart_q;
         else if (!stgn && STG_EXT != 0) idata <= stg_q;
         else if (mem_sel) idata <= (mem_ack && rd_wait) ? mem_rdata : mem_q;

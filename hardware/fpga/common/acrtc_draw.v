@@ -365,9 +365,10 @@ module acrtc_draw #(
     reg rd_valid = 1'b0;             // 列の先頭の項の語の値が rd_data にある
     // 先頭の項の語の値が、まだ rd_data に移していなくても、最後に書いた語か読んだ語の置き場にあれば、その周期に
     // 使う（移すのと同じ値。移す 1 周期を待つと、行の頭で生成に周期を使った tick の次の tick に読出しが間に
-    // 合わないことがある）
+    // 合わないことがある。DR-242）。EXT＝0（20K の組立て）では置かない：LUT 約 800、MUX 約 500 を食って 20K の
+    // 配置が通らなくなり、止まりが出たのは CPY・SCPY・APLL を含む描画だった（DR-245）
     wire lw_hit0, rb_hit0, ar_hit0;
-    wire have0 = rd_valid || lw_hit0 || rb_hit0 || ar_hit0;
+    wire have0 = rd_valid || (EXT != 0 && (lw_hit0 || rb_hit0 || ar_hit0));
     wire [15:0] rd_eff;
     wire [15:0] pv = rd_eff & oq_m0;
     wire [15:0] cv = oq_s0 ? (sv & oq_m0) : oq_d0;
@@ -439,7 +440,7 @@ module acrtc_draw #(
     assign lw_hit0 = lw_v && lw_a == oq_a0;
     assign rb_hit0 = rb_v && rb_a == oq_a0;
     assign ar_hit0 = m_ack && pr == 2'd1 && pr_ep == epoch && pr_a == oq_a0;   // 読出しの答えがこの周期に来た
-    assign rd_eff = rd_valid ? rd_data : lw_hit0 ? lw_d : rb_hit0 ? rb_d : m_rdata;
+    assign rd_eff = (rd_valid || EXT == 0) ? rd_data : lw_hit0 ? lw_d : rb_hit0 ? rb_d : m_rdata;
 
     // ---------------------------------------------------------------- 実行の値
     // SQ_EXEC で差を取り、SQ_EXEC2 で絶対値と大きさを、SQ_EXEC3 で面積を出す（1 周期の道を短くする）
@@ -1014,11 +1015,11 @@ module acrtc_draw #(
         // 置き場、SDRAM の順。次の点の語が先頭の点と同じなら、先頭の点の書込みの後に最後に書いた語から取る。
         // 前の点の書込みは、その点を列から出す周期に書込みの列に積む
         // 空の列の先頭に入れる項は、入れるのと同じ縁で読出しを頼む（行の頭では、生成に周期を使った tick の次の
-        // tick までが短い）
+        // tick までが短い。EXT＝0 では置かない。DR-245）
         wq_hitp = 1'b0;
         for (wj = 0; wj < 8; wj = wj + 1)
             if ({1'b0, (wj[2:0] - mq_rd) & 3'd7} < mq_n && mq_a[wj] == oq_pa) wq_hitp = 1'b1;
-        if (oq_push && !oq_v0 && !oq_pop && (oq_prmw || oq_pro) && !oq_pid && !rq_v &&
+        if (EXT != 0 && oq_push && !oq_v0 && !oq_pop && (oq_prmw || oq_pro) && !oq_pid && !rq_v &&
             !(pr == 2'd1 && pr_a == oq_pa) && !(lw_v && lw_a == oq_pa) && !(rb_v && rb_a == oq_pa) && !wq_hitp) begin
             rq_v <= 1'b1; rq_a <= oq_pa; rq_ep <= epoch;
         end

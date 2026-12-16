@@ -2446,3 +2446,23 @@
 | 理由 | Temporal の窓（$24）の仮の答えと、Fabric のトリガ 1・2 の 0 を実物にする。Temporal RAM の中身は窓からは読めず、port 7 を通してしか見えないので、全体の模擬より、部品の模型の記録を直接流す試験台で確かめる（DR-243 と同じ） |
 | 却下した案 | 部品の模型（tests/bports_hdl/temporal.v）を FPGA にそのまま載せる（ns の時刻と TIM の 2 相が前提）。VBlank を Fabric のほかのトリガと同じスロットの最後の周期で取る（2CLK の縁がスロットの終わりの直前の 4 周期ほどにあると、エミュレータより 1 スロット遅れる）。Temporal RAM を SDRAM に置く（138K ではブロック RAM に入る。impl/fpga.md §03） |
 | 影響 | hardware/fpga/common/temporal_fpga.v・video_out.v・fabric_fpga.v・io_stub.v、hardware/fpga/tang20k/fc85_hdmi.v、hardware/fpga/sim/fc85_sim.sv、hardware/fpga/build.py・sim.py、tests/bports_hdl（tb_temporal_fpga.v、run.py、README.md、test_bports_hdl.py）、tests/fabric_hdl/fpga_wrap.v、docs/impl/fpga.md §04、OI-147、OI-149、LOG-102 |
+
+## DR-245　FPGA 版の 20K の組立てには、描画の読出しの止まりの直し（DR-242）を置かない
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-16 |
+| 決定 | エージェントが決めた（段 4。要見直し）[P]。(1) `common/acrtc_draw.v` の DR-242 の直し（先頭の項の語を、最後に書いた語・読んだ語の置き場・その周期の答えから使うことと、空の列の先頭に入れる縁で読出しを頼むこと）を、EXT＝0（20K の組立て。CPY・SCPY・APLL を含めない）では置かない。(2) 経緯：DR-242 の後、20K の組立て（`build.py fc85_hdmi`）の配置が通らなくなった。版ごとに 20K の組立てを合成だけして比べると、DR-240 と DR-241 の版は LUT 約 12,500、MUX2 約 2,150 で、DR-242 の版で LUT が約 800、MUX2 が約 500 増えていた（DR-243・DR-244 の部品は 20K の組立てに入らない）。(3) DR-242 で止まりが出たのは CPY・SCPY・APLL を含む描画（SAMPLE 6）で、20K の組立てにはそれらがない。20K の口（`sim.py --t20k`）で、直しを置かない版でも SAMPLE 4 の 60 フレームの CRC と 84,572 のバスサイクル（SDRAM の読出しの止まり 7 は直しがあるときと同じで、時刻に出ない）、SAMPLE 1 の 30 フレームの CRC と 62,786 のバスサイクルが、エミュレータと一致した。(4) 20K の組立て（SAMPLE 4 のカートリッジ）は配置と配線が通り、LUT4 15,116/20,736、ALU 3,884、DFF 5,610、ブロック RAM 44/46、最高の周波数は ACRTC の 48 MHz が 62.9 MHz、映像の側が 79.3 MHz |
+| 理由 | 板（Tang Nano 20K）で HDMI に出して動くことを確かめるのが先（OI-145）。20K の組立てには、直しが要る描画がない。138K と模擬の既定（EXT＝1）は前のとおり直しを置く |
+| 却下した案 | 直しを小さく書き直す（CPY 系のない組立てでは効かない所に手間をかけない）。20K の組立てから ACRTC のほかの所を外す（SAMPLE 4 の描画と表示に要る） |
+| 影響 | hardware/fpga/common/acrtc_draw.v、docs/impl/fpga.md §04、DR-242、OI-145、LOG-103 |
+
+## DR-246　FPGA 版の文字 ROM を port 9 につなぎ、port 0 の 8 bit の入替え（U47）を直し、Fabric のアクセスを記録と突き合わせる
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-16 |
+| 決定 | エージェントが決めた（段 4。要見直し）[P]。(1) 不具合：DR-241 の `fc85_hdmi` の A 基板のポートのつなぎで、8 bit の port 0 の偶数番地の byte を B の FD の下位と A の上位のレーンの間で移す U47（fabric.md §07）が、読出しにも書込みにも抜けていた。画面の CRC とバスサイクルの突き合わせには出なかった（SAMPLE 5 が port 0 の 8 bit で運ぶのは DOC の波形で、68000 から見えない）。(2) 直し：U45–U47 の許可（STB0 の ABHN・ABLN・ABSN）を式どおりにつなぐ。A の側から FD に出すのは、port 0 の Staging RAM（CRA の FDOEN）と port 9 の文字 ROM（RBOEN。FD の上位）。(3) port 9：文字 ROM の番地を、74S157 と同じく MS で Fabric の PA14–PA0 と CPU の A15–A1 から選び、CPU の側は 74LS373（CLE が High の間は通し、Low で閉じる）を通す（staging.md §04）。(4) 突き合わせ：`sim.py --bus` は、Fabric が port 0・9 にアクセスしたスロット（番号、port、向き、番地、幅、済んだか、済んだスロットの値）を、エミュレータの記録（`hostbus_trace` の `.fab`）と比べる。模擬の側は `sim/fc85_sim.sv` が OP のスロットごとに書く（スロットは 48 MHz の縁の番号÷12−1、済んだかは ODN）。(5) 試験のカートリッジ `sim/fabtest.s`（`sim.py --fabtest`）：毎フレーム、チャネル 0 だけの port 9 → port 0、port 9 → port 0 と port 7 → port 0 の同時、port 0 → port 6 の 8 bit（偶数・奇数の番地）を回し、その間 68000 は文字 ROM を読み続ける。Staging RAM の和と、読んだ文字 ROM の和を画面に出す。(6) 結果：SAMPLE 5 は 10 フレームの CRC、247,670 のバスサイクル、port 0 の 604 スロットが一致し、U47 の入替えを外した版は 604 スロットのうち 223 で値が食い違った。試験のカートリッジは 12 フレームの CRC、192,710 のバスサイクル、9,216 スロットが一致し、74LS373 を外した版はフレーム 7 から CRC が違い、92,951 番目のバスサイクルで分かれた（チャネル 0 だけの段がない版の筋書きでは、ラッチを外しても通った。LOG-104）。SAMPLE 6 も前と同じく 30 フレームの CRC と 716,150 のバスサイクルが一致し、port 0 の 1,288 スロットも一致した |
+| 理由 | port 9 の値は、DOC へ運ぶときは 68000 から見えず、全体の CRC だけでは足りない。Fabric のアクセスの値をスロットごとに比べれば、A 基板のポートのつなぎを直接確かめられる（DR-243・DR-244 と同じ考え） |
+| 却下した案 | 試験の記録 `random_fabric`（hostbus_trace の合成の筋書き）を FPGA の全体で回す（68000 のプログラムがなく、全体の模擬では動かせない）。Fabric のすべてのポートを記録と比べる（今は A 基板の port 0・9 だけ。B 基板のポートは部品の記録を流す試験台で確かめている） |
+| 影響 | hardware/fpga/common/fc85_host.v、hardware/fpga/tang20k/fc85_hdmi.v・cpu_test.v、hardware/fpga/sim/fc85_sim.sv・fabtest.s、hardware/fpga/sim.py、docs/impl/fpga.md、DR-241、LOG-104 |
