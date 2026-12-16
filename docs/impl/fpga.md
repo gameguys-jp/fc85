@@ -1,0 +1,51 @@
+# FPGA 版
+
+**v0.1**  
+2026年12月16日
+
+> 状態：作業中の版（構想と段階）。機械仕様は [仕様書](../spec/hardware.md) が正で、回路の振る舞いの基準はエミュレータと部品ごとの HDL の模型（`tests/*_hdl/`）。決定記録は [DR-230](../decisions.md)。HDL と制約は `hardware/fpga/`（CERN-OHL-P v2、`hardware/LICENSE`。DR-045）、GPL の外部のコアは `third_party/`。
+
+## 01　位置づけ
+
+- 全部を 1 つの FPGA に入れる版は、実基板（[pcb.md](pcb.md)）とは別の路線で、Tang Console 138K に載せる（pcb.md §09、OI-109）[P]。
+- 138K が届くまで、手元の Tang Nano 20K（GW2AR-18）で、HDMI に出して動くことを確かめる [P]（DR-230）。20K には全部は入らない見込み（§03）なので、20K は HDL を実物で確かめる台とし、書いた HDL は 138K でそのまま使う。
+- 映像の出力は HDMI（DVI の信号）にする。コンポジットの絵とテレビの模型、アナログの音の経路、アナログのベンドは、この段では扱わない（§04）。
+
+## 02　道具と組み方
+
+- 道具は OSS CAD Suite（Yosys と slang の読込み、nextpnr-himbaechel、Apicula の gowin_pack、openFPGALoader、Icarus Verilog）[P]。Gowin の道具は控え。
+- 組むのは `py hardware/fpga/build.py <設計>`。`--load` で SRAM に書き（電源を切ると消える）、`--flash` で内蔵の flash に書く。`--synth` は合成だけで、使う量を見る。道具の場所は環境変数 `OSS_CAD_SUITE`（その `bin` を使う）か PATH。
+- 外部のコードはリポジトリには元のまま置き、組むときに写しを直す（`build.py` の `PATCHES`。理由は `third_party/<名前>/SOURCE.md`）。SystemVerilog の外部のコードは slang で、自作の .v は Yosys の読込みで読む（Gowin の部品を黒箱で置けるのは後者だけ）。
+- Windows では、板の書込み器（USB では「USB Debugger」、FT2232 と同じ 0403:6010）の Interface 0 のドライバを Zadig で WinUSB に替えておく（openFPGALoader が libusb で開くため）。Interface 1 は USB シリアルのまま使う。
+- 試験は `py -m unittest discover -s hardware/fpga`（外部のコードの直しが当たること。Icarus があれば自作の部品の試験台も回す）。
+- 確かめ方：画面を PC から見られないので、設計ごとに 1 秒ごとの状態を板の USB シリアル（115200 bit/s、8N1）に 1 行で送らせる（`common/status_uart.v`。値は 16 進）。
+
+## 03　大きさ（Tang Nano 20K）
+
+GW2AR-18：LUT4 20,736、FF 15,552、ブロック RAM 46 個（828 Kbit、データで約 92 KiB）、乗算器 48、PLL 2、パッケージの中の SDRAM 8 MiB（32 bit）。
+
+| 部分 | LUT4 | 根拠 |
+|---|---|---|
+| つなぎの論理と Data Fabric | 約 1,930 | pcb.md §09（Yosys で測った。メモリと FIFO を除く） |
+| 68000（fx68k） | 約 4,900 | 測った（2026-12-16。FF 約 1,430、ブロック RAM 3） |
+| HD63484 | 約 4,000〜8,000 | 見積り。HDL がなく新しく書く |
+| TMS32010・ES5503 | 約 3,000〜4,500 | 見積り（IKA32010、MiSTer の es5503.v） |
+| MSM5205・ACIA・入力 | 約 1,000 | 見積り |
+| SDRAM の調停・HDMI・読込み | 約 3,000 | 見積り |
+| 計 | 約 18,000〜24,000 | 20K の 9〜12 割 |
+
+- 論理はぎりぎりで、全部は入らない見込み [V]。
+- メモリ：各 IC のローカルメモリは合わせて約 616 KiB（VRAM 128、Main RAM 128、Staging・波形・Temporal・Capture・Boot ROM 各 64、文字 ROM 32、DSP 8）。ブロック RAM に入るのは DSP のプログラムと文字 ROM くらいで、残りは SDRAM に時分割で載せることになる。実機では 7〜8 本のメモリのバスが同時に動くので、待ちの時刻を合わせるのがいちばんの工事 [V]。
+- 138K（ブロック RAM 約 6 Mbit、データで約 680 KiB）なら、ローカルメモリが全部ブロック RAM に入り、実機と同じに独立したバスにできる。
+
+## 04　段階
+
+| 段 | 内容 | 確かめ方 | 状態 |
+|---|---|---|---|
+| 1 | HDMI の試験の絵（`hdmi_test`）：720×480p（27 MHz、59.94 Hz）の中に 256×192 を縦横 2 倍で置く | 状態の行（PLL の引込み、画素クロック、フレームの数、画素の和） | 済み（2026-12-16。画素クロック 27,000,000 Hz、毎秒 60 フレーム。モニタの映りは未確認） |
+| 2 | 68000（fx68k）、Boot ROM、Main RAM、解読と DTACK・BERR、ACIA（MIDI OUT を USB シリアルへ） | BIOS をエミュレータと同じ順に進むか、バスの記録を突き合わせる | 未着手 |
+| 3 | HD63484 の HDL と映像の出力段：fc85 の絵を HDMI に出す | エミュレータの hd63484.rs と、命令ごとに VRAM と表示を突き合わせる | 未着手 |
+| 4 | Data Fabric、DSP、DOC、ADPCM、音（HDMI の音か I2S） | エミュレータと突き合わせる | 未着手（20K に入らない分は 138K に回す） |
+
+- fc85 の 1 ラインは約 63.69 µs で、480p の 2 ライン（約 63.56 µs）にほぼ等しい。fc85 の 1 ラインを 2 回ずつ出す（線を倍にする）と、小さな線の緩衝だけで HDMI に出せる。フレームの頻度の差（59.92 Hz と 59.94 Hz）は、段 3 で、画素クロックを fc85 の 2CLK から作るか、フレームを 1 枚ためるかで扱う [O]。
+- 21.47727 MHz は 27 MHz の 35/44 倍にちょうど等しい（どちらも NTSC の色副搬送波から決まる）。
