@@ -18,8 +18,10 @@ module fc85_hdmi #(
                                        // で、DSP bridge の窓は仮の答え）
     parameter integer FABRIC = 1,      // Data Fabric と、ブロック RAM の Staging RAM（fabric_fpga.v、staging_fpga.v。
                                        // 20K の組立てでは 0 で、Fabric の窓は仮の答え、Staging RAM は SDRAM）
-    parameter integer VRAM_BRAM = 1    // VRAM をブロック RAM に置く（vram_bram.v。138K 向け。20K の組立てでは 0
+    parameter integer VRAM_BRAM = 1,   // VRAM をブロック RAM に置く（vram_bram.v。138K 向け。20K の組立てでは 0
                                        // で、VRAM は SDRAM）
+    parameter integer AUDIO = 1        // ADPCM と本体 DAC（adpcm_dac.v、msm5205.v。20K の組立てでは 0 で、ADPCM の
+                                       // 窓は仮の答え）
 ) (
     input  wire        clk,             // 27 MHz
     output wire [5:0]  led,
@@ -137,7 +139,8 @@ module fc85_hdmi #(
     wire [7:1] stub_irqn;
     wire midi_stb;
     wire [7:0] midi_byte;
-    io_stub #(.STUB_VIDEO(0), .STUB_DSP(DSP == 0), .STUB_FABRIC(FABRIC == 0), .CART(CART_AW != 0)) io (
+    io_stub #(.STUB_VIDEO(0), .STUB_DSP(DSP == 0), .STUB_FABRIC(FABRIC == 0), .STUB_ADPCM(AUDIO == 0),
+              .CART(CART_AW != 0)) io (
         .clk(sys), .prstn(prstn), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn),
         .rw(rw), .din(dout), .win_n(win_n), .rdata(stub_rdata), .iodtkn(stub_dtkn), .iovpan(iovpan), .irqn(stub_irqn),
         .hsync(), .vblank(), .line(), .midi_stb(midi_stb), .midi_byte(midi_byte),
@@ -186,7 +189,7 @@ module fc85_hdmi #(
     // 音声クロック、DSP 子基板、Data Fabric と Staging RAM（段 4）
     wire beat, audio_level;
     generate
-        if (DSP != 0 || FABRIC != 0) begin : g_aclk
+        if (DSP != 0 || FABRIC != 0 || AUDIO != 0) begin : g_aclk
             audio_clk aclk (
                 .clk(sys), .t0(t0), .run(run), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn),
                 .ldsn(ldsn), .rw(rw), .din(dout), .sel_fab(~win_n[5]), .beat(beat), .level(audio_level)
@@ -201,6 +204,7 @@ module fc85_hdmi #(
     // 入れる・出す（fabric_fpga.v の slot_end）
     wire [15:0] fab_fd, fab_prst, p4_q;
     wire fab_slot_end, fab_si3, fab_so4, fab_oe4n, p3_ir, p4_or;
+    wire fab_sid, fab_si5, adp_ir2, adp_ir5, adp_vck;
     wire [15:0] dsp_rdata;
     wire dsp_dtkn, dsp_irqn2;
     generate
@@ -236,19 +240,21 @@ module fc85_hdmi #(
             // FD に出すポート：port 0 の FD のラッチ（CRA の FDOEN）、port 4 の U51–U52（OE4N）。ほかのポート（port 9
             // の文字 ROM など）はまだつないでいない（0）
             wire [15:0] fd_in = !cra_fdoen ? stg_fd : !fab_oe4n ? p4_q : 16'd0;
-            // トリガ：1 VBlank、2 HBlank（まだ 0）、3 音声クロック、5 ADPCM の VCK（まだ 0）
+            // トリガ：1 VBlank、2 HBlank（まだ 0）、3 音声クロック、5 ADPCM の V̄C̄K̄
             fabric_fpga fab (
                 .clk(sys), .en16(en16), .en16p(en16p), .resn(resn), .cpu_a(a[11:1]), .cpu_rw(rw),
                 .cpu_fcsn(win_n[5]), .cpu_udsn(udsn), .cpu_ldsn(ldsn), .cpu_d(dout), .cpu_q(fab_rdata),
                 .cpu_rden(), .dtackn(fab_dtkn), .irq3n(fab_irqn3),
                 .fd_in(fd_in), .fd_out(fd_out), .fd_wen(fd_wen), .fd(fab_fd), .pa(pa), .docpresn(1'b1), .doc(),
-                .presn(8'hFF), .rdy1(1'b0), .rdy2(1'b1), .ir3(p3_ir), .or4(p4_or), .ir5(1'b1), .or10(1'b0),
-                .xrdy(1'b0), .trig({1'b0, 1'b0, audio_level, 1'b0, 1'b0}), .p1rn(1'b1), .p2rn(1'b1), .p1mn(1'b1),
-                .abqn(), .id(), .waudn(), .rstn(), .port_rst(fab_prst), .slot_end(fab_slot_end), .sclk(), .lclk(),
-                .wphn(), .ph1(), .ph0(), .opldn(), .opvd(), .nxlg(), .nxp0(), .nxw(), .opp(), .rq0n(fab_rq0n),
-                .rq9n(fab_rq9n), .abhn(), .abln(), .absn(), .t67n(), .xsn(), .opw(fab_opw), .sid(), .si3(fab_si3),
-                .si5(), .so4(fab_so4), .oe4n(fab_oe4n), .t6wn(), .t7rn(), .oe2n(), .syn1(1'b0), .syn2n(1'b1),
-                .dcsn(1'b1), .bwn(), .bcn(), .b374oen(), .brgn(), .opword(opword)
+                .presn(8'hFF), .rdy1(1'b0), .rdy2(AUDIO != 0 ? adp_ir2 : 1'b1), .ir3(p3_ir), .or4(p4_or),
+                .ir5(AUDIO != 0 ? adp_ir5 : 1'b1), .or10(1'b0), .xrdy(1'b0),
+                .trig({AUDIO != 0 && adp_vck, 1'b0, audio_level, 1'b0, 1'b0}), .p1rn(1'b1), .p2rn(1'b1),
+                .p1mn(1'b1), .abqn(), .id(), .waudn(), .rstn(), .port_rst(fab_prst), .slot_end(fab_slot_end),
+                .sclk(), .lclk(), .wphn(), .ph1(), .ph0(), .opldn(), .opvd(), .nxlg(), .nxp0(), .nxw(), .opp(),
+                .rq0n(fab_rq0n), .rq9n(fab_rq9n), .abhn(), .abln(), .absn(), .t67n(), .xsn(), .opw(fab_opw),
+                .sid(fab_sid), .si3(fab_si3), .si5(fab_si5), .so4(fab_so4), .oe4n(fab_oe4n), .t6wn(), .t7rn(),
+                .oe2n(), .syn1(1'b0), .syn2n(1'b1), .dcsn(1'b1), .bwn(), .bcn(), .b374oen(), .brgn(),
+                .opword(opword)
             );
         end else begin : g_nofab
             assign stg_q = 16'hFFFF;
@@ -259,11 +265,35 @@ module fc85_hdmi #(
             assign fab_prst = 16'd0;
             assign fab_slot_end = 1'b0;
             assign fab_si3 = 1'b0;
+            assign fab_sid = 1'b0;
+            assign fab_si5 = 1'b0;
             assign fab_so4 = 1'b0;
             assign fab_oe4n = 1'b1;
             assign fab_rdata = 16'd0;
             assign fab_dtkn = 1'b1;
             assign fab_irqn3 = 1'b1;
+        end
+    endgenerate
+
+    // ADPCM と本体 DAC（port 2・5。Fabric のアクセスはスロットの終わりの縁）
+    wire [15:0] adp_rdata;
+    wire adp_dtkn, adp_irq;
+    generate
+        if (AUDIO != 0) begin : g_audio
+            adpcm_dac adp (
+                .clk(sys), .t0(t0), .run(run), .prstn(prstn), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn),
+                .udsn(udsn), .ldsn(ldsn), .rw(rw), .din(dout), .sel(~win_n[3]), .rdata(adp_rdata),
+                .dtackn(adp_dtkn), .irq(adp_irq), .si2(fab_slot_end & fab_sid), .si5(fab_slot_end & fab_si5),
+                .fd(fab_fd), .mr2(fab_prst[2]), .mr5(fab_prst[5]), .ir2(adp_ir2), .ir5(adp_ir5), .beat(beat),
+                .vck(), .vck_trig(adp_vck), .adpcm_signal(), .dac_latch()
+            );
+        end else begin : g_noaudio
+            assign adp_rdata = 16'd0;
+            assign adp_dtkn = 1'b1;
+            assign adp_irq = 1'b0;
+            assign adp_ir2 = 1'b1;
+            assign adp_ir5 = 1'b1;
+            assign adp_vck = 1'b0;
         end
     endgenerate
 
@@ -273,9 +303,10 @@ module fc85_hdmi #(
         else if (!win_n[7]) io_rdata = vo_rdata;
         else if (DSP != 0 && (!win_n[2] || !prgsn)) io_rdata = dsp_rdata;
         else if (FABRIC != 0 && !win_n[5]) io_rdata = fab_rdata;
+        else if (AUDIO != 0 && !win_n[3]) io_rdata = adp_rdata;
     end
-    assign iodtkn = stub_dtkn & ac_dtkn & vo_dtkn & dsp_dtkn & fab_dtkn;
-    assign irqn = {stub_irqn[7], stub_irqn[6] & vo_irqn6, stub_irqn[5:4], stub_irqn[3] & fab_irqn3,
+    assign iodtkn = stub_dtkn & ac_dtkn & vo_dtkn & dsp_dtkn & fab_dtkn & adp_dtkn;
+    assign irqn = {stub_irqn[7], stub_irqn[6] & vo_irqn6, stub_irqn[5:4], stub_irqn[3] & fab_irqn3 & !adp_irq,
                    stub_irqn[2] & dsp_irqn2, stub_irqn[1]};
 
     // ---------------------------------------------------------------- HDMI

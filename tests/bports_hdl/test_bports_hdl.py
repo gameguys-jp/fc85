@@ -2,8 +2,9 @@
 `py -m unittest discover -s tests/bports_hdl`。
 
 - ファイルがそろっていて、bports_pal.v が今の式と同じこと。
-- iverilog・vvp と cargo があれば、run.py --quick を回して、エミュレータの記録と全部合うこと（2 分ほど）。続けて、
-  PAL の式をわざと変えた模型が食い違うこと。なければ飛ばす。
+- iverilog・vvp と cargo があれば、run.py --quick を回して、エミュレータの記録と全部合うこと（2 分ほど。FPGA の
+  ADPCM・本体 DAC の HDL も音声の記録で回す。DR-243）。続けて、PAL の式をわざと変えた模型が食い違うこと。なければ
+  飛ばす。
   - Temporal：EQS を L で有効に戻す、WQ を落とさない、Temporal の解読を R/W で切らない、消去で判定を取り消さない、
     W1C の bit を取り違える、CPU の CLEAR を保たない、VBlank の立上りを見ない、HOLD の bit を取り違える、RESET で SYNC
     を消さない。PORT_RESET を覚えない（CPW）変更は、筋書きが PORT_RESET の前後で port 6・7 を使わないので、ここでは

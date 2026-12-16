@@ -166,7 +166,7 @@ def main(argv=None):
     ap.add_argument("--bus", action="store_true", help="バスサイクルをエミュレータの記録と突き合わせる（--btrace を含む）")
     ap.add_argument("--cart", help="カートリッジのイメージを差す（例 sdk/samples/video/build/video.bin）")
     ap.add_argument("--t20k", action="store_true",
-                    help="20K の組立てと同じ口で組む（CPY・SCPY・APLL、DSP、Fabric なし、VRAM は SDRAM）")
+                    help="20K の組立てと同じ口で組む（CPY・SCPY・APLL、DSP、Fabric、ADPCM なし、VRAM は SDRAM）")
     a = ap.parse_args(argv)
     try:
         lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []), a.cart,

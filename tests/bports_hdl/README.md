@@ -11,13 +11,14 @@
 | `temporal.v` | つなぎ方。module `bwin`（B 基板の BDC・BWQ・RMX、74S260、74S138、74S03）と module `tboard`（Temporal 子基板の TA・TB、HM6264P-10×8、74LS163A×8、74S157×4、74S138、74S74、74S00、74LS688×2、74LS374×6、74LS283×4、74LS240×2、74LS244）。TTL とメモリは `../hostbus_hdl/ttl.v` |
 | `audio.v` | つなぎ方。module `aboard`（B 基板の APS・ANB・ACT・HLF・DSQ・ACK、74S175、67401×6、74S169×4、74LS21、74LS298×4、74LS244×2、74LS253×4、74LS169×3、74LS273、74LS175） |
 | `tb_temporal.v`・`tb_audio.v` | 記録を読み、68000、Data Fabric（TIM、OP、STB1、U56・IL、PRST、AUDIO_N の書込みの信号）、VBLANK・V̄C̄K̄・音声クロックの入力の代わりをして回し、出てきたものを比べる試験台。決めごとは頭の注 |
+| `tb_audio_fpga.v` | 音声の部の記録で、FPGA の HDL（`hardware/fpga/common/adpcm_dac.v`・`msm5205.v`・`fifo64.v`・`audio_clk.v`）を 48 MHz の周期で回して比べる試験台（DR-243）。部品の模型ではなく、FPGA に入れるものそのもの。MSM5205 も FPGA の HDL が動かし、V̄C̄K̄ の縁を記録と比べる。外部のクロックの記録（`_ext`）は回せない |
 | `run.py` | 記録を作り、組み、回す。シミュレータの探し方は `../hostbus_hdl/run.py` を使う。`test_bports_hdl.py` はその試験（シミュレータがなければ飛ばす。PAL の式をわざと変えると食い違うことも確かめる） |
 
 ## 回し方
 
 ```
 py tests/bports_hdl/run.py                 # 両方の部、記録 2 本ずつ（乱数の筋書き。どれも 3 フレーム）
-py tests/bports_hdl/run.py --part audio    # 片方の部だけ（temporal か audio）
+py tests/bports_hdl/run.py --part audio    # 1 つの部だけ（temporal か audio。fpga は音声の部の記録で FPGA の HDL）
 py tests/bports_hdl/run.py --quick         # 記録の長さを 4 分の 1 にする
 py tests/bports_hdl/run.py --yosys         # Yosys でも読む（PAL の検査、つなぎ方のピンの検査）
 py tests/bports_hdl/run.py --seed 7        # 68000 のストローブの遅れ、OPP0、PRST・WAUDN の始まりの乱数を変える
@@ -54,3 +55,4 @@ py tests/bports_hdl/run.py --seed 7        # 68000 のストローブの遅れ�
   - B 基板の 74S03 の 1 つ目（AS の反転）は開放コレクタなので、出力の引上げが要る。部品表に引上げ（R1）を足した。
 - 直した後は、組んだ最初からエミュレータと合った。食い違ったのは筋書きの側だけだった：チャネルを始めた直後（START はまだ効いていない）に PORT_RESET を出し、その間に始まった port 6・7 のアクセスで、回路の早い消去（q1(c)・q1(c+1)）がエミュレータと違った。止まるのを待つ前に少し進めるようにした。
 - 音声の部（DR-174）は、回路を直さずに合った。食い違ったのは試験台と筋書きの側だった：UNDA（H で UNDERRUN）を L で有効と読んでいたことと、RESET 命令が S0 の縁から効くので、q1 で見る直前のスロットの CTRL がもう既定に戻っていたこと（そのスロットも比べないようにした）。
+- FPGA の HDL（DR-243）は、最初から音声の記録と合った。時点の境をわざとずらした版は食い違いを出したが、STATUS の V̄C̄K̄（VS2）を取る縁だけは、ずらしても通った。筋書きに、V̄C̄K̄ の縁の近くで STATUS を読む場面がない（OI-148）。

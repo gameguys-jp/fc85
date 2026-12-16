@@ -14,7 +14,8 @@ module fc85_sim #(
     parameter integer DRAW_EXT = 1,
     parameter integer DSP = 1,
     parameter integer FABRIC = 1,
-    parameter integer VRAM_BRAM = 1
+    parameter integer VRAM_BRAM = 1,
+    parameter integer AUDIO = 1
 );
     reg clk = 1'b0;
     always #10 clk = ~clk;
@@ -29,7 +30,7 @@ module fc85_sim #(
     wire [2:0] tmds_d_p, tmds_d_n;
 
     fc85_hdmi #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(DRAW_EXT), .DSP(DSP), .FABRIC(FABRIC),
-                .VRAM_BRAM(VRAM_BRAM)) dut (
+                .VRAM_BRAM(VRAM_BRAM), .AUDIO(AUDIO)) dut (
         .clk(clk), .led(led), .uart_tx(uart_tx),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .O_sdram_clk(sclk), .O_sdram_cke(cke), .O_sdram_cs_n(cs_n), .O_sdram_cas_n(cas_n),

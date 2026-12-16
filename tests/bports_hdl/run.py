@@ -3,7 +3,8 @@
 
     py tests/bports_hdl/run.py                  # 全部（部ごとに乱数の筋書き×2、どれも 3 フレーム）
     py tests/bports_hdl/run.py --quick          # 長さを 4 分の 1 にする
-    py tests/bports_hdl/run.py --part audio     # 片方の部だけ（temporal か audio）
+    py tests/bports_hdl/run.py --part audio     # 1 つの部だけ（temporal か audio）
+    py tests/bports_hdl/run.py --part fpga      # 音声の部の記録で FPGA の HDL（hardware/fpga/common。DR-243）
 
 1. エミュレータの試験（Temporal は bports_trace、音声は audio_trace）を、環境変数 FC85_BPORTS_TRACE を付けて回し、
    窓の 68000 のバスサイクルと PORT_RESET・AUDIO_N・RESET 命令、Fabric のアクセス、VBLANK・V̄C̄K̄ の変化、状態を
@@ -51,6 +52,20 @@ PARTS = {
         'plus': '+cpu=@.acpu +fab=@.afab +vck=@.avck +st=@.ast',
         'yosys': [('audio.v', 'aboard')],
     },
+    # FPGA の HDL（hardware/fpga/common）を音声の部と同じ記録で回す（DR-243）。外部のクロックの記録（_ext）は回せない。
+    'fpga': {
+        'test': 'audio_trace',
+        'top': 'tb_audio_fpga',
+        'sources': ['../../hardware/fpga/common/fifo64.v', '../../hardware/fpga/common/msm5205.v',
+                    '../../hardware/fpga/common/adpcm_dac.v', '../../hardware/fpga/common/audio_clk.v',
+                    'tb_audio_fpga.v'],
+        'key': 'afab',
+        'files': ('*.acpu', '*.afab', '*.avck', '*.ast'),
+        'plus': '+cpu=@.acpu +fab=@.afab +vck=@.avck +st=@.ast',
+        'yosys': [],
+        'pal': False,
+        'skip': '_ext',
+    },
 }
 SOURCES = sorted({s for p in PARTS.values() for s in p['sources']})
 
@@ -90,25 +105,33 @@ def make_traces(part, quick):
 def run_part(sim, part, a):
     """1 つの部を組んで回す。(記録の数, Fabric のアクセスの数, 食い違い) を返す。記録がなければ None。"""
     cfg = PARTS[part]
-    if not a.no_cargo:
+    if not a.no_cargo and cfg['test'] not in a.made:
         make_traces(part, a.quick)
+        a.made.add(cfg['test'])
     have = sorted(p.stem for p in OUT.glob(f'*.{cfg["key"]}'))
+    if cfg.get('skip'):
+        have = [n for n in have if not n.endswith(cfg['skip'])]
     names = [n for n in a.names if n in have] if a.names else have
     if not names:
         return None
     pal = a.pal.resolve()
     tag = 'mut' if pal != PAL else 'tb'
+    if not cfg.get('pal', True):
+        if tag == 'mut':
+            return 0, 0, 0                # PAL の式を変えても FPGA の HDL は変わらない
+        tag = 'fpga'
     for n in names:
         (OUT / f'{n}.{tag}.log').unlink(missing_ok=True)
 
     p = shlex.quote(sim.path(pal))
     ttl = shlex.quote(sim.path(TTL))
-    src = ' '.join(shlex.quote(sim.path(HERE / s)) for s in cfg['sources'])
+    src = ' '.join(shlex.quote(sim.path((HERE / s).resolve())) for s in cfg['sources'])
+    lib = f'{p} {ttl} ' if cfg.get('pal', True) else ''
     vvp = f'{tag}_{part}.vvp'
     lines = [
         'set -e',
         f'cd {shlex.quote(sim.path(OUT))}',
-        f'iverilog -g2005 -Wall -s {cfg["top"]} -o {vvp} {p} {ttl} {src}',
+        f'iverilog -g2005 -Wall -s {cfg["top"]} -o {vvp} {lib}{src}',
         'printf "%s\\n" ' + ' '.join(shlex.quote(n) for n in names)
         + f' | xargs -P {max(1, a.jobs)} -I @ sh -c'
         f' "vvp -n {vvp} {cfg["plus"]} +seed={a.seed} > @.{tag}.log 2>&1 || true"',
@@ -164,6 +187,7 @@ def main(argv=None):
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 2, help='同時に回す vvp の数')
     ap.add_argument('names', nargs='*', help='回す記録の名前（既定は全部）')
     a = ap.parse_args(argv)
+    a.made = set()
 
     OUT.mkdir(parents=True, exist_ok=True)
     sim = find_sim()
