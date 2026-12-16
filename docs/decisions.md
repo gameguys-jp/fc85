@@ -2326,3 +2326,13 @@
 | 理由 | 描画と表示は VRAM の同じバスを取り合う。描画の時刻は表示の読出しの位置で決まり、画面の途中で描けば絵の見え方も変わる。エミュレータの時刻のきまりは、手引きの式から書き起こしてある（DR-158 ほか）。FPGA もそれに合わせれば、3 つ目の時刻を作らずに済む。画面を PC から見られないので、書込みの列とフレームの CRC で比べられる形にする |
 | 却下した案 | 描画を速さ任せで回し、絵が同じになることだけを見る（画面の途中で描くデモで見え方が変わる）。CRCL の点を先に全部数えてから描き始める（描き始めの時刻がずれる）。円の 1 歩を 1 周期の式のままにする（36〜49 MHz になり、48 MHz に届かないことがある） |
 | 影響 | hardware/fpga/common/（acrtc.v、acrtc_disp.v、acrtc_draw.v、acrtc_tb.v、acrtc_tb.hex、video_out.v、frame_crc.v、video_fb.v、mem_arb.v、fc85_host.v、io_stub.v）、hardware/fpga/tang20k/（fc85_hdmi.v、hdmi_fb.v）、build.py（設計 fc85_hdmi、目標の周波数）、test_build.py、emulator/crates/chips/examples/acrtc_writes.rs、emulator/crates/api/examples/frame_crc.rs、docs/impl/fpga.md §02〜§04、OI-145、LOG-90 |
+
+## DR-233　FPGA の 68000 から ACRTC へのアクセスは、DR-158 の時刻で T1 と DTACK を決め、T1 の前後の 3 つの時点で渡す
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-16 |
+| 決定 | エージェントが決めた（段 3 の待ちを実機に合わせるため。要見直し）[P]。(1) FPGA の 68000 から ACRTC へのアクセス（`hardware/fpga/common/acrtc_cpu.v`）は、エミュレータの `acrtc_timing` と同じ式で時刻を決める。CQ は S4 の縁で立つ（FPGA には Data Fabric の DMA がない）。T1 は CQ の縁から 1,379 単位（T_CS＋T_CSS）以後の最初の 2CLK の立上り。68000 は、T1＋2,816＋1,019 単位より後の最初の立下りで DTACK を認める（単位は 1/15.12 GHz）。2CLK の NCO を 315/2,816（48 MHz の 1 周期が 315 単位）にして、立上りの時刻を周期の中まで数える。バイトの読出しには答えず、バイトの書込みは語として受けて DTACK を出さない（エミュレータと同じくバスエラー）。(2) ACRTC の中でアクセスが効く時点は、エミュレータの「前の tick が済み、T1 の tick の前」に合わせ、3 つに分ける。表示が使うレジスタ（OMR・DCR・r82〜r8C・rCA〜rCE・rEA）は T1 の tick の 1 周期前に書く。そのほかの書込み（AR、FIFO、CCR、r80〜rFF、描画の側の OMR の STR と MWR1 の写し）は 1 周期後、読出しは 2 周期後に行う。RCR は 1 周期前のラスタを写して返す。CPU が SR のフラグを消すのは、同じ周期に前の tick の描画が立てるものより後とする。(3) 確かめ方：試験台 `acrtc_cpu_tb.v` とエミュレータの例 `acrtc_waits`（fc85-board）で、2CLK の位相 2,816 通りの T1 と待ちが全部一致した（3 ウェイト 1,401、4 ウェイト 1,415。`tests/console.rs` の分布と同じ）。描画の試験台 `acrtc_tb.v` も、書込みを同じ 3 つの時点で渡して、エミュレータと一致したまま。組んだ fc85_hdmi は LUT4 14,447/20,736、最高 71.2 MHz |
+| 理由 | ACRTC のアクセスの待ちは、BIOS とデモの時刻（SR の見張り、FIFO への書込みの間隔）を決め、描画の時刻と画面の CRC に出る。FPGA の中では、表示は tick の周期にレジスタを使い、描画は 2 周期後から次の tick の 1 周期後まで前の tick を処理する。そのため、1 つの周期で読み書きすると、どこに置いてもエミュレータの順序とずれる場合が残る |
+| 却下した案 | 待ちを決まった数にする（位相による 3 と 4 の分かれが消える）。アクセスを 1 つの周期で済ませる（表示のレジスタが 1 tick 遅れて効くか、前の tick の描画が新しい値を見る）。表示のレジスタの値を書く周期に迂回させる（迂回の道が多く、表示の計画の周期とは重ならない） |
+| 影響 | hardware/fpga/common/（acrtc_cpu.v、acrtc_cpu_tb.v、acrtc.v、acrtc_tb.v）、hardware/fpga/tang20k/fc85_hdmi.v（NCO、acrtc_cpu）、build.py、test_build.py、emulator/crates/board/examples/acrtc_waits.rs、docs/impl/fpga.md §04、OI-145、LOG-91 |

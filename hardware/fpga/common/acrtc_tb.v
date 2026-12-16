@@ -3,7 +3,8 @@
 // 書いた tick・番地・値を同じ形の行で出す（突き合わせは test_build.py）。
 //   +cmds=<コマンドの列（$readmemh）> +out=<出力>
 // 1 tick（2CLK）は実機の FPGA と同じ 8〜9 周期（48 MHz の NCO）。tick ごとに、その前に、書込み FIFO に空きが
-// あれば残りの語を 1 つ書く（エミュレータの WFR を見て書くのと同じ）。VRAM は頼みから 4 周期で答える。
+// あれば残りの語を 1 つ書く（エミュレータの WFR を見て書くのと同じ）。書込みはその tick を T1 とするアクセスで、
+// acrtc_cpu.v と同じ時点（tick の 1 周期前と 1 周期後）に渡す。VRAM は頼みから 4 周期で答える。
 `timescale 1ns/1ps
 `default_nettype none
 
@@ -11,10 +12,10 @@ module acrtc_tb;
     reg clk = 1'b0;
     always #5 clk = ~clk;
     reg tick = 1'b0;
-    reg sel = 1'b0, a1 = 1'b0, asn = 1'b1, udsn = 1'b1, ldsn = 1'b1, rw = 1'b1;
+    reg acc_t1 = 1'b0, acc_wr = 1'b0, a1 = 1'b0, rw = 1'b1;
     reg [15:0] din = 0;
     wire [15:0] rdata, fword, late, cmds, vwrites, stalls;
-    wire dtackn, str, ov, disp1, fetch, hsync_n, vsync_n;
+    wire str, ov, disp1, fetch, hsync_n, vsync_n;
     wire [8:0] dot, raster;
     wire [1:0] hsd;
     wire v_req, v_we;
@@ -23,9 +24,9 @@ module acrtc_tb;
     reg [15:0] v_rdata = 0;
 
     acrtc ac (
-        .clk(clk), .prstn(1'b1), .cpu_rise(1'b0), .tick(tick),
-        .sel(sel), .a1(a1), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .din(din),
-        .rdata(rdata), .dtackn(dtackn),
+        .clk(clk), .prstn(1'b1), .tick(tick),
+        .acc_t1(acc_t1), .acc_wr(acc_wr), .acc_rd(1'b0), .a1(a1), .rw(rw), .din(din),
+        .rdata(rdata),
         .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .fetch(fetch), .fword(fword),
         .hsd(hsd), .hsync_n(hsync_n), .vsync_n(vsync_n), .late(late),
         .v_req(v_req), .v_we(v_we), .v_addr(v_addr), .v_wdata(v_wdata), .v_ack(v_ack), .v_rdata(v_rdata),
@@ -49,14 +50,17 @@ module acrtc_tb;
         end
     end
 
+    // tick を回す前の書込み
     task cpu_write(input b, input [15:0] d);
         begin
             @(negedge clk);
-            sel = 1'b1; a1 = b; rw = 1'b0; din = d; asn = 1'b0; udsn = 1'b0; ldsn = 1'b0;
+            a1 = b; rw = 1'b0; din = d; acc_t1 = 1'b1;
             @(negedge clk);
+            acc_t1 = 1'b0;
             @(negedge clk);
-            sel = 1'b0; asn = 1'b1; udsn = 1'b1; ldsn = 1'b1; rw = 1'b1;
+            acc_wr = 1'b1;
             @(negedge clk);
+            acc_wr = 1'b0; rw = 1'b1;
         end
     endtask
     task reg_write(input [7:0] r, input [15:0] v);
@@ -67,7 +71,7 @@ module acrtc_tb;
     endtask
 
     reg [15:0] words [0:4095];
-    integer nw, k, t, done_at, fd, cur_tick, nco, s, used;
+    integer nw, k, t, done_at, fd, cur_tick, nco, s, w_pend;
     reg [8*512-1:0] cmdfile, outfile;
 
     always @(posedge clk)
@@ -95,26 +99,33 @@ module acrtc_tb;
         k = 0;
         done_at = -1;
         nco = 0;
+        w_pend = 0;
+        a1 = 1'b1;
+        // ここから、各回の頭は前の tick の次の周期の中
+        @(negedge clk);
         for (t = 0; t < 4000000 && done_at < 0; t = t + 1) begin
             // tick の間隔は実機の FPGA と同じ（48 MHz の中の NCO。8 か 9 周期）
             s = 0;
-            while (nco < 8448) begin
-                nco = nco + 945;
+            while (nco < 2816) begin
+                nco = nco + 315;
                 s = s + 1;
             end
-            nco = nco - 8448;
-            used = 0;
-            if (k < nw && ac.wf_n != 4'd8) begin
-                cpu_write(1'b1, words[k]);
-                k = k + 1;
-                used = 4;
-            end
-            repeat (s - 2 - used) @(negedge clk);
-            // 前の tick までで済んだか（エミュレータの、tick の後に idle を見るのと同じ）
+            nco = nco - 2816;
+            // 前の tick を T1 とした書込みの wr
+            acc_wr = w_pend != 0;
+            @(negedge clk);
+            acc_wr = 1'b0; rw = 1'b1; w_pend = 0;
+            repeat (s - 3) @(negedge clk);
+            // tick の 1 周期前：前の tick までで済んだか（エミュレータの、tick の後に idle を見るのと同じ）
             if (k == nw && ac.draw.ex == 0 && ac.draw.busy == 0 && !ac.draw.ops_active && ac.wf_n == 0)
                 done_at = t;
             else begin
+                if (k < nw && ac.wf_n != 4'd8) begin
+                    rw = 1'b0; din = words[k]; acc_t1 = 1'b1; w_pend = 1;
+                    k = k + 1;
+                end
                 @(negedge clk);
+                acc_t1 = 1'b0;
                 cur_tick = t;
                 tick = 1'b1;
                 @(negedge clk);

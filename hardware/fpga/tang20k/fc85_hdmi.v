@@ -43,13 +43,14 @@ module fc85_hdmi #(
     wire por = por_cnt != 0;
     always @(posedge sys) if (mrst || !mready) por_cnt <= 16'hFFFF; else if (por) por_cnt <= por_cnt - 16'd1;
 
-    // 16 MHz の縁（3 周期に 1 回）と 2CLK（48 MHz×945/8448＝5.3693175 MHz）
+    // 16 MHz の縁（3 周期に 1 回）と 2CLK（48 MHz×315/2816＝5.3693175 MHz。NCO の単位はエミュレータの時刻の
+    // 1/15.12 GHz で、48 MHz の 1 周期が 315、2CLK の 1 周期が 2,816）
     reg [1:0] ph = 0;
     always @(posedge sys) ph <= (ph == 2'd2) ? 2'd0 : ph + 2'd1;
     wire en16 = ph == 2'd2;
-    reg [13:0] nco = 0;
-    wire tick = nco >= 14'd8448 - 14'd945;
-    always @(posedge sys) nco <= tick ? nco + 14'd945 - 14'd8448 : nco + 14'd945;
+    reg [11:0] nco = 0;
+    wire tick = nco >= 12'd2816 - 12'd315;
+    always @(posedge sys) nco <= tick ? nco + 12'd315 - 12'd2816 : nco + 12'd315;
 
     // ---------------------------------------------------------------- SDRAM と分け方
     wire s_req, s_we, s_busy, s_ack, s_ref_ok;
@@ -119,10 +120,15 @@ module fc85_hdmi #(
     wire [8:0] dot, raster;
     wire [15:0] fword, late, cmds, vwrites, stalls, dbg;
     wire [1:0] hsd;
+    wire acc_t1, acc_wr, acc_rd;
+    acrtc_cpu acpu (
+        .clk(sys), .cpu_rise(cpu_rise), .tick(tick), .phase(nco), .sel(~win_n[0]), .asn(asn), .udsn(udsn),
+        .ldsn(ldsn), .rw(rw), .t1(acc_t1), .wr(acc_wr), .rd(acc_rd), .dtackn(ac_dtkn)
+    );
     acrtc ac (
-        .clk(sys), .prstn(prstn), .cpu_rise(cpu_rise), .tick(tick),
-        .sel(~win_n[0]), .a1(a[1]), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .din(dout),
-        .rdata(ac_rdata), .dtackn(ac_dtkn),
+        .clk(sys), .prstn(prstn), .tick(tick),
+        .acc_t1(acc_t1), .acc_wr(acc_wr), .acc_rd(acc_rd), .a1(a[1]), .rw(rw), .din(dout),
+        .rdata(ac_rdata),
         .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .fetch(fetch), .fword(fword),
         .hsd(hsd), .hsync_n(hsync_n), .vsync_n(vsync_n), .late(late),
         .v_req(v_req), .v_we(v_we), .v_addr(v_addr), .v_wdata(v_wdata), .v_ack(v_ack), .v_rdata(s_rdata),

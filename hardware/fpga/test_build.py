@@ -107,6 +107,38 @@ class Benches(unittest.TestCase):
             self.assertEqual(x, y, f"{i} 行目")
         self.assertEqual(len(a), len(b))
 
+    def test_acrtc_cpu_waits_match_emulator(self):
+        """68000 から ACRTC へのアクセス：2CLK の位相ごとの T1 と待ちがエミュレータと同じ（DR-158）。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo がない")
+        e = build.env()
+        with tempfile.TemporaryDirectory() as d:
+            emu, hdl, out = os.path.join(d, "emu.txt"), os.path.join(d, "hdl.txt"), os.path.join(d, "tb")
+            subprocess.run([cargo, "run", "--release", "-q", "--manifest-path",
+                            os.path.join(build.ROOT, "emulator", "Cargo.toml"), "-p", "fc85-board",
+                            "--example", "acrtc_waits", "--", emu], check=True, capture_output=True)
+            subprocess.run([t[0], "-g2012", "-o", out, "common/acrtc_cpu_tb.v", "common/acrtc_cpu.v"],
+                           cwd=build.HERE, env=e, check=True)
+            r = subprocess.run([t[1], "-n", out, "+out=" + hdl], cwd=build.HERE, env=e,
+                               capture_output=True, text=True, check=True)
+            with open(emu, encoding="ascii") as f:
+                a = f.read().splitlines()
+            with open(hdl, encoding="ascii") as f:
+                b = f.read().splitlines()
+        self.assertNotIn("rd=", r.stdout)            # 語の読出しは rd を 1 回だけ出す
+        self.assertEqual(len(a), 2816)
+        self.assertEqual(a, b[:2816])
+        waits = [int(x.split()[2]) for x in a]
+        self.assertEqual((waits.count(3), waits.count(4)), (1401, 1415))
+        self.assertEqual(b[2816], "BR -1 -1")        # バイトの読出しは選ばれない
+        br = b[2817].split()
+        self.assertEqual((br[0], br[2], br[3]), ("BW", "-1", "1"))   # バイトの書込みは受けるが DTACK なし
+        self.assertNotEqual(br[1], "-1")
+
 
 if __name__ == "__main__":
     unittest.main()
