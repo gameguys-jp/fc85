@@ -61,7 +61,8 @@ pub trait Bus {
     fn write(&mut self, at: u64, addr: u32, fc: u8, size: Size, value: u16) -> BusReply;
     /// 割込みの応答サイクル（`level` は 1〜7）。
     fn iack(&mut self, at: u64, level: u8) -> IackReply;
-    /// 命令の境目で IPL2–IPL0 を見る（0 は要求なし、7 はノンマスカブル）。
+    /// IPL2–IPL0 を見る（0 は要求なし、7 はノンマスカブル）。`at` は割込みを決めるバスサイクルの S0 で、CPU は
+    /// その 1.5 クロック前の立下りで取り込んだ値で、命令の後に受け付けるかを決める（台帳 §2.4。OI-146）。
     fn ipl(&mut self, at: u64) -> u8;
     /// RESET 命令が RESET 端子を 124 クロック出す。周辺をリセットする。
     fn reset_out(&mut self, _at: u64) {}
@@ -98,6 +99,12 @@ pub struct Hd68000 {
     /// 前の命令の境目で見た IPL。レベル 7 は、7 に変わったときに受け付ける。
     #[serde(default)]
     ipl_seen: u8,
+    /// 命令（または例外処理）の中の決める所で取り込んだ IPL。次の境目で受け付けるかをこれで決める。
+    #[serde(default)]
+    ipl_latched: u8,
+    /// 命令の途中で決める所を過ぎた（最後のプリフェッチで取り込み直さない）。命令の中だけで使う。
+    #[serde(skip)]
+    decided: bool,
     /// 命令が不正命令・特権違反になった（トレースを起こさない）。命令の中だけで使う。
     #[serde(skip)]
     no_trace: bool,
@@ -310,7 +317,10 @@ impl Hd68000 {
         match self.state {
             RunState::Halted => self.idle(4),
             RunState::Stopped => {
-                if let Some(level) = self.poll_interrupt(bus) {
+                // STOP の間は 4 クロックごとに、命令の終わりのプリフェッチと同じ時点で IPL を見る（fx68k で
+                // 測った。OI-146）
+                self.ipl_latched = bus.ipl(self.clock.saturating_sub(4)) & 7;
+                if let Some(level) = self.poll_interrupt() {
                     self.state = RunState::Running;
                     self.take_interrupt(bus, level);
                 } else {
@@ -318,11 +328,12 @@ impl Hd68000 {
                 }
             }
             RunState::Running => {
-                if let Some(level) = self.poll_interrupt(bus) {
+                if let Some(level) = self.poll_interrupt() {
                     self.take_interrupt(bus, level);
                 } else {
                     let trace = self.sr & SR_T != 0;
                     self.no_trace = false;
+                    self.decided = false;
                     match self.execute(bus) {
                         Ok(()) => {
                             if trace && !self.no_trace && self.state == RunState::Running {
@@ -548,6 +559,18 @@ impl Hd68000 {
         self.cycle_write(bus, addr, fc, Size::Word, v as u16)
     }
 
+    /// 上位の語が先の書込みで、最後の書込みの前で割込みを決める（MOVE の一部。OI-146）。
+    fn wr_deciding<B: Bus>(&mut self, bus: &mut B, addr: u32, sz: Sz, v: u32) -> R<()> {
+        if sz == Sz::L {
+            self.wr_w(bus, addr, v >> 16)?;
+            self.decide_early(bus);
+            self.wr_w(bus, addr.wrapping_add(2), v)
+        } else {
+            self.decide_early(bus);
+            self.wr(bus, addr, sz, v, false)
+        }
+    }
+
     /// 書込み。ロングは `lo_first` なら下位の語（番地＋2）を先に書く（読み書きする命令と -(An)）。
     fn wr<B: Bus>(&mut self, bus: &mut B, addr: u32, sz: Sz, v: u32, lo_first: bool) -> R<()> {
         match sz {
@@ -601,8 +624,23 @@ impl Hd68000 {
         Ok(hi << 16 | lo)
     }
 
+    /// 割込みを決める：次のバスサイクル（S0 は今のクロック）の 1.5 クロック前の IPL を取り込む。命令の終わりの
+    /// プリフェッチ（`np`・`fetch_irc`）が呼ぶ。fx68k で、それより前で決める命令（OI-146）は `decide_early`。
+    fn decide<B: Bus>(&mut self, bus: &mut B) {
+        if !self.decided {
+            self.ipl_latched = bus.ipl(self.clock) & 7;
+        }
+    }
+
+    /// 命令の途中で割込みを決める（後のプリフェッチでは取り込み直さない）。fx68k で測った所（OI-146）。
+    fn decide_early<B: Bus>(&mut self, bus: &mut B) {
+        self.decide(bus);
+        self.decided = true;
+    }
+
     /// 命令の終わりのプリフェッチ（IR ← IRC、次の語を IRC に読む）。
     fn np<B: Bus>(&mut self, bus: &mut B) -> R<()> {
+        self.decide(bus);
         self.prefetch[0] = self.prefetch[1];
         self.pc = self.pc.wrapping_add(2);
         self.prefetch[1] = self.rd_prog(bus, self.pc.wrapping_add(2))?;
@@ -618,6 +656,7 @@ impl Hd68000 {
 
     /// 分岐先の 2 語目を IRC に読み、PC を分岐先にする。
     fn fetch_irc<B: Bus>(&mut self, bus: &mut B, target: u32) -> R<()> {
+        self.decide(bus);
         self.prefetch[1] = self.rd_prog(bus, target.wrapping_add(2))?;
         self.pc = target;
         Ok(())
@@ -638,6 +677,7 @@ impl Hd68000 {
     // ------------------------------------------------------------------ 例外処理
 
     fn reset_sequence<B: Bus>(&mut self, bus: &mut B) -> R<()> {
+        self.decided = false;
         let f = fc::SUPERVISOR_PROGRAM;
         let ssp_hi = u32::from(self.cycle_read(bus, 0, f, Size::Word, true)?);
         let ssp_lo = u32::from(self.cycle_read(bus, 2, f, Size::Word, true)?);
@@ -652,6 +692,8 @@ impl Hd68000 {
 
     /// ベクタを読み、例外処理ルーチンの最初の 2 語を読む（読出しの間に 2 クロック空く）。
     fn vector_jump<B: Bus>(&mut self, bus: &mut B, vector: u8) -> R<()> {
+        // 途中で決めた命令がフォルトになっても、例外処理の終わりのプリフェッチで決め直す
+        self.decided = false;
         let addr = u32::from(vector) * 4;
         let hi = self.rd_w(bus, addr)?;
         let lo = self.rd_w(bus, addr + 2)?;
@@ -734,9 +776,10 @@ impl Hd68000 {
         level == self.ipl_seen && level <= ((self.sr >> 8) & 7) as u8
     }
 
-    /// 命令の境目で割込みの要求を見る。受け付けるならレベルを返す。
-    fn poll_interrupt<B: Bus>(&mut self, bus: &mut B) -> Option<u8> {
-        let level = bus.ipl(self.clock) & 7;
+    /// 命令の境目で割込みの要求を見る。受け付けるならレベルを返す。見るのは、命令の中の決める所で取り込んだ
+    /// IPL（ふつうは最後のプリフェッチの S0 の 1.5 クロック前。fx68k の rInterrupt。OI-146）。
+    fn poll_interrupt(&mut self) -> Option<u8> {
+        let level = self.ipl_latched;
         let mask = ((self.sr >> 8) & 7) as u8;
         let nmi = level == 7 && self.ipl_seen != 7;
         self.ipl_seen = level;
@@ -1251,7 +1294,11 @@ impl Hd68000 {
             }
         } else {
             let mut v = 0u32;
-            for _ in 0..bytes {
+            for i in 0..bytes {
+                if i == bytes - 1 {
+                    // 最後の読出しで割込みを決める（OI-146）
+                    self.decide_early(bus);
+                }
                 v = v << 8 | self.rd_b(bus, a)?;
                 a = a.wrapping_add(2);
             }
@@ -1294,6 +1341,9 @@ impl Hd68000 {
             return Ok(());
         }
         self.set_nz(v, sz);
+        // fx68k は、(An)+ へ書くときと、レジスタか即値を (An)・d16(An)・d8(An,Xn) へロングで書くときは、最後の
+        // 書込みで割込みを決める（OI-146）
+        let early = sz == Sz::L && !matches!(src, Ea::M(_));
         match dm {
             0 => {
                 self.np(bus)?;
@@ -1301,12 +1351,16 @@ impl Hd68000 {
             }
             2 => {
                 let a = self.ar(dr);
-                self.wr(bus, a, sz, v, false)?;
+                if early {
+                    self.wr_deciding(bus, a, sz, v)?;
+                } else {
+                    self.wr(bus, a, sz, v, false)?;
+                }
                 self.np(bus)?;
             }
             3 => {
                 let a = self.ar(dr);
-                self.wr(bus, a, sz, v, false)?;
+                self.wr_deciding(bus, a, sz, v)?;
                 self.set_ar(dr, a.wrapping_add(Self::step_size(dr, sz)));
                 self.np(bus)?;
             }
@@ -1324,17 +1378,20 @@ impl Hd68000 {
                     self.wr(bus, a, sz, v, false)?;
                 }
             }
-            5 => {
-                let d = sext(u32::from(self.ext(bus)?), Sz::W);
-                let a = self.ar(dr).wrapping_add(d);
-                self.wr(bus, a, sz, v, false)?;
-                self.np(bus)?;
-            }
-            6 => {
-                self.idle(2);
-                let e = self.ext(bus)?;
-                let a = self.index(self.ar(dr), e);
-                self.wr(bus, a, sz, v, false)?;
+            5 | 6 => {
+                let a = if dm == 5 {
+                    let d = sext(u32::from(self.ext(bus)?), Sz::W);
+                    self.ar(dr).wrapping_add(d)
+                } else {
+                    self.idle(2);
+                    let e = self.ext(bus)?;
+                    self.index(self.ar(dr), e)
+                };
+                if early {
+                    self.wr_deciding(bus, a, sz, v)?;
+                } else {
+                    self.wr(bus, a, sz, v, false)?;
+                }
                 self.np(bus)?;
             }
             _ => {
@@ -1581,6 +1638,8 @@ impl Hd68000 {
         }
         let a = self.control_addr(bus, (op >> 3) & 7, op & 7)?;
         if (op >> 3) & 7 == 6 || op & 0x3f == 0x3b {
+            // 指標の計算の空きの頭で割込みを決める（LEA とは違う。OI-146）
+            self.decide_early(bus);
             self.idle(2);
         }
         if matches!(op & 0x3f, 0x38 | 0x39) {
@@ -1677,9 +1736,11 @@ impl Hd68000 {
             return self.np(bus);
         }
         let mut a = if mode == 3 {
-            // (An)+ は最初のアクセスの前に An を 2 進める（フォルトのときに残る値。SST）。
+            // (An)+ は最初のアクセスの前に An を 2 進める（フォルトのときに残る値。SST）。最初の読出しで
+            // 割込みを決める（OI-146）。
             let a = self.ar(an);
             self.set_ar(an, a.wrapping_add(2));
+            self.decide_early(bus);
             a
         } else {
             self.control_addr(bus, mode, op & 7)?
@@ -1715,6 +1776,8 @@ impl Hd68000 {
         let d = sext(u32::from(self.ext(bus)?), Sz::W);
         let sp = self.ar(7).wrapping_sub(4);
         let v = if r == 7 { sp } else { self.ar(r) };
+        // 最初の書込みで割込みを決める（OI-146）
+        self.decide_early(bus);
         self.push_l(bus, v)?;
         self.set_ar(r, sp);
         self.set_ar(7, sp.wrapping_add(d));
@@ -1725,7 +1788,10 @@ impl Hd68000 {
         let r = usize::from(op & 7);
         let a = self.ar(r);
         self.set_ar(7, a);
-        let v = self.rd_l(bus, a)?;
+        // 2 つ目の読出しで割込みを決める（OI-146）
+        let hi = self.rd_w(bus, a)?;
+        self.decide_early(bus);
+        let v = hi << 16 | self.rd_w(bus, a.wrapping_add(2))?;
         self.set_ar(7, a.wrapping_add(4));
         self.set_ar(r, v);
         self.np(bus)
@@ -1749,7 +1815,10 @@ impl Hd68000 {
         if !self.supervisor() {
             return self.illegal(bus, vector::PRIVILEGE);
         }
-        self.idle(4);
+        // 命令の頭から 2 クロックの所で割込みを決める（OI-146）
+        self.idle(2);
+        self.decide_early(bus);
+        self.idle(2);
         bus.reset_out(self.clock);
         self.idle(124);
         self.np(bus)
@@ -2083,12 +2152,17 @@ impl Hd68000 {
             self.set_d(ry, r, sz);
             return Ok(());
         }
+        // np の直前のバスサイクル（バイト・語は 2 つ目の読出し、ロングは最初の書込み）で割込みを決める（OI-146）
         self.idle(2);
         let s = self.read_predec(bus, rx, sz)?;
+        if sz != Sz::L {
+            self.decide_early(bus);
+        }
         let d = self.read_predec(bus, ry, sz)?;
         let a = self.ar(ry);
         let r = calc(self, s, d);
         if sz == Sz::L {
+            self.decide_early(bus);
             self.wr_w(bus, a.wrapping_add(2), r)?;
             self.np(bus)?;
             self.wr_w(bus, a, r >> 16)
@@ -2123,8 +2197,12 @@ impl Hd68000 {
             Ea::M(a) => self.rd(bus, a, sz)?,
             _ => unreachable!(),
         };
+        // 行き先の読出しの頭で割込みを決める（OI-146）
         let d = match self.ea(bus, 3, rx as u16, sz)? {
-            Ea::M(a) => self.rd(bus, a, sz)?,
+            Ea::M(a) => {
+                self.decide_early(bus);
+                self.rd(bus, a, sz)?
+            }
             _ => unreachable!(),
         };
         self.np(bus)?;
@@ -2150,6 +2228,8 @@ impl Hd68000 {
         }
         self.idle(2);
         let s = self.read_predec(bus, rx, Sz::B)?;
+        // 2 つ目の読出しで割込みを決める（OI-146）
+        self.decide_early(bus);
         let d = self.read_predec(bus, ry, Sz::B)?;
         let a = self.ar(ry);
         let r = if add {

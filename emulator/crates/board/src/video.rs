@@ -343,6 +343,14 @@ pub struct Video {
     /// VIDEO_IRQ の許可（bit 2–0）と保留（bit 9–8）。
     pub irq_ctrl: u16,
     pub pending: u16,
+    /// 保留が 0 から立った 2CLK の時刻と、ACRTC の IRQ が立った 2CLK の時刻（68000 がスロットの途中で IPL を
+    /// 取り込む。OI-146）。
+    #[serde(default)]
+    pub pending_at: Time,
+    #[serde(default)]
+    acrtc_irq: bool,
+    #[serde(default)]
+    pub acrtc_irq_at: Time,
     /// LINE_CMP（8 bit）。
     pub line_cmp: u16,
     hblank: bool,
@@ -409,6 +417,9 @@ impl Video {
             frames: 0,
             irq_ctrl: 0,
             pending: 0,
+            pending_at: 0,
+            acrtc_irq: false,
+            acrtc_irq_at: 0,
             line_cmp: 0,
             hblank: false,
             vblank: false,
@@ -433,9 +444,14 @@ impl Video {
         if self.copy.is_some() || !self.writes.is_empty() {
             self.settle(m);
         }
+        let a = acrtc.irq();
+        if a && !self.acrtc_irq {
+            self.acrtc_irq_at = t;
+        }
+        self.acrtc_irq = a;
         if !acrtc.display_running() {
             // STR＝0：DISP1 が出ないので HBlank は 1。HSYNC が来ないので VBlank と LINE は保つ [P]
-            self.hblank_edge(true);
+            self.hblank_edge(true, t);
             if self.probe.is_some() | self.scope.is_some() {
                 self.tap(acrtc, t, 0);
             }
@@ -456,7 +472,7 @@ impl Video {
             // VBlank：前のラスタに DISP1 がなかった（VIQ。HSYNC の始まりで変わる）
             let vb = !self.seen;
             if vb && !self.vblank && self.irq_ctrl & VIRQ_VBL_EN != 0 {
-                self.pending |= VIRQ_VBL;
+                self.set_pending(VIRQ_VBL, t);
             }
             self.vblank = vb;
             self.seen = false;
@@ -501,10 +517,19 @@ impl Video {
         if usize::from(dot) < RASTER_W && usize::from(raster) < RASTER_H {
             self.frame[usize::from(raster) * RASTER_W + usize::from(dot)] = color;
         }
-        self.hblank_edge(!o.disp1);
+        self.hblank_edge(!o.disp1, t);
         if self.probe.is_some() | self.scope.is_some() {
             self.tap(acrtc, t, color);
         }
+    }
+
+    /// 割込みの保留を立てる（0 から立った時刻を覚える）。
+    #[inline]
+    fn set_pending(&mut self, bit: u16, t: Time) {
+        if self.pending == 0 {
+            self.pending_at = t;
+        }
+        self.pending |= bit;
     }
 
     /// 試験の記録（DR-167）と VIDEO OUT の記録（`vmix`、DR-226）に、この 2CLK を渡す（熱い道に入れない）。
@@ -596,11 +621,11 @@ impl Video {
 
     /// HBlank（DISP1 が出ていない）のレベルと、その立上りの割込みの保留（VPR）。
     #[inline]
-    fn hblank_edge(&mut self, hb: bool) {
+    fn hblank_edge(&mut self, hb: bool, t: Time) {
         if hb && !self.hblank && self.irq_ctrl & VIRQ_HBL_EN != 0 {
             let cmp = self.irq_ctrl & VIRQ_LINE_CMP == 0 || self.raster & 0xFF == self.line_cmp;
             if cmp {
-                self.pending |= VIRQ_HBL;
+                self.set_pending(VIRQ_HBL, t);
             }
         }
         self.hblank = hb;
@@ -705,8 +730,9 @@ impl Video {
 
     /// `Hd63484::run_plain` で進めた `n` 個の 2CLK（`o` はそのピン。区間の中は同じ）を、`tick` を続けて
     /// 呼んだのと同じに進める（DR-137）。語を読まず、属性も出ないので、画素はどれも同じ色になる。DISP1 は
-    /// 区間の中で変わらないので、HBlank の立上りは最初の 2CLK だけで見ればよい。ラインの頭（2CLK 0）は含まない。
-    pub fn run_plain(&mut self, acrtc: &Hd63484, n: u16, o: DisplayOut) {
+    /// 区間の中で変わらないので、HBlank の立上りは最初の 2CLK（時刻 `t`）だけで見ればよい。ラインの頭（2CLK 0）は
+    /// 含まない。
+    pub fn run_plain(&mut self, acrtc: &Hd63484, n: u16, o: DisplayOut, t: Time) {
         debug_assert!(self.can_run_plain() && acrtc.display_running());
         let (last, raster) = acrtc.beam();
         let first = last + 1 - n;
@@ -734,7 +760,7 @@ impl Video {
             }
         }
         self.seen |= o.disp1;
-        self.hblank_edge(!o.disp1);
+        self.hblank_edge(!o.disp1, t);
     }
 
     /// CPU のパレットの書込みを VPC が受ける縁（S0 の縁が `e0`。DR-162）：S4 の縁 e0＋4 から、写しの印が立って

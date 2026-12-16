@@ -215,6 +215,15 @@ impl Default for System {
 }
 
 /// 番地とアクセスの幅から UDS・LDS。
+/// 割込みの要求のレベルごとのビット（bit n がレベル n）を、74LS148 の出力（いちばん高いレベル）にする。
+fn encode_ipl(l: u8) -> u8 {
+    if l == 0 {
+        0
+    } else {
+        7 - l.leading_zeros() as u8
+    }
+}
+
 fn lanes(addr: u32, size: Size) -> (bool, bool) {
     match size {
         Size::Word => (true, true),
@@ -554,7 +563,13 @@ impl System {
 
     /// `sync` と同じに進めるが、追いつかせずに済むとした時刻は残す（68000 が基板に触れないアクセス。DR-138）。
     fn catch_up(&mut self, clock: u64) {
-        self.sync_time(clock * PERIOD_8M);
+        self.catch_up_time(clock * PERIOD_8M);
+    }
+
+    /// `catch_up` を時刻 `t` まで（ACIA はその前の CPU クロックまで）。
+    fn catch_up_time(&mut self, t: Time) {
+        self.sync_time(t);
+        let clock = t / PERIOD_8M;
         let n = clock.saturating_sub(self.acia_clock) / 16;
         if n > 0 {
             if self.midi_line.is_empty() {
@@ -713,12 +728,7 @@ impl System {
 
     /// 74LS148 の出力（いちばん高いレベル）。
     pub fn ipl_level(&self) -> u8 {
-        let l = self.irq_levels();
-        if l == 0 {
-            0
-        } else {
-            7 - l.leading_zeros() as u8
-        }
+        encode_ipl(self.irq_levels())
     }
 
     // ------------------------------------------------------------------ 待ち
@@ -1670,18 +1680,35 @@ impl Bus for System {
     /// `run_frame`・`run_until` の間は、レベルが変わりえない時刻（`ipl_stable_until`）までの問い合わせに、
     /// 基板を追いつかせずに前のレベルを返す（DR-138）。
     fn ipl(&mut self, at: u64) -> u8 {
-        if at * PERIOD_8M <= self.lazy.until {
+        // 68000 は、割込みを決めるバスサイクルの S0 の 1.5 クロック前の立下りで取り込む（OI-146）。映像の割込みの
+        // 保留は VPR が C16 の縁で取るので（video.md §07）、その立下りで見えるのは、C16 の 1 周期前（S0 の 2 クロック
+        // 前）より前に立った要求（DR-235）。スロットの単位で変わる要求は、どちらで切っても同じスロットまでになる
+        let t = at.saturating_sub(2) * PERIOD_8M;
+        if t <= self.lazy.until {
             self.lazy.behind = self.lazy.behind.max(at);
             return self.lazy.ipl;
         }
-        self.catch_up(at);
+        self.catch_up_time(t);
         self.ports.settle_doc_irq();
-        let l = self.ipl_level();
+        let mut l = self.irq_levels();
+        let mut last = l;
+        // 基板はスロットの単位で進む。t がスロットの途中なら、そのスロットも進め（終わりは次のバスサイクルの S0
+        // を越えない）、映像の割込み（ACRTC の IRQ を含む）は立った 2CLK が t より前かを見る。ほかの要求は、
+        // スロットの終わりで変わるとする
+        let now = self.ports.now();
+        if now < t && l & (1 << 6) == 0 {
+            self.sync_time(now + SLOT);
+            self.ports.settle_doc_irq();
+            last = self.irq_levels();
+            if last & (1 << 6) != 0 && self.ports.acrtc.irq_rise_at() < t {
+                l |= 1 << 6;
+            }
+        }
         if self.ports.deferring() {
             self.lazy.until = self.ipl_stable_until();
-            self.lazy.ipl = l;
+            self.lazy.ipl = encode_ipl(last);
         }
-        l
+        encode_ipl(l)
     }
 
     fn reset_out(&mut self, at: u64) {

@@ -774,17 +774,23 @@ fn trace_runs_after_each_instruction() {
 
 // ------------------------------------------------------------------ 割込み
 
+// CPU は IPL を、割込みを決めるバスサイクル（ふつうは命令の最後のプリフェッチ）で取り込む（台帳 §2.4。
+// OI-146）。試験の板の IPL はどの時刻でも同じ値なので、変えた後の 1 命令はそのまま実行し、その次の境目で
+// 受け付ける。
+
 /// オートベクタの割込み：44(5/3)（IACK を 4 クロックとして。台帳 §2.4）。バスサイクルの順は
 /// PC の下位を積む、IACK、SR、PC の上位、ベクタ、処理ルーチンの 2 語。
 #[test]
 fn autovector_interrupt_takes_44_clocks() {
-    let (mut cpu, mut b) = boot(&[NOP]);
+    let (mut cpu, mut b) = boot(&[NOP, NOP]);
     cpu.sr = 0x2000;
     b.ipl = 3;
+    assert_eq!(step(&mut cpu, &mut b), 4);
+    b.log.clear();
     let t0 = cpu.clock;
     assert_eq!(step(&mut cpu, &mut b), 44);
     assert_eq!(cpu.sr, 0x2300);
-    assert_eq!(frame(&cpu, &b), (0x2000, START));
+    assert_eq!(frame(&cpu, &b), (0x2000, START + 2));
     assert_eq!(cpu.pc, handler(27));
     let d = fc::SUPERVISOR_DATA;
     let p = fc::SUPERVISOR_PROGRAM;
@@ -819,7 +825,7 @@ fn autovector_interrupt_takes_44_clocks() {
                 at: 6,
                 addr: SSP - 2,
                 fc: d,
-                value: START as u16
+                value: START as u16 + 2
             },
             Ev::Iack { at: 10, level: 3 },
             Ev::Write {
@@ -861,20 +867,22 @@ fn autovector_interrupt_takes_44_clocks() {
 /// 装置がベクタ番号を返す割込みと、BERR で答えるスプリアス割込み（ベクタ 24）。
 #[test]
 fn vectored_and_spurious_interrupts() {
-    let (mut cpu, mut b) = boot(&[NOP]);
+    let (mut cpu, mut b) = boot(&[NOP, NOP]);
     cpu.sr = 0x2000;
     b.ipl = 5;
     b.iack = IackReply::Vector {
         vector: 0x40,
         waits: 2,
     };
+    assert_eq!(step(&mut cpu, &mut b), 4);
     assert_eq!(step(&mut cpu, &mut b), 44 + 2);
     assert_eq!(cpu.pc, handler(0x40));
 
-    let (mut cpu, mut b) = boot(&[NOP]);
+    let (mut cpu, mut b) = boot(&[NOP, NOP]);
     cpu.sr = 0x2000;
     b.ipl = 2;
     b.iack = IackReply::Spurious { clocks: 12 };
+    assert_eq!(step(&mut cpu, &mut b), 4);
     assert_eq!(step(&mut cpu, &mut b), 40 + 12);
     assert_eq!(cpu.pc, handler(24));
 }
@@ -882,12 +890,14 @@ fn vectored_and_spurious_interrupts() {
 /// マスク以下のレベルは受け付けない。
 #[test]
 fn masked_interrupt_waits() {
-    let (mut cpu, mut b) = boot(&[NOP, NOP]);
+    let (mut cpu, mut b) = boot(&[NOP, NOP, NOP]);
     cpu.sr = 0x2300;
     b.ipl = 3;
     assert_eq!(step(&mut cpu, &mut b), 4);
-    assert_eq!(cpu.pc, START + 2);
+    assert_eq!(step(&mut cpu, &mut b), 4);
+    assert_eq!(cpu.pc, START + 4);
     b.ipl = 4;
+    assert_eq!(step(&mut cpu, &mut b), 4);
     assert_eq!(step(&mut cpu, &mut b), 44);
     assert_eq!(cpu.pc, handler(28));
 }
@@ -895,9 +905,10 @@ fn masked_interrupt_waits() {
 /// レベル 7 はマスクできず、7 に変わったときに受け付ける（台帳 §2.4）。出したままなら 1 回だけ。
 #[test]
 fn level_7_is_taken_on_the_edge() {
-    let (mut cpu, mut b) = boot(&[NOP]);
+    let (mut cpu, mut b) = boot(&[NOP, NOP]);
     assert_eq!(cpu.sr & 0x0700, 0x0700);
     b.ipl = 7;
+    assert_eq!(step(&mut cpu, &mut b), 4);
     assert_eq!(step(&mut cpu, &mut b), 44);
     assert_eq!(cpu.pc, handler(31));
     // 出したまま：処理ルーチンの NOP を実行する。
@@ -907,8 +918,9 @@ fn level_7_is_taken_on_the_edge() {
     b.ipl = 0;
     assert_eq!(step(&mut cpu, &mut b), 4);
     b.ipl = 7;
+    assert_eq!(step(&mut cpu, &mut b), 4);
     assert_eq!(step(&mut cpu, &mut b), 44);
-    assert_eq!(frame(&cpu, &b).1, handler(31) + 6);
+    assert_eq!(frame(&cpu, &b).1, handler(31) + 8);
 }
 
 /// STOP は SR を書き換えて止まり、割込みで動き出す。積む PC は STOP の次の命令。

@@ -663,7 +663,7 @@ impl AcrtcBridge {
                     let n = m.min(((end - 1 - next) / p + 1).min(0xFFFF) as u16);
                     if n >= 2 {
                         let out = self.acrtc.run_plain(n);
-                        self.video.run_plain(&self.acrtc, n, out);
+                        self.video.run_plain(&self.acrtc, n, out, next);
                         self.clk.set_next(next + Time::from(n) * p);
                         continue;
                     }
@@ -686,6 +686,17 @@ impl AcrtcBridge {
             self.video
                 .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
         }
+    }
+
+    /// 映像の割込み（`Video::irq` と ACRTC の IRQ）が立った 2CLK の時刻（立っているもののうち早い方。OI-146）。
+    pub fn irq_rise_at(&self) -> Time {
+        let v = &self.video;
+        let a = if self.acrtc.irq() {
+            v.acrtc_irq_at
+        } else {
+            Time::MAX
+        };
+        if v.irq() { a.min(v.pending_at) } else { a }
     }
 
     /// 映像の割込みの要求（`Video::irq`）が、終わりがこの時刻以下のスロットを進めても変わらない時刻（DR-136）。

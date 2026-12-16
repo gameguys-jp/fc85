@@ -77,11 +77,12 @@ def emu_crcs(frames):
     return [ln.split()[1] for ln in r.stdout.splitlines() if ln.strip()]
 
 
-def emu_bus_trace():
-    """エミュレータの試験 hostbus_trace を回し、筋書き bios の記録の道を返す（数秒）。"""
+def emu_bus_trace(frames):
+    """エミュレータの試験 hostbus_trace を回し、筋書き bios の記録の道を返す（数秒）。bios は模擬より 1 フレーム
+    長く記録する（FPGA のフレーム n はエミュレータのフレーム n−1）。"""
     out = os.path.join(SIM, "htrace")
     os.makedirs(out, exist_ok=True)
-    env = dict(os.environ, FC85_HOSTBUS_TRACE=out)
+    env = dict(os.environ, FC85_HOSTBUS_TRACE=out, FC85_HOSTBUS_BIOS_FRAMES=str(frames + 1))
     env.pop("FC85_HOSTBUS_QUICK", None)
     subprocess.run(["cargo", "test", "--release", "-q", "-p", "fc85-board", "--test", "hostbus_trace"],
                    cwd=os.path.join(build.ROOT, "emulator"), env=env, check=True, capture_output=True)
@@ -171,7 +172,7 @@ def main(argv=None):
         print(f"エミュレータの CRC と一致したフレーム：{len(same)}/{len(hdl)}" +
               (f"（最初に違うのは FPGA のフレーム {bad + 1}）" if bad is not None else ""))
     if a.bus:
-        compare_bus(emu_bus_trace(), os.path.join(SIM, "src", "btrace.txt"))
+        compare_bus(emu_bus_trace(a.frames), os.path.join(SIM, "src", "btrace.txt"))
     return 0
 
 

@@ -682,10 +682,15 @@ fn scenarios(quick: bool) -> Vec<Scenario> {
     let f = |n: u64| if quick { n * FRAME / 4 } else { n * FRAME };
     let mut out = Vec::new();
 
-    // Boot ROM で起動する（はじめは表示が止まっていて見張りだけ、BIOS が ACRTC を動かすと HSYNC）
+    // Boot ROM で起動する（はじめは表示が止まっていて見張りだけ、BIOS が ACRTC を動かすと HSYNC）。
+    // FPGA の模擬と突き合わせるときは、長さを FC85_HOSTBUS_BIOS_FRAMES で変える（hardware/fpga/sim.py）
     if let Some(mut c) = boot(None) {
         let mut log = Log::default();
-        run_cpu(&mut c, &mut log, f(4));
+        let n = std::env::var("FC85_HOSTBUS_BIOS_FRAMES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
+        run_cpu(&mut c, &mut log, f(n));
         out.push(Scenario::new("bios", log, false, &mut c.sys));
     } else {
         eprintln!("firmware/boot/build/boot.bin がないので飛ばす");
