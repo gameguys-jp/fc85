@@ -267,6 +267,9 @@ module video_out (
             virq_en <= 0; vbl_pend <= 1'b0; hbl_pend <= 1'b0;
         end
     end
+    // 実機では VPR が保留を C16 で取るので、CPU には C16 の 1 周期遅れて見える（video.md §07、DR-235）。ここは
+    // C16 で取らないが、2CLK の縁を 48 MHz にそろえる分と fx68k が取り込むまでの段を合わせた遅れが、ちょうど
+    // C16 の 1 周期（3 周期）になっている。段を足し引きしたら sim.py --bus で確かめる
     assign irqn6 = ~((vbl_pend & virq_en[0]) | (hbl_pend & virq_en[1]));
 endmodule
 

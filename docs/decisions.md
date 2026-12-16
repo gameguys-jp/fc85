@@ -2356,3 +2356,13 @@
 | 理由 | 資料（M68 §5.3.2）は「命令の境界で受け付ける」とだけ書き、IPL を取り込む時点を書かない。命令の境目の IPL で決めると、実機では作れない時点で受け付けることになり、エミュレータと FPGA と実機で割込みの入る命令が違ってくる。fx68k はダイの写真から起こした HDL で、マイクロコードと入力の同期の段が実チップに倣う。C16 の取込みは回路（VPR）の一部で、遅れ 0 は回路にない |
 | 却下した案 | 命令の境目の IPL で決めたまま、FPGA の側を合わせる（fx68k の中を直すことになり、実チップとも合わない）。最後のプリフェッチだけで決める（70 命令で 1 命令ずれる）。基板をスロットの中まで細かく進める（全部の部品が遅くなる。時刻が要るのはレベル 6 だけだった）。遅れを FPGA に合わせて決める（回路から決め、FPGA は合うかを確かめる側）。C16 の後の遅れ（PAL の tCO 15、74LS148、tASI 20）を足す（合わせて C16 の 1 周期に収まり、見える立下りは変わらない） |
 | 影響 | emulator/crates/chips/src/hd68000.rs、emulator/crates/chips/tests/（hd68000.rs、hd68000_irq.rs）、emulator/crates/board/src/（console.rs、acrtc.rs、video.rs）、emulator/crates/board/tests/hostbus_trace.rs（筋書き bios の長さを FC85_HOSTBUS_BIOS_FRAMES で変える）、tests/fx68k_irq/、hardware/fpga/sim.py、docs/impl/emulator.md §03、docs/impl/fpga.md §02、docs/parts/HD68000.md §2.4・§6、OI-144、OI-146、LOG-93 |
+
+## DR-236　RTE・RTR は SP（SR・CCR）、PC の上位、PC の下位の順に読み、IACK は UDS・LDS を両方出す
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-16 |
+| 決定 | エージェントが決めた（OI-146 の残りの 2 つ。要見直し）[V]。(1) RTE・RTR は、SP（SR か CCR）、SP＋2（PC の上位）、SP＋4（PC の下位）の順に読む。時間と空きの位置は変えない。これまでは SST に合わせて PC の上位、SR、PC の下位の順だった。fx68k を試験台（`tests/fx68k_irq/`）で回すと、RTE も RTR も番地の昇順だった。(2) IACK は、A1–A3 にレベル、ほかの番地を 1 にした語の読出しで、UDS と LDS を両方出す。台帳 §2.4（M68 図5-5・5-6）と fx68k が同じ。コアの `Bus::iack` は DS を渡さないので、注に書く。`hostbus_trace` の記録は IACK を DS＝3・偶数の番地にした（これまでは LDS だけ・奇数の番地）。(3) `sim.py --bus` は、番地（A0 を除く）、DS、割込みのレベルまで比べ、入れ替えを許す扱いをやめた。(4) 結果：FPGA の板ごとの模擬で、300 フレームの 2,140,214 のバスサイクルが、DS と割込みのレベルまで含めて全部一致した（入れ替え 0） |
+| 理由 | fx68k はダイから起こしたマイクロコードで動き、バスサイクルの順はそこから決まる。SST はエミュレータで作ったデータ（台帳の資料一覧）。DB85 の付録の 68000S の修正「RTE・RTR の 2〜4 番目のバスサイクルでバスエラーが起きると PC が失われる」（台帳 §2.6）も、1 番目が SR で 2・3 番目が PC の読出しなら筋が通る（推定） |
+| 却下した案 | SST の順のまま、FPGA の比べ方で入れ替えを許す（実機の順でない方を基準に残す）。IACK を LDS だけの読出しのまま記録する（台帳の M68 の記述と合わない） |
+| 影響 | emulator/crates/chips/src/hd68000.rs、emulator/crates/board/tests/hostbus_trace.rs、hardware/fpga/sim.py、docs/impl/emulator.md §03・§04（SST の照合は替えた後に測っていない）、OI-146、LOG-94 |

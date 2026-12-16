@@ -59,7 +59,8 @@ pub trait Bus {
     fn read(&mut self, at: u64, addr: u32, fc: u8, size: Size) -> BusReply;
     /// 書込みのバスサイクル。バイトは `value` の下位 8 bit（68000 は両方のレーンに同じ値を出す）。
     fn write(&mut self, at: u64, addr: u32, fc: u8, size: Size, value: u16) -> BusReply;
-    /// 割込みの応答サイクル（`level` は 1〜7）。
+    /// 割込みの応答サイクル（`level` は 1〜7）。番地は A1–A3 が `level` でほかは 1、UDS と LDS を両方出す語の
+    /// 読出し（台帳 §2.4。fx68k も同じ。DR-236）。
     fn iack(&mut self, at: u64, level: u8) -> IackReply;
     /// IPL2–IPL0 を見る（0 は要求なし、7 はノンマスカブル）。`at` は割込みを決めるバスサイクルの S0 で、CPU は
     /// その 1.5 クロック前の立下りで取り込んだ値で、命令の後に受け付けるかを決める（台帳 §2.4。OI-146）。
@@ -1842,9 +1843,10 @@ impl Hd68000 {
         if !self.supervisor() {
             return self.illegal(bus, vector::PRIVILEGE);
         }
+        // SR、PC の上位、PC の下位の順に読む（fx68k。SST は PC の上位が先。DR-236）
         let sp = self.ssp;
-        let hi = self.rd_w(bus, sp.wrapping_add(2))?;
         let sr = self.rd_w(bus, sp)?;
+        let hi = self.rd_w(bus, sp.wrapping_add(2))?;
         let lo = self.rd_w(bus, sp.wrapping_add(4))?;
         self.ssp = sp.wrapping_add(6);
         self.set_sr(sr as u16);
@@ -1852,9 +1854,10 @@ impl Hd68000 {
     }
 
     fn op_rtr<B: Bus>(&mut self, bus: &mut B) -> R<()> {
+        // RTE と同じ順（DR-236）
         let sp = self.ar(7);
-        let hi = self.rd_w(bus, sp.wrapping_add(2))?;
         let ccr = self.rd_w(bus, sp)?;
+        let hi = self.rd_w(bus, sp.wrapping_add(2))?;
         let lo = self.rd_w(bus, sp.wrapping_add(4))?;
         self.set_ar(7, sp.wrapping_add(6));
         self.sr = (self.sr & 0xff00) | (ccr as u16 & 0x1f);

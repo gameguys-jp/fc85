@@ -210,13 +210,14 @@ impl Bus for Rec<'_> {
     fn iack(&mut self, at: u64, level: u8) -> IackReply {
         let r = self.sys.iack(at, level);
         self.log.seen(self.sys);
-        let addr = 0xFF_FFF1 | (u32::from(level) << 1);
+        // UDS と LDS を両方出す語の読出し（台帳 HD68000.md §2.4。DR-236）
+        let addr = 0xFF_FFF0 | (u32::from(level) << 1);
         let (kind, n) = match r {
             IackReply::Autovector { waits } => ('V', waits),
             IackReply::Vector { waits, .. } => ('D', waits),
             IackReply::Spurious { clocks } => ('B', clocks),
         };
-        self.log.push(at, addr, 7, 1, true, kind, n, 0);
+        self.log.push(at, addr, 7, 3, true, kind, n, 0);
         r
     }
 

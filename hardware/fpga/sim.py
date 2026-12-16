@@ -112,13 +112,12 @@ def read_cycles(path, hdl):
 
 def compare_bus(emu_path, hdl_path, show=20):
     """バスサイクルを順に比べ、時刻（最初のサイクルからの CPU クロック）と待ちの違いを出す。番地は A0 を
-    除いて比べ（模擬の側は DS で分かる）、割込みの応答は FFFFF までを比べる（fx68k は UDS・LDS とも出す。
-    OI-146）。隣り合う 2 つの入れ替え（RTE の読む順。OI-146）は数えて続ける。比べた数を返す。"""
+    除き、DS（3 は語、2 は UDS、1 は LDS）と合わせて比べる（模擬の側は A0 を出さない）。隣り合う 2 つの入れ替え
+    は数えて続ける。比べた数を返す。"""
     a, b = read_cycles(emu_path, False), read_cycles(hdl_path, True)
 
     def key(c):
-        ad = c["addr"] & ~1
-        return (ad >> 4 if ad >> 4 == 0xFFFFF else ad, c["rw"], c["kind"])
+        return (c["addr"] & ~1, c["ds"], c["rw"], c["kind"])
 
     a0, b0 = a[0]["at"], b[0]["at"]
     drift, shown, swaps, waits = 0, 0, [], collections.Counter()
