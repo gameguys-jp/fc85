@@ -114,6 +114,18 @@ BASE = [
     ([0x03C9, 0x0000], "MOVEP.L D1,0(A1)"),
     ([0x4E70], "RESET"),
     ([0x43F8, 0x7000], "LEA $7000.W,A1"),
+    # 例外になる命令。3 つ目はベクタの番号で、その行き先を次の命令にする（例外の処理も 1 命令として測る）
+    ([0x4E40], "TRAP #0", 32),
+    ([0x44FC, 0x0002], "MOVE #2,CCR"),
+    ([0x4E76], "TRAPV（例外）", 7),
+    ([0x7205], "MOVEQ #5,D1"),
+    ([0x4380], "CHK D0,D1（上限を超える）", 6),
+    ([0x82FC, 0x0000], "DIVU #0,D1（0 除算）", 5),
+    ([0x4AFC], "ILLEGAL", 4),
+    ([0xA000], "line A", 10),
+    ([0xF000], "line F", 11),
+    ([0x027C, 0xDFFF], "ANDI #$DFFF,SR（ユーザーへ）"),
+    ([0x46FC, 0x2000], "MOVE #$2000,SR（特権違反）", 8),
 ]
 
 SZ = {"B": 0, "W": 1, "L": 2}
@@ -265,14 +277,26 @@ def generated():
     return out
 
 
+# BASE と同じベクタを使う例外の命令（別のブロックに置く）
+LATE = [
+    ([0x72FF], "MOVEQ #-1,D1"),
+    ([0x4380], "CHK D0,D1（負）", 6),
+]
+
+
 def blocks():
     insns = BASE + generated()
-    return [insns[i:i + BLOCK] for i in range(0, len(insns), BLOCK)]
+    out = [insns[i:i + BLOCK] for i in range(0, len(insns), BLOCK)]
+    if len(out[-1]) + len(LATE) > BLOCK:
+        out.append([])
+    out[-1] = out[-1] + LATE
+    return out
 
 
 def program(k, insns, rows=None):
     """ブロック k の中身を書き、(番地, 名前) の列を返す（最後は番人の NOP と、止まる所）。`rows` には
-    (番地, 語の列, 名前, 命令の番号か None) を足す（ベクタと 2 つの止まる所は含まない）。"""
+    (番地, 語の列, 名前, 命令の番号か None) を足す（決まったベクタと、割込みと例外の 2 つの止まる所は含まない。
+    命令が向け直したベクタは「（ベクタ）」の行）。"""
     mem = [0] * 32768
     rows = [] if rows is None else rows
 
@@ -288,13 +312,19 @@ def program(k, insns, rows=None):
         rows.append((pc, w, "（前置き）", None))
         pc += 2 * len(w)
     starts = []
-    for i, (words, name) in enumerate(insns + [([NOP], "（番人）")]):
+    for i, (words, name, *vec) in enumerate(insns + [([NOP], "（番人）")]):
         if callable(words):
             words = words(pc, pc + 2 * len(words(0, 0)))
         starts.append((pc, name))
         put(pc, words)
         rows.append((pc, words, name, i if i < len(insns) else None))
         pc += 2 * len(words)
+        if vec:
+            # 例外の行き先を次の命令にする（ブロックの中で同じベクタを 2 度使わない）
+            if any(r[2] == "（ベクタ）" and r[0] == vec[0] * 4 for r in rows):
+                raise SystemExit(f"ブロック {k}：ベクタ {vec[0]} を 2 度使った")
+            put(vec[0] * 4, [0, pc])
+            rows.append((vec[0] * 4, [0, pc], "（ベクタ）", None))
     starts.append((pc, "（止まる）"))
     rows.append((pc, [0x60FE], "（止まる）", None))
     put(pc, [0x60FE])
@@ -424,7 +454,8 @@ def write_tsv(path, bl, offsets):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("# fx68k で測った、割込みを決める所（tests/fx68k_irq/run.py --tsv で作る。OI-146）。\n"
                 "# ブロックごとのメモリの中身（ベクタと止まる所 $E00・$F00 は run.py の program を見る）と、命令ごとの\n"
-                "# 決める所（最後の np の AS からの半クロック。- は測らない行）。\n"
+                "# 決める所（最後の np の AS からの半クロック。- は測らない行）。「（ベクタ）」の行は、例外になる命令の\n"
+                "# 行き先を次の命令に向け直したベクタ。\n"
                 "# ブロック\t番地\t語\t決める所\t名前\n")
         for blk in bl:
             for addr, words, name, i in blk.rows:

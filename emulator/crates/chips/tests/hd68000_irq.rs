@@ -173,10 +173,14 @@ fn decides_where_fx68k_does() {
     let (mut checked, mut bad) = (0, Vec::new());
     for brows in blocks.values() {
         let mem = memory(brows);
-        // 命令（測る行と番人）の頭の番地。最後の行は止まる所
-        let stop = brows.last().unwrap().addr;
-        let first_insn = brows.iter().position(|r| r.name != "（前置き）").unwrap();
-        let starts: Vec<u32> = brows[first_insn..].iter().map(|r| r.addr).collect();
+        // 命令（測る行と番人）と止まる所。前置きと、例外の行き先を向け直したベクタは除く
+        let insns: Vec<&Row> = brows
+            .iter()
+            .copied()
+            .filter(|r| r.name != "（前置き）" && r.name != "（ベクタ）")
+            .collect();
+        let stop = insns.last().unwrap().addr;
+        let starts: Vec<u32> = insns.iter().map(|r| r.addr).collect();
         let index = |pc: u32| -> i64 {
             match starts.iter().position(|&a| a == pc) {
                 Some(i) => i as i64,
@@ -215,7 +219,7 @@ fn decides_where_fx68k_does() {
                 stack.push(((m, fm), (tb, fb)));
             }
         }
-        for (i, r) in brows[first_insn..].iter().enumerate() {
+        for (i, r) in insns.iter().enumerate() {
             let Some(want) = r.off else { continue };
             let tmax = first[&(i as i64 + 2)] - 1;
             let np = seg(r.addr)
