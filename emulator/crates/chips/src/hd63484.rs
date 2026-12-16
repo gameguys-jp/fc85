@@ -60,6 +60,9 @@ const ADDR_MASK: i64 = 0xF_FFFF;
 pub trait Vram {
     fn read(&mut self, addr: u32) -> u16;
     fn write(&mut self, addr: u32, data: u16);
+    /// 描かない点（AREA で飛ばす点、COL で色のない点）：描く点と同じ数のメモリサイクルの長さを、バスを使わずに
+    /// 過ごす [P]（DR-238）。VRAM そのものは何もしない。
+    fn idle(&mut self, _cycles: u32) {}
 }
 
 /// コマンド（U85 p.173 の表）。
@@ -470,13 +473,17 @@ pub struct DisplayOut {
     pub refresh: Option<u8>,
 }
 
-/// 描画の 1 回のメモリサイクル（実行の順）。`gap` はその前の内部の 2CLK。
+/// 描画の 1 回のメモリサイクル（実行の順）。`gap` はその前の内部の 2CLK。`idle` は描かない点のサイクルで、
+/// バスを使わず、空きを待たずに 2CLK×2 で済む（DR-238）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct MemOp {
     gap: u32,
     addr: u32,
     data: u16,
     write: bool,
+    // 偽なら保存に書かない（描かない点のない走りは、状態の形も前と同じ）
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    idle: bool,
 }
 
 /// コマンドの VRAM のアクセスを実行の順に記録する。書込みは VRAM にはまだ書かず、メモリサイクルの時刻に
@@ -531,6 +538,7 @@ impl<V: Vram> Vram for Recorder<'_, V> {
             addr,
             data: 0,
             write: false,
+            idle: false,
         });
         match written {
             Some(v) => v,
@@ -543,12 +551,25 @@ impl<V: Vram> Vram for Recorder<'_, V> {
             addr,
             data,
             write: true,
+            idle: false,
         });
         if self.mapped {
             self.overlay.insert(addr, data);
         } else {
             self.spill();
         }
+    }
+    fn idle(&mut self, cycles: u32) {
+        for _ in 0..cycles {
+            self.ops.push_back(MemOp {
+                gap: 0,
+                addr: 0,
+                data: 0,
+                write: false,
+                idle: true,
+            });
+        }
+        self.spill();
     }
 }
 
@@ -1187,6 +1208,16 @@ impl Hd63484 {
                 op.gap -= 1;
                 return false;
             }
+            if op.idle {
+                // 描かない点のサイクル：バスの空きを待たない（DR-238）
+                if self.half {
+                    self.half = false;
+                    self.ops.pop_front();
+                } else {
+                    self.half = true;
+                }
+                return false;
+            }
             if !free {
                 // メモリサイクルは 2CLK が 2 つ続くところで行う [P]
                 self.half = false;
@@ -1252,11 +1283,11 @@ impl Hd63484 {
 
     /// 描画のまだ済んでいないメモリサイクルの数と、先頭のサイクル（語番地、書く値、書込みか）。HDL の模型に
     /// 渡す記録が、2CLK ごとにどのサイクルが済んだかを知るために使う（DR-167）。読出しの値は持たない。
+    /// 描かない点のサイクル（DR-238）はバスを使わないので数えない。
     pub fn mem_queue(&self) -> (usize, Option<(u32, u16, bool)>) {
-        (
-            self.ops.len(),
-            self.ops.front().map(|o| (o.addr, o.data, o.write)),
-        )
+        let mut real = self.ops.iter().filter(|o| !o.idle);
+        let front = real.next().map(|o| (o.addr, o.data, o.write));
+        (usize::from(front.is_some()) + real.count(), front)
     }
 
     /// HSYNC と VSYNC のピンが Low か（HSYNC はラインの頭から 2×HSW の 2CLK、VSYNC はラスタ 0 から VSW の
@@ -1894,6 +1925,8 @@ impl Hd63484 {
                 if self.area(op, x, y) == Area::Draw {
                     let c = self.pattern_color(op);
                     self.plot(op, x, y, c, vram);
+                } else {
+                    vram.idle(2);
                 }
                 self.advance_x();
                 8
@@ -2244,7 +2277,7 @@ impl Hd63484 {
                         self.set_cp(px, py);
                         break 'rows;
                     }
-                    Area::Skip => {}
+                    Area::Skip => vram.idle(2),
                     Area::Draw => {
                         let c = self.pattern_color(op);
                         self.plot(op, px, py, c, vram);
@@ -2307,7 +2340,8 @@ impl Hd63484 {
                         self.set_cp(tx, ty);
                         break 'rows;
                     }
-                    Area::Skip => {}
+                    // 描く点は元の読出し、先の読出し、書込みの 3 サイクル
+                    Area::Skip => vram.idle(3),
                     Area::Draw => {
                         let v = self.read_pixel(sx as i16, sy as i16, vram);
                         let (_, bit) = self.pixel_addr(tx, ty);
@@ -2350,7 +2384,7 @@ impl Hd63484 {
                     self.set_cp(hx, hy);
                     return (k as u32 + 1, true);
                 }
-                Area::Skip => {}
+                Area::Skip => vram.idle(2),
                 Area::Draw => {
                     let c = self.pattern_color(op);
                     self.plot(op, hx, hy, c, vram);
@@ -2417,6 +2451,8 @@ impl Hd63484 {
     /// 演算モード（OPM）は U85 p.138–146。
     fn plot(&mut self, op: u16, x: i16, y: i16, color: Option<u16>, vram: &mut impl Vram) {
         let Some(color) = color else {
+            // 色のない点も、読出しと書込みのサイクルの長さを過ごす（DR-238）
+            vram.idle(2);
             return;
         };
         let (addr, bit) = self.pixel_addr(x, y);
@@ -2561,7 +2597,7 @@ impl Hd63484 {
                     self.set_cp(hx, hy);
                     return (d, true);
                 }
-                Area::Skip => {}
+                Area::Skip => vram.idle(2),
                 Area::Draw => {
                     let col = self.pattern_color(op);
                     self.plot(op, hx, hy, col, vram);
@@ -2615,7 +2651,7 @@ impl Hd63484 {
                         stopped = true;
                         break 'rows;
                     }
-                    Area::Skip => {}
+                    Area::Skip => vram.idle(2),
                     Area::Draw => {
                         let c = self.pattern_color(op);
                         self.plot(op, px, py, c, vram);

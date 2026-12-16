@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // HD63484 の描画（エミュレータ chips/src/hd63484.rs の step・schedule・draw_cycle に合わせる）。
 //
-// 実装したコマンド：ORG、WPR、WPTN、DWT、CLR、AMOVE、ALINE、AFRCT、CRCL（BIOS が使うもの）。ほかのコード
-// は未定義のコマンドと同じに CER を立てて止まる（ABT まで）[P]。
+// 実装したコマンド：ORG、WPR、WPTN、DWT、CLR、AMOVE、ALINE、AFRCT、CRCL（BIOS が使うもの）と、CPY、SCPY、
+// APLL（SAMPLE 6 が使うもの）。ほかのコードは未定義のコマンドと同じに CER を立てて止まる（ABT まで）[P]。
+// CPY・SCPY は語ごとに、元の語を読むメモリサイクル（読んだ値は sv に置く）と、先の語を書く（SCPY は先の語を
+// 読んでから書く）メモリサイクルを列に積む（エミュレータの copy_words と同じ順）。APLL は頂点ごとの段階で
+// ALINE と同じ線を引く（エミュレータの poly）。
 //
 // 時間（1 tick＝2CLK の 1 周期。acrtc_disp.v の ov の周期に、その tick の free を見て進める）：
 //   - 段階（step）：描画の段階がなく（メモリサイクルが残らず busy＝0）、実行中か書込み FIFO に語があれば、
@@ -25,12 +28,17 @@
 // 待つ、7 その tick のメモリサイクル、8 次の ov を待つ。点の生成は 3 周期に 1 点の流れ作業（座標と円の
 // 1 歩の前半、領域・色・番地の部品と円の 1 歩の後半、点を列に入れて次へ）で、メモリサイクル（2 tick に
 // 1 つ）より十分に速い。
-// 近似（BIOS は使わない）：AREA の打切り・飛ばしと、COL＝01・10 の描かない点があっても、n と cost は全部の
-// 点を描くとして数える。点の生成やメモリの読出しが間に合わないときは、そのメモリサイクルを 1 tick 遅らせ、
+// 描かない点（AREA で飛ばす点と、COL＝01・10 で色のない点）は、バスを使わず空きも待たない同じ長さのサイクルに
+// する（エミュレータと同じ。DR-238）。近似（BIOS と SAMPLE 6 は使わない）：AREA の打切りで止まっても、n と cost
+// は全部の点を描くとして数える（エミュレータは止まった点までで数える）。点の生成やメモリの読出しが間に合わないときは、そのメモリサイクルを 1 tick 遅らせ、
 // stalls に数える。
 `default_nettype none
 
-module acrtc_draw (
+module acrtc_draw #(
+    // 1：CPY・SCPY・APLL を置く。0：置かずに、ほかの未実装のコードと同じに CER を立てる（Tang Nano 20K に
+    // 収めるため。約 1,000 LUT と 190 ALU）
+    parameter integer EXT = 1
+) (
     input  wire        clk,
     input  wire        rst,           // RES と打切り
     input  wire        run,           // STR＝1、ABT＝0、PSE＝0
@@ -46,6 +54,7 @@ module acrtc_draw (
     input  wire [15:0] wf_q1,
     input  wire [15:0] wf_q2,
     input  wire [15:0] wf_q3,
+    input  wire [15:0] wf_q4,
     output reg  [2:0]  wf_take,       // この周期に FIFO から取る語の数
     output reg         set_ced = 1'b0,
     output reg         clr_ced = 1'b0,
@@ -91,10 +100,12 @@ module acrtc_draw (
 
     // ---------------------------------------------------------------- コマンドの解読
     localparam [3:0] C_ORG = 0, C_WPR = 1, C_WPTN = 2, C_DWT = 3, C_CLR = 4, C_AMOVE = 5, C_ALINE = 6,
-                     C_CRCL = 7, C_AFRCT = 8, C_BAD = 15;
+                     C_CRCL = 7, C_AFRCT = 8, C_CPY = 9, C_SCPY = 10, C_APLL = 11, C_BAD = 15;
     function [3:0] dec(input [15:0] w);
         begin
-            if (w[15:12] == 4'h6 || w[15:12] == 4'h7 || w[15:12] >= 4'hD) dec = C_BAD;
+            if (w[15:12] == 4'h6) dec = (EXT != 0) ? C_CPY : C_BAD;
+            else if (w[15:12] == 4'h7) dec = (EXT != 0) ? C_SCPY : C_BAD;
+            else if (w[15:12] >= 4'hD) dec = C_BAD;
             else if (w[15:9] == 7'h54) dec = C_CRCL;
             else case (w[15:10])
                 6'h01: dec = C_ORG;
@@ -104,17 +115,19 @@ module acrtc_draw (
                 6'h16: dec = C_CLR;
                 6'h20: dec = C_AMOVE;
                 6'h22: dec = C_ALINE;
+                6'h26: dec = (EXT != 0) ? C_APLL : C_BAD;
                 6'h30: dec = C_AFRCT;
                 default: dec = C_BAD;
             endcase
         end
     endfunction
-    function [1:0] npar(input [3:0] c);
+    function [2:0] npar(input [3:0] c);
         case (c)
-            C_WPR, C_WPTN, C_CRCL: npar = 2'd1;
-            C_CLR: npar = 2'd3;
-            C_BAD: npar = 2'd0;
-            default: npar = 2'd2;
+            C_WPR, C_WPTN, C_CRCL, C_APLL: npar = 3'd1;
+            C_CLR: npar = 3'd3;
+            C_CPY, C_SCPY: npar = 3'd4;
+            C_BAD: npar = 3'd0;
+            default: npar = 3'd2;
         endcase
     endfunction
 
@@ -176,34 +189,42 @@ module acrtc_draw (
     // ---------------------------------------------------------------- 段階の進め方
     localparam [2:0] SQ_WAIT = 0, SQ_START = 1, SQ_EXEC = 2, SQ_EXEC2 = 3, SQ_EXEC3 = 4, SQ_PRIME = 5,
                      SQ_CYCLE = 6;
-    localparam [2:0] EX_IDLE = 0, EX_PARAMS = 1, EX_WPTN = 2, EX_XFER = 3, EX_DONE = 4, EX_ERROR = 5;
+    localparam [2:0] EX_IDLE = 0, EX_PARAMS = 1, EX_WPTN = 2, EX_XFER = 3, EX_DONE = 4, EX_ERROR = 5,
+                     EX_POLY = 6;
     reg [2:0] sq = SQ_WAIT;
     reg [2:0] ex = EX_IDLE;
     reg free_t = 1'b0;
     reg [3:0] avail = 0;
     reg [15:0] op = 0;
-    reg [3:0] cmd = 0;
-    reg [1:0] got = 0, need = 0;
-    reg [15:0] p0 = 0, p1 = 0, p2 = 0;
+    reg [3:0] cmd_r = 0;
+    // EXT＝0 なら CPY・SCPY・APLL の値を取らない（その枝の回路を合成で消す）
+    wire [3:0] cmd = (EXT == 0 && (cmd_r == C_CPY || cmd_r == C_SCPY || cmd_r == C_APLL)) ? C_BAD : cmd_r;
+    reg [2:0] got = 0, need = 0;
+    reg [15:0] p0 = 0, p1 = 0, p2 = 0, p3 = 0;
     reg credit = 1'b0;
     reg [3:0] wp_addr = 0;
     reg [15:0] wp_left = 0;
     reg [6:0] busy = 0;
+    // APLL：残りの頂点、X だけ先に取った、領域の判定で止まった、この段階は頂点の線
+    reg [15:0] pl_left = 0, pl_x = 0;
+    reg pl_hx = 1'b0, pl_stop = 1'b0, pl_seg = 1'b0;
 
-    // FIFO から取る語：コマンドの語と、あるだけのパラメータ（足りない分は後の段階で）
+    // FIFO から取る語：コマンドの語と、あるだけのパラメータ（足りない分は後の段階で）。先頭の 5 語を見るので、
+    // パラメータが 4 語の CPY・SCPY も、そろっていれば 1 つの段階で取る（エミュレータの collect と同じ）
     wire [3:0] q_cmd = dec(wf_q0);
-    wire [1:0] q_need = npar(q_cmd);
+    wire [2:0] q_need = npar(q_cmd);
     wire [3:0] av1 = avail - 4'd1;
-    wire [1:0] k_idle = (q_cmd == C_BAD) ? 2'd0 : (av1 >= {2'b00, q_need}) ? q_need : av1[1:0];
-    wire [1:0] rem = need - got;
-    wire [1:0] k_par = (avail >= {2'b00, rem}) ? rem : avail[1:0];
+    wire [2:0] k_idle = (q_cmd == C_BAD) ? 3'd0 : (av1 >= {1'b0, q_need}) ? q_need : av1[2:0];
+    wire [2:0] rem = need - got;
+    wire [2:0] k_par = (avail >= {1'b0, rem}) ? rem : avail[2:0];
     always @* begin
         wf_take = 3'd0;
         if (sq == SQ_START && avail != 0) begin
             case (ex)
-                EX_IDLE: wf_take = 3'd1 + {1'b0, k_idle};
-                EX_PARAMS: wf_take = {1'b0, k_par};
+                EX_IDLE: wf_take = 3'd1 + k_idle;
+                EX_PARAMS: wf_take = k_par;
                 EX_WPTN, EX_XFER: wf_take = 3'd1;
+                EX_POLY: wf_take = (EXT == 0) ? 3'd0 : (!pl_hx && avail >= 4'd2) ? 3'd2 : 3'd1;
                 default: wf_take = 3'd0;
             endcase
         end
@@ -227,9 +248,16 @@ module acrtc_draw (
     wire rw_rowend = rw_i == rw_w - 17'd1;
     wire rw_last = rw_rowend && rw_j == rw_h - 17'd1;
     wire [19:0] rw_next_row = rw_row + rw_step;
+    // CPY・SCPY の元（cs）と先（cd）：今の語、今の走査の頭、1 番目の走査の向きの差、2 番目の走査の向きの差
+    // （U85 p.212–213 の表。行の数え rw_i・rw_j と、1 番目の走査の長さ rw_w、2 番目の数 rw_h は CLR と共用）
+    reg [19:0] cs_cur = 0, cs_row = 0, cs_in = 0, cs_out = 0;
+    reg [19:0] cd_cur = 0, cd_row = 0, cd_in = 0, cd_out = 0;
+    reg cp_ph = 1'b0;                // 0：元の語の読出しを積む、1：先の語の書込みを積む
+    wire [19:0] cs_next_row = cs_row + cs_out;
+    wire [19:0] cd_next_row = cd_row + cd_out;
 
     // ---------------------------------------------------------------- 点の生成
-    localparam [2:0] G_NONE = 0, G_CLR = 1, G_LINE = 2, G_RECT = 3, G_CIRC = 4;
+    localparam [2:0] G_NONE = 0, G_CLR = 1, G_LINE = 2, G_RECT = 3, G_CIRC = 4, G_COPY = 5;
     reg [2:0] gm = G_NONE;
     reg gen_done = 1'b1;
     reg [1:0] gph = 0;               // 流れ作業の段（0、1、2）
@@ -319,19 +347,24 @@ module acrtc_draw (
     wire [3:0] ny_pzcy = (pzcy >= pzy) ? 4'd0 : pzcy + 4'd1;
 
     // ---------------------------------------------------------------- 点・語の列（2 つ）
+    // 1 つの項は、点（rmw＝1：語を読んで点を合わせて書く。2 つのメモリサイクル）、語の書込み（rmw＝0）、語の
+    // 読出し（ro＝1：読んだ値を sv に置く。1 つのメモリサイクル）、描かない点（id＝1：バスを使わず空きも待たない
+    // 2 つのサイクル。DR-238）のどれか。s＝1 の書込みは、値を sv から取る
     reg oq_v0 = 1'b0, oq_v1 = 1'b0;
-    reg oq_rmw0 = 1'b0, oq_rmw1 = 1'b0;
+    reg oq_rmw0 = 1'b0, oq_rmw1 = 1'b0, oq_ro0 = 1'b0, oq_ro1 = 1'b0, oq_s0 = 1'b0, oq_s1 = 1'b0;
+    reg oq_i0 = 1'b0, oq_i1 = 1'b0;
     reg [15:0] oq_a0 = 0, oq_a1 = 0, oq_m0 = 0, oq_m1 = 0, oq_d0 = 0, oq_d1 = 0;
     reg [2:0] oq_o0 = 0, oq_o1 = 0;
-    reg oq_push, oq_pop, oq_prmw;
+    reg oq_push, oq_pop, oq_prmw, oq_pro, oq_ps, oq_pid;
     reg [15:0] oq_pa, oq_pm, oq_pd;
     reg [2:0] oq_po;
+    reg [15:0] sv = 0;               // CPY・SCPY の元の語
 
-    // 読んだ語に点を合わせる（OPM）
+    // 読んだ語に点を合わせる（OPM）。SCPY は sv を MASK で切って、OPM の 0〜3（置換・OR・AND・EOR）で合わせる
     reg [15:0] rd_data = 0;
-    reg rd_valid = 1'b0;             // 列の先頭の点の語の値が rd_data にある
+    reg rd_valid = 1'b0;             // 列の先頭の項の語の値が rd_data にある
     wire [15:0] pv = rd_data & oq_m0;
-    wire [15:0] cv = oq_d0;
+    wire [15:0] cv = oq_s0 ? (sv & oq_m0) : oq_d0;
     wire [15:0] cmpv = ccmp & oq_m0;
     reg [15:0] vv;
     always @* begin
@@ -346,7 +379,7 @@ module acrtc_draw (
             default: vv = (pv > cv) ? cv : pv;
         endcase
     end
-    wire [15:0] w_merge = oq_rmw0 ? ((rd_data & ~oq_m0) | vv) : oq_d0;
+    wire [15:0] w_merge = oq_rmw0 ? ((rd_data & ~oq_m0) | vv) : oq_s0 ? sv : oq_d0;
 
     // ---------------------------------------------------------------- メモリの頼み
     // 書込みの列（8 つ）と、点の語の読出し 1 つ。読出しを先に出す。VRAM に書くのは描画だけなので、読む語が
@@ -395,7 +428,7 @@ module acrtc_draw (
     // その語の読出しを頼んである
     wire rd_on0 = (rq_v && rq_a == oq_a0) || (pr == 2'd1 && pr_a == oq_a0);
     wire rd_on1 = (rq_v && rq_a == oq_a1) || (pr == 2'd1 && pr_a == oq_a1);
-    wire head_need = oq_v0 && oq_rmw0 && !rd_valid;
+    wire head_need = oq_v0 && (oq_rmw0 || oq_ro0) && !rd_valid;
 
     // ---------------------------------------------------------------- 実行の値
     // SQ_EXEC で差を取り、SQ_EXEC2 で絶対値と大きさを、SQ_EXEC3 で面積を出す（1 周期の道を短くする）
@@ -406,11 +439,18 @@ module acrtc_draw (
     wire [16:0] ady = e_ldy[16] ? -e_ldy : e_ldy;
     wire e_xmaj = adx >= ady;
     wire [16:0] lmax = e_xmaj ? adx : ady;
-    // CLR・DWT の矩形：AX、AY（CLR は p1・p2、DWT は p0・p1）
-    wire [15:0] w_ax = (cmd == C_CLR) ? p1 : p0;
-    wire [15:0] w_ay = (cmd == C_CLR) ? p2 : p1;
+    // CLR・DWT・CPY の矩形：AX、AY（CLR は p1・p2、DWT は p0・p1、CPY・SCPY は p2・p3）
+    wire is_cpy = cmd == C_CPY || cmd == C_SCPY;
+    wire [15:0] w_ax = (cmd == C_CLR) ? p1 : is_cpy ? p2 : p0;
+    wire [15:0] w_ay = (cmd == C_CLR) ? p2 : is_cpy ? p3 : p1;
     wire [16:0] w_w = (w_ax[15] ? -{1'b1, w_ax} : {1'b0, w_ax}) + 17'd1;
     wire [16:0] w_h = (w_ay[15] ? -{1'b1, w_ay} : {1'b0, w_ay}) + 17'd1;
+    // CPY・SCPY の差：元は AX・AY の向き（+Y は画面の上で −MW）、先は DSD（bit 1 が X−、bit 0 が Y−）
+    wire [19:0] c_mw = {8'd0, mw_rwp};
+    wire [19:0] c_sx = w_ax[15] ? 20'hFFFFF : 20'd1;
+    wire [19:0] c_sy = w_ay[15] ? c_mw : -c_mw;
+    wire [19:0] c_dx = op[9] ? 20'hFFFFF : 20'd1;
+    wire [19:0] c_dy = op[8] ? c_mw : -c_mw;
     reg [33:0] prod = 0;                            // CLR の語の数、AFRCT の点の数
     wire pcost6 = op[2];                            // OPM≥4 なら点ごとに 6
     wire [39:0] cred = {39'd0, credit};
@@ -436,7 +476,7 @@ module acrtc_draw (
         set_ced <= 1'b0; clr_ced <= 1'b0; set_ard <= 1'b0; set_cer <= 1'b0;
         mirror_we <= 1'b0;
         oq_push = 1'b0; oq_pop = 1'b0;
-        oq_prmw = 1'b0; oq_pa = 0; oq_pm = 0; oq_pd = 0; oq_po = 0;
+        oq_prmw = 1'b0; oq_pro = 1'b0; oq_ps = 1'b0; oq_pid = 1'b0; oq_pa = 0; oq_pm = 0; oq_pd = 0; oq_po = 0;
         mq_push = 1'b0; mq_pwe = 1'b0; mq_pa = 0; mq_pd = 0;
 
         // ---- 4 分の 1 周の数え
@@ -471,6 +511,30 @@ module acrtc_draw (
                     rw_i <= rw_i + 17'd1; rw_cur <= rw_neg ? rw_cur - 20'd1 : rw_cur + 20'd1;
                 end
             end
+        end else if (EXT != 0 && gm == G_COPY) begin
+            if (!oq_v1) begin
+                if (!cp_ph) begin
+                    // 元の語を読む
+                    oq_push = 1'b1; oq_pro = 1'b1; oq_pa = cs_cur[15:0];
+                    cp_ph <= 1'b1;
+                end else begin
+                    // 先の語に書く（SCPY は先の語を読み、MASK と MM で合わせる）
+                    oq_push = 1'b1; oq_ps = 1'b1; oq_pa = cd_cur[15:0];
+                    oq_prmw = cmd == C_SCPY; oq_pm = (cmd == C_SCPY) ? mask : 16'hFFFF; oq_po = {1'b0, op[1:0]};
+                    cp_ph <= 1'b0;
+                    if (rw_last) begin
+                        gm <= G_NONE; gen_done <= 1'b1;
+                        rwp <= cd_next_row;      // RWPe：開始の位置から 2 番目の走査の向きへ 1 つ先
+                    end else if (rw_rowend) begin
+                        rw_i <= 0; rw_j <= rw_j + 17'd1;
+                        cs_row <= cs_next_row; cs_cur <= cs_next_row;
+                        cd_row <= cd_next_row; cd_cur <= cd_next_row;
+                    end else begin
+                        rw_i <= rw_i + 17'd1;
+                        cs_cur <= cs_cur + cs_in; cd_cur <= cd_cur + cd_in;
+                    end
+                end
+            end
         end else if (gm != G_NONE) begin
             case (gph)
                 2'd0: begin
@@ -494,14 +558,17 @@ module acrtc_draw (
                 end
                 default: if (!oq_v1) begin
                     gph <= 2'd0;
-                    if (!a_stop && !a_skip && r_colok) begin
-                        oq_push = 1'b1; oq_prmw = 1'b1; oq_pa = p_addr; oq_pm = r_mask; oq_pd = r_colv;
-                        oq_po = op[2:0];
+                    if (!a_stop) begin
+                        // 描かない点（AREA で飛ばす、COL で色がない）も、同じ長さのサイクルを積む（DR-238）
+                        oq_push = 1'b1; oq_pa = p_addr; oq_pm = r_mask; oq_pd = r_colv; oq_po = op[2:0];
+                        if (a_skip || !r_colok) oq_pid = 1'b1;
+                        else oq_prmw = 1'b1;
                     end
                     if (a_ard) set_ard <= 1'b1;
                     if (a_stop) begin
                         cpx <= pgx; cpy <= pgy;
                         gm <= G_NONE; gen_done <= 1'b1;
+                        if (cmd == C_APLL) pl_stop <= 1'b1;   // 残りの頂点は読み捨てる
                         if (gm == G_RECT) begin ppx <= sv_ppx; pzcx <= sv_pzcx; end
                     end else begin
                         // パターンの指
@@ -585,18 +652,20 @@ module acrtc_draw (
                 case (ex)
                     EX_IDLE: begin
                         op <= wf_q0;
-                        cmd <= q_cmd;
+                        cmd_r <= q_cmd;
                         clr_ced <= 1'b1;
                         cmds <= cmds + 16'd1;
                         credit <= 1'b0;
+                        pl_seg <= 1'b0;
                         if (q_cmd == C_BAD) begin
                             set_cer <= 1'b1; ex <= EX_ERROR; busy <= 7'd1;
                         end else begin
                             need <= q_need;
                             got <= k_idle;
-                            if (k_idle >= 2'd1) p0 <= wf_q1;
-                            if (k_idle >= 2'd2) p1 <= wf_q2;
-                            if (k_idle == 2'd3) p2 <= wf_q3;
+                            if (k_idle >= 3'd1) p0 <= wf_q1;
+                            if (k_idle >= 3'd2) p1 <= wf_q2;
+                            if (k_idle >= 3'd3) p2 <= wf_q3;
+                            if (EXT != 0 && k_idle == 3'd4) p3 <= wf_q4;
                             if (k_idle == q_need) sq <= SQ_EXEC;
                             else begin
                                 ex <= EX_PARAMS; credit <= 1'b1; busy <= 7'd1;
@@ -604,22 +673,50 @@ module acrtc_draw (
                         end
                     end
                     EX_PARAMS: begin
+                        // 取った語を p[got] から順に置く
                         case (got)
-                            2'd0: begin
-                                if (k_par >= 2'd1) p0 <= wf_q0;
-                                if (k_par >= 2'd2) p1 <= wf_q1;
-                                if (k_par == 2'd3) p2 <= wf_q2;
+                            3'd0: begin
+                                if (k_par >= 3'd1) p0 <= wf_q0;
+                                if (k_par >= 3'd2) p1 <= wf_q1;
+                                if (k_par >= 3'd3) p2 <= wf_q2;
+                                if (EXT != 0 && k_par == 3'd4) p3 <= wf_q3;
                             end
-                            2'd1: begin
-                                if (k_par >= 2'd1) p1 <= wf_q0;
-                                if (k_par >= 2'd2) p2 <= wf_q1;
+                            3'd1: begin
+                                if (k_par >= 3'd1) p1 <= wf_q0;
+                                if (k_par >= 3'd2) p2 <= wf_q1;
+                                if (EXT != 0 && k_par >= 3'd3) p3 <= wf_q2;
                             end
-                            default: if (k_par >= 2'd1) p2 <= wf_q0;
+                            3'd2: begin
+                                if (k_par >= 3'd1) p2 <= wf_q0;
+                                if (EXT != 0 && k_par >= 3'd2) p3 <= wf_q1;
+                            end
+                            default: if (EXT != 0 && k_par >= 3'd1) p3 <= wf_q0;
                         endcase
                         got <= got + k_par;
                         if (got + k_par == need) sq <= SQ_EXEC;
                         else begin
                             credit <= 1'b1; busy <= 7'd1;
+                        end
+                    end
+                    EX_POLY: if (EXT != 0) begin
+                        // 頂点の X と Y がそろうまで待つ。X だけなら先に取っておく（エミュレータの poly と同じ）
+                        credit <= 1'b0;
+                        if (pl_hx ? avail == 0 : avail < 4'd2) begin
+                            if (!pl_hx && avail == 4'd1) begin pl_x <= wf_q0; pl_hx <= 1'b1; end
+                            busy <= 7'd1;
+                        end else begin
+                            p0 <= pl_hx ? pl_x : wf_q0;
+                            p1 <= pl_hx ? wf_q0 : wf_q1;
+                            pl_hx <= 1'b0;
+                            pl_left <= pl_left - 16'd1;
+                            if (pl_stop) begin
+                                // 止まった後の頂点は読み捨てる（1 サイクル）
+                                busy <= 7'd1;
+                                if (pl_left == 16'd1) ex <= EX_DONE;
+                            end else begin
+                                pl_seg <= 1'b1;
+                                sq <= SQ_EXEC;
+                            end
                         end
                     end
                     EX_WPTN: begin
@@ -705,6 +802,14 @@ module acrtc_draw (
                         ex <= EX_XFER;
                         busy <= 7'd34 - {6'd0, credit};
                     end
+                    C_APLL: begin
+                        if (!pl_seg) begin
+                            // コマンドの段階：頂点の数を取る（cost 8）
+                            pl_stop <= 1'b0; pl_hx <= 1'b0; pl_left <= p0;
+                            if (p0 != 0) ex <= EX_POLY;
+                            busy <= 7'd8 - {6'd0, credit};
+                        end else if (pl_left != 0) ex <= EX_POLY;   // 頂点の段階：線は次の周期から
+                    end
                     default: ;
                 endcase
             end
@@ -722,10 +827,21 @@ module acrtc_draw (
                             ops_active <= 1'b1; sym <= 1'b0;
                         end
                     end
-                    C_ALINE: begin
+                    C_CPY, C_SCPY: begin
+                        // S＝0 は X を先に、S＝1 は Y を先に走査する。先は DSD の bit 2 が 1 なら Y を先に
+                        cs_cur <= {p0[7:0], p1[15:4]}; cs_row <= {p0[7:0], p1[15:4]};
+                        cs_in <= op[11] ? c_sy : c_sx; cs_out <= op[11] ? c_sx : c_sy;
+                        cd_cur <= rwp; cd_row <= rwp;
+                        cd_in <= op[10] ? c_dy : c_dx; cd_out <= op[10] ? c_dx : c_dy;
+                        rw_w <= op[11] ? w_h : w_w; rw_h <= op[11] ? w_w : w_h;
+                        rw_i <= 0; rw_j <= 0; cp_ph <= 1'b0;
+                        gm <= G_COPY; gen_done <= 1'b0;
+                        ops_active <= 1'b1; sym <= 1'b0;
+                    end
+                    C_ALINE, C_APLL: if (cmd == C_ALINE || pl_seg) begin
                         if (lmax == 0) begin
                             cpx <= p0; cpy <= p1;
-                            busy <= 7'd18 - {6'd0, credit};
+                            busy <= ((cmd == C_APLL) ? 7'd16 : 7'd18) - {6'd0, credit};
                         end else begin
                             lx <= cpx; ly <= cpy; lx1 <= p0; ly1 <= p1;
                             ladx <= adx; lady <= ady; ll <= lmax; lk <= 0; lxmaj <= e_xmaj;
@@ -765,7 +881,7 @@ module acrtc_draw (
             end
             SQ_EXEC3: begin
                 sq <= SQ_PRIME;
-                prod <= (cmd == C_CLR) ? rw_w * rw_h : rww * rhh;
+                prod <= (cmd == C_CLR || is_cpy) ? rw_w * rw_h : rww * rhh;
             end
             SQ_PRIME: begin
                 // cost を数に直し、最初の点が列に入るのを待つ
@@ -776,10 +892,23 @@ module acrtc_draw (
                             spare <= {20'd0, rw_h, 3'b000} + 40'd12 - cred;
                             dd <= {20'd0, rw_h, 3'b000} + 40'd12 - cred;
                         end
-                        C_ALINE: begin
+                        C_ALINE, C_APLL: begin
+                            // cost＝pcost·n＋18（APLL の頂点は＋16）
                             n_tot <= {22'd0, ll, 1'b0};
-                            spare <= (pcost6 ? {22'd0, ll, 1'b0} : 40'd0) + 40'd18 - cred;
-                            dd <= (pcost6 ? {22'd0, ll, 1'b0} : 40'd0) + 40'd18 - cred;
+                            spare <= (pcost6 ? {22'd0, ll, 1'b0} : 40'd0) + ((cmd == C_APLL) ? 40'd16 : 40'd18) - cred;
+                            dd <= (pcost6 ? {22'd0, ll, 1'b0} : 40'd0) + ((cmd == C_APLL) ? 40'd16 : 40'd18) - cred;
+                        end
+                        C_CPY: begin
+                            // cost＝(6x＋10)y＋12、メモリサイクルは語ごとに 2（読出し、書込み）
+                            n_tot <= {5'd0, prod, 1'b0};
+                            spare <= {5'd0, prod, 1'b0} + {20'd0, w_h, 3'b000} + {22'd0, w_h, 1'b0} + 40'd12 - cred;
+                            dd <= {5'd0, prod, 1'b0} + {20'd0, w_h, 3'b000} + {22'd0, w_h, 1'b0} + 40'd12 - cred;
+                        end
+                        C_SCPY: begin
+                            // メモリサイクルは語ごとに 3（元の読出し、先の読出し、書込み）
+                            n_tot <= {5'd0, prod, 1'b0} + {6'd0, prod};
+                            spare <= {20'd0, w_h, 3'b000} + {22'd0, w_h, 1'b0} + 40'd12 - cred;
+                            dd <= {20'd0, w_h, 3'b000} + {22'd0, w_h, 1'b0} + 40'd12 - cred;
                         end
                         C_AFRCT: begin
                             n_tot <= {5'd0, prod, 1'b0};
@@ -800,7 +929,20 @@ module acrtc_draw (
                         if (sym) ca <= ca - 4'sd2; else dd <= dd - n_tot;
                     end else begin
                         if (cmp_unknown) stalls <= stalls + 16'd1;
-                        if (!free_t) begin
+                        if (oq_v0 && oq_i0) begin
+                            // 描かない点：空きを待たない 2 tick を 2 回（読出しと書込みの長さ）
+                            if (!half) half <= 1'b1;
+                            else begin
+                                half <= 1'b0;
+                                phase <= !phase;
+                                if (sym) begin ca <= ca + 4'sd4; cb <= cb + {32'd0, sb}; end
+                                else dd <= dd + spare;
+                                if (phase) begin
+                                    oq_pop = 1'b1;
+                                    if (!oq_v1 && gen_done && !oq_push) ops_after = 1'b0;
+                                end
+                            end
+                        end else if (!free_t) begin
                             half <= 1'b0;
                         end else if (!half) begin
                             // メモリサイクルの 1 つめ：点なら語の読出しを頼む
@@ -817,6 +959,16 @@ module acrtc_draw (
                             phase <= 1'b1;
                             if (sym) begin ca <= ca + 4'sd4; cb <= cb + {32'd0, sb}; end
                             else dd <= dd + spare;
+                        end else if (oq_ro0) begin
+                            // 語の読出しのサイクルの終わり：値を sv に置く
+                            if (!rd_valid) stalls <= stalls + 16'd1;
+                            else begin
+                                half <= 1'b0;
+                                sv <= rd_data;
+                                oq_pop = 1'b1;
+                                dd <= dd + spare;
+                                if (!oq_v1 && gen_done && !oq_push) ops_after = 1'b0;
+                            end
                         end else if ((oq_rmw0 && !rd_valid) || mq_full) begin
                             stalls <= stalls + 16'd1;   // 読んだ値がまだ来ない：次の tick に
                         end else begin
@@ -859,7 +1011,8 @@ module acrtc_draw (
                 end else if (!rd_on0 && !wq_hit0 && !rq_v) begin
                     rq_v <= 1'b1; rq_a <= oq_a0; rq_ep <= epoch;
                 end
-            end else if (oq_v1 && oq_rmw1 && oq_a1 != oq_a0 && !(rb_v && rb_a == oq_a1) && !rd_on1) begin
+            end else if (oq_v1 && (oq_rmw1 || oq_ro1) && (oq_ro0 || oq_i0 || oq_a1 != oq_a0) &&
+                         !(rb_v && rb_a == oq_a1) && !rd_on1) begin
                 if (lw_v && lw_a == oq_a1) begin
                     rb_v <= 1'b1; rb_a <= oq_a1; rb_d <= lw_d;
                 end else if (!wq_hit1 && !rq_v) begin
@@ -872,20 +1025,26 @@ module acrtc_draw (
         // ---- 点・語の列
         if (oq_pop && oq_push) begin
             if (oq_v1) begin
-                oq_rmw0 <= oq_rmw1; oq_a0 <= oq_a1; oq_m0 <= oq_m1; oq_d0 <= oq_d1; oq_o0 <= oq_o1;
-                oq_v1 <= 1'b1; oq_rmw1 <= oq_prmw; oq_a1 <= oq_pa; oq_m1 <= oq_pm; oq_d1 <= oq_pd; oq_o1 <= oq_po;
+                oq_rmw0 <= oq_rmw1; oq_ro0 <= oq_ro1; oq_s0 <= oq_s1; oq_i0 <= oq_i1;
+                oq_a0 <= oq_a1; oq_m0 <= oq_m1; oq_d0 <= oq_d1; oq_o0 <= oq_o1;
+                oq_v1 <= 1'b1; oq_rmw1 <= oq_prmw; oq_ro1 <= oq_pro; oq_s1 <= oq_ps; oq_i1 <= oq_pid;
+                oq_a1 <= oq_pa; oq_m1 <= oq_pm; oq_d1 <= oq_pd; oq_o1 <= oq_po;
             end else begin
-                oq_rmw0 <= oq_prmw; oq_a0 <= oq_pa; oq_m0 <= oq_pm; oq_d0 <= oq_pd; oq_o0 <= oq_po;
+                oq_rmw0 <= oq_prmw; oq_ro0 <= oq_pro; oq_s0 <= oq_ps; oq_i0 <= oq_pid;
+                oq_a0 <= oq_pa; oq_m0 <= oq_pm; oq_d0 <= oq_pd; oq_o0 <= oq_po;
             end
         end else if (oq_pop) begin
             oq_v0 <= oq_v1;
-            oq_rmw0 <= oq_rmw1; oq_a0 <= oq_a1; oq_m0 <= oq_m1; oq_d0 <= oq_d1; oq_o0 <= oq_o1;
+            oq_rmw0 <= oq_rmw1; oq_ro0 <= oq_ro1; oq_s0 <= oq_s1; oq_i0 <= oq_i1;
+            oq_a0 <= oq_a1; oq_m0 <= oq_m1; oq_d0 <= oq_d1; oq_o0 <= oq_o1;
             oq_v1 <= 1'b0;
         end else if (oq_push) begin
             if (!oq_v0) begin
-                oq_v0 <= 1'b1; oq_rmw0 <= oq_prmw; oq_a0 <= oq_pa; oq_m0 <= oq_pm; oq_d0 <= oq_pd; oq_o0 <= oq_po;
+                oq_v0 <= 1'b1; oq_rmw0 <= oq_prmw; oq_ro0 <= oq_pro; oq_s0 <= oq_ps; oq_i0 <= oq_pid;
+                oq_a0 <= oq_pa; oq_m0 <= oq_pm; oq_d0 <= oq_pd; oq_o0 <= oq_po;
             end else begin
-                oq_v1 <= 1'b1; oq_rmw1 <= oq_prmw; oq_a1 <= oq_pa; oq_m1 <= oq_pm; oq_d1 <= oq_pd; oq_o1 <= oq_po;
+                oq_v1 <= 1'b1; oq_rmw1 <= oq_prmw; oq_ro1 <= oq_pro; oq_s1 <= oq_ps; oq_i1 <= oq_pid;
+                oq_a1 <= oq_pa; oq_m1 <= oq_pm; oq_d1 <= oq_pd; oq_o1 <= oq_po;
             end
         end
 
@@ -919,7 +1078,7 @@ module acrtc_draw (
         if (rst) begin
             sq <= SQ_WAIT; ex <= EX_IDLE; busy <= 0;
             ops_active <= 1'b0; half <= 1'b0; phase <= 1'b0; sym <= 1'b0;
-            gm <= G_NONE; gen_done <= 1'b1; gph <= 2'd0; q_run <= 1'b0;
+            gm <= G_NONE; gen_done <= 1'b1; gph <= 2'd0; q_run <= 1'b0; pl_hx <= 1'b0; pl_seg <= 1'b0;
             oq_v0 <= 1'b0; oq_v1 <= 1'b0;
             rd_valid <= 1'b0; rq_v <= 1'b0; rb_v <= 1'b0;
             epoch <= ~epoch;          // 頼んである読出しの答えは捨てる（書込みは済ませる）

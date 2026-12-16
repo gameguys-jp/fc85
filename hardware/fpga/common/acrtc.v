@@ -15,7 +15,9 @@
 // 表示の写しにも渡す（acrtc_disp.v。順に頼むので、あとの先読みは書いた値を読む）。
 `default_nettype none
 
-module acrtc (
+module acrtc #(
+    parameter integer DRAW_EXT = 1     // 描画の CPY・SCPY・APLL を置く（acrtc_draw.v の EXT）
+) (
     input  wire        clk,
     input  wire        prstn,
     input  wire        tick,          // 2CLK
@@ -104,11 +106,11 @@ module acrtc (
     wire [15:0] pq_addr;
     wire pq_hit;
 
-    acrtc_draw draw (
+    acrtc_draw #(.EXT(DRAW_EXT)) draw (
         .clk(clk), .rst(abort | ~prstn), .run(run), .ov(ov), .free(free), .ccr(ccr),
         .mw0(mwr0), .mw1(mw1d), .mw2(mwr2), .mw3(mwr3),
         .wf_n(wf_n), .wf_q0(wf[wf_rd]), .wf_q1(wf[wf_rd + 3'd1]), .wf_q2(wf[wf_rd + 3'd2]),
-        .wf_q3(wf[wf_rd + 3'd3]), .wf_take(d_take),
+        .wf_q3(wf[wf_rd + 3'd3]), .wf_q4(wf[wf_rd + 3'd4]), .wf_take(d_take),
         .set_ced(d_ced), .clr_ced(d_ced_clr), .set_ard(d_ard), .set_cer(d_cer),
         .m_req(d_req), .m_we(d_we), .m_addr(d_addr), .m_wdata(d_wdata), .m_ack(d_ack), .m_rdata(d_rdata),
         .mirror_we(mirror_we), .mirror_addr(mirror_addr), .mirror_data(mirror_data),

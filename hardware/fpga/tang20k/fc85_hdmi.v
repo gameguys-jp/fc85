@@ -12,7 +12,8 @@
 
 module fc85_hdmi #(
     parameter integer ROM_AW = 13,
-    parameter integer CART_AW = 0      // カートリッジ（0 は差していない。fc85_host.v）
+    parameter integer CART_AW = 0,     // カートリッジ（0 は差していない。fc85_host.v）
+    parameter integer DRAW_EXT = 1     // 描画の CPY・SCPY・APLL を置く（acrtc_draw.v。20K の組立てでは 0）
 ) (
     input  wire        clk,             // 27 MHz
     output wire [5:0]  led,
@@ -132,7 +133,7 @@ module fc85_hdmi #(
         .clk(sys), .cpu_rise(cpu_rise), .tick(tick), .phase(nco), .sel(~win_n[0]), .asn(asn), .udsn(udsn),
         .ldsn(ldsn), .rw(rw), .t1(acc_t1), .wr(acc_wr), .rd(acc_rd), .dtackn(ac_dtkn)
     );
-    acrtc ac (
+    acrtc #(.DRAW_EXT(DRAW_EXT)) ac (
         .clk(sys), .prstn(prstn), .tick(tick), .la(nco != 12'd2816 - 12'd315),
         .acc_t1(acc_t1), .acc_wr(acc_wr), .acc_rd(acc_rd), .a1(a[1]), .rw(rw), .din(dout),
         .rdata(ac_rdata),

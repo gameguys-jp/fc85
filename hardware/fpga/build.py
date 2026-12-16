@@ -94,6 +94,8 @@ DESIGNS = {
         "data": FX68K_DATA,
         "roms": [ROM_BOOT, ROM_CHAR],
         "cart": True,
+        # 20K に収めるため、描画の CPY・SCPY・APLL を外す（模擬の sim.py は外さない。DR-238）
+        "params": [("DRAW_EXT", 0)],
         "freq": 48,
     },
     # 68000 だけを合成して大きさを見る（--synth）
@@ -219,7 +221,7 @@ def synth(name, cart=None):
         shutil.rmtree(src)
     names = stage(d["sources"], src)
     stage(d.get("data", []), src)
-    params = [p for p in (make_rom(r, src) for r in roms(name, cart)) if p]
+    params = [p for p in (make_rom(r, src) for r in roms(name, cart)) if p] + d.get("params", [])
     out = os.path.join(work, name)
     # SystemVerilog の外部のコード（.sv）は slang で、自作の .v は Yosys の読込みで読む（Gowin の部品を
     # 黒箱のまま置けるのは Yosys の読込みだけ）。.v は .sv の部品を使ってよいので、.sv を先に読む

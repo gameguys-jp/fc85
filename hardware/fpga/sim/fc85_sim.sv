@@ -41,8 +41,9 @@ module fc85_sim #(
 
     // 描画の stalls を理由ごとに数える（acrtc_draw.v の数える所と同じ条件）：
     //   so 次の ov までに tick の処理が済まない、sc CRCL の点の数が分からないまま比べた、
-    //   sg 点の生成が間に合わない、sr 読んだ値か頼みの列の空きが間に合わない
-    integer so = 0, sc = 0, sg = 0, sr = 0;
+    //   sg 点の生成が間に合わない、sr 読んだ値か頼みの列の空きが間に合わない、sv CPY・SCPY の元の語の値が
+    //   間に合わない（どれもフレーム 1 からの和）
+    integer so = 0, sc = 0, sg = 0, sr = 0, sv = 0;
     integer sf = 0;                  // sr のうち頼みの列が満ちていたもの
     wire [2:0] dsq = dut.ac.draw.sq;
     always @(posedge clk) begin
@@ -50,7 +51,9 @@ module fc85_sim #(
         if (dsq == 3'd6 && dut.ac.draw.ops_active && !dut.ac.draw.gap_now) begin
             if (dut.ac.draw.cmp_unknown) sc = sc + 1;
             if (dut.ac.draw.free_t && !dut.ac.draw.half && !dut.ac.draw.oq_v0 && !dut.ac.draw.gen_done) sg = sg + 1;
-            if (dut.ac.draw.free_t && dut.ac.draw.half && !(dut.ac.draw.oq_rmw0 && !dut.ac.draw.phase) &&
+            if (dut.ac.draw.free_t && dut.ac.draw.half && dut.ac.draw.oq_ro0 && !dut.ac.draw.rd_valid) sv = sv + 1;
+            if (dut.ac.draw.free_t && dut.ac.draw.half && !dut.ac.draw.oq_ro0 &&
+                !(dut.ac.draw.oq_rmw0 && !dut.ac.draw.phase) &&
                 ((dut.ac.draw.oq_rmw0 && !dut.ac.draw.rd_valid) || dut.ac.draw.mq_full)) begin
                 sr = sr + 1;
                 if (dut.ac.draw.mq_full) sf = sf + 1;
@@ -162,9 +165,9 @@ module fc85_sim #(
 
     always @(posedge clk) begin
         if (dut.frame_end) begin
-            $display("F %0d C %08x L %0d K %0d W %0d S %0d B %0d P %06x  so %0d sc %0d sg %0d sr %0d sf %0d vmax %0d",
+            $display("F %0d C %08x L %0d K %0d W %0d S %0d B %0d P %06x  so %0d sc %0d sg %0d sr %0d sf %0d sv %0d vmax %0d",
                      dut.frames, dut.crc, dut.late, dut.cmds, dut.vwrites, dut.stalls, dut.berr, dut.pc,
-                     so, sc, sg, sr, sf, vmax);
+                     so, sc, sg, sr, sf, sv, vmax);
             $display("    SDRAM：68000 %0d、描画の読出し %0d、書込み %0d、先読み %0d、busy %0d 周期", nc, ndr, ndw, npf,
                      nbusy);
             nc = 0; ndr = 0; ndw = 0; npf = 0; nbusy = 0;
