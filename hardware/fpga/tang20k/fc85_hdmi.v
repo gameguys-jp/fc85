@@ -11,7 +11,8 @@
 `default_nettype none
 
 module fc85_hdmi #(
-    parameter integer ROM_AW = 13
+    parameter integer ROM_AW = 13,
+    parameter integer CART_AW = 0      // カートリッジ（0 は差していない。fc85_host.v）
 ) (
     input  wire        clk,             // 27 MHz
     output wire [5:0]  led,
@@ -97,7 +98,7 @@ module fc85_hdmi #(
     reg [15:0] io_rdata;
     wire iodtkn, iovpan;
     wire [7:1] irqn;
-    fc85_host #(.ROM_AW(ROM_AW)) host (
+    fc85_host #(.ROM_AW(ROM_AW), .CART_AW(CART_AW)) host (
         .clk(sys), .por(por), .en16(en16), .hsync(hsync_la),
         .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .dout(dout), .fc(fc), .win_n(win_n),
         .cpu_rise(cpu_rise), .q0(q0), .t0(t0), .run(run), .resn(resn), .prstn(prstn), .io_rdata(io_rdata),
@@ -114,17 +115,18 @@ module fc85_hdmi #(
     wire [7:1] stub_irqn;
     wire midi_stb;
     wire [7:0] midi_byte;
-    io_stub #(.STUB_VIDEO(0)) io (
+    io_stub #(.STUB_VIDEO(0), .CART(CART_AW != 0)) io (
         .clk(sys), .prstn(prstn), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn),
         .rw(rw), .din(dout), .win_n(win_n), .rdata(stub_rdata), .iodtkn(stub_dtkn), .iovpan(iovpan), .irqn(stub_irqn),
         .hsync(), .vblank(), .line(), .midi_stb(midi_stb), .midi_byte(midi_byte),
         .pal_writes(), .pal_idx(4'd0), .pal_rgb()
     );
 
-    wire str, ov, disp1, fetch;
+    wire str, ov, disp1, disp2, cud, fetch, attr_we, attr_blink1;
     wire [8:0] dot, raster;
     wire [15:0] fword, late, cmds, vwrites, stalls, dbg;
-    wire [1:0] hsd;
+    wire [3:0] attr_hz;
+    wire [1:0] attr_sda;
     wire acc_t1, acc_wr, acc_rd;
     acrtc_cpu acpu (
         .clk(sys), .cpu_rise(cpu_rise), .tick(tick), .phase(nco), .sel(~win_n[0]), .asn(asn), .udsn(udsn),
@@ -134,8 +136,9 @@ module fc85_hdmi #(
         .clk(sys), .prstn(prstn), .tick(tick), .la(nco != 12'd2816 - 12'd315),
         .acc_t1(acc_t1), .acc_wr(acc_wr), .acc_rd(acc_rd), .a1(a[1]), .rw(rw), .din(dout),
         .rdata(ac_rdata),
-        .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .fetch(fetch), .fword(fword),
-        .hsd(hsd), .hsync_n(hsync_n), .hsync_la(hsync_la), .vsync_n(vsync_n), .late(late),
+        .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .disp2(disp2), .cud(cud),
+        .fetch(fetch), .fword(fword), .attr_we(attr_we), .attr_blink1(attr_blink1), .attr_hz(attr_hz),
+        .attr_sda(attr_sda), .hsync_n(hsync_n), .hsync_la(hsync_la), .vsync_n(vsync_n), .late(late),
         .v_req(v_req), .v_we(v_we), .v_addr(v_addr), .v_wdata(v_wdata), .v_ack(v_ack), .v_rdata(s_rdata),
         .cmds(cmds), .vwrites(vwrites), .stalls(stalls), .dbg(dbg)
     );
@@ -150,8 +153,9 @@ module fc85_hdmi #(
         .clk(sys), .prstn(prstn), .en16(en16), .cpu_rise(cpu_rise), .q0(q0), .hsync(hsync_la),
         .sel(~win_n[7]), .wa(a[11:1]), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .din(dout),
         .rdata(vo_rdata), .dtackn(vo_dtkn), .irqn6(vo_irqn6),
-        .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .fetch(fetch), .fword(fword),
-        .hsd(hsd),
+        .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .disp2(disp2), .cud(cud),
+        .fetch(fetch), .fword(fword), .attr_we(attr_we), .attr_blink1(attr_blink1), .attr_hz(attr_hz),
+        .attr_sda(attr_sda),
         .px_we(px_we), .px_x(px_x), .px_y(px_y), .px_idx(px_idx),
         .pal_we(pal_we), .pal_line(pal_line), .pal_idx(pal_idx), .pal_rgb(pal_rgb),
         .crc(crc), .frames(frames), .frame_end(frame_end), .pal_writes(pal_writes)

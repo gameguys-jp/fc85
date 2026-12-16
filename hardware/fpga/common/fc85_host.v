@@ -13,13 +13,17 @@
 //   リフレッシュは mem_ref_ok の周期にだけ置かせ、読出しと重ならないようにする（DR-231、LOG-89）。
 //   書込みは UDS・LDS を見て出し、終わりを待たない。
 // - Boot ROM は 2^ROM_AW 語だけをブロック RAM に置き、その先は消した EPROM と同じ FFFF を読む。
-// - カートリッジは差していない（CARTPN＝1）。ACRTC・DOC のブリッジの時間切れの線（BRGN）は 1。
+// - カートリッジ：CART_AW が 0 なら差していない（CARTPN＝1）。1 以上なら差してあり（CARTPN＝0）、2^CART_AW 語を
+//   ブロック RAM に置き、その先の窓は FFFF を読む（エミュレータの console.rs と同じ）。書込みは捨てる。
+// - ACRTC・DOC のブリッジの時間切れの線（BRGN）は 1。
 `default_nettype none
 
 module fc85_host #(
     parameter integer ROM_AW = 13,
     parameter ROM_HEX = "boot_rom.hex",
-    parameter CROM_HEX = "char_rom.hex"
+    parameter CROM_HEX = "char_rom.hex",
+    parameter integer CART_AW = 0,
+    parameter CART_HEX = "cart_rom.hex"
 ) (
     input  wire        clk,        // 48 MHz
     input  wire        por,        // 電源投入のリセット（High の間）
@@ -150,7 +154,7 @@ module fc85_host #(
         .ROMN(romn), .CROMN(cromn), .RAMN(ramn), .STGN(stgn), .CARTN(cartn), .IOAN(ioan), .PRGSN(prgsn),
         .IACKN(iackn));
     hb_adec1 u4 (
-        .ROMN(romn), .CROMN(cromn), .CARTN(cartn), .CARTPN(1'b1), .ASN(asn), .RW(rw), .STGN(stgn),
+        .ROMN(romn), .CROMN(cromn), .CARTN(cartn), .CARTPN(CART_AW == 0), .ASN(asn), .RW(rw), .STGN(stgn),
         .W1N(w1n), .ROEN(roen), .CRDN(crdn), .SOEN(soen), .CROEN(croen));
     genvar k;
     generate
@@ -217,6 +221,24 @@ module fc85_host #(
     reg [7:0] crom_q = 8'hFF;
     always @(posedge clk) crom_q <= crom[a[15:1]];
 
+    // カートリッジ（語）。2^CART_AW 語より先は FFFF
+    wire [15:0] cart_q;
+    generate
+        if (CART_AW > 0) begin : cart
+            reg [15:0] m [0:(1 << CART_AW) - 1];
+            initial $readmemh(CART_HEX, m);
+            reg [15:0] raw = 16'hFFFF;
+            reg hi = 1'b0;
+            always @(posedge clk) begin
+                raw <= m[a[CART_AW:1]];
+                hi <= |(a[19:1] >> CART_AW);
+            end
+            assign cart_q = hi ? 16'hFFFF : raw;
+        end else begin : nocart
+            assign cart_q = 16'hFFFF;
+        end
+    endgenerate
+
     // Main RAM・Staging RAM（SDRAM。語の番地は A22–A1）。読出しは AS を見た周期、書込みは UDS・LDS を見た
     // 周期に頼みを作り、SDRAM が空いていればすぐ渡す。SDRAM のリフレッシュは、AS が High のまま CPU の
     // 立上りを過ぎた直後の 1 周期だけ許す（次に AS が下がるのは早くて 6 周期後で、リフレッシュはその前に済む）
@@ -266,6 +288,7 @@ module fc85_host #(
     always @(posedge clk)
         if (!romn) idata <= rom_q;
         else if (!cromn) idata <= {crom_q, 8'hFF};
+        else if (!cartn && CART_AW > 0) idata <= cart_q;
         else if (mem_sel) idata <= (mem_ack && rd_wait) ? mem_rdata : mem_q;
         else if (!ioan) idata <= io_rdata;
         else idata <= 16'hFFFF;

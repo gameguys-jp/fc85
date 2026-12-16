@@ -8,7 +8,8 @@
 `default_nettype none
 
 module fc85_sim #(
-    parameter integer ROM_AW = 13
+    parameter integer ROM_AW = 13,
+    parameter integer CART_AW = 0
 );
     reg clk = 1'b0;
     always #10 clk = ~clk;
@@ -22,7 +23,7 @@ module fc85_sim #(
     wire uart_tx, tmds_clk_p, tmds_clk_n;
     wire [2:0] tmds_d_p, tmds_d_n;
 
-    fc85_hdmi #(.ROM_AW(ROM_AW)) dut (
+    fc85_hdmi #(.ROM_AW(ROM_AW), .CART_AW(CART_AW)) dut (
         .clk(clk), .led(led), .uart_tx(uart_tx),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .O_sdram_clk(sclk), .O_sdram_cke(cke), .O_sdram_cs_n(cs_n), .O_sdram_cas_n(cas_n),

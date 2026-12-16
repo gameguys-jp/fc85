@@ -1,8 +1,8 @@
 //! フレームごとの画面の CRC：FPGA 版（hardware/fpga、docs/impl/fpga.md）が USB シリアルに出す値と突き合わせる。
-//! Boot ROM と文字 ROM だけ（カートリッジも DOC 子基板もなし）で動かし、表示の範囲 256×192 の色（0RGB の 12 bit
-//! を 16 bit の語にしたもの）を、左上から 1 ラインずつ CRC-32（多項式 04C11DB7、上の bit から、初めは FFFFFFFF、
-//! 反転なし）にかけ、フレームの番号とともに出す。FPGA の common/frame_crc.v と同じ数え方。リポジトリの根で
-//! `cargo run --release --manifest-path emulator/Cargo.toml -p fc85-api --example frame_crc -- [フレーム数]`
+//! Boot ROM と文字 ROM（と、与えればカートリッジ。DOC 子基板はなし）で動かし、表示の範囲 256×192 の色（0RGB の
+//! 12 bit を 16 bit の語にしたもの）を、左上から 1 ラインずつ CRC-32（多項式 04C11DB7、上の bit から、初めは
+//! FFFFFFFF、反転なし）にかけ、フレームの番号とともに出す。FPGA の common/frame_crc.v と同じ数え方。リポジトリの根で
+//! `cargo run --release --manifest-path emulator/Cargo.toml -p fc85-api --example frame_crc -- [フレーム数] [カートリッジ]`
 use fc85_api::{Area, Config, Machine};
 
 fn crc_word(mut c: u32, d: u16) -> u32 {
@@ -24,10 +24,13 @@ fn main() {
     let boot = std::fs::read("firmware/boot/build/boot.bin").expect("firmware/boot/build/boot.bin");
     let chars =
         std::fs::read("firmware/charrom/build/char.bin").expect("firmware/charrom/build/char.bin");
+    let cart = std::env::args()
+        .nth(2)
+        .map(|p| std::fs::read(&p).unwrap_or_else(|e| panic!("{p}：{e}")));
     let config = Config {
         boot: Some(boot),
         chars: Some(chars),
-        cart: None,
+        cart,
         doc: false,
         bends: vec![],
         line: true,

@@ -17,7 +17,6 @@ module acrtc_tb;
     wire [15:0] rdata, fword, late, cmds, vwrites, stalls;
     wire str, ov, disp1, fetch, hsync_n, vsync_n;
     wire [8:0] dot, raster;
-    wire [1:0] hsd;
     wire v_req, v_we;
     wire [15:0] v_addr, v_wdata;
     reg v_ack = 1'b0;
@@ -27,8 +26,9 @@ module acrtc_tb;
         .clk(clk), .prstn(1'b1), .tick(tick), .la(1'b1),
         .acc_t1(acc_t1), .acc_wr(acc_wr), .acc_rd(1'b0), .a1(a1), .rw(rw), .din(din),
         .rdata(rdata),
-        .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .fetch(fetch), .fword(fword),
-        .hsd(hsd), .hsync_n(hsync_n), .hsync_la(), .vsync_n(vsync_n), .late(late),
+        .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .disp2(), .cud(), .fetch(fetch),
+        .fword(fword), .attr_we(), .attr_blink1(), .attr_hz(), .attr_sda(),
+        .hsync_n(hsync_n), .hsync_la(), .vsync_n(vsync_n), .late(late),
         .v_req(v_req), .v_we(v_we), .v_addr(v_addr), .v_wdata(v_wdata), .v_ack(v_ack), .v_rdata(v_rdata),
         .cmds(cmds), .vwrites(vwrites), .stalls(stalls)
     );

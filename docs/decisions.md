@@ -2366,3 +2366,13 @@
 | 理由 | fx68k はダイから起こしたマイクロコードで動き、バスサイクルの順はそこから決まる。SST はエミュレータで作ったデータ（台帳の資料一覧）。DB85 の付録の 68000S の修正「RTE・RTR の 2〜4 番目のバスサイクルでバスエラーが起きると PC が失われる」（台帳 §2.6）も、1 番目が SR で 2・3 番目が PC の読出しなら筋が通る（推定） |
 | 却下した案 | SST の順のまま、FPGA の比べ方で入れ替えを許す（実機の順でない方を基準に残す）。IACK を LDS だけの読出しのまま記録する（台帳の M68 の記述と合わない） |
 | 影響 | emulator/crates/chips/src/hd68000.rs、emulator/crates/board/tests/hostbus_trace.rs、hardware/fpga/sim.py、docs/impl/emulator.md §03・§04（SST の照合は替えた後に測っていない）、OI-146、LOG-94 |
+
+## DR-237　FPGA 版の HD63484 に表示の残りを足し、カートリッジを載せる。点滅は点滅ごとの数えにする
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-16 |
+| 決定 | エージェントが決めた（SAMPLE 4 を FPGA で動かし、表示をエミュレータと突き合わせるため。要見直し）[P]。(1) カートリッジ：`build.py <設計> --cart <ROM>` と `sim.py --cart <ROM>` で、ROM をブロック RAM に入れて $400000 からの窓に置く（`fc85_host.v` の CART_AW、解読の CARTPN）。仮の周辺は INPUT_IRQ_STATUS の bit 4（カートリッジがある）を立てる。エミュレータの例 `frame_crc` と試験 `hostbus_trace`（筋書き bios、環境変数 FC85_HOSTBUS_BIOS_CART）も同じ ROM を差せる。(2) 表示（`acrtc_disp.v`）：エミュレータの plan_raster・display_tick のとおりに、上・基本・下画面、ウィンドウ、基本画面の縦横のズーム、DSK・CSK、DSP、グラフィックと十字のカーソル、点滅、属性（BLINK1、HZ、SDA）を作る。表示の側のレジスタ（r82〜rEA）は acrtc_disp.v が t1 の時点で持つ。ラインの長さとラスタの数は、そのラスタの計画の値で比べる。番地の割り算と掛け算は 1 周期に 1 bit で、ラスタの頭から 12〜24 周期で済む。ウィンドウの語は、背景とは別の写し（ブロック RAM）に先に読む。GAI≠0 とブロックカーソルは作らない。(3) 出力段（`video_out.v`）：属性のラッチ、HZ の横のズーム（74LS169）、DISP2、CUD の番号の反転、BLINK1 で bit 3 を落とすこと。HDMI の写しには、DISP1・DISP2 の外を 0 番で書く。(4) 先読みと描画の書込みの順：写しの語ごとの「描画が書いた」印（128 語×2）をやめる。描画の書込みが SDRAM の前の列（`acrtc_draw.v`）に残っている語は読みに行かず、頼んでから答えまでに描画が書いた語の答えは捨てる。(5) 点滅（エミュレータ）：電源投入からのフィールドの数の剰余をやめ、カーソル・BLINK1・BLINK2 がそれぞれ数えを持つ。4 フィールドごとに、そのときの ON＋OFF の長さで 1 進めて 0 に戻し、数え≦on の間を ON とする [V]。長さを変えない間は、周期と ON・OFF の長さは前と同じで、位相だけが変わりうる。(6) 結果：板ごとの模擬で、SAMPLE 4 の 300 フレームの CRC が全部一致し、128,732 のバスサイクルが時刻と待ちまで一致した。BIOS だけの 300 フレームも、CRC と 2,140,214 のバスサイクルが前と同じに一致した。組んだものは LUT4 15,130/20,736、ALU 3,864、ブロック RAM 44/46、最高 65.2 MHz（48 MHz の側） |
+| 理由 | 表示の読出しのサイクルの数で、描画がバスを使える点が変わる。SAMPLE 4 では、ウィンドウと下画面がないと FPGA の描画が早く進み、11,329 番目のバスサイクルで、エミュレータでは満杯の書込み FIFO が FPGA では空になっていた（LOG-95）。点滅の剰余は、m＝4〜32 のどれでも引けるように 29 個のカウンタか割り算が要り、実機の回路にありそうにない（資料は数え方を書かない）。点滅ごとの数えなら、カウンタと比較器が 1 つずつで作れる |
+| 却下した案 | 20K では表示の機能を一部だけにする（20K で確かめた HDL を 138K でそのまま使えなくなる）。剰余のまま m ごとのカウンタを FPGA に置く（約 450 LUT。最初の組立てで配置が通らなかった一因）。語ごとの印を残す（約 500 LUT） |
+| 影響 | hardware/fpga/common/（acrtc.v、acrtc_disp.v、acrtc_draw.v、acrtc_tb.v、fc85_host.v、io_stub.v、video_out.v）、hardware/fpga/tang20k/fc85_hdmi.v、hardware/fpga/sim/fc85_sim.sv、hardware/fpga/build.py、hardware/fpga/sim.py、emulator/crates/chips/src/hd63484.rs、emulator/crates/api/examples/frame_crc.rs、emulator/crates/board/tests/hostbus_trace.rs、docs/impl/fpga.md §02〜§04、docs/impl/emulator.md §03、OI-143、OI-145、LOG-95 |

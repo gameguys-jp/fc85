@@ -6,6 +6,7 @@
   py hardware/fpga/sim.py [フレーム数] --emu    エミュレータの例 frame_crc とも突き合わせる
   py hardware/fpga/sim.py [フレーム数] --bus    68000 のバスサイクルを、エミュレータの試験 hostbus_trace の
                                                  記録（筋書き bios）と時刻・待ちまで突き合わせる
+  --cart <イメージ> でカートリッジを差す（模擬とエミュレータの両方）。
 
 ソースは build.py の fc85_hdmi と同じものを同じ直しで写し、Gowin の部品と HDMI の側は sim/sim_stubs.v に、
 SDRAM は模型（sim/sdram_chip.v）に替える。top は sim/fc85_sim.sv。道具は OSS CAD Suite の Verilator と、
@@ -34,12 +35,14 @@ def verilator_env():
     return e
 
 
-def compile_sim():
+def compile_sim(cart=None):
     """写して Verilator で組む。実行ファイルの道と、動かすフォルダを返す。"""
     src = os.path.join(SIM, "src")
     names = build.stage(SOURCES, src)
     build.stage(build.DESIGNS["fc85_hdmi"].get("data", []), src)
-    params = [p for p in (build.make_rom(r, src) for r in build.DESIGNS["fc85_hdmi"]["roms"]) if p]
+    params = [p for p in (build.make_rom(r, src) for r in build.roms("fc85_hdmi", cart)) if p]
+    if not cart:
+        params.append(("CART_AW", 0))
     obj = os.path.join(SIM, "obj_dir")
     args = [build.tool("verilator_bin"), "--binary", "--timing", "-j", "0", "--top-module", "fc85_sim",
             "-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-TIMESCALEMOD", "-Wno-MULTIDRIVEN",
@@ -58,8 +61,8 @@ def compile_sim():
     return exe, src
 
 
-def run_sim(frames, plus=()):
-    exe, src = compile_sim()
+def run_sim(frames, plus=(), cart=None):
+    exe, src = compile_sim(cart)
     r = subprocess.run([exe, f"+frames={frames}"] + [f"+{p}" for p in plus], cwd=src, env=verilator_env(),
                        capture_output=True,
                        encoding="utf-8", errors="replace")
@@ -69,21 +72,24 @@ def run_sim(frames, plus=()):
     return lines
 
 
-def emu_crcs(frames):
+def emu_crcs(frames, cart=None):
     r = subprocess.run(["cargo", "run", "--release", "-q", "--manifest-path",
                         os.path.join(build.ROOT, "emulator", "Cargo.toml"), "-p", "fc85-api",
-                        "--example", "frame_crc", "--", str(frames)],
+                        "--example", "frame_crc", "--", str(frames)] + ([os.path.abspath(cart)] if cart else []),
                        cwd=build.ROOT, capture_output=True, text=True, check=True)
     return [ln.split()[1] for ln in r.stdout.splitlines() if ln.strip()]
 
 
-def emu_bus_trace(frames):
+def emu_bus_trace(frames, cart=None):
     """エミュレータの試験 hostbus_trace を回し、筋書き bios の記録の道を返す（数秒）。bios は模擬より 1 フレーム
-    長く記録する（FPGA のフレーム n はエミュレータのフレーム n−1）。"""
+    長く記録する（FPGA のフレーム n はエミュレータのフレーム n−1）。cart があれば、bios でカートリッジを差す。"""
     out = os.path.join(SIM, "htrace")
     os.makedirs(out, exist_ok=True)
     env = dict(os.environ, FC85_HOSTBUS_TRACE=out, FC85_HOSTBUS_BIOS_FRAMES=str(frames + 1))
     env.pop("FC85_HOSTBUS_QUICK", None)
+    env.pop("FC85_HOSTBUS_BIOS_CART", None)
+    if cart:
+        env["FC85_HOSTBUS_BIOS_CART"] = os.path.abspath(cart)
     subprocess.run(["cargo", "test", "--release", "-q", "-p", "fc85-board", "--test", "hostbus_trace"],
                    cwd=os.path.join(build.ROOT, "emulator"), env=env, check=True, capture_output=True)
     return os.path.join(out, "bios.trace")
@@ -154,16 +160,17 @@ def main(argv=None):
     ap.add_argument("--vlog", action="store_true", help="描画が VRAM に書いた語を build/sim/src/vlog.txt に出す")
     ap.add_argument("--btrace", action="store_true", help="68000 のバスサイクルを build/sim/src/btrace.txt に出す")
     ap.add_argument("--bus", action="store_true", help="バスサイクルをエミュレータの記録と突き合わせる（--btrace を含む）")
+    ap.add_argument("--cart", help="カートリッジのイメージを差す（例 sdk/samples/video/build/video.bin）")
     a = ap.parse_args(argv)
     try:
-        lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []))
+        lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []), a.cart)
     except build.BuildError as e:
         print(e, file=sys.stderr)
         return 1
     for ln in lines:
         print(ln)
     if a.emu:
-        emu = emu_crcs(a.frames + 60)
+        emu = emu_crcs(a.frames + 60, a.cart)
         hdl = [ln.split()[3] for ln in lines if ln.startswith("F ")]
         # FPGA のフレーム n（1 から）の CRC は、エミュレータのフレーム n−1（0 から）のもの
         same = [i for i, c in enumerate(hdl) if i < len(emu) and emu[i] == c]
@@ -171,7 +178,7 @@ def main(argv=None):
         print(f"エミュレータの CRC と一致したフレーム：{len(same)}/{len(hdl)}" +
               (f"（最初に違うのは FPGA のフレーム {bad + 1}）" if bad is not None else ""))
     if a.bus:
-        compare_bus(emu_bus_trace(a.frames), os.path.join(SIM, "src", "btrace.txt"))
+        compare_bus(emu_bus_trace(a.frames, a.cart), os.path.join(SIM, "src", "btrace.txt"))
     return 0
 
 

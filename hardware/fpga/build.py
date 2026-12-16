@@ -42,6 +42,11 @@ ROM_BOOT = {"src": "firmware/boot/build/boot.bin", "hex": "boot_rom.hex", "width
 ROM_CHAR = {"src": "firmware/charrom/build/char.bin", "hex": "char_rom.hex", "width": 8,
             "make": "py firmware/charrom/build.py"}
 
+
+def cart_rom(path):
+    """カートリッジのイメージ（--cart）。リポジトリの根からの道か、絶対の道。"""
+    return {"src": path, "hex": "cart_rom.hex", "width": 16, "param": "CART_AW", "make": "サンプルの build.py"}
+
 DESIGNS = {
     # HDMI に試験の絵を出す（720×480p）
     "hdmi_test": {
@@ -88,6 +93,7 @@ DESIGNS = {
                             "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/tang20k/fc85_hdmi.v"],
         "data": FX68K_DATA,
         "roms": [ROM_BOOT, ROM_CHAR],
+        "cart": True,
         "freq": 48,
     },
     # 68000 だけを合成して大きさを見る（--synth）
@@ -196,7 +202,15 @@ def make_rom(rom, dst):
     return param
 
 
-def synth(name):
+def roms(name, cart=None):
+    """設計の ROM の列。cart があれば、カートリッジを差す（CART_AW を持つ設計だけ）。"""
+    d = DESIGNS[name]
+    if cart and not d.get("cart"):
+        raise BuildError(f"{name} はカートリッジを差せない")
+    return d.get("roms", []) + ([cart_rom(cart)] if cart else [])
+
+
+def synth(name, cart=None):
     d = DESIGNS[name]
     b = BOARDS[d["board"]]
     work = os.path.join(BUILD, name)
@@ -205,7 +219,7 @@ def synth(name):
         shutil.rmtree(src)
     names = stage(d["sources"], src)
     stage(d.get("data", []), src)
-    params = [p for p in (make_rom(r, src) for r in d.get("roms", [])) if p]
+    params = [p for p in (make_rom(r, src) for r in roms(name, cart)) if p]
     out = os.path.join(work, name)
     # SystemVerilog の外部のコード（.sv）は slang で、自作の .v は Yosys の読込みで読む（Gowin の部品を
     # 黒箱のまま置けるのは Yosys の読込みだけ）。.v は .sv の部品を使ってよいので、.sv を先に読む
@@ -258,9 +272,10 @@ def main(argv=None):
     g.add_argument("--load", action="store_true", help="SRAM に書く")
     g.add_argument("--flash", action="store_true", help="内蔵の flash に書く")
     g.add_argument("--synth", action="store_true", help="合成だけ")
+    ap.add_argument("--cart", help="カートリッジのイメージ（fc85_hdmi。ブロック RAM に置く）")
     a = ap.parse_args(argv)
     try:
-        out = synth(a.design)
+        out = synth(a.design, a.cart)
         if a.synth:
             with open(out + "-stat.txt", encoding="utf-8", errors="replace") as f:
                 print(f.read())

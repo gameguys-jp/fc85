@@ -10,8 +10,8 @@
 //
 // - ACRTC：SR を読むと $FF23（書込み FIFO が空で空きあり、コマンドの終わり）。ほかは 0。書込みは捨てる。
 // - DOC、DSP bridge、ADPCM、Temporal、Data Fabric：読むと 0（FABRIC_MODULES も 0＝子基板なし）、書込みは捨てる。
-// - 入力：0（カートリッジなし）。ACIA（MIDI_CTRL・MIDI_DATA）だけは VPA で答え、状態は TDRE＝1、MIDI OUT へ
-//   書いた値は midi_stb・midi_byte に出す。
+// - 入力：0。ただし CART＝1 なら INPUT_IRQ_STATUS の bit 4（カートリッジ）を立てる。ACIA（MIDI_CTRL・MIDI_DATA）
+//   だけは VPA で答え、状態は TDRE＝1、MIDI OUT へ書いた値は midi_stb・midi_byte に出す。
 // - 映像の窓：PALETTE（16 語）、PAL_CTRL、VIDEO_IRQ（許可、W1C の保留、今のレベル）、VIDEO_LINE、LINE_CMP。
 //   VBlank・HBlank は fc85 の 2CLK（5.3693175 MHz ＝ 48 MHz×945/8448）の点で数えた 342 点×262 ラインから作る。
 //   表示の位置は BIOS の ACRTC の設定（ACRTC_B_HSR・HDR・VSR・VDR）から見積もった仮の値 [P]。
@@ -20,7 +20,8 @@
 `default_nettype none
 
 module io_stub #(
-    parameter integer STUB_VIDEO = 1
+    parameter integer STUB_VIDEO = 1,
+    parameter integer CART = 0
 ) (
     input  wire        clk,        // 48 MHz
     input  wire        prstn,      // RESET 命令とリセット（Low で周辺を戻す）
@@ -169,6 +170,7 @@ module io_stub #(
         r = 16'h0000;
         if (sel_acrtc) r = wa[0] ? 16'h0000 : 16'hFF23;
         else if (sel_acia) r = wa[0] ? 16'h00FF : 16'h02FF;
+        else if (sel_input && ia == 8'h18 && CART != 0) r = 16'h0010;
         else if (sel_video) begin
             if (wa[10:4] == 0) r = {4'h0, pal[wa[3:0]]};
             else if (wa == 11'h010) r = pal_ctrl;

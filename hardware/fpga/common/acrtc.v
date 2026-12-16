@@ -8,8 +8,8 @@
 // r80〜rFF に触れると AR は 2 進む。RES（prstn）で CCR は ABT だけ、SR は CED、OMR の M/S と STR は 0、
 // FIFO は空。ほかのレジスタは変えない。電源投入ではレジスタは 0、DCR は $4000。
 // アクセスの時刻と DTACK は acrtc_cpu.v（DR-158）が決め、T1 の前後の 3 つの時点（t1・wr・rd）を渡す。表示が使う
-// レジスタ（OMR、DCR、r82〜r8C、rCA〜rCE、rEA）は t1 の時点で表示の側に書く（表示は tick の周期に使う）。描画が
-// 使う OMR の STR と MWR1 は、wr の時点の描画の側の写しを使う（前の tick を処理し終える前に変えない）。
+// レジスタ（OMR、DCR と、acrtc_disp.v が持つ r82〜rEA）は t1 の時点で表示の側に書く（表示は tick の周期に使う）。
+// 描画が使う OMR の STR と MWR は、wr の時点の描画の側の写しを使う（前の tick を処理し終える前に変えない）。
 //
 // VRAM の口：描画の読み書きを先に、表示の先読みをあとに、1 つずつ順に頼む。描画の書込みは頼んだ周期に
 // 表示の写しにも渡す（acrtc_disp.v。順に頼むので、あとの先読みは書いた値を読む）。
@@ -34,9 +34,14 @@ module acrtc (
     output wire [8:0]  dot,
     output wire [8:0]  raster,
     output wire        disp1,
+    output wire        disp2,
+    output wire        cud,
     output wire        fetch,
     output wire [15:0] fword,
-    output wire [1:0]  hsd,
+    output wire        attr_we,
+    output wire        attr_blink1,
+    output wire [3:0]  attr_hz,
+    output wire [1:0]  attr_sda,
     output wire        hsync_n,
     output wire        hsync_la,      // 16 MHz の縁で取る HSYNC（High。acrtc_disp.v）
     output wire        vsync_n,
@@ -63,9 +68,8 @@ module acrtc (
     reg [15:0] regs [0:63];
     integer i;
     initial for (i = 0; i < 64; i = i + 1) regs[i] = 16'h0000;
-    // 表示の側（t1 の時点で書く）
+    // 表示の側（t1 の時点で書く。r82〜rEA は acrtc_disp.v）
     reg [15:0] omr_v = 0;
-    reg [15:0] hsr = 0, hdr = 0, vsr = 0, vdr = 0, sp0 = 0, sp1 = 0, mwr1 = 0, sar1h = 0, sar1l = 0, zfr = 0;
     // 描画の側（wr の時点で書く）
     reg [11:0] mwr0 = 0, mw1d = 0, mwr2 = 0, mwr3 = 0;
     reg [8:0] rcr = 0;               // T1 の tick の前のラスタ
@@ -97,6 +101,8 @@ module acrtc (
     reg abort = 1'b0;
     wire mirror_we;
     wire [15:0] mirror_addr, mirror_data;
+    wire [15:0] pq_addr;
+    wire pq_hit;
 
     acrtc_draw draw (
         .clk(clk), .rst(abort | ~prstn), .run(run), .ov(ov), .free(free), .ccr(ccr),
@@ -106,6 +112,7 @@ module acrtc (
         .set_ced(d_ced), .clr_ced(d_ced_clr), .set_ard(d_ard), .set_cer(d_cer),
         .m_req(d_req), .m_we(d_we), .m_addr(d_addr), .m_wdata(d_wdata), .m_ack(d_ack), .m_rdata(d_rdata),
         .mirror_we(mirror_we), .mirror_addr(mirror_addr), .mirror_data(mirror_data),
+        .pq_addr(pq_addr), .pq_hit(pq_hit),
         .cmds(cmds), .vwrites(vwrites), .stalls(stalls), .dbg(dbg)
     );
 
@@ -116,12 +123,13 @@ module acrtc (
     wire ev;
 
     acrtc_disp disp (
-        .clk(clk), .tick(tick), .la(la), .str(str), .interleave(omr_v[3]), .omr_ram(omr_v[7]),
-        .hsr(hsr), .hdr(hdr), .vsr(vsr), .vdr(vdr), .sp0(sp0), .sp1(sp1), .dcr(dcr),
-        .mwr1(mwr1), .sar1h(sar1h), .sar1l(sar1l), .zfr(zfr),
-        .ev(ev), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .free(free), .fetch(fetch),
-        .fword(fword), .hsd(hsd), .hsync_n(hsync_n), .hsync_la(hsync_la), .vsync_n(vsync_n), .late(late),
+        .clk(clk), .tick(tick), .la(la), .str(str), .omr(omr_v), .dcr(dcr),
+        .wr_t1(acc_t1 && a1 && !rw && ar[7]), .ar(ar), .din(din),
+        .ev(ev), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .disp2(disp2), .cud(cud), .free(free),
+        .fetch(fetch), .fword(fword), .attr_we(attr_we), .attr_blink1(attr_blink1), .attr_hz(attr_hz),
+        .attr_sda(attr_sda), .hsync_n(hsync_n), .hsync_la(hsync_la), .vsync_n(vsync_n), .late(late),
         .pf_req(pf_req), .pf_addr(pf_addr), .pf_ack(pf_ack), .pf_data(v_rdata),
+        .pq_addr(pq_addr), .pq_hit(pq_hit),
         .mirror_we(mirror_we), .mirror_addr(mirror_addr), .mirror_data(mirror_data)
     );
 
@@ -180,16 +188,6 @@ module acrtc (
             case (ar)
                 8'h04: omr_v <= din;
                 8'h06: dcr <= din;
-                8'h82: hsr <= din;
-                8'h84: hdr <= din;
-                8'h86: vsr <= din;
-                8'h88: vdr <= din;
-                8'h8A: sp1 <= din;
-                8'h8C: sp0 <= din;
-                8'hCA: mwr1 <= din;
-                8'hCC: sar1h <= din;
-                8'hCE: sar1l <= din;
-                8'hEA: zfr <= din;
                 default: ;
             endcase
         end

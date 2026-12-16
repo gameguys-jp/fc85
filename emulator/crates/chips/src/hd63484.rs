@@ -388,9 +388,12 @@ struct Display {
     /// 表示のメモリサイクルの 2 つ目の 2CLK（描画にバスを渡さない）。
     #[serde(default)]
     hold: bool,
-    /// VSYNC の数（点滅の時間の基準）。
+    /// 点滅の時間の基準：フィールドの数の下位 2 bit（4 フィールドの前置きの分周）。
     #[serde(default)]
-    fields: u32,
+    blink_pre: u8,
+    /// 点滅の数え（カーソル、BLINK1、BLINK2）。`blink_step` で進める。
+    #[serde(default)]
+    blink_p: [u8; 3],
     /// このラスタの段取り。`line`＝0 なら、まだ求めていない。
     #[serde(default)]
     plan: Plan,
@@ -579,17 +582,20 @@ fn disp_pins(p: &Plan, dot: u16, out: &mut DisplayOut) {
 }
 
 /// 点滅：ON が 4×(on＋1)、OFF が 4×(off＋1) フィールド。on＝0 なら常に OFF、on≠0 で off＝0 なら常に ON
-/// （BCR、U85 p.92–93。CDR の CON・COFF も同じとする [V]、p.109）。
-fn blink(on: u16, off: u16, fields: u32) -> bool {
-    if on == 0 {
-        return false;
+/// （BCR、U85 p.92–93。CDR の CON・COFF も同じとする [V]、p.109）。点滅ごとの数え `p` は、4 フィールドごとに
+/// `blink_step` で 1 進めて on＋off＋2 で 0 に戻し、p≦on の間を ON とする。数えは、進めるときのレジスタで
+/// 戻す（途中で ON・OFF の長さを書き替えたら、今の位置から新しい長さで数える）[V]（DR-237）。
+fn blink(on: u16, off: u16, p: u8) -> bool {
+    on != 0 && (off == 0 || u16::from(p) <= on)
+}
+
+/// 点滅の数えを 1 進める（`blink` を見よ）。
+fn blink_step(p: u8, on: u16, off: u16) -> u8 {
+    if u16::from(p) + 1 >= on + off + 2 {
+        0
+    } else {
+        p + 1
     }
-    if off == 0 {
-        return true;
-    }
-    let on = 4 * (u32::from(on) + 1);
-    let off = 4 * (u32::from(off) + 1);
-    fields % (on + off) < on
 }
 
 /// タイミングのレジスタから求めた表示の枠（単位は 2CLK とラスタ）。
@@ -1319,6 +1325,23 @@ impl Hd63484 {
         (dot >= p.h_start && dot < p.h_end, p.varea)
     }
 
+    /// フィールドの終わり（ラスタが 0 に戻る）：4 フィールドごとに点滅の数えを、今のレジスタの長さで進める。
+    #[cold]
+    #[inline(never)]
+    fn next_field(&mut self) {
+        let d = &mut self.disp;
+        d.blink_pre = (d.blink_pre + 1) & 3;
+        if d.blink_pre != 0 {
+            return;
+        }
+        let cdr = self.regs[(0xE8 - 0x80) / 2];
+        let bcr = self.regs[(0x90 - 0x80) / 2];
+        let p = &mut d.blink_p;
+        p[0] = blink_step(p[0], (cdr >> 11) & 7, (cdr >> 8) & 7);
+        p[1] = blink_step(p[1], bcr >> 12, (bcr >> 8) & 15);
+        p[2] = blink_step(p[2], (bcr >> 4) & 15, bcr & 15);
+    }
+
     /// 今のラスタの段取りを、レジスタから求める。背景とウィンドウの番地もラスタの頭の値にする。
     #[cold]
     #[inline(never)]
@@ -1433,11 +1456,11 @@ impl Hd63484 {
         // カーソル（U85 p.94、p.107–109）。CXS・CXE は HSYNC の始まりからのメモリサイクル、CYS・CYE は
         // VSYNC の終わりからのラスタ。両端を含む [V]。CSK でメモリサイクル単位に遅らせ、CSK＝00 では CUD2 を
         // 出さない（U85 p.71）。ブロックカーソル（文字画面）は作っていない
-        let fields = self.disp.fields;
+        let bp = self.disp.blink_p;
         let cdr = r(0xE8);
         let csk = (self.omr >> 10) & 3;
         let skew = 2 * csk;
-        let on1 = blink((cdr >> 11) & 7, (cdr >> 8) & 7, fields);
+        let on1 = blink((cdr >> 11) & 7, (cdr >> 8) & 7, bp[0]);
         let cxs = r(0x98) & 0xFF;
         let cxe = r(0x98) >> 8;
         let cys = u32::from(r(0x9A) & 0x0FFF);
@@ -1460,8 +1483,8 @@ impl Hd63484 {
 
         // 属性（U85 p.55）：BLINK は BCR（p.91–93）
         let bcr = r(0x90);
-        let b1 = blink(bcr >> 12, (bcr >> 8) & 15, fields);
-        let b2 = blink((bcr >> 4) & 15, bcr & 15, fields);
+        let b1 = blink(bcr >> 12, (bcr >> 8) & 15, bp[1]);
+        let b2 = blink((bcr >> 4) & 15, bcr & 15, bp[2]);
         plan.attr = (u32::from(b2) << 19)
             | (u32::from(b1) << 18)
             | (spl << 16)
@@ -1504,7 +1527,7 @@ impl Hd63484 {
             self.disp.raster += 1;
             if self.disp.raster >= self.disp.plan.rasters {
                 self.disp.raster = 0;
-                self.disp.fields = self.disp.fields.wrapping_add(1);
+                self.next_field();
             }
             self.plan_raster();
         }

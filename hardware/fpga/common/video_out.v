@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // 映像の出力段と映像の窓（エミュレータ board/src/video.rs の Video::tick に合わせる）。HD63484 の表示
 // （acrtc_disp.v）の 1 点ごとに：
+//   - 属性（acrtc_disp の attr_we の点）：BLINK1、HZ、SDA の下位 2 bit（HSD）を取り、その点から使う。
 //   - 表示のラッチとシフトレジスタ：読出しの点 d の語は d＋1 でラッチに入り、d＋4−HSD でシフトレジスタに
-//     移り、その点から下位のニブルを左の画素として 4 点出す。シフトレジスタが空なら色番号 0。
-//   - 色：DISP1 の間はその番号の表のパレットの色、外は黒（$000）。
+//     移り、その点から下位のニブルを左の画素として 4 画素出す。1 画素は HZ＋1 点（74LS169。横のズーム）。
+//     シフトレジスタが空なら色番号 0。
+//   - 色：DISP1 か DISP2 の間はその番号の表のパレットの色、外は黒（$000）。CUD1 か CUD2 の点は番号を反転
+//     （XOR $F）し、BLINK1 の間は番号の bit 3 を 0 にする。
 //   - パレット（VPC。16 MHz の縁 en16 で動く。偶数の縁が CPU の立上り、CPU の立上りの 1 つおきが q0。q0 の
 //     位相は fc85_host の時刻 0 から）：
 //     HSYNC を 2 段の FF で取り、2 段目が立った縁 A で写しの印を立てる。A の後の最初の q0 の縁 s（CPU の
@@ -19,8 +22,8 @@
 //   - LINE：dot 0 のほかの点でラスタの番号。
 // 表示の範囲（エミュレータの Area::Active：dot 64〜319、ラスタ 43〜234）の色番号を video_fb に、写しが済んだ
 // 表のパレットを video_fb のそのラインの写しに書き、色を frame_crc にかける（フレームの終わりはラスタ 0 の頭）。
-// HDMI の側は色番号とそのラインのパレットから色を作るので、DISP1 の外を範囲の中に作る設定（BIOS はしない）
-// では、そこが黒にならない（CRC は黒で数える）。DIRECT でライン中に変えた色も HDMI には出ない（CRC には入る）。
+// HDMI の側は色番号とそのラインのパレットから色を作るので、DISP1・DISP2 の外を範囲の中に作る設定（BIOS は
+// しない）では、そこが黒ではなく 0 番の色になる（CRC は黒で数える）。DIRECT でライン中に変えた色も HDMI には出ない（CRC には入る）。
 `default_nettype none
 
 module video_out (
@@ -47,9 +50,14 @@ module video_out (
     input  wire [8:0]  dot,
     input  wire [8:0]  raster,
     input  wire        disp1,
+    input  wire        disp2,
+    input  wire        cud,
     input  wire        fetch,
     input  wire [15:0] fword,
-    input  wire [1:0]  hsd,
+    input  wire        attr_we,
+    input  wire        attr_blink1,
+    input  wire [3:0]  attr_hz,
+    input  wire [1:0]  attr_sda,
     // 画面の写し
     output reg         px_we = 1'b0,
     output reg  [7:0]  px_x = 0,
@@ -129,29 +137,45 @@ module video_out (
     reg [15:0] pend = 0, latch = 0, shift = 0;
     reg pend_v = 1'b0;
     reg [2:0] left = 0;
+    reg [4:0] sub = 0;               // この画素の残りの点（74LS169）
     reg [3:0] ldq = 0;               // ldq[k]：k＋1 点後にシフトレジスタへ移す
+    reg a_blink1 = 1'b0;
+    reg [3:0] a_hz = 0;
+    reg [1:0] a_sda = 0;
+    // この点の属性（属性の点なら新しい値）
+    wire blink_n = attr_we ? attr_blink1 : a_blink1;
+    wire [4:0] zoom_n = {1'b0, attr_we ? attr_hz : a_hz} + 5'd1;
+    wire [1:0] sda_n = attr_we ? attr_sda : a_sda;
 
     wire in_area = raster >= 9'd43 && raster < 9'd235 && dot >= 9'd64 && dot < 9'd320;
     reg [3:0] index;
     reg [15:0] sh_n;
     reg [2:0] left_n;
+    reg [4:0] sub_n;
     reg [15:0] latch_n;
     always @* begin
         latch_n = pend_v ? pend : latch;
         sh_n = shift;
         left_n = left;
+        sub_n = sub;
         if (ldq[0]) begin
             sh_n = latch_n;
             left_n = 3'd4;
+            sub_n = zoom_n;
         end
         index = 4'd0;
         if (left_n != 0) begin
             index = sh_n[3:0];
-            sh_n = {4'd0, sh_n[15:4]};
-            left_n = left_n - 3'd1;
+            sub_n = sub_n - 5'd1;
+            if (sub_n == 0) begin
+                sh_n = {4'd0, sh_n[15:4]};
+                left_n = left_n - 3'd1;
+                sub_n = zoom_n;
+            end
         end
     end
-    wire [11:0] color = disp1 ? front[index] : 12'h000;
+    wire [3:0] index_c = (index ^ {4{cud}}) & {~blink_n, 3'b111};
+    wire [11:0] color = (disp1 || disp2) ? front[index_c] : 12'h000;
 
     // 表のパレットをラインの写しに書く（写しが済んだら）
     reg [4:0] pk = 5'd16;
@@ -233,16 +257,22 @@ module video_out (
             if (!disp1 && !hblank && virq_en[1] && (!virq_en[2] || raster[7:0] == line_cmp))
                 hbl_pend <= 1'b1;
             hblank <= !disp1;
-            // ラッチとシフトレジスタ
+            // 属性、ラッチとシフトレジスタ
+            if (attr_we) begin
+                a_blink1 <= attr_blink1;
+                a_hz <= attr_hz;
+                a_sda <= attr_sda;
+            end
             pend_v <= 1'b0;
             latch <= latch_n;
             shift <= sh_n;
             left <= left_n;
+            sub <= sub_n;
             ldq <= {1'b0, ldq[3:1]};
             if (fetch) begin
                 pend <= fword;
                 pend_v <= 1'b1;
-                case (hsd)
+                case (sda_n)
                     2'd0: ldq <= {1'b1, ldq[3:1]};
                     2'd1: ldq <= {1'b0, 1'b1, ldq[2:1]};
                     2'd2: ldq <= {1'b0, ldq[3], 1'b1, ldq[1]};
@@ -253,7 +283,7 @@ module video_out (
                 px_we <= 1'b1;
                 px_x <= dot[7:0] - 8'd64;
                 px_y <= raster[7:0] - 8'd43;
-                px_idx <= index;
+                px_idx <= (disp1 || disp2) ? index_c : 4'd0;
             end
         end
         if (pk < 5'd16) begin

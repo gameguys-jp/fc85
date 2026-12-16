@@ -62,6 +62,10 @@ module acrtc_draw (
     output reg         mirror_we = 1'b0,
     output reg  [15:0] mirror_addr = 0,
     output reg  [15:0] mirror_data = 0,
+    // 表示の先読みの番地 pq_addr への書込みが、書込みの列にまだ残っているか（acrtc_disp.v は、残っている間は
+    // その語を読みに行かない）
+    input  wire [15:0] pq_addr,
+    output reg         pq_hit,
     output reg  [15:0] cmds = 0,
     output reg  [15:0] vwrites = 0,
     output reg  [15:0] stalls = 0,
@@ -380,11 +384,12 @@ module acrtc_draw (
     reg wq_hit0, wq_hit1;
     integer wi;
     always @* begin
-        wq_hit0 = 1'b0; wq_hit1 = 1'b0;
+        wq_hit0 = 1'b0; wq_hit1 = 1'b0; pq_hit = 1'b0;
         for (wi = 0; wi < 8; wi = wi + 1)
             if ({1'b0, (wi[2:0] - mq_rd) & 3'd7} < mq_n) begin
                 if (mq_a[wi] == oq_a0) wq_hit0 = 1'b1;
                 if (mq_a[wi] == oq_a1) wq_hit1 = 1'b1;
+                if (mq_a[wi] == pq_addr) pq_hit = 1'b1;
             end
     end
     // その語の読出しを頼んである
