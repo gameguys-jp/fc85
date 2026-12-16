@@ -129,6 +129,48 @@ class Benches(unittest.TestCase):
             self.assertEqual(x, y, f"{i} 行目")
         self.assertEqual(len(a), len(b))
 
+    def test_acrtc_dma_matches_emulator(self):
+        """HD63484 のデータの DMA（DWT・DMOD・DRD）：同じ仕事の列と DMA の相手で、ピンの変わり目、受け渡した語、
+        VRAM への書込みがエミュレータと同じ（DR-247）。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo がない")
+        e = build.env()
+        jobs = os.path.join(build.HERE, "common", "acrtc_dma_tb.hex")
+
+        def key(line):
+            # 同じ tick の中の順：仕事の終わり、書込み、ピン、語（試験台は書込みを別の always で書く）
+            f = line.split()
+            if f[0] == "END":
+                return (1 << 40, 0)
+            return (int(f[2] if f[0] == "J" else f[1]), "JWPD".index(f[0]))
+
+        with tempfile.TemporaryDirectory() as d:
+            emu, hdl, out = os.path.join(d, "emu.txt"), os.path.join(d, "hdl.txt"), os.path.join(d, "tb")
+            subprocess.run([cargo, "run", "--release", "-q", "--manifest-path",
+                            os.path.join(build.ROOT, "emulator", "Cargo.toml"), "-p", "fc85-chips",
+                            "--example", "acrtc_dma", "--", jobs, emu], check=True, capture_output=True)
+            subprocess.run([t[0], "-g2012", "-o", out, "common/acrtc_dma_tb.v", "common/acrtc.v",
+                            "common/acrtc_disp.v", "common/acrtc_draw.v"], cwd=build.HERE, env=e, check=True)
+            r = subprocess.run([t[1], "-n", out, "+jobs=" + jobs, "+out=" + hdl], cwd=build.HERE, env=e,
+                               capture_output=True, text=True, check=True)
+            with open(emu, encoding="ascii") as f:
+                a = f.read().splitlines()
+            with open(hdl, encoding="ascii") as f:
+                b = sorted(f.read().splitlines(), key=key)
+        self.assertIn("stalls=0", r.stdout)
+        self.assertEqual(a, sorted(a, key=key))
+        # DMA で 85 語を読み、40 語を書き、6 つの仕事で DONE を出した
+        dl = [x.split() for x in a if x.startswith("D ")]
+        self.assertEqual(([x[2] for x in dl].count("R"), [x[2] for x in dl].count("W")), (85, 40))
+        self.assertEqual(sum(x[4] == "1" for x in dl), 6)
+        for i, (x, y) in enumerate(zip(a, b)):
+            self.assertEqual(x, y, f"{i} 行目")
+        self.assertEqual(len(a), len(b))
+
     def test_tms32010_matches_emulator(self):
         """TMS32010：乱数の命令の列で、マシンサイクルごとのバスの動きとレジスタがエミュレータと同じ。"""
         t = iverilog()

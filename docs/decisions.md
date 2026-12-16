@@ -2466,3 +2466,13 @@
 | 理由 | port 9 の値は、DOC へ運ぶときは 68000 から見えず、全体の CRC だけでは足りない。Fabric のアクセスの値をスロットごとに比べれば、A 基板のポートのつなぎを直接確かめられる（DR-243・DR-244 と同じ考え） |
 | 却下した案 | 試験の記録 `random_fabric`（hostbus_trace の合成の筋書き）を FPGA の全体で回す（68000 のプログラムがなく、全体の模擬では動かせない）。Fabric のすべてのポートを記録と比べる（今は A 基板の port 0・9 だけ。B 基板のポートは部品の記録を流す試験台で確かめている） |
 | 影響 | hardware/fpga/common/fc85_host.v、hardware/fpga/tang20k/fc85_hdmi.v・cpu_test.v、hardware/fpga/sim/fc85_sim.sv・fabtest.s、hardware/fpga/sim.py、docs/impl/fpga.md、DR-241、LOG-104 |
+
+## DR-247　FPGA 版の ACRTC にデータの DMA（DWT・DMOD・DRD と DMA のピン）を足し、DMA の相手をする試験台でエミュレータと突き合わせる
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-16 |
+| 決定 | エージェントが決めた（段 4。port 1 の 1 段目。要見直し）[P]。(1) 描画（`common/acrtc_draw.v`）に DRD・DMOD を足す。段階の 2CLK の数はエミュレータと同じ（最初の段階は DRD が 62、DWT・DMOD が 34。語ごとに 4、8 語ごとに読出しは 12・書込みは 16、行の終わりに 8）。DMOD は語を読み、MASK と MM で合わせて書く（2 つのメモリサイクル）。プログラム転送の DRD は最後の語の後、ABT まで止まる（CER は立てない）。(2) 読出し FIFO：エミュレータは段階の頭で VRAM を読んで FIFO に入れるが、FPGA の描画はメモリの口を通るので、段階で FIFO の場所を取り（語の数は同じ時点で増える）、その読出しの値が来たら場所を取った順に入れる。メモリサイクルの時刻はエミュレータと同じ。DMA の相手が読むのは DREQ を見てから 2 tick 以上後なので、それまでに入る [V]。(3) DMA のピン（`common/acrtc.v`）：tick ごとに DMA のサイクルを進め（Idle → T1 → DTACK を出す Ack → DACK が戻った Tn で、書込みは書込み FIFO に積み、読出しは読出し FIFO から出す）、DREQ・DONE・データの式はエミュレータの `dreq`・`done`・`dma_data` と同じ（DDM、DRC、CDM。DWT・DMOD・DRD の実行の段階で、DDM なら矩形の語の数を置く。打切りで消す）。CDM の DONE の入力はまだない。(4) 突き合わせ：エミュレータの例 `acrtc_dma` と試験台 `common/acrtc_dma_tb.v` に、同じ仕事の列（`common/acrtc_dma_tb.hex`。DWT のバースト、DMOD の EOR を左へ・上へサイクルスチールで、DRD の 16×4 をバースト、10×2 と 1×1 をサイクルスチールで、プログラム転送の DWT、DMOD の OR のバースト）と同じ DMA の相手（DREQ を見て、擬似乱数で 0〜3 tick 待って DACK を出し、DTACK を見て戻す）を回し、ピンの変わり目、受け渡した語、VRAM への書込みを比べる。545 行（DMA で読んだ 85 語、書いた 40 語、DONE 6 回、VRAM への書込み 42）が全部一致し、終わりの tick も同じ（1,336）。わざと壊した 7 通り（DRD の最初の段階 62→61、読出しの 8 語ごとの 12→16、DMOD の MM を無視、DONE を 1 語早く、DRC を無視、DREQ の読出しの条件、FIFO に値を入れない）はどれも食い違った。`test_build.py` に入れた。(5) まだしないこと：port 1 のブリッジ（ABR の FS・FSD・FO、P1A、74LS175 の同期化、ピンの遅れ）と `fc85_hdmi` へのつなぎ（20K の組立てと全体の模擬では、DMA の入力を 0 に止める） |
+| 理由 | port 1 の語は ACRTC の DMA のピンを通る。先に IC の側だけを tick の単位で確かめておけば、ブリッジ（単位時間の線、同期化の FF）の食い違いと分けて調べられる。DMA の相手の待ちを乱数にすると、バーストとサイクルスチールで DREQ が FIFO の数で落ちる場面を通る |
+| 却下した案 | DRD の段階で、メモリの口を通らずに VRAM を読む（表示の先読みと読み書きの順を変える。読む口が 2 つ要る）。SAMPLE 3・8・12 の全体の模擬だけで確かめる（ブリッジの時点の食い違いと IC の食い違いが混ざる。ブリッジができてから回す） |
+| 影響 | hardware/fpga/common/acrtc.v・acrtc_draw.v・acrtc_tb.v・acrtc_dma_tb.v・acrtc_dma_tb.hex、hardware/fpga/tang20k/fc85_hdmi.v、hardware/fpga/test_build.py、emulator/crates/chips/examples/acrtc_dma.rs、docs/impl/fpga.md |

@@ -13,6 +13,13 @@
 //
 // VRAM の口：描画の読み書きを先に、表示の先読みをあとに、1 つずつ順に頼む。描画の書込みは頼んだ周期に
 // 表示の写しにも渡す（acrtc_disp.v。順に頼むので、あとの先読みは書いた値を読む）。
+//
+// DMA のピン（U85 p.49–50、p.66–67。エミュレータの dreq・dma_dtack・done・dma_edge。DR-247）：tick ごとに、
+// その tick の DACK（dma_dack。tDAKS を見て決めるのは外のブリッジ）で DMA のサイクルを進める（Idle → DACK を
+// 取り込んだ T1 → DTACK を出す Ack → DACK が戻った Tn で、書込みは書込み FIFO に積み、読出しは読出し FIFO から
+// 出す）。DREQ は描画の段階の後の状態で決まる（描画は tick の 2〜5 周期後に FIFO と語の数を変える。外は tick の
+// 6 周期後より後に読む）。DTACK・DONE は tick の次の周期から。CDM（コマンドの DMA）も式だけはエミュレータと同じ
+// にした（DONE の入力はない）。
 `default_nettype none
 
 module acrtc #(
@@ -30,6 +37,14 @@ module acrtc #(
     input  wire        rw,
     input  wire [15:0] din,
     output reg  [15:0] rdata = 0,
+    // DMA（ブリッジへ）。dma_dack・dma_to・dma_din は tick の周期の値を使う
+    input  wire        dma_dack,      // この tick の DACK（Low がアクティブのピンを 1 で）
+    input  wire        dma_to,        // DMA の R/W：ACRTC への書込み
+    input  wire [15:0] dma_din,
+    output wire        dma_dreq,      // 1 で要求（ピンは Low）
+    output wire        dma_dtack,
+    output wire        dma_done,
+    output wire [15:0] dma_dout,      // 読出し FIFO の先頭（空なら 0）
     // 表示（video_out.v へ）
     output wire        str,
     output wire        ov,
@@ -90,11 +105,35 @@ module acrtc #(
     assign str = omr_v[14];
     wire run = omr[14] && !ccr[15] && !ccr[14];
 
+    // ---------------------------------------------------------------- DMA
+    reg [1:0] dcyc = 0;              // 0 Idle、1 T1、2 Ack（DTACK を出す）
+    reg dcw = 1'b0;                  // このサイクルは ACRTC への書込み
+    reg dlast = 1'b0;                // このサイクルが最後の語（DONE）
+    reg dread = 1'b0;                // 転送の向き：VRAM から読む（DRD）
+    reg [31:0] dcount = 0, dtotal = 0;
+    wire cdm = ccr[12];
+    wire d_busy = dcyc != 2'd0;
+    wire [31:0] d_cn = dcount + {31'd0, d_busy};
+    assign dma_dreq = run &&
+                      (cdm ? (!d_busy && wf_n != 4'd8) :
+                       (dtotal != 0 && ccr[13] && !(d_busy && ccr[11]) && d_cn < dtotal &&
+                        (dread ? rf_n > {3'd0, d_busy} : wf_n + {3'd0, d_busy} < 4'd8)));
+    assign dma_dtack = dcyc == 2'd2;
+    assign dma_done = d_busy && dlast;
+    assign dma_dout = (rf_n != 0) ? rf[rf_rd] : 16'h0000;
+    // Tn の tick：書込みは書込み FIFO に積み（満杯なら捨てる）、読出しは読出し FIFO から出す
+    wire d_tn = tick && dcyc == 2'd2 && !dma_dack;
+    wire d_wpush = d_tn && dcw && wf_n != 4'd8;
+    wire d_rpop = d_tn && !dcw && rf_n != 0;
+
     // ---------------------------------------------------------------- 描画
     wire [2:0] d_take;
     wire d_ced, d_ced_clr, d_ard, d_cer;
-    wire d_push = 1'b0;               // 読出し FIFO に入れるコマンドは未実装
-    wire [15:0] d_push_data = 16'h0000;
+    wire d_push, d_fill;             // DRD：読出し FIFO の場所を取る、その値を入れる
+    wire [15:0] d_fill_data;
+    reg [2:0] rf_fp = 0;             // 次に値を入れる場所（場所を取った順に入れる）
+    wire d_dma_set, d_dma_rd;
+    wire [31:0] d_dma_total;
     wire d_req, d_we;
     wire [15:0] d_addr, d_wdata;
     reg d_ack = 1'b0;
@@ -112,6 +151,8 @@ module acrtc #(
         .wf_n(wf_n), .wf_q0(wf[wf_rd]), .wf_q1(wf[wf_rd + 3'd1]), .wf_q2(wf[wf_rd + 3'd2]),
         .wf_q3(wf[wf_rd + 3'd3]), .wf_q4(wf[wf_rd + 3'd4]), .wf_take(d_take),
         .set_ced(d_ced), .clr_ced(d_ced_clr), .set_ard(d_ard), .set_cer(d_cer),
+        .rf_n(rf_n), .rf_push(d_push), .rf_fill(d_fill), .rf_fill_d(d_fill_data),
+        .dma_set(d_dma_set), .dma_total(d_dma_total), .dma_rd(d_dma_rd),
         .m_req(d_req), .m_we(d_we), .m_addr(d_addr), .m_wdata(d_wdata), .m_ack(d_ack), .m_rdata(d_rdata),
         .mirror_we(mirror_we), .mirror_addr(mirror_addr), .mirror_data(mirror_data),
         .pq_addr(pq_addr), .pq_hit(pq_hit),
@@ -175,7 +216,7 @@ module acrtc #(
     wire w_push = w_reg && ar == 8'h00 && wf_n != 4'd8;
     wire [2:0] w_pop = (wf_n >= {1'b0, d_take}) ? d_take : wf_n[2:0];   // 描画は取れる数までしか取らない
     wire r_push = d_push && rf_n != 4'd8;
-    wire r_pop = r_reg && ar == 8'h00 && rf_n != 0;
+    wire r_pop = (r_reg && ar == 8'h00 && rf_n != 0) || d_rpop;   // CPU の読出しと DMA は同じ周期にない
     // SR のフラグ：描画が立て、FIFO にコマンドを書くと CED を、LPD のレジスタを読むと LPD を消す。CPU が消すのは
     // 前の tick の後なので、同じ周期に前の tick の描画が立てても消す（描画どうしは立てる方を先にする）
     wire [7:0] flags_set = (d_ced ? SR_CED : 8'h00) | (d_ard ? SR_ARD : 8'h00) | (d_cer ? SR_CER : 8'h00);
@@ -200,18 +241,44 @@ module acrtc #(
         abort <= 1'b0;
 
         flags <= (((flags & ~draw_clr) | flags_set) & ~cpu_clr);
-        if (w_push) begin
-            wf[wf_wr] <= din;
+        // 書込み FIFO：CPU（T1 の次の周期）と DMA（tick の周期）は同じ周期に積まない
+        if (w_push || d_wpush) begin
+            wf[wf_wr] <= w_push ? din : dma_din;
             wf_wr <= wf_wr + 3'd1;
         end
         wf_rd <= wf_rd + w_pop;
-        wf_n <= wf_n + {3'd0, w_push} - {1'b0, w_pop};
-        if (r_push) begin
-            rf[rf_wr] <= d_push_data;
-            rf_wr <= rf_wr + 3'd1;
+        wf_n <= wf_n + {3'd0, w_push || d_wpush} - {1'b0, w_pop};
+        // 読出し FIFO：DRD は場所を取り、値は後で入れる
+        if (r_push) rf_wr <= rf_wr + 3'd1;
+        if (d_fill) begin
+            rf[rf_fp] <= d_fill_data;
+            rf_fp <= rf_fp + 3'd1;
         end
         if (r_pop) rf_rd <= rf_rd + 3'd1;
         rf_n <= rf_n + {3'd0, r_push} - {3'd0, r_pop};
+
+        // DMA のサイクル（tick ごと。エミュレータの dma_edge）。コマンドの DMA の語は数えず、DONE も出さない
+        if (tick) begin
+            case (dcyc)
+                2'd0: if (dma_dack) begin
+                    dcyc <= 2'd1;
+                    dcw <= dma_to;
+                    dlast <= !cdm && dtotal != 0 && dcount + 32'd1 == dtotal;
+                end
+                2'd1: dcyc <= 2'd2;
+                default: if (!dma_dack) begin
+                    dcyc <= 2'd0;
+                    dlast <= 1'b0;
+                    if (!cdm && dcount < dtotal) dcount <= dcount + 32'd1;
+                end
+            endcase
+        end
+        // 描画が DWT・DMOD・DRD を始めた：DDM ならデータの DMA の語の数（エミュレータは実行を始めたときの DDM）
+        if (d_dma_set) begin
+            dtotal <= ccr[13] ? d_dma_total : 32'd0;
+            dcount <= 0;
+            dread <= d_dma_rd;
+        end
 
         if (acc_rd && rw) begin
             if (!a1) rdata <= {8'hFF, status};
@@ -252,11 +319,12 @@ module acrtc #(
             end
         end
 
-        // 打切り（ABT が 0→1）と RES
+        // 打切り（ABT が 0→1）と RES。DMA の要求をやめる（動いているサイクルは DACK が戻るまで続ける）
         if (abort || !prstn) begin
             wf_rd <= 0; wf_wr <= 0; wf_n <= 0;
-            rf_rd <= 0; rf_wr <= 0; rf_n <= 0;
+            rf_rd <= 0; rf_wr <= 0; rf_n <= 0; rf_fp <= 0;
             flags <= SR_CED;
+            dtotal <= 0; dcount <= 0;
         end
         if (!prstn) begin
             ccr <= 16'h8000;

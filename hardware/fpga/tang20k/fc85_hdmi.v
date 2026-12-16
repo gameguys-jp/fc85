@@ -165,6 +165,9 @@ module fc85_hdmi #(
         .clk(sys), .prstn(prstn), .tick(tick), .la(nco != 12'd2816 - 12'd315),
         .acc_t1(acc_t1), .acc_wr(acc_wr), .acc_rd(acc_rd), .a1(a[1]), .rw(rw), .din(dout),
         .rdata(ac_rdata),
+        // DMA（port 1）はまだつないでいない
+        .dma_dack(1'b0), .dma_to(1'b0), .dma_din(16'h0000),
+        .dma_dreq(), .dma_dtack(), .dma_done(), .dma_dout(),
         .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .disp2(disp2), .cud(cud),
         .fetch(fetch), .fword(fword), .attr_we(attr_we), .attr_blink1(attr_blink1), .attr_hz(attr_hz),
         .attr_sda(attr_sda), .hsync_n(hsync_n), .hsync_la(hsync_la), .vsync_n(vsync_n), .late(late),

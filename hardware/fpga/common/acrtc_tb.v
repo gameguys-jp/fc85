@@ -26,6 +26,8 @@ module acrtc_tb;
         .clk(clk), .prstn(1'b1), .tick(tick), .la(1'b1),
         .acc_t1(acc_t1), .acc_wr(acc_wr), .acc_rd(1'b0), .a1(a1), .rw(rw), .din(din),
         .rdata(rdata),
+        .dma_dack(1'b0), .dma_to(1'b0), .dma_din(16'h0000),
+        .dma_dreq(), .dma_dtack(), .dma_done(), .dma_dout(),
         .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .disp2(), .cud(), .fetch(fetch),
         .fword(fword), .attr_we(), .attr_blink1(), .attr_hz(), .attr_sda(),
         .hsync_n(hsync_n), .hsync_la(), .vsync_n(vsync_n), .late(late),
