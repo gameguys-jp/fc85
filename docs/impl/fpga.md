@@ -20,6 +20,7 @@
 - Windows では、板の書込み器（USB では「USB Debugger」、FT2232 と同じ 0403:6010）の Interface 0 のドライバを Zadig で WinUSB に替えておく（openFPGALoader が libusb で開くため）。Interface 1 は USB シリアルのまま使う。
 - 試験は `py -m unittest discover -s hardware/fpga`（外部のコードの直しが当たること。Icarus があれば自作の部品の試験台も回す）。
 - 確かめ方：画面を PC から見られないので、設計ごとに 1 秒ごとの状態を板の USB シリアル（115200 bit/s、8N1）に 1 行で送らせる（`common/status_uart.v`。値は 16 進）。
+- 板なしの確かめ方：`py hardware/fpga/sim.py <フレーム数>` が `fc85_hdmi` をそのまま Verilator で模擬し（48 MHz、SDRAM の模型 `sim/sdram_chip.v`。Gowin の部品と HDMI の側は `sim/sim_stubs.v`）、フレームごとに板と同じ値を 1 行で出す。`--emu` でエミュレータの例 `frame_crc` と CRC を、`--bus` で 68000 のバスサイクルをエミュレータの試験 `hostbus_trace` の記録と時刻・待ちまで突き合わせる（DR-234）。道具は OSS CAD Suite の Verilator と、PATH の make・g++。1 フレームに 1 秒ほど（組むのは初回に 30 秒ほど）。
 
 ## 03　大きさ（Tang Nano 20K）
 
@@ -44,8 +45,8 @@ GW2AR-18：LUT4 20,736、FF 15,552、ブロック RAM 46 個（828 Kbit、デー
 | 段 | 内容 | 確かめ方 | 状態 |
 |---|---|---|---|
 | 1 | HDMI の試験の絵（`hdmi_test`）：720×480p（27 MHz、59.94 Hz）の中に 256×192 を縦横 2 倍で置く | 状態の行（PLL の引込み、画素クロック、フレームの数、画素の和） | 済み（2026-12-16。画素クロック 27,000,000 Hz、毎秒 60 フレーム。モニタの映りは未確認） |
-| 2 | 68000（fx68k）、Boot ROM、Main RAM、解読と DTACK・BERR、ACIA（MIDI OUT を USB シリアルへ） | BIOS をエミュレータと同じ順に進むか、バスの記録を突き合わせる | 途中（`cpu_test`。DR-231）。CPU・メモリ部は実機の PAL の式の生成物をそのまま回し、Boot ROM・文字 ROM はブロック RAM、Main RAM・Staging RAM は中の SDRAM（`common/sdram.v`。`sdram_test` で 8 MiB を 476 周して食い違い 0。LOG-88）。周辺は仮の答え（`common/io_stub.v`）。BIOS がデモのループまで進む（2026-12-16。バスエラー 0、映像の割込み毎秒 60 回、パレットの書込み 16）。バスの記録の突き合わせは未（OI-144） |
-| 3 | HD63484 の HDL と映像の出力段：fc85 の絵を HDMI に出す | エミュレータの hd63484.rs と、命令ごとに VRAM と表示を突き合わせる | 途中（`fc85_hdmi`。DR-232）。描画は試験台 `common/acrtc_tb.v` でエミュレータの例 `acrtc_writes` と tick・番地・値まで一致（`test_build.py`）。表示は 1 ラインの先読みで、映像の出力段（`common/video_out.v`）はフレームごとの画面の CRC（`common/frame_crc.v`）を状態の行に出す。48 MHz に間に合う（最高 71.2 MHz、LUT4 14,447、ブロック RAM 42/46。DR-233 の後）。68000 からのアクセスの待ちは DR-158 の式（`common/acrtc_cpu.v`。2CLK の位相ごとにエミュレータの例 `acrtc_waits` と一致。DR-233）。板の上での CRC の突き合わせは未（OI-145） |
+| 2 | 68000（fx68k）、Boot ROM、Main RAM、解読と DTACK・BERR、ACIA（MIDI OUT を USB シリアルへ） | BIOS をエミュレータと同じ順に進むか、バスの記録を突き合わせる | 途中（`cpu_test`。DR-231）。CPU・メモリ部は実機の PAL の式の生成物をそのまま回し、Boot ROM・文字 ROM はブロック RAM、Main RAM・Staging RAM は中の SDRAM（`common/sdram.v`。`sdram_test` で 8 MiB を 476 周して食い違い 0。LOG-88）。周辺は仮の答え（`common/io_stub.v`）。BIOS がデモのループまで進む（2026-12-16。バスエラー 0、映像の割込み毎秒 60 回、パレットの書込み 16）。板ごとの模擬で、最初の 45,844 のバスサイクルが時刻と待ちまでエミュレータと一致（`sim.py --bus`。DR-234。その先は OI-146） |
+| 3 | HD63484 の HDL と映像の出力段：fc85 の絵を HDMI に出す | エミュレータの hd63484.rs と、命令ごとに VRAM と表示を突き合わせる | 途中（`fc85_hdmi`。DR-232）。描画は試験台 `common/acrtc_tb.v` でエミュレータの例 `acrtc_writes` と tick・番地・値まで一致（`test_build.py`）。表示は 1 ラインの先読みで、映像の出力段（`common/video_out.v`）はフレームごとの画面の CRC（`common/frame_crc.v`）を状態の行に出す。48 MHz に間に合う（最高 77.7 MHz、LUT4 14,777、ブロック RAM 42/46。DR-234 の後）。68000 からのアクセスの待ちは DR-158 の式（`common/acrtc_cpu.v`。2CLK の位相ごとにエミュレータの例 `acrtc_waits` と一致。DR-233）。映像の窓（パレット）の待ちと写しは DR-162 の式。板ごとの模擬で 300 フレームの CRC がエミュレータと全部一致（`sim.py --emu`。DR-234）。板の上での突き合わせは未（OI-145） |
 | 4 | Data Fabric、DSP、DOC、ADPCM、音（HDMI の音か I2S） | エミュレータと突き合わせる | 未着手（20K に入らない分は 138K に回す） |
 
 - fc85 の 1 ラインは約 63.69 µs で、480p の 2 ライン（約 63.56 µs）にほぼ等しい。fc85 の 1 ラインを 2 回ずつ出す（線を倍にする）と、小さな線の緩衝だけで HDMI に出せる。フレームの頻度の差（59.92 Hz と 59.94 Hz）は、段 3 で、画素クロックを fc85 の 2CLK から作るか、フレームを 1 枚ためるかで扱う [O]。

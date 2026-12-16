@@ -24,11 +24,11 @@ module acrtc_tb;
     reg [15:0] v_rdata = 0;
 
     acrtc ac (
-        .clk(clk), .prstn(1'b1), .tick(tick),
+        .clk(clk), .prstn(1'b1), .tick(tick), .la(1'b1),
         .acc_t1(acc_t1), .acc_wr(acc_wr), .acc_rd(1'b0), .a1(a1), .rw(rw), .din(din),
         .rdata(rdata),
         .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .fetch(fetch), .fword(fword),
-        .hsd(hsd), .hsync_n(hsync_n), .vsync_n(vsync_n), .late(late),
+        .hsd(hsd), .hsync_n(hsync_n), .hsync_la(), .vsync_n(vsync_n), .late(late),
         .v_req(v_req), .v_we(v_we), .v_addr(v_addr), .v_wdata(v_wdata), .v_ack(v_ack), .v_rdata(v_rdata),
         .cmds(cmds), .vwrites(vwrites), .stalls(stalls)
     );

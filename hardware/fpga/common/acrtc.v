@@ -19,6 +19,7 @@ module acrtc (
     input  wire        clk,
     input  wire        prstn,
     input  wire        tick,          // 2CLK
+    input  wire        la,            // この周期の 2CLK の縁は、周期の終わりより前（acrtc_disp.v）
     // CPU（時点は acrtc_cpu.v）
     input  wire        acc_t1,        // T1 の tick の 1 周期前
     input  wire        acc_wr,        // その 2 周期後（書込み）
@@ -37,6 +38,7 @@ module acrtc (
     output wire [15:0] fword,
     output wire [1:0]  hsd,
     output wire        hsync_n,
+    output wire        hsync_la,      // 16 MHz の縁で取る HSYNC（High。acrtc_disp.v）
     output wire        vsync_n,
     output wire [15:0] late,
     // VRAM（mem_arb の口へ。ack まで保つ）
@@ -114,11 +116,11 @@ module acrtc (
     wire ev;
 
     acrtc_disp disp (
-        .clk(clk), .tick(tick), .str(str), .interleave(omr_v[3]), .omr_ram(omr_v[7]),
+        .clk(clk), .tick(tick), .la(la), .str(str), .interleave(omr_v[3]), .omr_ram(omr_v[7]),
         .hsr(hsr), .hdr(hdr), .vsr(vsr), .vdr(vdr), .sp0(sp0), .sp1(sp1), .dcr(dcr),
         .mwr1(mwr1), .sar1h(sar1h), .sar1l(sar1l), .zfr(zfr),
         .ev(ev), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .free(free), .fetch(fetch),
-        .fword(fword), .hsd(hsd), .hsync_n(hsync_n), .vsync_n(vsync_n), .late(late),
+        .fword(fword), .hsd(hsd), .hsync_n(hsync_n), .hsync_la(hsync_la), .vsync_n(vsync_n), .late(late),
         .pf_req(pf_req), .pf_addr(pf_addr), .pf_ack(pf_ack), .pf_data(v_rdata),
         .mirror_we(mirror_we), .mirror_addr(mirror_addr), .mirror_data(mirror_data)
     );

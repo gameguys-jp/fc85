@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: CERN-OHL-P-2.0
+// 模擬（sim.py）のための代わりの部品：Gowin の部品と、HDMI の出力の側。
+//   pll48：入力をそのまま 48 MHz として出す（模擬のクロックは 48 MHz で与える）。
+//   ODDR：D0 を立上りから、D1 を立下りから出す（sdram.v の SDRAM のクロック）。
+//   hdmi_fb：何もしない（画面は CRC で見る）。
+`default_nettype none
+
+module pll48 (
+    input  wire clkin,
+    output wire clkout,
+    output wire lock
+);
+    assign clkout = clkin;
+    assign lock = 1'b1;
+endmodule
+
+module ODDR (
+    output wire Q0,
+    output wire Q1,
+    input  wire D0,
+    input  wire D1,
+    input  wire TX,
+    input  wire CLK
+);
+    assign Q0 = CLK ? D0 : D1;
+    assign Q1 = 1'b0;
+endmodule
+
+module hdmi_fb (
+    input  wire        clk27,
+    output wire        clk_px,
+    output wire        lock,
+    output wire [7:0]  rx,
+    output wire [7:0]  ry,
+    input  wire [3:0]  r_idx,
+    output wire [7:0]  rp_line,
+    output wire [3:0]  rp_idx,
+    input  wire [11:0] rp_rgb,
+    input  wire [11:0] border,
+    output wire        frame_end,
+    output wire        tmds_clk_p,
+    output wire        tmds_clk_n,
+    output wire [2:0]  tmds_d_p,
+    output wire [2:0]  tmds_d_n
+);
+    assign clk_px = 1'b0;
+    assign lock = 1'b1;
+    assign rx = 0;
+    assign ry = 0;
+    assign rp_line = 0;
+    assign rp_idx = 0;
+    assign frame_end = 1'b0;
+    assign tmds_clk_p = 1'b0;
+    assign tmds_clk_n = 1'b1;
+    assign tmds_d_p = 0;
+    assign tmds_d_n = 3'b111;
+endmodule
+
+`default_nettype wire

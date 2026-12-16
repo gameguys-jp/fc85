@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: CERN-OHL-P-2.0
+"""FPGA の設計 fc85_hdmi を Verilator で模擬し、フレームごとの画面の CRC を出す（板なしでエミュレータと突き合わせる）。
+
+  py hardware/fpga/sim.py [フレーム数]          模擬してフレームごとに 1 行を出す
+  py hardware/fpga/sim.py [フレーム数] --emu    エミュレータの例 frame_crc とも突き合わせる
+  py hardware/fpga/sim.py [フレーム数] --bus    68000 のバスサイクルを、エミュレータの試験 hostbus_trace の
+                                                 記録（筋書き bios）と時刻・待ちまで突き合わせる
+
+ソースは build.py の fc85_hdmi と同じものを同じ直しで写し、Gowin の部品と HDMI の側は sim/sim_stubs.v に、
+SDRAM は模型（sim/sdram_chip.v）に替える。top は sim/fc85_sim.sv。道具は OSS CAD Suite の Verilator と、
+PATH の make・g++（Windows では w64devkit など）。組んだものは hardware/fpga/build/sim。
+"""
+import argparse
+import collections
+import os
+import subprocess
+import sys
+
+import build
+
+SIM = os.path.join(build.BUILD, "sim")
+REPLACED = {"hardware/fpga/tang20k/pll48.v", "hardware/fpga/tang20k/hdmi_fb.v"}
+SOURCES = ([s for s in build.DESIGNS["fc85_hdmi"]["sources"] if s not in REPLACED] +
+           ["hardware/fpga/sim/sim_stubs.v", "hardware/fpga/sim/sdram_chip.v", "hardware/fpga/sim/fc85_sim.sv"])
+
+
+def verilator_env():
+    e = build.env()
+    root = os.environ.get("OSS_CAD_SUITE")
+    if root:
+        e["VERILATOR_ROOT"] = os.path.join(root, "share", "verilator")
+    e.setdefault("PYTHON3", sys.executable)
+    return e
+
+
+def compile_sim():
+    """写して Verilator で組む。実行ファイルの道と、動かすフォルダを返す。"""
+    src = os.path.join(SIM, "src")
+    names = build.stage(SOURCES, src)
+    build.stage(build.DESIGNS["fc85_hdmi"].get("data", []), src)
+    params = [p for p in (build.make_rom(r, src) for r in build.DESIGNS["fc85_hdmi"]["roms"]) if p]
+    obj = os.path.join(SIM, "obj_dir")
+    args = [build.tool("verilator_bin"), "--binary", "--timing", "-j", "0", "--top-module", "fc85_sim",
+            "-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-TIMESCALEMOD", "-Wno-MULTIDRIVEN",
+            # fx68k の unique case はリセットの前の値で当たらないことがある（合成では意味を持たない）
+            "--no-assert",
+            "--Mdir", obj, "-O3", "-CFLAGS", "-O2", "-MAKEFLAGS", "PYTHON3=" + sys.executable.replace("\\", "/")]
+    args += [f"-G{n}={v}" for n, v in params]
+    args += names
+    log = os.path.join(SIM, "verilator.log")
+    with open(log, "w", encoding="utf-8", errors="replace") as f:
+        r = subprocess.run(args, stdout=f, stderr=subprocess.STDOUT, env=verilator_env(), cwd=src)
+    if r.returncode != 0:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            raise build.BuildError(f"Verilator が失敗した（{log}）：\n{f.read()[-3000:]}")
+    exe = os.path.join(obj, "Vfc85_sim" + (".exe" if os.name == "nt" else ""))
+    return exe, src
+
+
+def run_sim(frames, plus=()):
+    exe, src = compile_sim()
+    r = subprocess.run([exe, f"+frames={frames}"] + [f"+{p}" for p in plus], cwd=src, env=verilator_env(),
+                       capture_output=True,
+                       encoding="utf-8", errors="replace")
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith(("F ", "  "))]
+    if r.returncode != 0 and not lines:
+        raise build.BuildError(f"模擬が失敗した：\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
+    return lines
+
+
+def emu_crcs(frames):
+    r = subprocess.run(["cargo", "run", "--release", "-q", "--manifest-path",
+                        os.path.join(build.ROOT, "emulator", "Cargo.toml"), "-p", "fc85-api",
+                        "--example", "frame_crc", "--", str(frames)],
+                       cwd=build.ROOT, capture_output=True, text=True, check=True)
+    return [ln.split()[1] for ln in r.stdout.splitlines() if ln.strip()]
+
+
+def emu_bus_trace():
+    """エミュレータの試験 hostbus_trace を回し、筋書き bios の記録の道を返す（数秒）。"""
+    out = os.path.join(SIM, "htrace")
+    os.makedirs(out, exist_ok=True)
+    env = dict(os.environ, FC85_HOSTBUS_TRACE=out)
+    env.pop("FC85_HOSTBUS_QUICK", None)
+    subprocess.run(["cargo", "test", "--release", "-q", "-p", "fc85-board", "--test", "hostbus_trace"],
+                   cwd=os.path.join(build.ROOT, "emulator"), env=env, check=True, capture_output=True)
+    return os.path.join(out, "bios.trace")
+
+
+def read_cycles(path, hdl):
+    """C の行を読む。エミュレータは `C at 番地 FC DS RW 種類 待ち データ`、模擬は `C at 番地 DS RW 種類 立上りの数`
+    （AS が Low の間の CPU の立上り。待ちはそれから 2 を引く）。"""
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for ln in f:
+            p = ln.split()
+            if not p or p[0] != "C":
+                continue
+            if hdl:
+                out.append(dict(at=int(p[1]), addr=int(p[2], 16), ds=int(p[3]), rw=int(p[4]), kind=p[5],
+                                n=int(p[6]) - 2))
+            else:
+                out.append(dict(at=int(p[1]), addr=int(p[2], 16), ds=int(p[4]), rw=int(p[5]), kind=p[6],
+                                n=int(p[7])))
+    if hdl:
+        # 電源投入のリセットの間の名残を飛ばし、最初の 0 番地の読出しにそろえる
+        out = out[next(i for i, c in enumerate(out) if c["addr"] == 0 and c["rw"] == 1):]
+    return out
+
+
+def compare_bus(emu_path, hdl_path, show=20):
+    """バスサイクルを順に比べ、時刻（最初のサイクルからの CPU クロック）と待ちの違いを出す。番地は A0 を
+    除いて比べ（模擬の側は DS で分かる）、割込みの応答は FFFFF までを比べる（fx68k は UDS・LDS とも出す。
+    OI-146）。隣り合う 2 つの入れ替え（RTE の読む順。OI-146）は数えて続ける。比べた数を返す。"""
+    a, b = read_cycles(emu_path, False), read_cycles(hdl_path, True)
+
+    def key(c):
+        ad = c["addr"] & ~1
+        return (ad >> 4 if ad >> 4 == 0xFFFFF else ad, c["rw"], c["kind"])
+
+    a0, b0 = a[0]["at"], b[0]["at"]
+    drift, shown, swaps, waits = 0, 0, [], collections.Counter()
+    k = -1
+    for k, (x, y) in enumerate(zip(a, b)):
+        if key(x) != key(y):
+            if k + 1 < min(len(a), len(b)) and key(x) == key(b[k + 1]) and key(a[k + 1]) == key(y):
+                swaps.append(k)
+            elif not (swaps and swaps[-1] == k - 1):
+                def show_cycle(c):
+                    return f"{c['addr']:06X} RW {c['rw']} {c['kind']} 待ち {c['n']}"
+                print(f"列が分かれた：{k} 番目 エミュレータ {show_cycle(x)}、模擬 {show_cycle(y)}")
+                k -= 1
+                break
+        if x["kind"] == "D" and x["n"] != y["n"]:
+            waits[(x["addr"] >> 16, x["rw"], x["n"], y["n"])] += 1
+        d = (y["at"] - b0) - (x["at"] - a0)
+        if d != drift:
+            if shown < show:
+                print(f"  {k} 番目 {x['addr']:06X} RW {x['rw']} {x['kind']} 待ち {x['n']}／{y['n']}：時刻の差 {drift} → {d}")
+            shown += 1
+            drift = d
+    print(f"比べたバスサイクル {k + 1}（エミュレータ {len(a)}、模擬 {len(b)}）、時刻の差が変わった所 {shown}、"
+          f"入れ替え {len(swaps)}")
+    for (hi, rw, n1, n2), c in waits.most_common(10):
+        print(f"  待ちの違い：番地 {hi:02X}xxxx RW {rw} エミュレータ {n1} 模擬 {n2} × {c}")
+    return k + 1
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("frames", nargs="?", type=int, default=10)
+    ap.add_argument("--emu", action="store_true", help="エミュレータとも突き合わせる")
+    ap.add_argument("--vlog", action="store_true", help="描画が VRAM に書いた語を build/sim/src/vlog.txt に出す")
+    ap.add_argument("--btrace", action="store_true", help="68000 のバスサイクルを build/sim/src/btrace.txt に出す")
+    ap.add_argument("--bus", action="store_true", help="バスサイクルをエミュレータの記録と突き合わせる（--btrace を含む）")
+    a = ap.parse_args(argv)
+    try:
+        lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []))
+    except build.BuildError as e:
+        print(e, file=sys.stderr)
+        return 1
+    for ln in lines:
+        print(ln)
+    if a.emu:
+        emu = emu_crcs(a.frames + 60)
+        hdl = [ln.split()[3] for ln in lines if ln.startswith("F ")]
+        # FPGA のフレーム n（1 から）の CRC は、エミュレータのフレーム n−1（0 から）のもの
+        same = [i for i, c in enumerate(hdl) if i < len(emu) and emu[i] == c]
+        bad = next((i for i, c in enumerate(hdl) if i >= len(emu) or emu[i] != c), None)
+        print(f"エミュレータの CRC と一致したフレーム：{len(same)}/{len(hdl)}" +
+              (f"（最初に違うのは FPGA のフレーム {bad + 1}）" if bad is not None else ""))
+    if a.bus:
+        compare_bus(emu_bus_trace(), os.path.join(SIM, "src", "btrace.txt"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

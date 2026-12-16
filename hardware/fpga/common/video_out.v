@@ -4,22 +4,32 @@
 //   - 表示のラッチとシフトレジスタ：読出しの点 d の語は d＋1 でラッチに入り、d＋4−HSD でシフトレジスタに
 //     移り、その点から下位のニブルを左の画素として 4 点出す。シフトレジスタが空なら色番号 0。
 //   - 色：DISP1 の間はその番号の表のパレットの色、外は黒（$000）。
-//   - 表のパレット：ラスタの頭（dot 0）で裏（CPU が書く PALETTE）を写す。実機の写しはラインの頭の HSYNC の
-//     間に済み、その時より前に書いた値がそのラインに効く（DR-162）。ここではラスタの頭の点の値を写す [P]。
+//   - パレット（VPC。16 MHz の縁 en16 で動く。偶数の縁が CPU の立上り、CPU の立上りの 1 つおきが q0。q0 の
+//     位相は fc85_host の時刻 0 から）：
+//     HSYNC を 2 段の FF で取り、2 段目が立った縁 A で写しの印を立てる。A の後の最初の q0 の縁 s（CPU の
+//     パレットの書込みのバスサイクルの間なら、その終わりの後）から、縁 s＋4k＋3 で表の k に裏の k を入れ、
+//     s＋64 で終える。CPU のパレットの書込みは、S4 の縁から、印が立っている間（A＜g≦s＋64）を除いた最初の
+//     偶数の縁 g で受けて裏に入れ、DTACK を g＋3 の縁（DIRECT なら g＋7）で認めさせる（g＋2 の CPU の立上り
+//     で出す）。DIRECT なら g＋4 で表にも入る。バイトの書込みも受けて（両方のレーンの値）、DTACK は出さない。
+//     ほかのレジスタは語だけ：書込みは 1 待ち、$22・$24 の読出しは 0 待ち、ほかは答えない（バスエラー）。
+//     エミュレータの console.rs の video_regs と video.rs の palette_grant・copy_start に合わせる（DR-162）。
+//     DIRECT の書込みの WE の縁の黒い点は作らない [P]。
 //   - VBlank：ラスタの頭で、前のラスタに DISP1 がなかったら 1。立上りで VBL の保留。
 //   - HBlank：DISP1 でない。立上りで HBL の保留（LINE_CMP を許していれば LINE と比べる）。
 //   - LINE：dot 0 のほかの点でラスタの番号。
-// 表示の範囲（エミュレータの Area::Active：dot 64〜319、ラスタ 43〜234）の色番号を video_fb に、ラスタごとの
+// 表示の範囲（エミュレータの Area::Active：dot 64〜319、ラスタ 43〜234）の色番号を video_fb に、写しが済んだ
 // 表のパレットを video_fb のそのラインの写しに書き、色を frame_crc にかける（フレームの終わりはラスタ 0 の頭）。
 // HDMI の側は色番号とそのラインのパレットから色を作るので、DISP1 の外を範囲の中に作る設定（BIOS はしない）
-// では、そこが黒にならない（CRC は黒で数える）。
-// 映像の窓の待ちは io_stub と同じ仮のもの（実機の答えの時刻とパレットの書込みの待ちは DR-162）。
+// では、そこが黒にならない（CRC は黒で数える）。DIRECT でライン中に変えた色も HDMI には出ない（CRC には入る）。
 `default_nettype none
 
 module video_out (
     input  wire        clk,
     input  wire        prstn,
-    input  wire        cpu_rise,
+    input  wire        en16,         // 16 MHz の縁（VPC の縁）
+    input  wire        cpu_rise,     // CPU の立上り（en16 の偶数の縁）
+    input  wire        q0,           // この CPU の立上りは q0（fc85_host）
+    input  wire        hsync,        // HSYNC（High が同期）
     // CPU（映像の窓）
     input  wire        sel,          // 映像の窓（win_n[7] が Low）
     input  wire [11:1] wa,
@@ -67,12 +77,44 @@ module video_out (
     reg vblank = 1'b0, hblank = 1'b1, seen = 1'b0;
     reg [8:0] line = 0;
 
+    wire pal_a = wa[11:5] == 7'd0;                              // $00〜$1F
+    wire reg_a = wa[11:5] == 7'd1;                              // $20〜$3F
+    wire word = !udsn && !ldsn;
+    wire rd_ok = reg_a && (wa[4:1] == 4'd1 || wa[4:1] == 4'd2); // $22、$24 を読む
+    wire wr_ok = reg_a && wa[4:1] <= 4'd3;                      // $20〜$26 に書く
+    wire direct = pal_ctrl[0];
+
+    // ---- パレットの書込み（縁の番号は S4 の縁を 0 とした po）
+    reg pw = 1'b0, pg = 1'b0, pv = 1'b0, pd = 1'b0, pb = 1'b0;
+    reg [7:0] po = 0, pgo = 0;
+    reg [3:0] pn = 0;
+    reg [11:0] pval = 0;
+    wire pw_start = cpu_rise && sel && !asn && !rw && pal_a && !pw;       // S4
+    wire [7:0] p_end = pb ? 8'd130 : pgo + (pd ? 8'd10 : 8'd6);         // バスサイクルの終わりの縁
+    wire p_busy = pw && pg && po > pgo && po <= p_end;                  // 写しを始めない
+    // ---- 写し
+    reg h1 = 1'b0, h2 = 1'b0, arm = 1'b0, cpy = 1'b0;
+    reg [6:0] cc = 0;
+
     reg dtk = 1'b0;
-    always @(posedge clk) if (cpu_rise) dtk <= sel;
+    reg [1:0] rc = 0;                // AS の後の CPU の立上りの数（S4 が 0）
+    always @(posedge clk) begin
+        if (cpu_rise) begin
+            if (asn || !sel) begin
+                rc <= 0;
+                dtk <= 1'b0;
+            end else begin
+                if (rc != 2'd3) rc <= rc + 2'd1;
+                if (rc == 2'd0 && rw && word && rd_ok) dtk <= 1'b1;                  // 0 待ち
+                if (rc == 2'd1 && !rw && word && wr_ok) dtk <= 1'b1;                 // 1 待ち
+                if (pw && pg && word && po == pgo + (pd ? 8'd6 : 8'd2)) dtk <= 1'b1; // パレット：g＋2
+            end
+        end
+    end
     assign dtackn = ~dtk;
 
     reg wdone = 1'b0;
-    wire wr = sel && !rw && !(udsn && ldsn) && !wdone;
+    wire wr = sel && !rw && word && reg_a && !wdone;
 
     always @* begin
         rdata = 16'h0000;
@@ -111,9 +153,10 @@ module video_out (
     end
     wire [11:0] color = disp1 ? front[index] : 12'h000;
 
-    // 表のパレットをラインの写しに書く
+    // 表のパレットをラインの写しに書く（写しが済んだら）
     reg [4:0] pk = 5'd16;
-    reg [7:0] py = 0;
+    reg [7:0] py = 0, ln_y = 0;
+    reg ln_area = 1'b0;
 
     frame_crc fc (.clk(clk), .px(ov && str && in_area), .rgb(color),
         .frame(ov && str && dot == 0 && raster == 0), .crc(crc), .count(frames));
@@ -124,11 +167,45 @@ module video_out (
         pal_we <= 1'b0;
         if (asn) wdone <= 1'b0;
         else if (wr) wdone <= 1'b1;
+
+        // ---- VPC：16 MHz の縁ごと
+        if (en16) begin
+            h1 <= hsync && str;
+            h2 <= h1;
+            if (h1 && !h2) arm <= 1'b1;                       // 縁 A（この縁で受ける書込みはまだ止めない）
+            // パレットの書込み
+            if (pw_start) begin
+                pw <= 1'b1; pg <= 1'b0; pv <= 1'b0; pb <= 1'b0; po <= 8'd1; pn <= wa[4:1];
+                if (!arm) begin pg <= 1'b1; pgo <= 8'd0; pd <= direct; end
+            end else if (pw) begin
+                if (po != 8'hFF) po <= po + 8'd1;
+                if (!pg && cpu_rise && !arm) begin pg <= 1'b1; pgo <= po; pd <= direct; end
+                if (pg && pd && po == pgo + 8'd4) front[pn] <= pval;          // DIRECT：g＋4 で表にも
+                if (asn && (!pg || po > p_end)) pw <= 1'b0;
+            end
+            // 写し
+            if (cpy) begin
+                if (cc[1:0] == 2'd3 && !cc[6]) front[cc[5:2]] <= back[cc[5:2]];
+                if (cc[6]) begin
+                    cpy <= 1'b0; arm <= 1'b0;
+                    if (ln_area) begin pk <= 0; py <= ln_y; end
+                end
+                cc <= cc + 7'd1;
+            end else if (arm && q0 && !p_busy) begin
+                cpy <= 1'b1; cc <= 7'd1;
+            end
+        end
+        // 受けたパレットの書込みを裏に入れる（g の後、データが出ていれば）
+        if (pw && pg && !pv && !(udsn && ldsn)) begin
+            pv <= 1'b1;
+            pb <= udsn != ldsn;
+            pval <= din[11:0];
+            back[pn] <= din[11:0];
+            pal_writes <= pal_writes + 16'd1;
+        end
+
         if (wr) begin
-            if (wa[11:5] == 0) begin
-                back[wa[4:1]] <= din[11:0];
-                pal_writes <= pal_writes + 16'd1;
-            end else if (wa == 11'h010) begin
+            if (wa == 11'h010) begin
                 pal_ctrl <= din;
             end else if (wa == 11'h011) begin
                 virq_en <= din[2:0];
@@ -146,11 +223,8 @@ module video_out (
                 if (!seen && !vblank && virq_en[0]) vbl_pend <= 1'b1;
                 vblank <= !seen;
                 seen <= disp1;
-                for (i = 0; i < 16; i = i + 1) front[i] <= back[i];
-                if (raster >= 9'd43 && raster < 9'd235) begin
-                    pk <= 0;
-                    py <= raster[7:0] - 8'd43;
-                end
+                ln_area <= raster >= 9'd43 && raster < 9'd235;
+                ln_y <= raster[7:0] - 8'd43;
                 if (raster == 0) frame_end <= 1'b1;
             end else begin
                 line <= raster;

@@ -325,7 +325,7 @@ module acrtc_draw (
 
     // 読んだ語に点を合わせる（OPM）
     reg [15:0] rd_data = 0;
-    reg rd_valid = 1'b0;
+    reg rd_valid = 1'b0;             // 列の先頭の点の語の値が rd_data にある
     wire [15:0] pv = rd_data & oq_m0;
     wire [15:0] cv = oq_d0;
     wire [15:0] cmpv = ccmp & oq_m0;
@@ -344,20 +344,53 @@ module acrtc_draw (
     end
     wire [15:0] w_merge = oq_rmw0 ? ((rd_data & ~oq_m0) | vv) : oq_d0;
 
-    // ---------------------------------------------------------------- メモリの頼み（4 つの列）
-    reg [3:0] mq_we = 0, mq_ep = 0;
-    reg [15:0] mq_a [0:3];
-    reg [15:0] mq_d [0:3];
-    reg [1:0] mq_rd = 0, mq_wr = 0;
-    reg [2:0] mq_n = 0;
+    // ---------------------------------------------------------------- メモリの頼み
+    // 書込みの列（8 つ）と、点の語の読出し 1 つ。読出しを先に出す。VRAM に書くのは描画だけなので、読む語が
+    // 最後に書いた語なら、その値をそのまま使う（SDRAM を読まない）。列の中のもっと前の書込みと同じ語なら、
+    // その書込みが済むまで読出しを待つ。どちらでもなければ、列の書込みより先に読んでも同じ値になる。
+    reg [15:0] mq_a [0:7];
+    reg [15:0] mq_d [0:7];
+    reg [2:0] mq_rd = 0, mq_wr = 0;
+    reg [3:0] mq_n = 0;
     reg epoch = 1'b0;
-    assign m_req = mq_n != 0;
-    assign m_we = mq_we[mq_rd];
-    assign m_addr = mq_a[mq_rd];
-    assign m_wdata = mq_d[mq_rd];
-    wire mq_full = mq_n >= 3'd3;     // 1 つは余して、同じ周期の答えを待たずに積めるように
+    wire mq_full = mq_n >= 4'd7;     // 1 つは余して、同じ周期の答えを待たずに積めるように
     reg mq_push, mq_pwe;
     reg [15:0] mq_pa, mq_pd;
+    reg rq_v = 1'b0, rq_ep = 1'b0;   // 出していない読出し
+    reg [15:0] rq_a = 0;
+    reg lw_v = 1'b0;                 // 最後に書いた語
+    reg [15:0] lw_a = 0, lw_d = 0;
+    // 出している頼み（m_ack まで変えない）：0 なし、1 読出し、2 書込み。pr が 0 の周期は、次に出すもの（読出しが
+    // 先）をそのまま見せ、同じ縁で pr に取る。答えの次の周期にも頼みが切れないので、表示の先読みが、前に積んだ
+    // 書込みを追い越さない
+    reg [1:0] pr = 0;
+    reg pr_ep = 1'b0;
+    reg [15:0] pr_a = 0, pr_d = 0;
+    wire sel_rd = rq_v;
+    wire sel_wr = !rq_v && mq_n != 0;
+    assign m_req = pr != 0 || sel_rd || sel_wr;
+    assign m_we = pr != 0 ? pr == 2'd2 : sel_wr;
+    assign m_addr = pr != 0 ? pr_a : sel_rd ? rq_a : mq_a[mq_rd];
+    assign m_wdata = pr != 0 ? pr_d : mq_d[mq_rd];
+    // 読んだ語の置き場（1 つ）。読出しの答えか、最後に書いた語の値を入れる。同じ語への書込みで消す
+    reg rb_v = 1'b0;
+    reg [15:0] rb_a = 0, rb_d = 0;
+    // 列の中の書込みに、先頭の点（0）と次の点（1）の語と同じ番地があるか（出している書込みも、答えまでは
+    // 列に残る）
+    reg wq_hit0, wq_hit1;
+    integer wi;
+    always @* begin
+        wq_hit0 = 1'b0; wq_hit1 = 1'b0;
+        for (wi = 0; wi < 8; wi = wi + 1)
+            if ({1'b0, (wi[2:0] - mq_rd) & 3'd7} < mq_n) begin
+                if (mq_a[wi] == oq_a0) wq_hit0 = 1'b1;
+                if (mq_a[wi] == oq_a1) wq_hit1 = 1'b1;
+            end
+    end
+    // その語の読出しを頼んである
+    wire rd_on0 = (rq_v && rq_a == oq_a0) || (pr == 2'd1 && pr_a == oq_a0);
+    wire rd_on1 = (rq_v && rq_a == oq_a1) || (pr == 2'd1 && pr_a == oq_a1);
+    wire head_need = oq_v0 && oq_rmw0 && !rd_valid;
 
     // ---------------------------------------------------------------- 実行の値
     // SQ_EXEC で差を取り、SQ_EXEC2 で絶対値と大きさを、SQ_EXEC3 で面積を出す（1 周期の道を短くする）
@@ -769,14 +802,8 @@ module acrtc_draw (
                             if (!oq_v0) begin
                                 if (gen_done) ops_after = 1'b0;   // 描く点が残らなかった
                                 else stalls <= stalls + 16'd1;
-                            end else if (oq_rmw0 && !phase) begin
-                                if (mq_full) stalls <= stalls + 16'd1;
-                                else begin
-                                    half <= 1'b1;
-                                    mq_push = 1'b1; mq_pwe = 1'b0; mq_pa = oq_a0;
-                                    rd_valid <= 1'b0;
-                                end
                             end else begin
+                                // 点の語の読出しは、列の先頭に来たときに頼んである（下）
                                 half <= 1'b1;
                             end
                         end else if (oq_rmw0 && !phase) begin
@@ -814,6 +841,29 @@ module acrtc_draw (
             default: sq <= SQ_WAIT;
         endcase
 
+        // ---- 点の語の読出し：メモリサイクルを待たずに、先頭の点と、その次の点の語を前もって読む（SDRAM の待ちを
+        // 2 点分前から使える）。値の出どころは、最後に書いた語（その語へのいちばん新しい書込み）、読んだ語の
+        // 置き場、SDRAM の順。次の点の語が先頭の点と同じなら、先頭の点の書込みの後に最後に書いた語から取る。
+        // 前の点の書込みは、その点を列から出す周期に書込みの列に積む
+        if (!oq_pop && !mq_push) begin
+            if (head_need) begin
+                if (lw_v && lw_a == oq_a0) begin
+                    rd_data <= lw_d; rd_valid <= 1'b1;
+                end else if (rb_v && rb_a == oq_a0) begin
+                    rd_data <= rb_d; rd_valid <= 1'b1;
+                end else if (!rd_on0 && !wq_hit0 && !rq_v) begin
+                    rq_v <= 1'b1; rq_a <= oq_a0; rq_ep <= epoch;
+                end
+            end else if (oq_v1 && oq_rmw1 && oq_a1 != oq_a0 && !(rb_v && rb_a == oq_a1) && !rd_on1) begin
+                if (lw_v && lw_a == oq_a1) begin
+                    rb_v <= 1'b1; rb_a <= oq_a1; rb_d <= lw_d;
+                end else if (!wq_hit1 && !rq_v) begin
+                    rq_v <= 1'b1; rq_a <= oq_a1; rq_ep <= epoch;
+                end
+            end
+        end
+        if (oq_pop) rd_valid <= 1'b0;
+
         // ---- 点・語の列
         if (oq_pop && oq_push) begin
             if (oq_v1) begin
@@ -834,29 +884,39 @@ module acrtc_draw (
             end
         end
 
-        // ---- メモリの頼みの列
+        // ---- メモリの頼み：答えが来たら次を選ぶ（読出しが先）
         if (m_ack) begin
-            if (!mq_we[mq_rd] && mq_ep[mq_rd] == epoch) begin
-                rd_data <= m_rdata;
-                rd_valid <= 1'b1;
+            if (pr == 2'd1) begin
+                if (pr_ep == epoch) begin
+                    rb_v <= 1'b1; rb_a <= pr_a; rb_d <= m_rdata;
+                end
+            end else begin
+                mq_rd <= mq_rd + 3'd1;
             end
-            mq_rd <= mq_rd + 2'd1;
+            pr <= 2'd0;
+        end else if (pr == 2'd0) begin
+            if (rq_v) begin
+                pr <= 2'd1; pr_a <= rq_a; pr_ep <= rq_ep;
+                rq_v <= 1'b0;
+            end else if (mq_n != 0) begin
+                pr <= 2'd2; pr_a <= mq_a[mq_rd]; pr_d <= mq_d[mq_rd];
+            end
         end
         if (mq_push) begin
-            mq_we[mq_wr] <= mq_pwe;
-            mq_ep[mq_wr] <= epoch;
             mq_a[mq_wr] <= mq_pa;
             mq_d[mq_wr] <= mq_pd;
-            mq_wr <= mq_wr + 2'd1;
+            mq_wr <= mq_wr + 3'd1;
+            lw_v <= 1'b1; lw_a <= mq_pa; lw_d <= mq_pd;
+            if (rb_a == mq_pa) rb_v <= 1'b0;
         end
-        mq_n <= mq_n + {2'd0, mq_push} - {2'd0, m_ack};
+        mq_n <= mq_n + {3'd0, mq_push} - {3'd0, m_ack && pr == 2'd2};
 
         if (rst) begin
             sq <= SQ_WAIT; ex <= EX_IDLE; busy <= 0;
             ops_active <= 1'b0; half <= 1'b0; phase <= 1'b0; sym <= 1'b0;
             gm <= G_NONE; gen_done <= 1'b1; gph <= 2'd0; q_run <= 1'b0;
             oq_v0 <= 1'b0; oq_v1 <= 1'b0;
-            rd_valid <= 1'b0;
+            rd_valid <= 1'b0; rq_v <= 1'b0; rb_v <= 1'b0;
             epoch <= ~epoch;          // 頼んである読出しの答えは捨てる（書込みは済ませる）
         end
     end

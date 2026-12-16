@@ -22,6 +22,7 @@
 module acrtc_disp (
     input  wire        clk,
     input  wire        tick,         // この周期が 2CLK の 1 周期
+    input  wire        la,           // この周期の 2CLK の縁は、周期の終わりより前（同じ時刻の 16 MHz の縁より前）
     input  wire        str,          // OMR の STR
     input  wire        interleave,   // OMR の ACM の上の bit（1：インタリーブ）
     input  wire        omr_ram,      // OMR の RAM（1：リフレッシュしない）
@@ -48,6 +49,7 @@ module acrtc_disp (
     output reg  [15:0] fword = 0,        // その語
     output reg  [1:0]  hsd = 0,          // 属性の HSD（SAR1H[9:8]）
     output wire        hsync_n,
+    output wire        hsync_la,         // 16 MHz の縁で取る HSYNC（High）：この周期の縁の後の値
     output wire        vsync_n,
     output reg  [15:0] late = 0,         // 読出しの点に先読みが間に合わなかった数
     // 先読みの口（VRAM の語の番地。ack まで保つ）
@@ -197,7 +199,18 @@ module acrtc_disp (
         end
     end
 
-    assign hsync_n = !({1'b0, dot} < {4'd0, hsw, 1'b0});
+    // HSYNC は、表示を始めてから最初のラインの頭（dot が 0 になる縁）より後だけ出す。止まっている間と、表示を始めた
+    // 縁（dot 1 から数える）から最初のラインの頭までは出さない（エミュレータの HSYNC の始まりはラインの頭だけ
+    // [P]。止まっている間に HSR を書いても、リフレッシュの要求やパレットの写しの印は立たない）
+    reg lined = 1'b0;
+    wire lined_next = str && (lined || (wrap && started));
+    always @(posedge clk) if (tick) lined <= lined_next;
+    assign hsync_n = !(lined && {1'b0, dot} < {4'd0, hsw, 1'b0});
+    // dot はこの周期の tick の縁の後の周期から出るので、この周期の終わりに 16 MHz の縁があって、2CLK の縁がそれより
+    // 前なら、縁の後の値を渡す（エミュレータの hsync_request：HSYNC の始まりの後の最初の 16 MHz の縁で取る。同じ
+    // 時刻の縁では取らない）
+    wire [8:0] dot_next = !str ? 9'd0 : wrap ? (started ? 9'd0 : 9'd1) : nd_full[8:0];
+    assign hsync_la = (tick && la) ? (lined_next && {1'b0, dot_next} < {4'd0, hsw, 1'b0}) : !hsync_n;
     assign vsync_n = !(raster < {4'd0, vsw});
 endmodule
 

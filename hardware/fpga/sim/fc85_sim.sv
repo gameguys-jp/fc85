@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: CERN-OHL-P-2.0
+// 模擬の top（sim.py）：tang20k/fc85_hdmi.v を、48 MHz のクロックと SDRAM の模型（sdram_chip.v）でそのまま動かし、
+// フレームの終わりごとに、板が USB シリアルに送る値と同じものを 1 行で出す：
+//   F <フレーム> C <CRC> L <late> K <コマンド> W <VRAM の書込み> S <stalls> B <バスエラー> P <命令の番地>
+// その後ろに描画の stalls の理由ごとの数と VRAM の待ちの最大を、次の行（空白で始める）に SDRAM の使い方を足す。
+// +frames=<数> のフレームで終える。
+`timescale 1ns/1ps
+`default_nettype none
+
+module fc85_sim #(
+    parameter integer ROM_AW = 13
+);
+    reg clk = 1'b0;
+    always #10 clk = ~clk;
+
+    wire sclk, cke, cs_n, ras_n, cas_n, we_n;
+    wire [1:0] ba;
+    wire [10:0] sa;
+    wire [3:0] dqm;
+    wire [31:0] dq;
+    wire [5:0] led;
+    wire uart_tx, tmds_clk_p, tmds_clk_n;
+    wire [2:0] tmds_d_p, tmds_d_n;
+
+    fc85_hdmi #(.ROM_AW(ROM_AW)) dut (
+        .clk(clk), .led(led), .uart_tx(uart_tx),
+        .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
+        .O_sdram_clk(sclk), .O_sdram_cke(cke), .O_sdram_cs_n(cs_n), .O_sdram_cas_n(cas_n),
+        .O_sdram_ras_n(ras_n), .O_sdram_wen_n(we_n), .O_sdram_dqm(dqm), .O_sdram_addr(sa), .O_sdram_ba(ba),
+        .IO_sdram_dq(dq)
+    );
+    sdram_chip chip (
+        .clk(sclk), .cs_n(cs_n), .ras_n(ras_n), .cas_n(cas_n), .we_n(we_n), .ba(ba), .a(sa), .dqm(dqm), .dq(dq)
+    );
+
+    integer frames_max;
+    initial begin
+        if (!$value$plusargs("frames=%d", frames_max)) frames_max = 10;
+    end
+
+    // 描画の stalls を理由ごとに数える（acrtc_draw.v の数える所と同じ条件）：
+    //   so 次の ov までに tick の処理が済まない、sc CRCL の点の数が分からないまま比べた、
+    //   sg 点の生成が間に合わない、sr 読んだ値か頼みの列の空きが間に合わない
+    integer so = 0, sc = 0, sg = 0, sr = 0;
+    integer sf = 0;                  // sr のうち頼みの列が満ちていたもの
+    wire [2:0] dsq = dut.ac.draw.sq;
+    always @(posedge clk) begin
+        if (dut.ac.draw.ov && dut.ac.draw.run && dsq != 3'd0) so = so + 1;
+        if (dsq == 3'd6 && dut.ac.draw.ops_active && !dut.ac.draw.gap_now) begin
+            if (dut.ac.draw.cmp_unknown) sc = sc + 1;
+            if (dut.ac.draw.free_t && !dut.ac.draw.half && !dut.ac.draw.oq_v0 && !dut.ac.draw.gen_done) sg = sg + 1;
+            if (dut.ac.draw.free_t && dut.ac.draw.half && !(dut.ac.draw.oq_rmw0 && !dut.ac.draw.phase) &&
+                ((dut.ac.draw.oq_rmw0 && !dut.ac.draw.rd_valid) || dut.ac.draw.mq_full)) begin
+                sr = sr + 1;
+                if (dut.ac.draw.mq_full) sf = sf + 1;
+            end
+        end
+    end
+    // VRAM の頼みが答えを待った周期の数の最大（描画の頼みと先読みの頼み）
+    integer vw = 0, vmax = 0;
+    always @(posedge clk) begin
+        if (dut.ac.v_req && !dut.ac.v_ack) vw = vw + 1;
+        else begin
+            if (vw > vmax) vmax = vw;
+            vw = 0;
+        end
+    end
+    // SDRAM の使い方（フレームごと）：68000、描画の読出し・書込み、表示の先読みの頼みの数と、busy の周期の数
+    integer nc = 0, ndr = 0, ndw = 0, npf = 0, nbusy = 0;
+    always @(posedge clk) begin
+        if (dut.c_req) nc = nc + 1;
+        if (dut.arb.v_go) begin
+            if (!dut.ac.v_draw) npf = npf + 1;
+            else if (dut.ac.v_we) ndw = ndw + 1;
+            else ndr = ndr + 1;
+        end
+        if (dut.s_busy) nbusy = nbusy + 1;
+    end
+
+    // +btrace で、68000 のバスサイクルを btrace.txt に出す（エミュレータの試験 hostbus_trace の C の行に近い形）：
+    //   C <AS が下がった CPU クロック> <番地> <DS> <RW> <種類> <AS が Low の間の CPU の立上りの数>
+    // 種類は D（DTACK）、B（BERR）、V（VPA）。番地は A0 を出さない。CPU クロックは電源投入から数える。
+    // 時刻を見る行（core の時刻。時刻 0 は fc85_host の t0 の周期の終わり＝エミュレータの時刻 0）：
+    //   H <時刻>  HSYNC の始まり（エミュレータの記録の H と同じ）  S <時刻>  表示を始めた 2CLK の縁
+    //   RQ <時刻>  Main RAM のリフレッシュの要求  E <時刻>  E↑（最初の 4 つ）  I <時刻> <レベル>  IPL の変わり目
+    //   R・Q  リセットの解除と最初のリフレッシュの要求（CPU クロックと 16 MHz の縁の数）
+    integer btr = 0, nclk = 0, nlow = 0;
+    reg as_d = 1'b1, bseen = 1'b0, vseen = 1'b0;
+    reg [1:0] dseen = 0;
+    reg [23:1] baddr = 0;
+    reg brw = 1'b1;
+    integer bat = 0;
+    initial if ($test$plusargs("btrace")) btr = $fopen("btrace.txt", "w");
+    // リセットの解除と、最初のリフレッシュの要求（CPU クロックの数と 16 MHz の縁の数）
+    reg resn_d = 1'b0, rfq_d = 1'b1, rfq_seen = 1'b0;
+    integer nedge = 0;
+    always @(posedge clk) begin
+        if (dut.en16) nedge = nedge + 1;
+        resn_d <= dut.host.resn;
+        rfq_d <= dut.host.rfqn;
+        if (btr != 0 && !resn_d && dut.host.resn) $fdisplay(btr, "R %0d %0d", nclk, nedge);
+        if (btr != 0 && rfq_d && !dut.host.rfqn && !rfq_seen) begin
+            rfq_seen <= 1'b1;
+            $fdisplay(btr, "Q %0d %0d", nclk, nedge);
+        end
+    end
+    always @(posedge clk) begin
+        if (dut.cpu_rise) nclk = nclk + 1;
+        as_d <= dut.asn;
+        if (as_d && !dut.asn) begin
+            bat = nclk; nlow = 0; bseen = 1'b0; vseen = 1'b0; dseen = 0;
+            baddr = dut.a; brw = dut.rw;
+        end
+        if (!dut.asn) begin
+            if (dut.cpu_rise) nlow = nlow + 1;
+            if (!dut.berrn) bseen = 1'b1;
+            if (!dut.vpan) vseen = 1'b1;
+            dseen = dseen | {~dut.udsn, ~dut.ldsn};
+        end
+        if (!as_d && dut.asn && btr != 0)
+            $fdisplay(btr, "C %0d %06X %0d %0d %s %0d", bat, {baddr, 1'b0}, dseen, brw,
+                      bseen ? "B" : vseen ? "V" : "D", nlow);
+    end
+
+    // +vlog で、描画が VRAM に書いた語（番地と値）を vlog.txt に順に出す。68000 から ACRTC へのアクセスは
+    //   acc <A1> <書込み> <値> <T1 の 2CLK の縁の時刻>
+    // フレームの終わりは frame <n>
+    integer vlog = 0;
+    initial if ($test$plusargs("vlog")) vlog = $fopen("vlog.txt", "w");
+    integer nticks = 0;
+    longint ncyc = 0;                // 時刻 0（fc85_host の t0）からの 48 MHz の周期の数
+    reg e_d = 1'b0;
+    reg [2:0] ipl_d = 3'b111;
+    integer ne = 0;
+    always @(posedge clk) begin
+        if (dut.tick) nticks = nticks + 1;
+        ncyc = dut.t0 ? 0 : ncyc + 1;
+        // HSYNC の始まり（この周期の 2CLK の縁で dot が 0 になる）の時刻
+        if (btr != 0 && dut.tick && dut.ac.disp.str && dut.ac.disp.wrap && dut.ac.disp.started)
+            $fdisplay(btr, "H %0d", (ncyc - 1) * 315 + 2816 - dut.nco);
+        if (btr != 0 && dut.tick && dut.ac.disp.str && !dut.ac.disp.started)
+            $fdisplay(btr, "S %0d", (ncyc - 1) * 315 + 2816 - dut.nco);
+        if (btr != 0 && rfq_d && !dut.host.rfqn) $fdisplay(btr, "RQ %0d", (ncyc - 1) * 315 + 315);
+        // IPL の変わり目（この周期の頭で変わった：前の周期の終わりの時刻）
+        ipl_d <= dut.host.ipln;
+        if (btr != 0 && dut.host.ipln != ipl_d) $fdisplay(btr, "I %0d %0d", (ncyc - 1) * 315, ~dut.host.ipln & 3'd7);
+        // E↑ の時刻（この周期の頭で E が変わった：前の周期の終わり）。エミュレータは 1890(10k＋5.5)
+        e_d <= dut.host.cpu.E;
+        if (btr != 0 && dut.host.cpu.E && !e_d && ne < 4) begin
+            $fdisplay(btr, "E %0d", (ncyc - 1) * 315);
+            ne = ne + 1;
+        end
+        // T1 の 2CLK の縁の時刻（エミュレータの時刻の単位。時刻 0 は t0 の周期の終わり。この周期の頭から nco の
+        // 残りの後）
+        if (vlog != 0 && dut.acc_t1)
+            $fdisplay(vlog, "acc %0d %0d %04x %0d", dut.ac.a1, !dut.ac.rw, dut.ac.din,
+                      (ncyc - 1) * 315 + 2816 - dut.nco);
+        if (vlog != 0 && dut.ac.draw.mirror_we) $fdisplay(vlog, "%04x %04x", dut.ac.draw.mirror_addr, dut.ac.draw.mirror_data);
+        if (vlog != 0 && dut.frame_end) $fdisplay(vlog, "frame %0d", dut.frames);
+    end
+
+    always @(posedge clk) begin
+        if (dut.frame_end) begin
+            $display("F %0d C %08x L %0d K %0d W %0d S %0d B %0d P %06x  so %0d sc %0d sg %0d sr %0d sf %0d vmax %0d",
+                     dut.frames, dut.crc, dut.late, dut.cmds, dut.vwrites, dut.stalls, dut.berr, dut.pc,
+                     so, sc, sg, sr, sf, vmax);
+            $display("    SDRAM：68000 %0d、描画の読出し %0d、書込み %0d、先読み %0d、busy %0d 周期", nc, ndr, ndw, npf,
+                     nbusy);
+            nc = 0; ndr = 0; ndw = 0; npf = 0; nbusy = 0;
+            if (dut.frames >= frames_max) $finish;
+        end
+    end
+endmodule
+
+`default_nettype wire

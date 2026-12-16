@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // 段 2 の仮の周辺（docs/impl/fpga.md §04）。HDL をまだ書いていないブロックの窓に、BIOS が進めるだけの答えを返す。
-// 実機の回路ではないので、待ちの時刻とバイトのアクセスの扱いは実機と違う（窓の中は、どの番地もどの幅も
-// 待ち 0 の DTACK で答える）。段 3 以降で、ブロックごとに実機の式の HDL に置き換える。
+// 実機の回路ではないので、値は仮のもの。待ちは、BIOS が使う窓だけエミュレータ（console.rs）と同じにする：
+//   - ADPCM（$23、BWQ。DR-169）：語の $00・$02・$10・$12・$14。S0 が q0 なら 2 待ち、q2 なら 1 待ち。
+//   - Data Fabric（$25、DR-098 の HACK）：語の正しいオフセット（fabric.rs の host_class）。書込みは S0 が q0 なら
+//     3 待ち・q2 なら 2 待ち、読出しは 1・2 待ち、A ファイルはその 2 つ後（Fabric が空いているとき）。
+//   - 入力（$26、DR-164）：語の $00〜$12・$18・$1A。書込みは 1 待ち、読出しは 0 待ち。ACIA は VPA。
+//   ほかの語でないアクセスと正しくないオフセットは答えない（バスエラー）。DOC・DSP・Temporal は、どの番地も
+//   どの幅も待ち 0 の DTACK で答える。段 4 で、ブロックごとに実機の式の HDL に置き換える。
 //
 // - ACRTC：SR を読むと $FF23（書込み FIFO が空で空きあり、コマンドの終わり）。ほかは 0。書込みは捨てる。
 // - DOC、DSP bridge、ADPCM、Temporal、Data Fabric：読むと 0（FABRIC_MODULES も 0＝子基板なし）、書込みは捨てる。
@@ -20,6 +25,7 @@ module io_stub #(
     input  wire        clk,        // 48 MHz
     input  wire        prstn,      // RESET 命令とリセット（Low で周辺を戻す）
     input  wire        cpu_rise,
+    input  wire        q0,         // この CPU の立上りは q0（偶数のクロック）
     input  wire [23:1] a,
     input  wire        asn,
     input  wire        udsn,
@@ -75,8 +81,43 @@ module io_stub #(
     wire sel_acia = sel_input && wa[10:1] == 10'h005;     // 0x014（制御・状態）、0x016（データ）
     assign iovpan = ~sel_acia;
 
-    reg dtk = 1'b0;
-    always @(posedge clk) if (cpu_rise) dtk <= sel_any & ~sel_acia;
+    // 待ち（S4 の立上りで決め、その w 個あとの立上りで DTACK を出す）
+    wire word = !udsn && !ldsn;
+    wire [7:0] ia = a[8:1] << 1;                          // 入力の窓のオフセット（$00〜$FE）
+    wire [11:0] fo = {a[11:1], 1'b0};                     // Fabric の窓のオフセット
+    wire f_afile = fo[11:7] == 0 && (fo[5:0] == 6'h06 || fo[5:0] == 6'h0A || fo[5:0] == 6'h0C);
+    wire f_ok = a[15:13] == 0 &&
+                ((fo[11:7] == 0 && fo[5:0] <= 6'h1E) || fo == 12'h100 || fo == 12'h102 || fo == 12'h104);
+    wire a_ok = a[15:5] == 0 && (a[4:1] == 4'h0 || a[4:1] == 4'h1 || a[4:1] == 4'h8 || a[4:1] == 4'h9 ||
+                                 a[4:1] == 4'hA);
+    wire i_ok = a[15:8] == 0 && (ia <= 8'h12 || ia == 8'h18 || ia == 8'h1A);
+    // 書込みの UDS・LDS は S4 の立上りで出るので、S4 では語かどうかを読出しだけで見る（書込みの待ちは 1 以上で、
+    // 語かどうかはその後の立上りで見る）
+    wire wd_ok = word || !rw;
+    reg [2:0] w;                     // 待ちの数（7 は答えない）
+    always @* begin
+        w = 3'd0;
+        if (~win_n[3]) w = !(wd_ok && a_ok) ? 3'd7 : q0 ? 3'd2 : 3'd1;
+        else if (~win_n[5]) w = !(wd_ok && f_ok) ? 3'd7 : (!rw ? (q0 ? 3'd3 : 3'd2) : (q0 ? 3'd1 : 3'd2)) +
+                                                          (f_afile ? 3'd2 : 3'd0);
+        else if (sel_input && !sel_acia) w = !(wd_ok && i_ok) ? 3'd7 : rw ? 3'd0 : 3'd1;
+    end
+    reg dtk = 1'b0, wgo = 1'b0, wno = 1'b0;
+    reg [2:0] wleft = 0;
+    always @(posedge clk) if (cpu_rise) begin
+        if (asn || !(sel_any & ~sel_acia)) begin
+            dtk <= 1'b0; wgo <= 1'b0;
+        end else if (!wgo) begin
+            wgo <= 1'b1;             // S4
+            wleft <= w;
+            wno <= w == 3'd7;
+            if (w == 3'd0) dtk <= 1'b1;
+        end else begin
+            if (!word) wno <= 1'b1;
+            if (!wno && word && wleft == 3'd1) dtk <= 1'b1;
+            if (wleft != 3'd0 && wleft != 3'd7) wleft <= wleft - 3'd1;
+        end
+    end
     assign iodtkn = ~dtk;
 
     // 映像の窓のレジスタ

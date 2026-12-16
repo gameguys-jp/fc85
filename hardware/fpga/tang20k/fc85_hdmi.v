@@ -48,9 +48,13 @@ module fc85_hdmi #(
     reg [1:0] ph = 0;
     always @(posedge sys) ph <= (ph == 2'd2) ? 2'd0 : ph + 2'd1;
     wire en16 = ph == 2'd2;
+    // 2CLK の位相はエミュレータに合わせ、時刻 0 に縁を置く（それまでは止める）。縁は、その時刻を含む周期の終わりの
+    // クロックで効く（周期 c の CPU の立上りは時刻 315(c+1)）ので、時刻 0 は fc85_host の t0 の周期の終わりで、
+    // 次の周期の頭の nco が 0
+    wire q0, t0, run;
     reg [11:0] nco = 0;
     wire tick = nco >= 12'd2816 - 12'd315;
-    always @(posedge sys) nco <= tick ? nco + 12'd315 - 12'd2816 : nco + 12'd315;
+    always @(posedge sys) nco <= !run ? 12'd0 : tick ? nco + 12'd315 - 12'd2816 : nco + 12'd315;
 
     // ---------------------------------------------------------------- SDRAM と分け方
     wire s_req, s_we, s_busy, s_ack, s_ref_ok;
@@ -89,14 +93,15 @@ module fc85_hdmi #(
     wire [15:0] dout;
     wire [2:0] fc;
     wire [7:0] win_n;
-    wire hsync_n, vsync_n;
+    wire hsync_n, hsync_la, vsync_n;
     reg [15:0] io_rdata;
     wire iodtkn, iovpan;
     wire [7:1] irqn;
     fc85_host #(.ROM_AW(ROM_AW)) host (
-        .clk(sys), .por(por), .en16(en16), .hsync(~hsync_n),
+        .clk(sys), .por(por), .en16(en16), .hsync(hsync_la),
         .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .dout(dout), .fc(fc), .win_n(win_n),
-        .cpu_rise(cpu_rise), .resn(resn), .prstn(prstn), .io_rdata(io_rdata), .iodtkn(iodtkn),
+        .cpu_rise(cpu_rise), .q0(q0), .t0(t0), .run(run), .resn(resn), .prstn(prstn), .io_rdata(io_rdata),
+        .iodtkn(iodtkn),
         .iovpan(iovpan), .irqn(irqn),
         .mem_req(c_req), .mem_ref_ok(s_ref_ok), .mem_ok2(c_ok2), .mem_we(c_we), .mem_addr(c_addr),
         .mem_wdata(c_wdata), .mem_wmask(c_wmask), .mem_busy(c_busy), .mem_ack(c_ack), .mem_rdata(s_rdata),
@@ -110,8 +115,8 @@ module fc85_hdmi #(
     wire midi_stb;
     wire [7:0] midi_byte;
     io_stub #(.STUB_VIDEO(0)) io (
-        .clk(sys), .prstn(prstn), .cpu_rise(cpu_rise), .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw),
-        .din(dout), .win_n(win_n), .rdata(stub_rdata), .iodtkn(stub_dtkn), .iovpan(iovpan), .irqn(stub_irqn),
+        .clk(sys), .prstn(prstn), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn),
+        .rw(rw), .din(dout), .win_n(win_n), .rdata(stub_rdata), .iodtkn(stub_dtkn), .iovpan(iovpan), .irqn(stub_irqn),
         .hsync(), .vblank(), .line(), .midi_stb(midi_stb), .midi_byte(midi_byte),
         .pal_writes(), .pal_idx(4'd0), .pal_rgb()
     );
@@ -126,11 +131,11 @@ module fc85_hdmi #(
         .ldsn(ldsn), .rw(rw), .t1(acc_t1), .wr(acc_wr), .rd(acc_rd), .dtackn(ac_dtkn)
     );
     acrtc ac (
-        .clk(sys), .prstn(prstn), .tick(tick),
+        .clk(sys), .prstn(prstn), .tick(tick), .la(nco != 12'd2816 - 12'd315),
         .acc_t1(acc_t1), .acc_wr(acc_wr), .acc_rd(acc_rd), .a1(a[1]), .rw(rw), .din(dout),
         .rdata(ac_rdata),
         .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .fetch(fetch), .fword(fword),
-        .hsd(hsd), .hsync_n(hsync_n), .vsync_n(vsync_n), .late(late),
+        .hsd(hsd), .hsync_n(hsync_n), .hsync_la(hsync_la), .vsync_n(vsync_n), .late(late),
         .v_req(v_req), .v_we(v_we), .v_addr(v_addr), .v_wdata(v_wdata), .v_ack(v_ack), .v_rdata(s_rdata),
         .cmds(cmds), .vwrites(vwrites), .stalls(stalls), .dbg(dbg)
     );
@@ -142,7 +147,7 @@ module fc85_hdmi #(
     wire [31:0] crc;
     wire [15:0] frames, pal_writes;
     video_out vo (
-        .clk(sys), .prstn(prstn), .cpu_rise(cpu_rise),
+        .clk(sys), .prstn(prstn), .en16(en16), .cpu_rise(cpu_rise), .q0(q0), .hsync(hsync_la),
         .sel(~win_n[7]), .wa(a[11:1]), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .din(dout),
         .rdata(vo_rdata), .dtackn(vo_dtkn), .irqn6(vo_irqn6),
         .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .fetch(fetch), .fword(fword),

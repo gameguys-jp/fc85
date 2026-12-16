@@ -35,6 +35,9 @@ module fc85_host #(
     output wire [2:0]  fc,
     output wire [7:0]  win_n,      // 74LS138：ACRTC、DOC、DSP bridge、ADPCM、Temporal、Fabric、入力、映像
     output wire        cpu_rise,   // この縁が CPU の立上り
+    output wire        q0,         // この CPU の立上りは q0（時刻 0 から偶数のクロック）
+    output wire        t0,         // この周期が時刻 0 の縁（リセットを解いた後の最初の CPU の立上り）
+    output wire        run,        // 時刻 0 を過ぎた
     output wire        resn,
     output wire        prstn,      // RESET 命令（周辺へ）
     input  wire [15:0] io_rdata,
@@ -75,6 +78,20 @@ module fc85_host #(
         end
     assign resn = resn_q;
 
+    // 時刻の起点：リセットを解いた後の最初の CPU の立上りを、エミュレータの時刻 0（縁 0。q0 で、2CLK の位相も 0）
+    // とする。実機では 4 MHz の位相は分周器で決まり、2CLK は別の発振器なので位相は決まらない。エミュレータに
+    // 合わせるための約束（OI-144）
+    reg t0_run = 1'b0, qt = 1'b0;
+    assign t0 = cpu_rise && resn_q && !t0_run;
+    assign run = t0_run;
+    always @(posedge clk) begin
+        if (!resn_q) t0_run <= 1'b0;
+        else if (t0) t0_run <= 1'b1;
+        if (!t0_run && !t0) qt <= 1'b0;
+        else if (cpu_rise) qt <= ~qt;
+    end
+    assign q0 = cpu_rise && !qt;
+
     reg hs1 = 1'b0;
     always @(posedge clk) if (en16) hs1 <= hsync;
 
@@ -82,11 +99,42 @@ module fc85_host #(
     wire [15:0] iedb;
     wire erwn, oresetn;
     wire [2:0] ipln;
+    // 68000 の RESET は、実機と同じく U2 が出す RESET の線（resn）。
+    // fx68k はリセットを解いてから最初のバスサイクルまでが、エミュレータの 68000（リセットの例外処理 40 クロック。
+    // 台帳 §2.8）より 2 クロック短いので、fx68k にだけ 2 クロック遅らせて渡し、エミュレータにそろえる [P]（OI-144）
+    reg cr1 = 1'b0, cr2 = 1'b0;
+    always @(posedge clk)
+        if (!resn_q) begin
+            cr1 <= 1'b0; cr2 <= 1'b0;
+        end else if (cpu_fall) begin
+            cr1 <= 1'b1; cr2 <= cr1;
+        end
+    // E は RESET で止まらず回り続ける（台帳 §2.5）。fx68k の E のカウンタは pwrUp でだけ 0 にするので、最初の
+    // リセットの解除の最初の立下りで一度だけ放す。E↑ はエミュレータと同じ 10k＋5.5 クロックの立下りになる [P]。
+    // fx68k は pwrUp で E のカウンタとマイクロサイクルの位相（T1〜T4）を同時に 0 にするので、E と最初のフェッチの
+    // 位相の組はエミュレータの組（E↑ 5.5、S0 14）と 1 クロックずれる。実機の 68000 では両方とも電源投入の後の
+    // 定まらない位相から回るので、どちらの組もありうる。fx68k の T は BERR（を取った BeI）が立っている間 T4 で
+    // 止まるので、放した後の 1 つ目の立下りまで BERR を見せて、T だけを 1 クロック遅らせる（RESET の間なので、ほかに
+    // 効かない）
+    reg pwr = 1'b1, bh = 1'b1;
+    always @(posedge clk)
+        if (por) begin
+            pwr <= 1'b1; bh <= 1'b1;
+        end else if (cpu_fall) begin
+            if (resn_q) pwr <= 1'b0;
+            if (!pwr) bh <= 1'b0;
+        end
+    // VPA の認識：fx68k は VPA を立上りで取り、その立下りで VMA を出すので、S4 の立上りで取ると E↑ の 2 クロック前の
+    // 認識でも間に合い、最良で計 9 クロックになる。68000 は S4 の終わりの立下りで認識し、E↑ の 3 クロック前でないと
+    // 次の E を待つ（計 10〜19 クロック。台帳 §2.5、M68 図6-2・6-3）。fx68k には、AS が Low の 2 つ目の立上り
+    // （S4 の次）から VPA を見せて、実機の 10〜19 クロックにそろえる [P]。外すのは VPA と同時
+    reg as_r = 1'b0;
+    always @(posedge clk) if (cpu_rise) as_r <= !asn;
     fx68k cpu (
-        .clk(clk), .HALTn(1'b1), .extReset(por), .pwrUp(por), .enPhi1(cpu_rise), .enPhi2(cpu_fall),
+        .clk(clk), .HALTn(1'b1), .extReset(~cr2), .pwrUp(pwr), .enPhi1(cpu_rise), .enPhi2(cpu_fall),
         .eRWn(erwn), .ASn(asn), .LDSn(ldsn), .UDSn(udsn), .E(), .VMAn(),
         .FC0(fc[0]), .FC1(fc[1]), .FC2(fc[2]), .BGn(), .oRESETn(oresetn), .oHALTEDn(haltedn),
-        .DTACKn(dtackn), .VPAn(vpan), .BERRn(berrn), .BRn(1'b1), .BGACKn(1'b1),
+        .DTACKn(dtackn), .VPAn(vpan | !as_r), .BERRn(berrn & !bh), .BRn(1'b1), .BGACKn(1'b1),
         .IPL0n(ipln[0]), .IPL1n(ipln[1]), .IPL2n(ipln[2]),
         .iEdb(iedb), .oEdb(dout), .eab(a)
     );
