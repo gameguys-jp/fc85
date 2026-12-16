@@ -104,7 +104,7 @@ DESIGNS = {
                             "hardware/fpga/common/fc85_host.v", "hardware/fpga/common/io_stub.v",
                             "hardware/fpga/common/acrtc_disp.v", "hardware/fpga/common/acrtc_draw.v",
                             "hardware/fpga/common/acrtc.v", "hardware/fpga/common/acrtc_cpu.v",
-                            "hardware/fpga/common/frame_crc.v",
+                            "hardware/fpga/common/acrtc_bridge.v", "hardware/fpga/common/frame_crc.v",
                             "hardware/fpga/common/video_out.v", "hardware/fpga/common/video_fb.v",
                             "hardware/fpga/common/tms32010.v", "hardware/fpga/common/fifo64.v",
                             "hardware/fpga/common/dsp_port.v", "hardware/fpga/common/audio_clk.v",
@@ -118,9 +118,9 @@ DESIGNS = {
         "gen": GEN_TEMPORAL,
         "roms": [ROM_BOOT, ROM_CHAR],
         "cart": True,
-        # 20K に収めるため、描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric、ADPCM・本体 DAC、Temporal 子基板を外し、
-        # VRAM は SDRAM に置く（模擬の sim.py は外さず、VRAM もブロック RAM。--t20k で同じにする。DR-238、
-        # DR-240〜DR-244）
+        # 20K に収めるため、描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric（と ACRTC の DMA。DR-248）、ADPCM・
+        # 本体 DAC、Temporal 子基板を外し、VRAM は SDRAM に置く（模擬の sim.py は外さず、VRAM もブロック RAM。
+        # --t20k で同じにする。DR-238、DR-240〜DR-244）
         "params": [("DRAW_EXT", 0), ("DSP", 0), ("FABRIC", 0), ("VRAM_BRAM", 0), ("AUDIO", 0), ("TEMPORAL", 0)],
         "freq": 48,
     },

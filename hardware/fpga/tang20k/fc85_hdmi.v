@@ -157,17 +157,20 @@ module fc85_hdmi #(
     wire [3:0] attr_hz;
     wire [1:0] attr_sda;
     wire acc_t1, acc_wr, acc_rd;
+    // ACRTC の DMA と Data Fabric の port 1 のブリッジ（acrtc_bridge.v。Fabric のないときは何もしない）
+    wire br_block, br_dack, br_write, cq_set, ac_dreq, ac_dtack, ac_done;
+    wire [15:0] br_data, ac_dout;
     acrtc_cpu acpu (
         .clk(sys), .cpu_rise(cpu_rise), .tick(tick), .phase(nco), .sel(~win_n[0]), .asn(asn), .udsn(udsn),
-        .ldsn(ldsn), .rw(rw), .t1(acc_t1), .wr(acc_wr), .rd(acc_rd), .dtackn(ac_dtkn)
+        .ldsn(ldsn), .rw(rw), .block(br_block), .cq_set(cq_set), .t1(acc_t1), .wr(acc_wr), .rd(acc_rd),
+        .dtackn(ac_dtkn)
     );
-    acrtc #(.DRAW_EXT(DRAW_EXT)) ac (
+    acrtc #(.DRAW_EXT(DRAW_EXT), .DMA(FABRIC != 0 ? 1 : 0)) ac (
         .clk(sys), .prstn(prstn), .tick(tick), .la(nco != 12'd2816 - 12'd315),
         .acc_t1(acc_t1), .acc_wr(acc_wr), .acc_rd(acc_rd), .a1(a[1]), .rw(rw), .din(dout),
         .rdata(ac_rdata),
-        // DMA（port 1）はまだつないでいない
-        .dma_dack(1'b0), .dma_to(1'b0), .dma_din(16'h0000),
-        .dma_dreq(), .dma_dtack(), .dma_done(), .dma_dout(),
+        .dma_dack(br_dack), .dma_to(br_write), .dma_din(br_data),
+        .dma_dreq(ac_dreq), .dma_dtack(ac_dtack), .dma_done(ac_done), .dma_dout(ac_dout),
         .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .disp2(disp2), .cud(cud),
         .fetch(fetch), .fword(fword), .attr_we(attr_we), .attr_blink1(attr_blink1), .attr_hz(attr_hz),
         .attr_sda(attr_sda), .hsync_n(hsync_n), .hsync_la(hsync_la), .vsync_n(vsync_n), .late(late),
@@ -247,7 +250,25 @@ module fc85_hdmi #(
             // U45 は上位どうし、U46 は下位どうし、U47 は B の下位と A の上位。port 0 の 8 bit の偶数番地と port 9 は
             // A の上位の線を使う（fabric.md §07、DR-046 (3)。DR-246）
             wire [15:0] a_wr = {!absn ? fab_fd[7:0] : fab_fd[15:8], fab_fd[7:0]};
-            wire [15:0] a_rd = !cra_fdoen ? stg_fd : !cra_rboen ? {crom_fq, 8'hFF} : 16'hFFFF;
+            // port 1：ACRTC のブリッジ（acrtc_bridge.v）と B 基板の P1A（PAL。tests/fabric_hdl/fabric_pal.v）。
+            // ブリッジのラッチは RHN の間、A の FD に出す（DR-248）
+            wire p1_rhn, p1_dts, p1_dnf, p1_dackn, p1_rn, p1_mn, rdy1, abqn, wphn, opldn, opvd, nxlg, nxp0, ph1, ph0;
+            wire [15:0] p1_q;
+            pal_p1a p1a (
+                .clk(sys), .ce(en16), .WPHN(wphn), .OPLDN(opldn), .OPVD(opvd), .NXLG(nxlg), .NXP0(nxp0),
+                .DTS(p1_dts), .DNF(p1_dnf), .ABQN(abqn), .DACKN(p1_dackn), .PNDN(), .DNMN(), .P1RN(p1_rn),
+                .P1MN(p1_mn), .L2N()
+            );
+            acrtc_bridge bridge (
+                .clk(sys), .t0(t0), .en16(en16), .even(cpu_rise), .q2e(en16 & ~ph1 & ph0), .clk8(bct_clk8),
+                .f0(bct_f0), .tick(tick), .la(nco != 12'd2816 - 12'd315), .nco(nco),
+                .ac_dreq(ac_dreq), .ac_dtack(ac_dtack), .ac_done(ac_done), .ac_dout(ac_dout),
+                .dack(br_dack), .bus_write(br_write), .bus_data(br_data),
+                .cq_set(cq_set), .asn(asn), .cq_block(br_block),
+                .dackn(p1_dackn), .opw(fab_opw), .fd_w(a_wr), .dts(p1_dts), .dnf(p1_dnf), .rdy1(rdy1),
+                .rhn(p1_rhn), .fd_q(p1_q)
+            );
+            wire [15:0] a_rd = !p1_rhn ? p1_q : !cra_fdoen ? stg_fd : !cra_rboen ? {crom_fq, 8'hFF} : 16'hFFFF;
             staging_fpga stg (
                 .clk(sys), .en16(en16), .clk8(bct_clk8), .f1(bct_f1), .f0(bct_f0), .xwn(bct_xwn), .a(a[15:1]),
                 .udsn(udsn), .ldsn(ldsn), .din(dout), .cpu_q(stg_q), .rq0n(fab_rq0n), .opw(fab_opw),
@@ -264,12 +285,13 @@ module fc85_hdmi #(
                 .cpu_fcsn(win_n[5]), .cpu_udsn(udsn), .cpu_ldsn(ldsn), .cpu_d(dout), .cpu_q(fab_rdata),
                 .cpu_rden(), .dtackn(fab_dtkn), .irq3n(fab_irqn3),
                 .fd_in(fd_in), .fd_out(fd_out), .fd_wen(fd_wen), .fd(fab_fd), .pa(pa), .docpresn(1'b1), .doc(),
-                .presn(8'hFF), .rdy1(1'b0), .rdy2(AUDIO != 0 ? adp_ir2 : 1'b1), .ir3(p3_ir), .or4(p4_or),
+                .presn(8'hFF), .rdy1(rdy1), .rdy2(AUDIO != 0 ? adp_ir2 : 1'b1), .ir3(p3_ir), .or4(p4_or),
                 .ir5(AUDIO != 0 ? adp_ir5 : 1'b1), .or10(1'b0), .xrdy(1'b0),
                 .trig({AUDIO != 0 && adp_vck, 1'b0, audio_level, 1'b0, 1'b0}), .vtrig({hblank, vblank}),
-                .p1rn(1'b1), .p2rn(1'b1),
-                .p1mn(1'b1), .abqn(), .id(), .waudn(), .rstn(), .port_rst(fab_prst), .slot_end(fab_slot_end),
-                .sclk(), .lclk(), .wphn(), .ph1(), .ph0(), .opldn(), .opvd(), .nxlg(), .nxp0(), .nxw(), .opp(),
+                .p1rn(p1_rn), .p2rn(1'b1),
+                .p1mn(p1_mn), .abqn(abqn), .id(), .waudn(), .rstn(), .port_rst(fab_prst), .slot_end(fab_slot_end),
+                .sclk(), .lclk(), .wphn(wphn), .ph1(ph1), .ph0(ph0), .opldn(opldn), .opvd(opvd), .nxlg(nxlg),
+                .nxp0(nxp0), .nxw(), .opp(),
                 .rq0n(fab_rq0n), .rq9n(fab_rq9n), .abhn(abhn), .abln(abln), .absn(absn), .t67n(), .xsn(),
                 .opw(fab_opw),
                 .sid(fab_sid), .si3(fab_si3), .si5(fab_si5), .so4(fab_so4), .oe4n(fab_oe4n), .t6wn(fab_t6wn),
@@ -278,6 +300,10 @@ module fc85_hdmi #(
                 .opword(opword)
             );
         end else begin : g_nofab
+            assign br_block = 1'b0;
+            assign br_dack = 1'b0;
+            assign br_write = 1'b0;
+            assign br_data = 16'd0;
             assign stg_q = 16'hFFFF;
             assign fab_pa = 16'd0;
             assign fab_rq0n = 1'b1;

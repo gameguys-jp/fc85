@@ -28,6 +28,8 @@
 //!   （スロット k の頭は縁 4k）、RW は 1 が読出し、番地は 16 進（PS か PD）、語は 1 が 16 bit、終わりは 1 が
 //!   このスロットでアクセスが終わった（port 9 は 2 スロット目）。データは 16 進で、書込みは FD に出した値、
 //!   読出しは終わったスロットで読んだ値（8 bit は下位バイト）。
+//! - `<名前>.fab1`：port 1（ACRTC の DMA）にアクセスしたスロット。形は `.fab` と同じで、行の頭が `G`（FPGA 版の
+//!   模擬 hardware/fpga/sim.py が比べる。DR-248）。
 //! - `<名前>.crom.hex`：文字 ROM の中身（32 KiB、1 行に 1 バイト。`$readmemh`）。
 //! - `<名前>.stg.hex`：終わりの Staging RAM の中身（64 KiB、1 行に 1 バイト。電源投入では 0）。
 
@@ -600,8 +602,9 @@ struct Scenario {
     name: &'static str,
     log: Log,
     cart: bool,
-    /// Fabric の port 0・9 のアクセスのスロット。
+    /// Fabric の port 0・9 のアクセスのスロットと、port 1 のアクセスのスロット。
     fab: Vec<SlotRecord>,
+    fab1: Vec<SlotRecord>,
     crom: Vec<u8>,
     /// 終わりの Staging RAM。
     stg: Vec<u8>,
@@ -609,30 +612,35 @@ struct Scenario {
 
 impl Scenario {
     fn new(name: &'static str, log: Log, cart: bool, sys: &mut System) -> Self {
-        let fab = sys
+        let (fab1, fab) = sys
             .slot_trace
             .take()
             .unwrap_or_default()
             .into_iter()
-            .filter(|r| r.access.is_some_and(|a| a.port == 0 || a.port == 9))
-            .collect();
+            .filter(|r| r.access.is_some_and(|a| a.port <= 1 || a.port == 9))
+            .partition(|r| r.access.is_some_and(|a| a.port == 1));
         Self {
             name,
             log,
             cart,
             fab,
+            fab1,
             crom: sys.ports.char_rom.clone(),
             stg: sys.ports.staging.clone(),
         }
     }
 
     fn fab_text(&self) -> String {
+        Self::slots_text(&self.fab, 'F')
+    }
+
+    fn slots_text(slots: &[SlotRecord], tag: char) -> String {
         let mut s = String::new();
-        for r in &self.fab {
+        for r in slots {
             let a = r.access.unwrap();
             writeln!(
                 s,
-                "F {} {} {} {:04X} {} {} {:04X}",
+                "{tag} {} {} {} {:04X} {} {} {:04X}",
                 r.slot,
                 a.port,
                 u8::from(a.dir == Dir::Read),
@@ -812,6 +820,11 @@ fn hostbus_traces() {
             let d = std::path::Path::new(d);
             std::fs::write(d.join(format!("{name}.trace")), log.text(s.cart, true)).unwrap();
             std::fs::write(d.join(format!("{name}.fab")), s.fab_text()).unwrap();
+            std::fs::write(
+                d.join(format!("{name}.fab1")),
+                Scenario::slots_text(&s.fab1, 'G'),
+            )
+            .unwrap();
             std::fs::write(d.join(format!("{name}.crom.hex")), hex(&s.crom)).unwrap();
             std::fs::write(d.join(format!("{name}.stg.hex")), hex(&s.stg)).unwrap();
             eprintln!(

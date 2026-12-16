@@ -6,9 +6,9 @@
   py hardware/fpga/sim.py [フレーム数] --emu    エミュレータの例 frame_crc とも突き合わせる
   py hardware/fpga/sim.py [フレーム数] --bus    68000 のバスサイクルを、エミュレータの試験 hostbus_trace の
                                                  記録（筋書き bios）と時刻・待ちまで突き合わせる（Data Fabric
-                                                 の port 0・9 のアクセスのスロットと値も。DR-246）
+                                                 の port 0・1・9 のアクセスのスロットと値も。DR-246、DR-248）
   --cart <イメージ> でカートリッジを差す（模擬とエミュレータの両方）。--fabtest は試験のカートリッジ sim/fabtest.s
-  （Data Fabric の port 0 の 8 bit、port 9 の文字 ROM、文字 ROM の調停）を組んで差す。
+  （Data Fabric の port 0 の 8 bit、port 9 の文字 ROM、文字 ROM の調停、port 1 の ACRTC の DMA）を組んで差す。
   口は既定で 138K 向け（描画の全部、DSP 子基板、Data Fabric、VRAM はブロック RAM）。--t20k で 20K の組立てと同じ。
 
 ソースは build.py の fc85_hdmi と同じものを同じ直しで写し、Gowin の部品と HDMI の側は sim/sim_stubs.v に、
@@ -73,7 +73,8 @@ def run_sim(frames, plus=(), cart=None, t20k=False):
     r = subprocess.run([exe, f"+frames={frames}"] + [f"+{p}" for p in plus], cwd=src, env=verilator_env(),
                        capture_output=True,
                        encoding="utf-8", errors="replace")
-    lines = [ln for ln in r.stdout.splitlines() if ln.startswith(("F ", "  "))]
+    # フレームの行と、部品の知らせ（acrtc_bridge.v の同期化の判定点の一致など）
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith(("F ", "  ", "acrtc_bridge:"))]
     if r.returncode != 0 and not lines:
         raise build.BuildError(f"模擬が失敗した：\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
     return lines
@@ -160,24 +161,26 @@ def compare_bus(emu_path, hdl_path, show=20):
     return k + 1
 
 
-def read_fab(path):
-    """F の行（Data Fabric の port 0・9 のアクセスのスロット）を読む。"""
+def read_fab(path, tag="F"):
+    """F の行（Data Fabric の port 0・9 のアクセスのスロット）か G の行（port 1）を読む。"""
     out = []
     with open(path, encoding="utf-8") as f:
         for ln in f:
             p = ln.split()
-            if p and p[0] == "F":
+            if p and p[0] == tag:
                 out.append(dict(slot=int(p[1]), port=int(p[2]), rd=int(p[3]), addr=int(p[4], 16), word=int(p[5]),
                                 done=int(p[6]), data=int(p[7], 16)))
     return out
 
 
-def compare_fab(emu_path, hdl_path, show=10):
-    """Fabric の port 0・9 のアクセスを順に比べる（スロット、ポート、向き、番地、幅、終わり、データ。データは
-    終わったスロットだけで、8 bit は下位バイト。DR-246）。比べた数を返す。"""
+def compare_fab(emu_path, hdl_path, show=10, tag="F"):
+    """Fabric の port 0・9（tag F）か port 1（tag G。記録は .fab1）のアクセスを順に比べる（スロット、ポート、向き、
+    番地、幅、終わり、データ。データは終わったスロットだけで、8 bit は下位バイト。DR-246、DR-248）。比べた数を
+    返す。"""
     if not os.path.exists(emu_path):
         return 0
-    a, b = read_fab(emu_path), read_fab(hdl_path)
+    a, b = read_fab(emu_path, tag), read_fab(hdl_path, tag)
+    what = "port 1" if tag == "G" else "port 0・9"
     bad = 0
     n = min(len(a), len(b))
     for k in range(n):
@@ -189,8 +192,8 @@ def compare_fab(emu_path, hdl_path, show=10):
         if not same:
             bad += 1
             if bad <= show:
-                print(f"  Fabric の {k} 番目：エミュレータ {x}、模擬 {y}")
-    print(f"比べた Fabric の port 0・9 のスロット {n}（エミュレータ {len(a)}、模擬 {len(b)}）、食い違い {bad}")
+                print(f"  Fabric の {what} の {k} 番目：エミュレータ {x}、模擬 {y}")
+    print(f"比べた Fabric の {what} のスロット {n}（エミュレータ {len(a)}、模擬 {len(b)}）、食い違い {bad}")
     return n
 
 
@@ -218,7 +221,7 @@ def main(argv=None):
     ap.add_argument("--t20k", action="store_true",
                     help="20K の組立てと同じ口で組む（CPY・SCPY・APLL、DSP、Fabric、ADPCM、Temporal なし、VRAM は SDRAM）")
     ap.add_argument("--fabtest", action="store_true",
-                    help="試験のカートリッジ sim/fabtest.s（Fabric の port 0・9 と文字 ROM の調停）を差す")
+                    help="試験のカートリッジ sim/fabtest.s（Fabric の port 0・1・9 と文字 ROM の調停）を差す")
     a = ap.parse_args(argv)
     if a.fabtest:
         a.cart = build_fabtest()
@@ -243,6 +246,7 @@ def main(argv=None):
         hdl = os.path.join(SIM, "src", "btrace.txt")
         compare_bus(emu, hdl)
         compare_fab(emu[:-len(".trace")] + ".fab", hdl)
+        compare_fab(emu[:-len(".trace")] + ".fab1", hdl, tag="G")
     return 0
 
 

@@ -42,7 +42,9 @@
 module acrtc_draw #(
     // 1：CPY・SCPY・APLL を置く。0：置かずに、ほかの未実装のコードと同じに CER を立てる（Tang Nano 20K に
     // 収めるため。約 1,000 LUT と 190 ALU）
-    parameter integer EXT = 1
+    parameter integer EXT = 1,
+    // 1：DRD・DMOD を置く。0：置かずに CER を立てる（Data Fabric のない 20K の組立て。DR-248）
+    parameter integer DMA = 1
 ) (
     input  wire        clk,
     input  wire        rst,           // RES と打切り
@@ -126,9 +128,9 @@ module acrtc_draw #(
                 6'h01: dec = C_ORG;
                 6'h02: dec = C_WPR;
                 6'h06: dec = C_WPTN;
-                6'h09: dec = C_DRD;
+                6'h09: dec = (DMA != 0) ? C_DRD : C_BAD;
                 6'h0A: dec = C_DWT;
-                6'h0B: dec = C_DMOD;
+                6'h0B: dec = (DMA != 0) ? C_DMOD : C_BAD;
                 6'h16: dec = C_CLR;
                 6'h20: dec = C_AMOVE;
                 6'h22: dec = C_ALINE;
@@ -215,8 +217,9 @@ module acrtc_draw #(
     reg [3:0] avail = 0;
     reg [15:0] op = 0;
     reg [3:0] cmd_r = 0;
-    // EXT＝0 なら CPY・SCPY・APLL の値を取らない（その枝の回路を合成で消す）
-    wire [3:0] cmd = (EXT == 0 && (cmd_r == C_CPY || cmd_r == C_SCPY || cmd_r == C_APLL)) ? C_BAD : cmd_r;
+    // EXT＝0 なら CPY・SCPY・APLL の値を、DMA＝0 なら DRD・DMOD の値を取らない（その枝の回路を合成で消す）
+    wire [3:0] cmd = ((EXT == 0 && (cmd_r == C_CPY || cmd_r == C_SCPY || cmd_r == C_APLL)) ||
+                      (DMA == 0 && (cmd_r == C_DRD || cmd_r == C_DMOD))) ? C_BAD : cmd_r;
     reg [2:0] got = 0, need = 0;
     reg [15:0] p0 = 0, p1 = 0, p2 = 0, p3 = 0;
     reg credit = 1'b0;

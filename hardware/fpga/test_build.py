@@ -244,6 +244,42 @@ class Benches(unittest.TestCase):
         self.assertEqual((br[0], br[2], br[3]), ("BW", "-1", "1"))   # バイトの書込みは受けるが DTACK なし
         self.assertNotEqual(br[1], "-1")
 
+    def test_acrtc_bridge_meta_bits(self):
+        """port 1 のブリッジ：同期化の 1 段目の判定点の一致の時刻と、そこで使う擬似乱数の値が、エミュレータの
+        sync.rs の式（鍵と縁の時刻の splitmix64 の bit 63。鍵の番号は acrtc.rs の ID_DREQ・ID_DTACK・ID_DONE）と
+        同じ（DR-248）。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        m = (1 << 64) - 1
+
+        def sm(x):
+            z = (x + 0x9E3779B97F4A7C15) & m
+            z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & m
+            z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & m
+            return z ^ (z >> 31)
+
+        def bit(fid, at):
+            return sm(sm(0x5EC0000000000000 ^ fid) ^ ((at * 0x9E3779B97F4A7C15) & m)) >> 63
+
+        e = build.env()
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "tb")
+            subprocess.run([t[0], "-g2012", "-o", out, "common/acrtc_bridge_tb.v", "common/acrtc_bridge.v"],
+                           cwd=build.HERE, env=e, check=True)
+            r = subprocess.run([t[1], "-n", out], cwd=build.HERE, env=e, capture_output=True, text=True,
+                               check=True)
+        rows = [x.split() for x in r.stdout.splitlines() if x[:2] in ("N1", "N2")]
+        self.assertEqual(len(rows), 10)
+        for p in rows:
+            at = int(p[1])
+            # DREQ・DONE は 2CLK の立上り＋907、DTACK は＋1,315 が 16 MHz の縁（945 の倍数）に重なる時刻
+            self.assertEqual((at % 945, at % 2816), (0, 907 if p[0] == "N1" else 1315), p)
+            if p[0] == "N1":
+                self.assertEqual((int(p[2]), int(p[3])), (bit(0xAC000001, at), bit(0xAC000005, at)), p)
+            else:
+                self.assertEqual(int(p[2]), bit(0xAC000003, at), p)
+
 
 if __name__ == "__main__":
     unittest.main()

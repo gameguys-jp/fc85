@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // 68000 から ACRTC へのアクセスの時刻（DR-158、docs/spec/video.md §04。エミュレータの board/src/console.rs の
-// acrtc_timing・acrtc と、acrtc.rs の abr_edge に合わせる）。FPGA には Data Fabric の DMA がないので、ブリッジの
-// 調停（ABR）は S4 の縁で CQ を立てる。
+// acrtc_timing・acrtc と、acrtc.rs の abr_edge に合わせる）。ブリッジの調停（ABR）は、S4 からの偶数の縁で、
+// Fabric の DMA が R/W・RS を取っていなければ（acrtc_bridge.v の FS・FSD。block）CQ を立てる（DR-248）。
 //   T1：CQ の縁から T_CS＋T_CSS（1,379 単位＝91.2 ns）以後の最初の 2CLK の立上り。ACRTC はここで読み書きする。
 //   DTACK：T1 の次の立上りから 1,019 単位（tDTKZL 35 ns、ADC 12.5 ns、68000 のセットアップ 20 ns の中央の値）
 //   より後の最初の CPU の立下りで、68000 が認める。
@@ -29,6 +29,8 @@ module acrtc_cpu (
     input  wire        udsn,
     input  wire        ldsn,
     input  wire        rw,
+    input  wire        block,        // FS か FSD（この縁では CQ を立てない）
+    output wire        cq_set,       // この周期の終わりの縁で CQ が立つ
     output wire        t1,
     output reg         wr = 1'b0,
     output reg         rd = 1'b0,
@@ -44,6 +46,7 @@ module acrtc_cpu (
     // 次の周期の立上りの時刻（CQ の縁から）
     wire [13:0] next_edge = el + 14'd2816 - {2'd0, phase};
     assign t1 = cq && !t1_seen && !tick && phase >= 12'd2186 && next_edge >= T_CQ_T1;
+    assign cq_set = !asn && cpu_rise && sel && !cq && !byte_rd && !block;
 
     always @(posedge clk) begin
         p1 <= t1;
@@ -53,7 +56,7 @@ module acrtc_cpu (
         if (asn) begin
             cq <= 1'b0;
             t1_seen <= 1'b0;
-        end else if (cpu_rise && sel && !cq && !byte_rd) begin
+        end else if (cq_set) begin
             cq <= 1'b1;
             el <= 0;
         end else if (cq) begin

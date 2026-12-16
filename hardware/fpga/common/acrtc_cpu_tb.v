@@ -15,7 +15,7 @@ module acrtc_cpu_tb;
 
     acrtc_cpu u (
         .clk(clk), .cpu_rise(cpu_rise), .tick(tick), .phase(phase), .sel(sel), .asn(asn), .udsn(udsn),
-        .ldsn(ldsn), .rw(rw), .t1(t1), .wr(wr), .rd(rd), .dtackn(dtackn)
+        .ldsn(ldsn), .rw(rw), .block(1'b0), .cq_set(), .t1(t1), .wr(wr), .rd(rd), .dtackn(dtackn)
     );
 
     integer p, c, w, t1at, fd, ph, nwr, nrd;

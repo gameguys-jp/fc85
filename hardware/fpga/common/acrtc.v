@@ -23,7 +23,8 @@
 `default_nettype none
 
 module acrtc #(
-    parameter integer DRAW_EXT = 1     // 描画の CPY・SCPY・APLL を置く（acrtc_draw.v の EXT）
+    parameter integer DRAW_EXT = 1,    // 描画の CPY・SCPY・APLL を置く（acrtc_draw.v の EXT）
+    parameter integer DMA = 1          // 描画の DRD・DMOD と DMA のピンを置く（Data Fabric のない 20K の組立てでは 0。DR-248）
 ) (
     input  wire        clk,
     input  wire        prstn,
@@ -112,9 +113,10 @@ module acrtc #(
     reg dread = 1'b0;                // 転送の向き：VRAM から読む（DRD）
     reg [31:0] dcount = 0, dtotal = 0;
     wire cdm = ccr[12];
+    wire dk = DMA != 0 && dma_dack;
     wire d_busy = dcyc != 2'd0;
     wire [31:0] d_cn = dcount + {31'd0, d_busy};
-    assign dma_dreq = run &&
+    assign dma_dreq = DMA != 0 && run &&
                       (cdm ? (!d_busy && wf_n != 4'd8) :
                        (dtotal != 0 && ccr[13] && !(d_busy && ccr[11]) && d_cn < dtotal &&
                         (dread ? rf_n > {3'd0, d_busy} : wf_n + {3'd0, d_busy} < 4'd8)));
@@ -122,7 +124,7 @@ module acrtc #(
     assign dma_done = d_busy && dlast;
     assign dma_dout = (rf_n != 0) ? rf[rf_rd] : 16'h0000;
     // Tn の tick：書込みは書込み FIFO に積み（満杯なら捨てる）、読出しは読出し FIFO から出す
-    wire d_tn = tick && dcyc == 2'd2 && !dma_dack;
+    wire d_tn = tick && dcyc == 2'd2 && !dk;
     wire d_wpush = d_tn && dcw && wf_n != 4'd8;
     wire d_rpop = d_tn && !dcw && rf_n != 0;
 
@@ -145,7 +147,7 @@ module acrtc #(
     wire [15:0] pq_addr;
     wire pq_hit;
 
-    acrtc_draw #(.EXT(DRAW_EXT)) draw (
+    acrtc_draw #(.EXT(DRAW_EXT), .DMA(DMA)) draw (
         .clk(clk), .rst(abort | ~prstn), .run(run), .ov(ov), .free(free), .ccr(ccr),
         .mw0(mwr0), .mw1(mw1d), .mw2(mwr2), .mw3(mwr3),
         .wf_n(wf_n), .wf_q0(wf[wf_rd]), .wf_q1(wf[wf_rd + 3'd1]), .wf_q2(wf[wf_rd + 3'd2]),
@@ -260,13 +262,13 @@ module acrtc #(
         // DMA のサイクル（tick ごと。エミュレータの dma_edge）。コマンドの DMA の語は数えず、DONE も出さない
         if (tick) begin
             case (dcyc)
-                2'd0: if (dma_dack) begin
+                2'd0: if (dk) begin
                     dcyc <= 2'd1;
                     dcw <= dma_to;
                     dlast <= !cdm && dtotal != 0 && dcount + 32'd1 == dtotal;
                 end
                 2'd1: dcyc <= 2'd2;
-                default: if (!dma_dack) begin
+                default: if (!dk) begin
                     dcyc <= 2'd0;
                     dlast <= 1'b0;
                     if (!cdm && dcount < dtotal) dcount <= dcount + 32'd1;
@@ -274,7 +276,7 @@ module acrtc #(
             endcase
         end
         // 描画が DWT・DMOD・DRD を始めた：DDM ならデータの DMA の語の数（エミュレータは実行を始めたときの DDM）
-        if (d_dma_set) begin
+        if (DMA != 0 && d_dma_set) begin
             dtotal <= ccr[13] ? d_dma_total : 32'd0;
             dcount <= 0;
             dread <= d_dma_rd;
