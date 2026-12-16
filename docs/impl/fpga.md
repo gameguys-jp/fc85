@@ -3,7 +3,7 @@
 **v0.1**  
 2026年12月16日
 
-> 状態：作業中の版（構想と段階）。機械仕様は [仕様書](../spec/hardware.md) が正で、回路の振る舞いの基準はエミュレータと部品ごとの HDL の模型（`tests/*_hdl/`）。決定記録は [DR-230](../decisions.md)。HDL と制約は `hardware/fpga/`（CERN-OHL-P v2、`hardware/LICENSE`。DR-045）、GPL の外部のコアは `third_party/`。
+> 状態：作業中の版（構想と段階）。機械仕様は [仕様書](../spec/hardware.md) が正で、回路の振る舞いの基準はエミュレータと部品ごとの HDL の模型（`tests/*_hdl/`）。決定記録は [DR-230](../decisions.md)〜DR-232。HDL と制約は `hardware/fpga/`（CERN-OHL-P v2、`hardware/LICENSE`。DR-045）、GPL の外部のコアは `third_party/`。
 
 ## 01　位置づけ
 
@@ -15,6 +15,7 @@
 
 - 道具は OSS CAD Suite（Yosys と slang の読込み、nextpnr-himbaechel、Apicula の gowin_pack、openFPGALoader、Icarus Verilog）[P]。Gowin の道具は控え。
 - 組むのは `py hardware/fpga/build.py <設計>`。`--load` で SRAM に書き（電源を切ると消える）、`--flash` で内蔵の flash に書く。`--synth` は合成だけで、使う量を見る。道具の場所は環境変数 `OSS_CAD_SUITE`（その `bin` を使う）か PATH。
+- 設計ごとの目標の周波数（`DESIGNS` の `freq`、MHz）を配置配線に渡し、届かないクロックがあれば書き込まずに止める（渡さないと nextpnr は 12 MHz で測る。LOG-90）。
 - 外部のコードはリポジトリには元のまま置き、組むときに写しを直す（`build.py` の `PATCHES`。理由は `third_party/<名前>/SOURCE.md`）。SystemVerilog の外部のコードは slang で、自作の .v は Yosys の読込みで読む（Gowin の部品を黒箱で置けるのは後者だけ）。
 - Windows では、板の書込み器（USB では「USB Debugger」、FT2232 と同じ 0403:6010）の Interface 0 のドライバを Zadig で WinUSB に替えておく（openFPGALoader が libusb で開くため）。Interface 1 は USB シリアルのまま使う。
 - 試験は `py -m unittest discover -s hardware/fpga`（外部のコードの直しが当たること。Icarus があれば自作の部品の試験台も回す）。
@@ -28,7 +29,7 @@ GW2AR-18：LUT4 20,736、FF 15,552、ブロック RAM 46 個（828 Kbit、デー
 |---|---|---|
 | つなぎの論理と Data Fabric | 約 1,930 | pcb.md §09（Yosys で測った。メモリと FIFO を除く） |
 | 68000（fx68k） | 約 4,900 | 測った（2026-12-16。FF 約 1,430、ブロック RAM 3） |
-| HD63484 | 約 4,000〜8,000 | 見積り。HDL がなく新しく書く |
+| HD63484 | 約 4,000〜8,000 | 見積り。描画の部分は約 5,200（測った。2026-12-16。仮の描画の版との差） |
 | TMS32010・ES5503 | 約 3,000〜4,500 | 見積り（IKA32010、MiSTer の es5503.v） |
 | MSM5205・ACIA・入力 | 約 1,000 | 見積り |
 | SDRAM の調停・HDMI・読込み | 約 3,000 | 見積り |
@@ -44,7 +45,7 @@ GW2AR-18：LUT4 20,736、FF 15,552、ブロック RAM 46 個（828 Kbit、デー
 |---|---|---|---|
 | 1 | HDMI の試験の絵（`hdmi_test`）：720×480p（27 MHz、59.94 Hz）の中に 256×192 を縦横 2 倍で置く | 状態の行（PLL の引込み、画素クロック、フレームの数、画素の和） | 済み（2026-12-16。画素クロック 27,000,000 Hz、毎秒 60 フレーム。モニタの映りは未確認） |
 | 2 | 68000（fx68k）、Boot ROM、Main RAM、解読と DTACK・BERR、ACIA（MIDI OUT を USB シリアルへ） | BIOS をエミュレータと同じ順に進むか、バスの記録を突き合わせる | 途中（`cpu_test`。DR-231）。CPU・メモリ部は実機の PAL の式の生成物をそのまま回し、Boot ROM・文字 ROM はブロック RAM、Main RAM・Staging RAM は中の SDRAM（`common/sdram.v`。`sdram_test` で 8 MiB を 476 周して食い違い 0。LOG-88）。周辺は仮の答え（`common/io_stub.v`）。BIOS がデモのループまで進む（2026-12-16。バスエラー 0、映像の割込み毎秒 60 回、パレットの書込み 16）。バスの記録の突き合わせは未（OI-144） |
-| 3 | HD63484 の HDL と映像の出力段：fc85 の絵を HDMI に出す | エミュレータの hd63484.rs と、命令ごとに VRAM と表示を突き合わせる | 未着手 |
+| 3 | HD63484 の HDL と映像の出力段：fc85 の絵を HDMI に出す | エミュレータの hd63484.rs と、命令ごとに VRAM と表示を突き合わせる | 途中（`fc85_hdmi`。DR-232）。描画は試験台 `common/acrtc_tb.v` でエミュレータの例 `acrtc_writes` と tick・番地・値まで一致（`test_build.py`）。表示は 1 ラインの先読みで、映像の出力段（`common/video_out.v`）はフレームごとの画面の CRC（`common/frame_crc.v`）を状態の行に出す。48 MHz に間に合う（最高 63.4 MHz、LUT4 13,724、ブロック RAM 42/46）。板の上での CRC の突き合わせは未（OI-145） |
 | 4 | Data Fabric、DSP、DOC、ADPCM、音（HDMI の音か I2S） | エミュレータと突き合わせる | 未着手（20K に入らない分は 138K に回す） |
 
 - fc85 の 1 ラインは約 63.69 µs で、480p の 2 ライン（約 63.56 µs）にほぼ等しい。fc85 の 1 ラインを 2 回ずつ出す（線を倍にする）と、小さな線の緩衝だけで HDMI に出せる。フレームの頻度の差（59.92 Hz と 59.94 Hz）は、段 3 で、画素クロックを fc85 の 2CLK から作るか、フレームを 1 枚ためるかで扱う [O]。

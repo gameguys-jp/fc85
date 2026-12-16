@@ -4,6 +4,7 @@
   py -m unittest discover -s hardware/fpga
 """
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -76,6 +77,35 @@ class Benches(unittest.TestCase):
                            cwd=build.HERE, env=e, check=True)
             r = subprocess.run([t[1], "-n", out], cwd=build.HERE, env=e, capture_output=True, text=True, check=True)
         self.assertIn("errors=0", r.stdout)
+
+    def test_acrtc_draw_matches_emulator(self):
+        """HD63484 の描画：同じコマンドの列で、VRAM への書込みの tick・番地・値がエミュレータと同じ。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo がない")
+        e = build.env()
+        cmds = os.path.join(build.HERE, "common", "acrtc_tb.hex")
+        with tempfile.TemporaryDirectory() as d:
+            emu, hdl, out = os.path.join(d, "emu.txt"), os.path.join(d, "hdl.txt"), os.path.join(d, "tb")
+            subprocess.run([cargo, "run", "--release", "-q", "--manifest-path",
+                            os.path.join(build.ROOT, "emulator", "Cargo.toml"), "-p", "fc85-chips",
+                            "--example", "acrtc_writes", "--", cmds, emu], check=True, capture_output=True)
+            subprocess.run([t[0], "-g2012", "-o", out, "common/acrtc_tb.v", "common/acrtc.v",
+                            "common/acrtc_disp.v", "common/acrtc_draw.v"], cwd=build.HERE, env=e, check=True)
+            r = subprocess.run([t[1], "-n", out, "+cmds=" + cmds, "+out=" + hdl], cwd=build.HERE, env=e,
+                               capture_output=True, text=True, check=True)
+            with open(emu, encoding="ascii") as f:
+                a = f.read().splitlines()
+            with open(hdl, encoding="ascii") as f:
+                b = f.read().splitlines()
+        self.assertIn("stalls=0", r.stdout)
+        self.assertGreater(len(a), 10000)
+        for i, (x, y) in enumerate(zip(a, b)):
+            self.assertEqual(x, y, f"{i} 行目")
+        self.assertEqual(len(a), len(b))
 
 
 if __name__ == "__main__":

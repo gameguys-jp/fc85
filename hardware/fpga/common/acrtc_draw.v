@@ -1,0 +1,865 @@
+// SPDX-License-Identifier: CERN-OHL-P-2.0
+// HD63484 の描画（エミュレータ chips/src/hd63484.rs の step・schedule・draw_cycle に合わせる）。
+//
+// 実装したコマンド：ORG、WPR、WPTN、DWT、CLR、AMOVE、ALINE、AFRCT、CRCL（BIOS が使うもの）。ほかのコード
+// は未定義のコマンドと同じに CER を立てて止まる（ABT まで）[P]。
+//
+// 時間（1 tick＝2CLK の 1 周期。acrtc_disp.v の ov の周期に、その tick の free を見て進める）：
+//   - 段階（step）：描画の段階がなく（メモリサイクルが残らず busy＝0）、実行中か書込み FIFO に語があれば、
+//     次の段階を始める。コマンドの語と、そのとき FIFO にあるだけのパラメータを取り、そろえば実行する。
+//     足りなければ 1 tick の段階で待ち、そろったときの段階の数から 1 を引く（credit）。
+//   - 段階の 2CLK の数 cost（U85 p.173 の式。エミュレータと同じ）と、メモリサイクルの数 n から、
+//     n＝0 なら busy＝cost。n＞0 なら、余り spare＝cost−2n を各メモリサイクルの前に配る（i 番目の前に
+//     ⌊spare(i＋1)/n⌋−⌊spare·i/n⌋）。ここでは割り算をせず、D（初めは spare）が n 以上なら D−＝n して
+//     1 tick 待ち、メモリサイクルを終えるたびに D＋＝spare とする（同じ値になる）。
+//   - メモリサイクル：free の tick が 2 つ続く所。1 つめで読出しを SDRAM に頼み、2 つめで書込みが VRAM に
+//     入る（表示の写しにもその tick に渡す。SDRAM への書込みは順に頼む口から後で済む）。
+//   - 点ごとの描画は、語の読出しと書込みの 2 つのメモリサイクル。読む値は、その前の書込みを済ませた後の
+//     VRAM で、エミュレータの段階の頭で読んで同じ段階の書込みを重ねた値と同じになる。
+//   - CRCL の点の数 d は段階の頭では分からない。(r,0) から x＝0 の手前までの点の数 q の 4 倍が d になる
+//     （r＝1〜8191、両方の向きで確かめた）ので、別の追跡で q を 1 周期に 1 点ずつ数え、分かるまでは D を
+//     ca·d＋cb の形で持つ（ca が 2 以上なら待ち、0 なら cb と 2d を比べる。数え終わる前に比べることはない
+//     見込み。あれば stalls に数える）。
+// 周期の割振り（48 MHz で 1 tick は 8〜9 周期。ov の周期を 0 として）：1 段階の頭（コマンドの語とパラメータを
+// FIFO から一度に取る）、2 幾何の差、3 幾何の残りと点の生成の始め、4 面積の掛け算、5〜6 cost と最初の点を
+// 待つ、7 その tick のメモリサイクル、8 次の ov を待つ。点の生成は 3 周期に 1 点の流れ作業（座標と円の
+// 1 歩の前半、領域・色・番地の部品と円の 1 歩の後半、点を列に入れて次へ）で、メモリサイクル（2 tick に
+// 1 つ）より十分に速い。
+// 近似（BIOS は使わない）：AREA の打切り・飛ばしと、COL＝01・10 の描かない点があっても、n と cost は全部の
+// 点を描くとして数える。点の生成やメモリの読出しが間に合わないときは、そのメモリサイクルを 1 tick 遅らせ、
+// stalls に数える。
+`default_nettype none
+
+module acrtc_draw (
+    input  wire        clk,
+    input  wire        rst,           // RES と打切り
+    input  wire        run,           // STR＝1、ABT＝0、PSE＝0
+    input  wire        ov,            // tick（acrtc_disp の ov）
+    input  wire        free,
+    input  wire [15:0] ccr,
+    input  wire [11:0] mw0,
+    input  wire [11:0] mw1,
+    input  wire [11:0] mw2,
+    input  wire [11:0] mw3,
+    input  wire [3:0]  wf_n,
+    input  wire [15:0] wf_q0,         // 書込み FIFO の先頭から 4 語
+    input  wire [15:0] wf_q1,
+    input  wire [15:0] wf_q2,
+    input  wire [15:0] wf_q3,
+    output reg  [2:0]  wf_take,       // この周期に FIFO から取る語の数
+    output reg         set_ced = 1'b0,
+    output reg         clr_ced = 1'b0,
+    output reg         set_ard = 1'b0,
+    output reg         set_cer = 1'b0,
+    // VRAM の口（m_req を m_ack まで保つ。読出しの値は m_ack の周期）
+    output wire        m_req,
+    output wire        m_we,
+    output wire [15:0] m_addr,
+    output wire [15:0] m_wdata,
+    input  wire        m_ack,
+    input  wire [15:0] m_rdata,
+    // VRAM に入った書込み（表示の写しへ）
+    output reg         mirror_we = 1'b0,
+    output reg  [15:0] mirror_addr = 0,
+    output reg  [15:0] mirror_data = 0,
+    output reg  [15:0] cmds = 0,
+    output reg  [15:0] vwrites = 0,
+    output reg  [15:0] stalls = 0,
+    output wire [15:0] dbg            // 見るための状態：{0、sq、0、ex、wf_n、gm、ops_active}
+);
+    // ---------------------------------------------------------------- 描画のパラメータ
+    reg [15:0] cl0 = 0, cl1 = 0, ccmp = 0, edg = 0, mask = 0;
+    reg [3:0] ppy = 0, pzcy = 0, ppx = 0, pzcx = 0, psy = 0, psx = 0, pey = 0, pzy = 0, pex = 0, pzx = 0;
+    reg signed [15:0] xmin = 0, ymin = 0, xmax = 0, ymax = 0;
+    reg [1:0] rwp_dn = 0;
+    reg [19:0] rwp = 0;
+    reg [1:0] org_dn = 0;
+    reg [19:0] org = 0;
+    reg [3:0] org_dpd = 0;
+    reg signed [15:0] cpx = 0, cpy = 0;
+    reg [15:0] pattern [0:15];
+    integer i;
+    initial for (i = 0; i < 16; i = i + 1) pattern[i] = 16'h0000;
+
+    wire [2:0] lg = (ccr[10:8] <= 3'd4) ? ccr[10:8] : 3'd0;   // bit/画素 ＝ 1<<lg
+    wire [11:0] mw_org = (org_dn == 0) ? mw0 : (org_dn == 1) ? mw1 : (org_dn == 2) ? mw2 : mw3;
+    wire [11:0] mw_rwp = (rwp_dn == 0) ? mw0 : (rwp_dn == 1) ? mw1 : (rwp_dn == 2) ? mw2 : mw3;
+
+    // ---------------------------------------------------------------- コマンドの解読
+    localparam [3:0] C_ORG = 0, C_WPR = 1, C_WPTN = 2, C_DWT = 3, C_CLR = 4, C_AMOVE = 5, C_ALINE = 6,
+                     C_CRCL = 7, C_AFRCT = 8, C_BAD = 15;
+    function [3:0] dec(input [15:0] w);
+        begin
+            if (w[15:12] == 4'h6 || w[15:12] == 4'h7 || w[15:12] >= 4'hD) dec = C_BAD;
+            else if (w[15:9] == 7'h54) dec = C_CRCL;
+            else case (w[15:10])
+                6'h01: dec = C_ORG;
+                6'h02: dec = C_WPR;
+                6'h06: dec = C_WPTN;
+                6'h0A: dec = C_DWT;
+                6'h16: dec = C_CLR;
+                6'h20: dec = C_AMOVE;
+                6'h22: dec = C_ALINE;
+                6'h30: dec = C_AFRCT;
+                default: dec = C_BAD;
+            endcase
+        end
+    endfunction
+    function [1:0] npar(input [3:0] c);
+        case (c)
+            C_WPR, C_WPTN, C_CRCL: npar = 2'd1;
+            C_CLR: npar = 2'd3;
+            C_BAD: npar = 2'd0;
+            default: npar = 2'd2;
+        endcase
+    endfunction
+
+    // ---------------------------------------------------------------- 円の追跡の 1 歩（F＝x²＋y²−r²）
+    // |F| を最も小さくする 8 近傍の 1 歩を、2 段に分ける。1 段目：進む向き（接線の大きい方の軸が major）と、
+    // 2 つの候補の F（fb は主の軸だけ動く、fa は両方動く）。1 歩は ±1 なので、掛け算をせず符号で足し引きする。
+    function [42:0] cstep1(input [15:0] x16, input [15:0] y16, input [19:0] f, input ccw_);
+        reg signed [19:0] x, y, x2, y2, ax, ay, fb, fa;
+        reg major, txp, tx0, typ, ty0, s1n, s2n, s2z;
+        begin
+            x = {{4{x16[15]}}, x16};
+            y = {{4{y16[15]}}, y16};
+            x2 = x <<< 1;
+            y2 = y <<< 1;
+            ax = y[19] ? -y : y;                        // |tx|（tx＝±y）
+            ay = x[19] ? -x : x;                        // |ty|（ty＝±x）
+            major = ax >= ay;
+            tx0 = y == 0;
+            ty0 = x == 0;
+            txp = ccw_ ? y[19] : (!y[19] && !tx0);      // tx＞0（左回りは tx＝−y）
+            typ = ccw_ ? (!x[19] && !ty0) : x[19];      // ty＞0（左回りは ty＝x）
+            if (major) begin
+                s1n = !txp;
+                s2z = ty0 && tx0;
+                s2n = ty0 ? (!y[19] && !tx0) : !typ;
+                fb = $signed(f) + (s1n ? -x2 : x2) + 20'sd1;            // F(x+s1, y)
+                fa = s2z ? fb : fb + (s2n ? -y2 : y2) + 20'sd1;         // F(x+s1, y+s2)
+            end else begin
+                s1n = !typ;
+                s2z = tx0 && ty0;
+                s2n = tx0 ? (!x[19] && !ty0) : !txp;
+                fb = $signed(f) + (s1n ? -y2 : y2) + 20'sd1;            // F(x, y+s1)
+                fa = s2z ? fb : fb + (s2n ? -x2 : x2) + 20'sd1;         // F(x+s2, y+s1)
+            end
+            cstep1 = {major, s1n, s2n, fb, fa};
+        end
+    endfunction
+    // 2 段目：|fa| と |fb| を比べて選び、次の点と F を返す（{x、y、F}）。
+    function [51:0] cstep2(input [15:0] x16, input [15:0] y16, input [42:0] c);
+        reg major, s1n, s2n, ta;
+        reg signed [19:0] fb, fa, afa, afb;
+        reg [15:0] nx, ny;
+        begin
+            {major, s1n, s2n, fb, fa} = c;
+            afa = fa[19] ? -fa : fa;
+            afb = fb[19] ? -fb : fb;
+            ta = afa < afb;
+            if (major) begin
+                nx = s1n ? x16 - 16'd1 : x16 + 16'd1;
+                ny = ta ? (s2n ? y16 - 16'd1 : y16 + 16'd1) : y16;
+            end else begin
+                ny = s1n ? y16 - 16'd1 : y16 + 16'd1;
+                nx = ta ? (s2n ? x16 - 16'd1 : x16 + 16'd1) : x16;
+            end
+            cstep2 = {nx, ny, ta ? fa : fb};
+        end
+    endfunction
+
+    // ---------------------------------------------------------------- 段階の進め方
+    localparam [2:0] SQ_WAIT = 0, SQ_START = 1, SQ_EXEC = 2, SQ_EXEC2 = 3, SQ_EXEC3 = 4, SQ_PRIME = 5,
+                     SQ_CYCLE = 6;
+    localparam [2:0] EX_IDLE = 0, EX_PARAMS = 1, EX_WPTN = 2, EX_XFER = 3, EX_DONE = 4, EX_ERROR = 5;
+    reg [2:0] sq = SQ_WAIT;
+    reg [2:0] ex = EX_IDLE;
+    reg free_t = 1'b0;
+    reg [3:0] avail = 0;
+    reg [15:0] op = 0;
+    reg [3:0] cmd = 0;
+    reg [1:0] got = 0, need = 0;
+    reg [15:0] p0 = 0, p1 = 0, p2 = 0;
+    reg credit = 1'b0;
+    reg [3:0] wp_addr = 0;
+    reg [15:0] wp_left = 0;
+    reg [6:0] busy = 0;
+
+    // FIFO から取る語：コマンドの語と、あるだけのパラメータ（足りない分は後の段階で）
+    wire [3:0] q_cmd = dec(wf_q0);
+    wire [1:0] q_need = npar(q_cmd);
+    wire [3:0] av1 = avail - 4'd1;
+    wire [1:0] k_idle = (q_cmd == C_BAD) ? 2'd0 : (av1 >= {2'b00, q_need}) ? q_need : av1[1:0];
+    wire [1:0] rem = need - got;
+    wire [1:0] k_par = (avail >= {2'b00, rem}) ? rem : avail[1:0];
+    always @* begin
+        wf_take = 3'd0;
+        if (sq == SQ_START && avail != 0) begin
+            case (ex)
+                EX_IDLE: wf_take = 3'd1 + {1'b0, k_idle};
+                EX_PARAMS: wf_take = {1'b0, k_par};
+                EX_WPTN, EX_XFER: wf_take = 3'd1;
+                default: wf_take = 3'd0;
+            endcase
+        end
+    end
+
+    // メモリサイクルの配り方
+    reg ops_active = 1'b0;
+    reg half = 1'b0;
+    reg phase = 1'b0;                // 今の点の読出しを済ませ、書込みを待つ
+    reg [39:0] dd = 0, n_tot = 0, spare = 0;
+    reg sym = 1'b0;                  // CRCL の d がまだ分からない：D＝ca·d＋cb
+    reg signed [3:0] ca = 0;
+    reg [39:0] cb = 0;
+    reg [7:0] sb = 0;
+
+    // ---------------------------------------------------------------- 語の矩形（CLR、DWT）
+    reg [19:0] rw_cur = 0, rw_row = 0, rw_step = 0;
+    reg [16:0] rw_w = 0, rw_h = 0, rw_i = 0, rw_j = 0;
+    reg rw_neg = 1'b0;
+    reg [31:0] rw_k = 0;
+    wire rw_rowend = rw_i == rw_w - 17'd1;
+    wire rw_last = rw_rowend && rw_j == rw_h - 17'd1;
+    wire [19:0] rw_next_row = rw_row + rw_step;
+
+    // ---------------------------------------------------------------- 点の生成
+    localparam [2:0] G_NONE = 0, G_CLR = 1, G_LINE = 2, G_RECT = 3, G_CIRC = 4;
+    reg [2:0] gm = G_NONE;
+    reg gen_done = 1'b1;
+    reg [1:0] gph = 0;               // 流れ作業の段（0、1、2）
+    reg [15:0] clr_data = 0;
+    // 線
+    reg signed [15:0] lx = 0, ly = 0, lx1 = 0, ly1 = 0;
+    reg signed [19:0] lerr = 0;
+    reg [16:0] ladx = 0, lady = 0, lk = 0, ll = 0;
+    reg [15:0] lsx = 0, lsy = 0;     // −1、0、＋1
+    reg lxmaj = 1'b0;
+    // 矩形
+    reg signed [15:0] rx0 = 0, rcx = 0, rcy = 0, ry1 = 0;
+    reg rsxn = 1'b0, rsyn = 1'b0;
+    reg [16:0] rww = 0, rhh = 0, ri = 0, rj = 0;
+    reg [3:0] sv_ppx = 0, sv_pzcx = 0;
+    // 円
+    reg signed [15:0] ccx = 0, ccy = 0, cqx = 0, cqy = 0, cr = 0;
+    reg [19:0] cf = 0;
+    reg ccw = 1'b1;
+    reg [42:0] c1g = 0;
+    reg [51:0] cn_r = 0;
+    wire c_close = cn_r[51:36] == cr && cn_r[35:20] == 16'd0;   // 次が (r,0)：この点で終わる
+    // 4 分の 1 周の数え（1 周期に 1 点）。F は x²＋y² で決まり向きによらないので、左回りの第 1 象限だけを
+    // 追う。y＜x の間（y が主）は y を 1 進め、F(x, y＋1) ≥ x なら x も 1 戻す。y ≥ x の後（x が主）は x を
+    // 1 戻し、F(x−1, y) ＜ −y なら y も 1 進める（|F| の小さい方。等しくなることはない。r＝1〜8191 で
+    // 一般の追跡と同じ数になることを確かめた）。
+    reg q_run = 1'b0, q_done = 1'b0;
+    reg [15:0] qx = 0, qy = 0;
+    reg signed [19:0] qf = 0;
+    reg [15:0] qc = 0;
+    wire q_xmaj = qy >= qx;
+    wire signed [19:0] qx2 = {3'd0, qx, 1'b0};
+    wire signed [19:0] qy2 = {3'd0, qy, 1'b0};
+    wire signed [19:0] q_fb = q_xmaj ? qf - qx2 + 20'sd1 : qf + qy2 + 20'sd1;
+    wire q_both = q_xmaj ? q_fb < -$signed({4'd0, qy}) : q_fb >= $signed({4'd0, qx});
+
+    // 段 0：今の点の座標
+    reg signed [15:0] gx, gy;
+    always @* begin
+        gx = 0; gy = 0;
+        case (gm)
+            G_LINE: begin gx = lx; gy = ly; end
+            G_RECT: begin gx = rcx; gy = rcy; end
+            G_CIRC: begin gx = ccx + cqx; gy = ccy + cqy; end
+            default: ;
+        endcase
+    end
+    reg signed [15:0] pgx = 0, pgy = 0;
+    reg p_rowfirst = 1'b0, p_rowlast = 1'b0, p_lastlr = 1'b0;
+
+    // 段 1：領域、色とパターンの指、番地の部品（bit＝dpd＋x·bpp、語＝ORG＋⌊bit/16⌋−y·MW。VRAM は 64K 語
+    // なので下位 16 bit で足りる）
+    wire in_win = pgx >= xmin && pgx <= xmax && pgy >= ymin && pgy <= ymax;
+    wire [3:0] e_ppx = (gm == G_RECT && p_rowfirst) ? sv_ppx : ppx;
+    wire [3:0] e_pzcx = (gm == G_RECT && p_rowfirst) ? sv_pzcx : pzcx;
+    wire [15:0] prow = pattern[ppy];
+    wire pbit = prow[e_ppx];
+    reg [15:0] colv;
+    reg colok;
+    always @* begin
+        case (op[4:3])
+            2'd3: begin colv = pattern[{ppy[1:0], e_ppx[1:0]}]; colok = 1'b1; end
+            2'd0: begin colv = pbit ? cl1 : cl0; colok = 1'b1; end
+            2'd1: begin colv = cl1; colok = pbit; end
+            default: begin colv = cl0; colok = !pbit; end
+        endcase
+    end
+    wire [3:0] dpd = org_dpd & ~((4'd1 << lg) - 4'd1);
+    wire [20:0] xbits = {{5{pgx[15]}}, pgx} << lg;
+    wire [20:0] bitpos = xbits + {17'd0, dpd};
+    wire [3:0] p_shift = bitpos[3:0];
+    wire [15:0] p_mask = (lg == 3'd4) ? 16'hFFFF : ((16'd1 << (5'd1 << lg)) - 16'd1) << p_shift;
+    reg r_inwin = 1'b0, r_colok = 1'b0;
+    reg [15:0] r_colv = 0, r_mask = 0, r_word = 0, r_ymw = 0;
+
+    // 段 2：領域の判定（AREA＝op[7:5]）、番地、パターンの指の進め
+    wire [2:0] amode = op[7:5];
+    wire a_hit = amode[1:0] != 2'd0 && (amode[2] ? r_inwin : !r_inwin);
+    wire a_stop = a_hit && amode[1:0] == 2'd1;
+    wire a_skip = a_hit && amode[1:0] != 2'd1;
+    wire a_ard = a_hit && amode[0];
+    wire [15:0] p_addr = org[15:0] + r_word - r_ymw;
+    wire g_last = (gm == G_CIRC) ? c_close : p_lastlr;
+    wire [3:0] nx_ppx = (e_pzcx >= pzx) ? ((e_ppx == pex) ? psx : e_ppx + 4'd1) : e_ppx;
+    wire [3:0] nx_pzcx = (e_pzcx >= pzx) ? 4'd0 : e_pzcx + 4'd1;
+    wire [3:0] ny_ppy = (pzcy >= pzy) ? ((ppy == pey) ? psy : ppy + 4'd1) : ppy;
+    wire [3:0] ny_pzcy = (pzcy >= pzy) ? 4'd0 : pzcy + 4'd1;
+
+    // ---------------------------------------------------------------- 点・語の列（2 つ）
+    reg oq_v0 = 1'b0, oq_v1 = 1'b0;
+    reg oq_rmw0 = 1'b0, oq_rmw1 = 1'b0;
+    reg [15:0] oq_a0 = 0, oq_a1 = 0, oq_m0 = 0, oq_m1 = 0, oq_d0 = 0, oq_d1 = 0;
+    reg [2:0] oq_o0 = 0, oq_o1 = 0;
+    reg oq_push, oq_pop, oq_prmw;
+    reg [15:0] oq_pa, oq_pm, oq_pd;
+    reg [2:0] oq_po;
+
+    // 読んだ語に点を合わせる（OPM）
+    reg [15:0] rd_data = 0;
+    reg rd_valid = 1'b0;
+    wire [15:0] pv = rd_data & oq_m0;
+    wire [15:0] cv = oq_d0;
+    wire [15:0] cmpv = ccmp & oq_m0;
+    reg [15:0] vv;
+    always @* begin
+        case (oq_o0)
+            3'd0: vv = cv;
+            3'd1: vv = pv | cv;
+            3'd2: vv = pv & cv;
+            3'd3: vv = pv ^ cv;
+            3'd4: vv = (pv == cmpv) ? cv : pv;
+            3'd5: vv = (pv != cmpv) ? cv : pv;
+            3'd6: vv = (pv < cv) ? cv : pv;
+            default: vv = (pv > cv) ? cv : pv;
+        endcase
+    end
+    wire [15:0] w_merge = oq_rmw0 ? ((rd_data & ~oq_m0) | vv) : oq_d0;
+
+    // ---------------------------------------------------------------- メモリの頼み（4 つの列）
+    reg [3:0] mq_we = 0, mq_ep = 0;
+    reg [15:0] mq_a [0:3];
+    reg [15:0] mq_d [0:3];
+    reg [1:0] mq_rd = 0, mq_wr = 0;
+    reg [2:0] mq_n = 0;
+    reg epoch = 1'b0;
+    assign m_req = mq_n != 0;
+    assign m_we = mq_we[mq_rd];
+    assign m_addr = mq_a[mq_rd];
+    assign m_wdata = mq_d[mq_rd];
+    wire mq_full = mq_n >= 3'd3;     // 1 つは余して、同じ周期の答えを待たずに積めるように
+    reg mq_push, mq_pwe;
+    reg [15:0] mq_pa, mq_pd;
+
+    // ---------------------------------------------------------------- 実行の値
+    // SQ_EXEC で差を取り、SQ_EXEC2 で絶対値と大きさを、SQ_EXEC3 で面積を出す（1 周期の道を短くする）
+    wire signed [16:0] ldx = $signed({p0[15], p0}) - $signed({cpx[15], cpx});
+    wire signed [16:0] ldy = $signed({p1[15], p1}) - $signed({cpy[15], cpy});
+    reg signed [16:0] e_ldx = 0, e_ldy = 0;
+    wire [16:0] adx = e_ldx[16] ? -e_ldx : e_ldx;
+    wire [16:0] ady = e_ldy[16] ? -e_ldy : e_ldy;
+    wire e_xmaj = adx >= ady;
+    wire [16:0] lmax = e_xmaj ? adx : ady;
+    // CLR・DWT の矩形：AX、AY（CLR は p1・p2、DWT は p0・p1）
+    wire [15:0] w_ax = (cmd == C_CLR) ? p1 : p0;
+    wire [15:0] w_ay = (cmd == C_CLR) ? p2 : p1;
+    wire [16:0] w_w = (w_ax[15] ? -{1'b1, w_ax} : {1'b0, w_ax}) + 17'd1;
+    wire [16:0] w_h = (w_ay[15] ? -{1'b1, w_ay} : {1'b0, w_ay}) + 17'd1;
+    reg [33:0] prod = 0;                            // CLR の語の数、AFRCT の点の数
+    wire pcost6 = op[2];                            // OPM≥4 なら点ごとに 6
+    wire [39:0] cred = {39'd0, credit};
+
+    // この tick のメモリサイクルの前の待ち
+    reg gap_now, cmp_unknown;
+    always @* begin
+        cmp_unknown = 1'b0;
+        if (!sym) gap_now = dd >= n_tot;
+        else if (ca >= 2) gap_now = 1'b1;
+        else if (q_done) gap_now = cb >= {21'd0, qc, 3'b000};       // ca＝0：cb ≥ 2d（d＝4q）
+        else begin
+            gap_now = 1'b0;
+            cmp_unknown = cb >= {21'd0, qc, 3'b000};
+        end
+    end
+
+    reg ops_after;
+    reg [6:0] busy_after;
+    assign dbg = {1'b0, sq, 1'b0, ex, wf_n, gm, ops_active};
+
+    always @(posedge clk) begin
+        set_ced <= 1'b0; clr_ced <= 1'b0; set_ard <= 1'b0; set_cer <= 1'b0;
+        mirror_we <= 1'b0;
+        oq_push = 1'b0; oq_pop = 1'b0;
+        oq_prmw = 1'b0; oq_pa = 0; oq_pm = 0; oq_pd = 0; oq_po = 0;
+        mq_push = 1'b0; mq_pwe = 1'b0; mq_pa = 0; mq_pd = 0;
+
+        // ---- 4 分の 1 周の数え
+        if (q_run) begin
+            if (qx == 0) begin
+                q_run <= 1'b0;
+                q_done <= 1'b1;
+            end else begin
+                qc <= qc + 16'd1;
+                if (q_xmaj) begin
+                    qx <= qx - 16'd1;
+                    if (q_both) begin qy <= qy + 16'd1; qf <= q_fb + qy2 + 20'sd1; end
+                    else qf <= q_fb;
+                end else begin
+                    qy <= qy + 16'd1;
+                    if (q_both) begin qx <= qx - 16'd1; qf <= q_fb - qx2 + 20'sd1; end
+                    else qf <= q_fb;
+                end
+            end
+        end
+
+        // ---- 点の生成
+        if (gm == G_CLR) begin
+            if (!oq_v1) begin
+                oq_push = 1'b1; oq_prmw = 1'b0; oq_pa = rw_cur[15:0]; oq_pd = clr_data;
+                if (rw_last) begin
+                    gm <= G_NONE; gen_done <= 1'b1;
+                    rwp <= rw_next_row;
+                end else if (rw_rowend) begin
+                    rw_i <= 0; rw_j <= rw_j + 17'd1; rw_row <= rw_next_row; rw_cur <= rw_next_row;
+                end else begin
+                    rw_i <= rw_i + 17'd1; rw_cur <= rw_neg ? rw_cur - 20'd1 : rw_cur + 20'd1;
+                end
+            end
+        end else if (gm != G_NONE) begin
+            case (gph)
+                2'd0: begin
+                    pgx <= gx; pgy <= gy;
+                    p_rowfirst <= gm == G_RECT && ri == 0;
+                    p_rowlast <= gm == G_RECT && ri == rww - 17'd1;
+                    p_lastlr <= (gm == G_LINE) ? lk == ll - 17'd1 :
+                                (gm == G_RECT) ? (ri == rww - 17'd1 && rj == rhh - 17'd1) : 1'b0;
+                    c1g <= cstep1(cqx, cqy, cf, ccw);
+                    gph <= 2'd1;
+                end
+                2'd1: begin
+                    r_inwin <= in_win;
+                    r_colv <= colv & p_mask;
+                    r_colok <= colok;
+                    r_mask <= p_mask;
+                    r_word <= bitpos[19:4];
+                    r_ymw <= pgy * {4'd0, mw_org};
+                    cn_r <= cstep2(cqx, cqy, c1g);
+                    gph <= 2'd2;
+                end
+                default: if (!oq_v1) begin
+                    gph <= 2'd0;
+                    if (!a_stop && !a_skip && r_colok) begin
+                        oq_push = 1'b1; oq_prmw = 1'b1; oq_pa = p_addr; oq_pm = r_mask; oq_pd = r_colv;
+                        oq_po = op[2:0];
+                    end
+                    if (a_ard) set_ard <= 1'b1;
+                    if (a_stop) begin
+                        cpx <= pgx; cpy <= pgy;
+                        gm <= G_NONE; gen_done <= 1'b1;
+                        if (gm == G_RECT) begin ppx <= sv_ppx; pzcx <= sv_pzcx; end
+                    end else begin
+                        // パターンの指
+                        if (gm == G_RECT && g_last) begin
+                            ppx <= sv_ppx; pzcx <= sv_pzcx;
+                        end else begin
+                            ppx <= nx_ppx; pzcx <= nx_pzcx;
+                        end
+                        if (gm == G_RECT && p_rowlast) begin ppy <= ny_ppy; pzcy <= ny_pzcy; end
+                        // 次の点
+                        case (gm)
+                            G_LINE: begin
+                                if (g_last) begin
+                                    gm <= G_NONE; gen_done <= 1'b1;
+                                    cpx <= lx1; cpy <= ly1;
+                                end
+                                lk <= lk + 17'd1;
+                                if (lxmaj) begin
+                                    if (lerr > 0) begin
+                                        ly <= ly + lsy;
+                                        lerr <= lerr - {2'b0, ladx, 1'b0} + {2'b0, lady, 1'b0};
+                                    end else lerr <= lerr + {2'b0, lady, 1'b0};
+                                    lx <= lx + lsx;
+                                end else begin
+                                    if (lerr > 0) begin
+                                        lx <= lx + lsx;
+                                        lerr <= lerr - {2'b0, lady, 1'b0} + {2'b0, ladx, 1'b0};
+                                    end else lerr <= lerr + {2'b0, ladx, 1'b0};
+                                    ly <= ly + lsy;
+                                end
+                            end
+                            G_RECT: begin
+                                if (g_last) begin
+                                    gm <= G_NONE; gen_done <= 1'b1;
+                                    cpx <= rx0; cpy <= rsyn ? ry1 - 16'sd1 : ry1 + 16'sd1;
+                                end else if (p_rowlast) begin
+                                    ri <= 0; rj <= rj + 17'd1; rcx <= rx0;
+                                    rcy <= rsyn ? rcy - 16'sd1 : rcy + 16'sd1;
+                                end else begin
+                                    ri <= ri + 17'd1; rcx <= rsxn ? rcx - 16'sd1 : rcx + 16'sd1;
+                                end
+                            end
+                            G_CIRC: begin
+                                if (g_last) begin
+                                    gm <= G_NONE; gen_done <= 1'b1;
+                                end
+                                cqx <= cn_r[51:36]; cqy <= cn_r[35:20]; cf <= cn_r[19:0];
+                            end
+                            default: ;
+                        endcase
+                    end
+                end
+            endcase
+        end
+
+        // ---- tick の段階
+        if (ov && run && sq != SQ_WAIT) stalls <= stalls + 16'd1;    // 1 tick の中で済まなかった
+        case (sq)
+            SQ_WAIT: begin
+                if (sym && q_done) begin
+                    // d＝4q が分かった：D を数に直す
+                    sym <= 1'b0;
+                    n_tot <= {21'd0, qc, 3'b000};
+                    spare <= {20'd0, qc, 4'b0000} + {32'd0, sb};
+                    case (ca)
+                        4'sd4: dd <= cb + {20'd0, qc, 4'b0000};
+                        4'sd2: dd <= cb + {21'd0, qc, 3'b000};
+                        4'sd0: dd <= cb;
+                        default: dd <= cb - {21'd0, qc, 3'b000};
+                    endcase
+                end
+                if (ov && run) begin
+                    free_t <= free;
+                    avail <= wf_n;
+                    if (!ops_active && busy == 0 && (ex != EX_IDLE || wf_n != 0)) sq <= SQ_START;
+                    else sq <= SQ_CYCLE;
+                end
+            end
+            SQ_START: begin
+                sq <= SQ_CYCLE;
+                case (ex)
+                    EX_IDLE: begin
+                        op <= wf_q0;
+                        cmd <= q_cmd;
+                        clr_ced <= 1'b1;
+                        cmds <= cmds + 16'd1;
+                        credit <= 1'b0;
+                        if (q_cmd == C_BAD) begin
+                            set_cer <= 1'b1; ex <= EX_ERROR; busy <= 7'd1;
+                        end else begin
+                            need <= q_need;
+                            got <= k_idle;
+                            if (k_idle >= 2'd1) p0 <= wf_q1;
+                            if (k_idle >= 2'd2) p1 <= wf_q2;
+                            if (k_idle == 2'd3) p2 <= wf_q3;
+                            if (k_idle == q_need) sq <= SQ_EXEC;
+                            else begin
+                                ex <= EX_PARAMS; credit <= 1'b1; busy <= 7'd1;
+                            end
+                        end
+                    end
+                    EX_PARAMS: begin
+                        case (got)
+                            2'd0: begin
+                                if (k_par >= 2'd1) p0 <= wf_q0;
+                                if (k_par >= 2'd2) p1 <= wf_q1;
+                                if (k_par == 2'd3) p2 <= wf_q2;
+                            end
+                            2'd1: begin
+                                if (k_par >= 2'd1) p1 <= wf_q0;
+                                if (k_par >= 2'd2) p2 <= wf_q1;
+                            end
+                            default: if (k_par >= 2'd1) p2 <= wf_q0;
+                        endcase
+                        got <= got + k_par;
+                        if (got + k_par == need) sq <= SQ_EXEC;
+                        else begin
+                            credit <= 1'b1; busy <= 7'd1;
+                        end
+                    end
+                    EX_WPTN: begin
+                        if (avail == 0) busy <= 7'd1;
+                        else begin
+                            pattern[wp_addr] <= wf_q0;
+                            wp_addr <= wp_addr + 4'd1;
+                            wp_left <= wp_left - 16'd1;
+                            if (wp_left == 16'd1) ex <= EX_DONE;
+                            busy <= 7'd4;
+                        end
+                    end
+                    EX_XFER: begin
+                        if (avail == 0) busy <= 7'd1;
+                        else begin
+                            // 1 語を書く段階：cost＝4（＋8 語ごとに 16、行の終わりに 8）、メモリサイクル 1
+                            oq_push = 1'b1; oq_prmw = 1'b0; oq_pa = rw_cur[15:0]; oq_pd = wf_q0;
+                            gen_done <= 1'b1;
+                            ops_active <= 1'b1;
+                            sym <= 1'b0;
+                            n_tot <= 40'd1;
+                            spare <= 40'd2 + ((rw_k[2:0] == 0) ? 40'd16 : 40'd0) + (rw_rowend ? 40'd8 : 40'd0);
+                            dd <= 40'd2 + ((rw_k[2:0] == 0) ? 40'd16 : 40'd0) + (rw_rowend ? 40'd8 : 40'd0);
+                            rw_k <= rw_k + 32'd1;
+                            if (rw_last) begin
+                                rwp <= rw_next_row;
+                                ex <= EX_DONE;
+                            end else if (rw_rowend) begin
+                                rw_i <= 0; rw_j <= rw_j + 17'd1; rw_row <= rw_next_row; rw_cur <= rw_next_row;
+                            end else begin
+                                rw_i <= rw_i + 17'd1; rw_cur <= rw_neg ? rw_cur - 20'd1 : rw_cur + 20'd1;
+                            end
+                        end
+                    end
+                    EX_DONE: begin
+                        set_ced <= 1'b1; ex <= EX_IDLE; busy <= 7'd1;
+                    end
+                    default: busy <= 7'd1;     // EX_ERROR
+                endcase
+            end
+            SQ_EXEC: begin
+                sq <= SQ_EXEC2;
+                ex <= EX_DONE;
+                e_ldx <= ldx;
+                e_ldy <= ldy;
+                case (cmd)
+                    C_ORG: begin
+                        org_dn <= p0[15:14];
+                        org <= {p0[7:0], p1[15:4]};
+                        org_dpd <= p1[3:0];
+                        cpx <= 0; cpy <= 0;
+                        busy <= 7'd8 - {6'd0, credit};
+                    end
+                    C_WPR: begin
+                        case (op[4:0])
+                            5'h00: cl0 <= p0;
+                            5'h01: cl1 <= p0;
+                            5'h02: ccmp <= p0;
+                            5'h03: edg <= p0;
+                            5'h04: mask <= p0;
+                            5'h05: begin ppy <= p0[15:12]; pzcy <= p0[11:8]; ppx <= p0[7:4]; pzcx <= p0[3:0]; end
+                            5'h06: begin psy <= p0[15:12]; psx <= p0[7:4]; end
+                            5'h07: begin pey <= p0[15:12]; pzy <= p0[11:8]; pex <= p0[7:4]; pzx <= p0[3:0]; end
+                            5'h08: xmin <= p0;
+                            5'h09: ymin <= p0;
+                            5'h0A: xmax <= p0;
+                            5'h0B: ymax <= p0;
+                            5'h0C: begin rwp_dn <= p0[15:14]; rwp[19:12] <= p0[7:0]; end
+                            5'h0D: rwp[11:0] <= p0[15:4];
+                            default: ;
+                        endcase
+                        busy <= 7'd6 - {6'd0, credit};
+                    end
+                    C_WPTN: begin
+                        if (p0 != 0) begin ex <= EX_WPTN; wp_addr <= op[3:0]; wp_left <= p0; end
+                        busy <= 7'd8 - {6'd0, credit};
+                    end
+                    C_AMOVE: begin
+                        cpx <= p0; cpy <= p1;
+                        busy <= 7'd56 - {6'd0, credit};
+                    end
+                    C_DWT: begin
+                        ex <= EX_XFER;
+                        busy <= 7'd34 - {6'd0, credit};
+                    end
+                    default: ;
+                endcase
+            end
+            SQ_EXEC2: begin
+                sq <= SQ_EXEC3;
+                case (cmd)
+                    C_DWT, C_CLR: begin
+                        rw_cur <= rwp; rw_row <= rwp;
+                        rw_step <= w_ay[15] ? {8'd0, mw_rwp} : -{8'd0, mw_rwp};
+                        rw_neg <= w_ax[15];
+                        rw_w <= w_w; rw_h <= w_h; rw_i <= 0; rw_j <= 0; rw_k <= 0;
+                        if (cmd == C_CLR) begin
+                            clr_data <= p0;
+                            gm <= G_CLR; gen_done <= 1'b0;
+                            ops_active <= 1'b1; sym <= 1'b0;
+                        end
+                    end
+                    C_ALINE: begin
+                        if (lmax == 0) begin
+                            cpx <= p0; cpy <= p1;
+                            busy <= 7'd18 - {6'd0, credit};
+                        end else begin
+                            lx <= cpx; ly <= cpy; lx1 <= p0; ly1 <= p1;
+                            ladx <= adx; lady <= ady; ll <= lmax; lk <= 0; lxmaj <= e_xmaj;
+                            lsx <= (e_ldx == 0) ? 16'd0 : e_ldx[16] ? 16'hFFFF : 16'd1;
+                            lsy <= (e_ldy == 0) ? 16'd0 : e_ldy[16] ? 16'hFFFF : 16'd1;
+                            lerr <= e_xmaj ? ({2'b0, ady, 1'b0} - {3'b0, adx}) : ({2'b0, adx, 1'b0} - {3'b0, ady});
+                            gm <= G_LINE; gen_done <= 1'b0; gph <= 2'd0;
+                            ops_active <= 1'b1; sym <= 1'b0;
+                        end
+                    end
+                    C_AFRCT: begin
+                        rx0 <= cpx; rcx <= cpx; rcy <= cpy; ry1 <= p1;
+                        rsxn <= e_ldx[16]; rsyn <= e_ldy[16];
+                        rww <= adx + 17'd1; rhh <= ady + 17'd1; ri <= 0; rj <= 0;
+                        sv_ppx <= ppx; sv_pzcx <= pzcx;
+                        gm <= G_RECT; gen_done <= 1'b0; gph <= 2'd0;
+                        ops_active <= 1'b1; sym <= 1'b0;
+                    end
+                    C_CRCL: begin
+                        if (p0[12:0] == 0) begin
+                            busy <= 7'd66 - {6'd0, credit};
+                        end else begin
+                            ccx <= cpx; ccy <= cpy;
+                            cqx <= {3'd0, p0[12:0]}; cqy <= 0; cf <= 0; cr <= {3'd0, p0[12:0]};
+                            ccw <= !op[8];
+                            qx <= {3'd0, p0[12:0]}; qy <= 0; qf <= 0; qc <= 0;
+                            q_run <= 1'b1; q_done <= 1'b0;
+                            gm <= G_CIRC; gen_done <= 1'b0; gph <= 2'd0;
+                            ops_active <= 1'b1; sym <= 1'b1;
+                            ca <= 4'sd4;
+                            cb <= 40'd66 - cred;
+                            sb <= 8'd66 - {7'd0, credit};
+                        end
+                    end
+                    default: ;
+                endcase
+            end
+            SQ_EXEC3: begin
+                sq <= SQ_PRIME;
+                prod <= (cmd == C_CLR) ? rw_w * rw_h : rww * rhh;
+            end
+            SQ_PRIME: begin
+                // cost を数に直し、最初の点が列に入るのを待つ
+                if (ops_active) begin
+                    case (cmd)
+                        C_CLR: begin
+                            n_tot <= {6'd0, prod};
+                            spare <= {20'd0, rw_h, 3'b000} + 40'd12 - cred;
+                            dd <= {20'd0, rw_h, 3'b000} + 40'd12 - cred;
+                        end
+                        C_ALINE: begin
+                            n_tot <= {22'd0, ll, 1'b0};
+                            spare <= (pcost6 ? {22'd0, ll, 1'b0} : 40'd0) + 40'd18 - cred;
+                            dd <= (pcost6 ? {22'd0, ll, 1'b0} : 40'd0) + 40'd18 - cred;
+                        end
+                        C_AFRCT: begin
+                            n_tot <= {5'd0, prod, 1'b0};
+                            spare <= (pcost6 ? {5'd0, prod, 1'b0} : 40'd0) + {20'd0, rhh, 3'b000} + 40'd18 - cred;
+                            dd <= (pcost6 ? {5'd0, prod, 1'b0} : 40'd0) + {20'd0, rhh, 3'b000} + 40'd18 - cred;
+                        end
+                        default: ;
+                    endcase
+                end
+                if (gm == G_NONE || oq_push || oq_v0 || gen_done) sq <= SQ_CYCLE;
+            end
+            SQ_CYCLE: begin
+                sq <= SQ_WAIT;
+                ops_after = ops_active;
+                busy_after = busy;
+                if (ops_active) begin
+                    if (gap_now) begin
+                        if (sym) ca <= ca - 4'sd2; else dd <= dd - n_tot;
+                    end else begin
+                        if (cmp_unknown) stalls <= stalls + 16'd1;
+                        if (!free_t) begin
+                            half <= 1'b0;
+                        end else if (!half) begin
+                            // メモリサイクルの 1 つめ：点なら語の読出しを頼む
+                            if (!oq_v0) begin
+                                if (gen_done) ops_after = 1'b0;   // 描く点が残らなかった
+                                else stalls <= stalls + 16'd1;
+                            end else if (oq_rmw0 && !phase) begin
+                                if (mq_full) stalls <= stalls + 16'd1;
+                                else begin
+                                    half <= 1'b1;
+                                    mq_push = 1'b1; mq_pwe = 1'b0; mq_pa = oq_a0;
+                                    rd_valid <= 1'b0;
+                                end
+                            end else begin
+                                half <= 1'b1;
+                            end
+                        end else if (oq_rmw0 && !phase) begin
+                            // 読出しのサイクルの終わり
+                            half <= 1'b0;
+                            phase <= 1'b1;
+                            if (sym) begin ca <= ca + 4'sd4; cb <= cb + {32'd0, sb}; end
+                            else dd <= dd + spare;
+                        end else if ((oq_rmw0 && !rd_valid) || mq_full) begin
+                            stalls <= stalls + 16'd1;   // 読んだ値がまだ来ない：次の tick に
+                        end else begin
+                            // 書込みが VRAM に入る
+                            half <= 1'b0;
+                            phase <= 1'b0;
+                            mirror_we <= 1'b1; mirror_addr <= oq_a0; mirror_data <= w_merge;
+                            mq_push = 1'b1; mq_pwe = 1'b1; mq_pa = oq_a0; mq_pd = w_merge;
+                            oq_pop = 1'b1;
+                            vwrites <= vwrites + 16'd1;
+                            if (sym) begin ca <= ca + 4'sd4; cb <= cb + {32'd0, sb}; end
+                            else dd <= dd + spare;
+                            if (!oq_v1 && gen_done && !oq_push) ops_after = 1'b0;
+                        end
+                    end
+                end else if (busy != 0) begin
+                    busy_after = busy - 7'd1;
+                end
+                ops_active <= ops_after;
+                busy <= busy_after;
+                // 段階の終わり（CED）
+                if (ex == EX_DONE && busy_after == 0 && !ops_after) begin
+                    set_ced <= 1'b1;
+                    ex <= EX_IDLE;
+                end
+            end
+            default: sq <= SQ_WAIT;
+        endcase
+
+        // ---- 点・語の列
+        if (oq_pop && oq_push) begin
+            if (oq_v1) begin
+                oq_rmw0 <= oq_rmw1; oq_a0 <= oq_a1; oq_m0 <= oq_m1; oq_d0 <= oq_d1; oq_o0 <= oq_o1;
+                oq_v1 <= 1'b1; oq_rmw1 <= oq_prmw; oq_a1 <= oq_pa; oq_m1 <= oq_pm; oq_d1 <= oq_pd; oq_o1 <= oq_po;
+            end else begin
+                oq_rmw0 <= oq_prmw; oq_a0 <= oq_pa; oq_m0 <= oq_pm; oq_d0 <= oq_pd; oq_o0 <= oq_po;
+            end
+        end else if (oq_pop) begin
+            oq_v0 <= oq_v1;
+            oq_rmw0 <= oq_rmw1; oq_a0 <= oq_a1; oq_m0 <= oq_m1; oq_d0 <= oq_d1; oq_o0 <= oq_o1;
+            oq_v1 <= 1'b0;
+        end else if (oq_push) begin
+            if (!oq_v0) begin
+                oq_v0 <= 1'b1; oq_rmw0 <= oq_prmw; oq_a0 <= oq_pa; oq_m0 <= oq_pm; oq_d0 <= oq_pd; oq_o0 <= oq_po;
+            end else begin
+                oq_v1 <= 1'b1; oq_rmw1 <= oq_prmw; oq_a1 <= oq_pa; oq_m1 <= oq_pm; oq_d1 <= oq_pd; oq_o1 <= oq_po;
+            end
+        end
+
+        // ---- メモリの頼みの列
+        if (m_ack) begin
+            if (!mq_we[mq_rd] && mq_ep[mq_rd] == epoch) begin
+                rd_data <= m_rdata;
+                rd_valid <= 1'b1;
+            end
+            mq_rd <= mq_rd + 2'd1;
+        end
+        if (mq_push) begin
+            mq_we[mq_wr] <= mq_pwe;
+            mq_ep[mq_wr] <= epoch;
+            mq_a[mq_wr] <= mq_pa;
+            mq_d[mq_wr] <= mq_pd;
+            mq_wr <= mq_wr + 2'd1;
+        end
+        mq_n <= mq_n + {2'd0, mq_push} - {2'd0, m_ack};
+
+        if (rst) begin
+            sq <= SQ_WAIT; ex <= EX_IDLE; busy <= 0;
+            ops_active <= 1'b0; half <= 1'b0; phase <= 1'b0; sym <= 1'b0;
+            gm <= G_NONE; gen_done <= 1'b1; gph <= 2'd0; q_run <= 1'b0;
+            oq_v0 <= 1'b0; oq_v1 <= 1'b0;
+            rd_valid <= 1'b0;
+            epoch <= ~epoch;          // 頼んである読出しの答えは捨てる（書込みは済ませる）
+        end
+    end
+endmodule
+
+`default_nettype wire

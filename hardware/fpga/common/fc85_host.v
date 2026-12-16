@@ -44,6 +44,7 @@ module fc85_host #(
     // SDRAM の口（sdram.v）
     output wire        mem_req,
     output wire        mem_ref_ok,
+    output wire        mem_ok2,
     output reg         mem_we = 1'b0,
     output reg  [21:0] mem_addr = 0,
     output reg  [15:0] mem_wdata = 0,
@@ -172,11 +173,19 @@ module fc85_host #(
     // 周期に頼みを作り、SDRAM が空いていればすぐ渡す。SDRAM のリフレッシュは、AS が High のまま CPU の
     // 立上りを過ぎた直後の 1 周期だけ許す（次に AS が下がるのは早くて 6 周期後で、リフレッシュはその前に済む）
     wire mem_sel = ~ramn | ~stgn;
-    reg rd_issued = 1'b0, wr_issued = 1'b0, want = 1'b0, rd_wait = 1'b0, rise_d = 1'b0;
+    reg rd_issued = 1'b0, wr_issued = 1'b0, want = 1'b0, rd_wait = 1'b0, rise_d = 1'b0, rise_d2 = 1'b0;
     reg [15:0] mem_q = 16'hFFFF;
     assign mem_req = want & ~mem_busy;
-    always @(posedge clk) rise_d <= cpu_rise;
+    always @(posedge clk) begin
+        rise_d <= cpu_rise;
+        rise_d2 <= rise_d;
+    end
     assign mem_ref_ok = rise_d & asn;
+    // ほかの使い手（mem_arb.v）が始めてよい周期：68000 の頼みが残っておらず、AS が High なら立上りの直後の
+    // 2 周期（AS が下がるのは早くて次の立上りで、ほかの使い手の読出しの 10 周期の後に ACT を出しても、68000 が
+    // 取り込む 15 周期目に間に合う）、AS が Low なら、このサイクルの SDRAM の頼みを出し終えたか、SDRAM を
+    // 使わないサイクル（AS が戻ってから次に下がるまで 9 周期以上ある）
+    assign mem_ok2 = ~want & ((asn & (rise_d | rise_d2)) | (~asn & (~mem_sel | rd_issued | wr_issued)));
     always @(posedge clk) begin
         if (mem_req) begin
             want <= 1'b0;

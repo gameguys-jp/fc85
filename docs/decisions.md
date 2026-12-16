@@ -2316,3 +2316,13 @@
 | 理由 | DTACK とリフレッシュの待ちは、ホストの時刻の基準（DR-152）で、エミュレータもこの式に合わせてある。式を FPGA の側で書き直すと、3 つ目の実装になって突き合わせの的が増える。生成物をそのまま使えば、PAL の式を直したときに FPGA も同じに変わる。中身を時刻から切り離せば、SDRAM の遅れ（ACT から値まで約 170 ns）が DTACK の時刻に出ない |
 | 却下した案 | DTACK を SDRAM の済んだ時刻で返す（待ちが実機と変わり、リフレッシュの位置で揺れる）。Main RAM をブロック RAM に置く（128 KiB は 20K の 92 KiB に入らない）。SDRAM のリフレッシュを決まった間隔で割り込ませる（読出しと重なると 68000 の取込みに 2 周期遅れる場合がある） |
 | 影響 | hardware/fpga/common/（fc85_host.v、io_stub.v、sdram.v）、hardware/fpga/tang20k/cpu_test.v、build.py（ROM のイメージ、parameter）、docs/impl/fpga.md §04、OI-144、LOG-89 |
+
+## DR-232　FPGA の HD63484 は、エミュレータと同じ tick の数え方で描き、表示は 1 ラインの先読みで出す
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-16 |
+| 決定 | エージェントが決めた（段 3 を進めるため。要見直し）[P]。(1) FPGA の HD63484（`hardware/fpga/common/acrtc.v`・`acrtc_disp.v`・`acrtc_draw.v`）は、エミュレータの hd63484.rs の時刻のきまりをそのまま写す。2CLK の 1 周期を 1 tick とし、段階の cost、メモリサイクルの配り方、表示が VRAM を使わない tick だけを描画に使うことを同じにする。2CLK は 48 MHz の中の NCO（945/8448。21.47727 MHz÷4 にちょうど等しい）で作り、1 tick は 8〜9 周期。1 tick の中で、段階の頭（コマンドの語とパラメータを FIFO から一度に取る）、幾何、点の生成の始め、cost、その tick のメモリサイクルを済ませる。(2) VRAM（64K 語）は SDRAM の中に置く。68000 を先にし、ほかの使い手は 68000 の取込みに響かない周期にだけ始める（`fc85_host.v` の mem_ok2、`mem_arb.v`）。表示は 1 ラインの語を前もって線の緩衝に読む。描画の書込みは VRAM に入った tick に緩衝にも写す。読出しが間に合わなかった数は late として数える。(3) CRCL の点の数 d は、段階の頭では分からない。d＝4q を使う（q は (r,0) から x＝0 の手前までの点の数。r＝1〜8191、両方の向きで確かめた）。q は第 1 象限だけを追う速い数え方（1 周期に 1 点、足し算 1 つと比べ 1 つ）で数える。この数え方が一般の追跡と同じ数になることも、全部の半径で確かめた。q が分かるまでは、余りを ca·d＋cb の形で持つ。(4) 48 MHz に間に合わせるため、点の生成を 3 周期に 1 点の流れ作業にし、円の 1 歩を 2 段に分けた（最高 63.4 MHz、LUT4 13,724/20,736）。(5) 確かめ方：試験台 `acrtc_tb.v` とエミュレータの例 `acrtc_writes` に、同じコマンドの列（`acrtc_tb.hex`）を実機と同じ tick の間隔で流す。列は BIOS の初期化、全画面の CLR、線、塗った矩形、両方の向きの円、DWT、点ごとに 6 の線、負の向きの矩形。VRAM への書込み 14,157 回の tick・番地・値、終わりの時刻、CP が全部同じだった（`py -m unittest discover -s hardware/fpga`）。板の上では、フレームごとの画面の CRC（`frame_crc.v` と例 `frame_crc`）を USB シリアルに出して突き合わせる（OI-145） |
+| 理由 | 描画と表示は VRAM の同じバスを取り合う。描画の時刻は表示の読出しの位置で決まり、画面の途中で描けば絵の見え方も変わる。エミュレータの時刻のきまりは、手引きの式から書き起こしてある（DR-158 ほか）。FPGA もそれに合わせれば、3 つ目の時刻を作らずに済む。画面を PC から見られないので、書込みの列とフレームの CRC で比べられる形にする |
+| 却下した案 | 描画を速さ任せで回し、絵が同じになることだけを見る（画面の途中で描くデモで見え方が変わる）。CRCL の点を先に全部数えてから描き始める（描き始めの時刻がずれる）。円の 1 歩を 1 周期の式のままにする（36〜49 MHz になり、48 MHz に届かないことがある） |
+| 影響 | hardware/fpga/common/（acrtc.v、acrtc_disp.v、acrtc_draw.v、acrtc_tb.v、acrtc_tb.hex、video_out.v、frame_crc.v、video_fb.v、mem_arb.v、fc85_host.v、io_stub.v）、hardware/fpga/tang20k/（fc85_hdmi.v、hdmi_fb.v）、build.py（設計 fc85_hdmi、目標の周波数）、test_build.py、emulator/crates/chips/examples/acrtc_writes.rs、emulator/crates/api/examples/frame_crc.rs、docs/impl/fpga.md §02〜§04、OI-145、LOG-90 |

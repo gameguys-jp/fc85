@@ -57,6 +57,7 @@ DESIGNS = {
         "sources": ["hardware/fpga/common/uart_tx.v", "hardware/fpga/common/status_uart.v",
                     "hardware/fpga/common/sdram.v", "hardware/fpga/tang20k/pll48.v",
                     "hardware/fpga/tang20k/sdram_test.v"],
+        "freq": 48,
     },
     # 段 2：68000 と CPU・メモリ部で BIOS を動かす（周辺は仮の答え）
     "cpu_test": {
@@ -69,6 +70,24 @@ DESIGNS = {
                             "hardware/fpga/tang20k/cpu_test.v"],
         "data": FX68K_DATA,
         "roms": [ROM_BOOT, ROM_CHAR],
+        "freq": 48,
+    },
+    # 段 3：BIOS の画面を HD63484 で描いて HDMI に出す（ほかの周辺は仮の答え）
+    "fc85_hdmi": {
+        "board": "tang20k",
+        "top": "fc85_hdmi",
+        "sources": FX68K + ["tests/hostbus_hdl/hostbus_pal.v", "tests/hostbus_hdl/staging_pal.v",
+                            "hardware/fpga/common/uart_tx.v", "hardware/fpga/common/status_uart.v",
+                            "hardware/fpga/common/sdram.v", "hardware/fpga/common/mem_arb.v",
+                            "hardware/fpga/common/fc85_host.v", "hardware/fpga/common/io_stub.v",
+                            "hardware/fpga/common/acrtc_disp.v", "hardware/fpga/common/acrtc_draw.v",
+                            "hardware/fpga/common/acrtc.v", "hardware/fpga/common/frame_crc.v",
+                            "hardware/fpga/common/video_out.v", "hardware/fpga/common/video_fb.v",
+                            "hardware/fpga/common/tmds_encoder.v", "hardware/fpga/tang20k/pll48.v",
+                            "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/tang20k/fc85_hdmi.v"],
+        "data": FX68K_DATA,
+        "roms": [ROM_BOOT, ROM_CHAR],
+        "freq": 48,
     },
     # 68000 だけを合成して大きさを見る（--synth）
     "fx68k": {
@@ -206,10 +225,13 @@ def synth(name):
 
 
 def place(name, out):
-    b = BOARDS[DESIGNS[name]["board"]]
+    d = DESIGNS[name]
+    b = BOARDS[d["board"]]
+    # 目標の周波数（MHz）。書かないと nextpnr は 12 MHz で測り、速いクロックの遅れを見逃す
+    freq = ["--freq", str(d["freq"])] if "freq" in d else []
     run([tool("nextpnr-himbaechel"), "--json", out + "-synth.json", "--write", out + "-pnr.json",
          "--device", b["device"], "--vopt", "family=" + b["family"],
-         "--vopt", "cst=" + os.path.join(ROOT, b["cst"]), "--report", out + "-report.json"],
+         "--vopt", "cst=" + os.path.join(ROOT, b["cst"]), "--report", out + "-report.json"] + freq,
         out + "-pnr.log", os.path.dirname(out))
     run([tool("gowin_pack"), "-d", b["family"], "-o", out + ".fs", out + "-pnr.json"],
         out + "-pack.log", os.path.dirname(out))
@@ -247,6 +269,10 @@ def main(argv=None):
         print(fs)
         print("使った量：" + "、".join(f"{k} {v}" for k, v in use.items()))
         print("最高の周波数（MHz）：" + "、".join(f"{k} {v}" for k, v in fmax.items()))
+        want = DESIGNS[a.design].get("freq")
+        slow = [k for k, v in fmax.items() if want and v < want]
+        if slow:
+            raise BuildError(f"目標の {want} MHz に届かないクロックがある：{'、'.join(slow)}（書き込まない）")
         if a.load or a.flash:
             b = BOARDS[DESIGNS[a.design]["board"]]
             args = [tool("openFPGALoader"), "-b", b["loader"]] + (["-f"] if a.flash else []) + [fs]

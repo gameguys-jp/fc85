@@ -11,9 +11,12 @@
 //   VBlank・HBlank は fc85 の 2CLK（5.3693175 MHz ＝ 48 MHz×945/8448）の点で数えた 342 点×262 ラインから作る。
 //   表示の位置は BIOS の ACRTC の設定（ACRTC_B_HSR・HDR・VSR・VDR）から見積もった仮の値 [P]。
 //   HSYNC はラインの頭の 26 点（CPU・メモリ部のリフレッシュの要求に使う）。
+// STUB_VIDEO＝0 なら、ACRTC と映像の窓には答えない（段 3 で acrtc.v・video_out.v が答える）。
 `default_nettype none
 
-module io_stub (
+module io_stub #(
+    parameter integer STUB_VIDEO = 1
+) (
     input  wire        clk,        // 48 MHz
     input  wire        prstn,      // RESET 命令とリセット（Low で周辺を戻す）
     input  wire        cpu_rise,
@@ -65,10 +68,10 @@ module io_stub (
 
     // ---------------------------------------------------------------- 窓
     wire [10:0] wa = a[11:1];
-    wire sel_acrtc = ~win_n[0];
+    wire sel_acrtc = ~win_n[0] && STUB_VIDEO != 0;
     wire sel_input = ~win_n[6];
-    wire sel_video = ~win_n[7];
-    wire sel_any = ~&win_n;
+    wire sel_video = ~win_n[7] && STUB_VIDEO != 0;
+    wire sel_any = (STUB_VIDEO != 0) ? ~&win_n : ~&win_n[6:1];
     wire sel_acia = sel_input && wa[10:1] == 10'h005;     // 0x014（制御・状態）、0x016（データ）
     assign iovpan = ~sel_acia;
 
@@ -117,7 +120,7 @@ module io_stub (
             virq_en <= 0; vbl_pend <= 1'b0; hbl_pend <= 1'b0;
         end
     end
-    assign irqn = {1'b1, ~((vbl_pend & virq_en[0]) | (hbl_pend & virq_en[1])), 5'b11111};
+    assign irqn = {1'b1, ~((vbl_pend & virq_en[0]) | (hbl_pend & virq_en[1])) | (STUB_VIDEO == 0), 5'b11111};
 
     // 読出し
     reg [15:0] r;
