@@ -15,7 +15,8 @@ module fc85_sim #(
     parameter integer DSP = 1,
     parameter integer FABRIC = 1,
     parameter integer VRAM_BRAM = 1,
-    parameter integer AUDIO = 1
+    parameter integer AUDIO = 1,
+    parameter integer TEMPORAL = 1
 );
     reg clk = 1'b0;
     always #10 clk = ~clk;
@@ -30,7 +31,7 @@ module fc85_sim #(
     wire [2:0] tmds_d_p, tmds_d_n;
 
     fc85_hdmi #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(DRAW_EXT), .DSP(DSP), .FABRIC(FABRIC),
-                .VRAM_BRAM(VRAM_BRAM), .AUDIO(AUDIO)) dut (
+                .VRAM_BRAM(VRAM_BRAM), .AUDIO(AUDIO), .TEMPORAL(TEMPORAL)) dut (
         .clk(clk), .led(led), .uart_tx(uart_tx),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .O_sdram_clk(sclk), .O_sdram_cke(cke), .O_sdram_cs_n(cs_n), .O_sdram_cas_n(cas_n),
@@ -95,6 +96,7 @@ module fc85_sim #(
     //   H <時刻>  HSYNC の始まり（エミュレータの記録の H と同じ）  S <時刻>  表示を始めた 2CLK の縁
     //   RQ <時刻>  Main RAM のリフレッシュの要求  E <時刻>  E↑（最初の 4 つ）  I <時刻> <レベル>  IPL の変わり目
     //   R・Q  リセットの解除と最初のリフレッシュの要求（CPU クロックと 16 MHz の縁の数）
+    //   VB <時刻> <レベル>  映像の出力段の VBlank の変わり目（Temporal・Fabric が取る時点を測る。DR-244）
     integer btr = 0, nclk = 0, nlow = 0;
     reg as_d = 1'b1, bseen = 1'b0, vseen = 1'b0;
     reg [1:0] dseen = 0;
@@ -142,6 +144,7 @@ module fc85_sim #(
     longint ncyc = 0;                // 時刻 0（fc85_host の t0）からの 48 MHz の周期の数
     reg e_d = 1'b0;
     reg [2:0] ipl_d = 3'b111;
+    reg vb_d = 1'b0;
     integer ne = 0;
     always @(posedge clk) begin
         if (dut.tick) nticks = nticks + 1;
@@ -155,6 +158,9 @@ module fc85_sim #(
         // IPL の変わり目（この周期の頭で変わった：前の周期の終わりの時刻）
         ipl_d <= dut.host.ipln;
         if (btr != 0 && dut.host.ipln != ipl_d) $fdisplay(btr, "I %0d %0d", (ncyc - 1) * 315, ~dut.host.ipln & 3'd7);
+        // video_out の VBlank の変わり目（この周期の頭で変わった：前の周期の終わりの時刻）
+        vb_d <= dut.vo.vblank;
+        if (btr != 0 && dut.vo.vblank != vb_d) $fdisplay(btr, "VB %0d %0d", (ncyc - 1) * 315, dut.vo.vblank);
         // E↑ の時刻（この周期の頭で E が変わった：前の周期の終わり）。エミュレータは 1890(10k＋5.5)
         e_d <= dut.host.cpu.E;
         if (btr != 0 && dut.host.cpu.E && !e_d && ne < 4) begin

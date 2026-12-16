@@ -20,6 +20,7 @@
 // STUB_DSP＝0 なら、DSP bridge の窓には答えない（段 4 で dsp_port.v が答える）。
 // STUB_FABRIC＝0 なら、Data Fabric の窓には答えない（段 4 で fabric_fpga.v が答える）。
 // STUB_ADPCM＝0 なら、ADPCM の窓には答えない（段 4 で adpcm_dac.v が答える）。
+// STUB_TEMPORAL＝0 なら、Temporal の窓には答えない（段 4 で temporal_fpga.v が答える）。
 `default_nettype none
 
 module io_stub #(
@@ -27,6 +28,7 @@ module io_stub #(
     parameter integer STUB_DSP = 1,
     parameter integer STUB_FABRIC = 1,
     parameter integer STUB_ADPCM = 1,
+    parameter integer STUB_TEMPORAL = 1,
     parameter integer CART = 0
 ) (
     input  wire        clk,        // 48 MHz
@@ -84,8 +86,8 @@ module io_stub #(
     wire sel_acrtc = ~win_n[0] && STUB_VIDEO != 0;
     wire sel_input = ~win_n[6];
     wire sel_video = ~win_n[7] && STUB_VIDEO != 0;
-    wire [7:0] stub_n = win_n | {STUB_VIDEO == 0, 1'b0, STUB_FABRIC == 0, 1'b0, STUB_ADPCM == 0, STUB_DSP == 0,
-                                 1'b0, STUB_VIDEO == 0};
+    wire [7:0] stub_n = win_n | {STUB_VIDEO == 0, 1'b0, STUB_FABRIC == 0, STUB_TEMPORAL == 0, STUB_ADPCM == 0,
+                                 STUB_DSP == 0, 1'b0, STUB_VIDEO == 0};
     wire sel_any = ~&stub_n;
     wire sel_acia = sel_input && wa[10:1] == 10'h005;     // 0x014（制御・状態）、0x016（データ）
     assign iovpan = ~sel_acia;

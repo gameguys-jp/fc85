@@ -54,6 +54,7 @@ module fabric_fpga (
     input  wire        or10,
     input  wire        xrdy,
     input  wire [5:1]  trig,
+    input  wire [2:1]  vtrig,      // トリガ 1・2（VBlank・HBlank）の別の口：次のスロットの q1 の縁で取る（下の注）
     input  wire        p1rn,
     input  wire        p2rn,
     input  wire        p1mn,
@@ -378,12 +379,25 @@ module fabric_fpga (
                     .NBSYXN(NBSYXN1), .P2N(P2N1), .P1N(P1N1), .P0N(P0N1), .OKN(OKN1), .DONEN(DONEN1), .ERRN(ERRN1),
                     .NRUN0N(NRUN0N1));
 
-    // トリガ：発生源の選択（U34–U35、74LS151。入力 0、6、7 は Low）と同期化の 1 段目（U36。上の注）
+    // トリガ：発生源の選択（U34–U35、74LS151。入力 0、6、7 は Low）と同期化の 1 段目（U36。上の注）。
+    // vtrig（video_out.v の VBlank・HBlank。2CLK の縁 t から ⌈t/315⌉＋2 の縁で変わる）は、スロットの終わりより前の
+    // 2CLK の縁までのレベルになるよう、次のスロットの q1 の縁で取って足す（DR-244）。U36 の出力を見るのは q2 の縁
+    // （LCLK）の PAL だけなので、取る縁を q1 に遅らせても、見る値は変わらない
     wire [7:0] trig_d = {2'b00, trig, 1'b0};
     wire u34_y = trig_d[trg0[2:0]];
     wire u35_y = trig_d[trg1[2:0]];
-    reg [1:0] s1q = 2'b00;
-    always @(posedge clk) if (last_ce) s1q <= {u35_y, u34_y};
+    reg [1:0] s1a = 2'b00, s1q = 2'b00;
+    reg [2:0] tsel0 = 3'd0, tsel1 = 3'd0;
+    wire [7:0] vtrig_d = {5'd0, vtrig, 1'b0};
+    wire q1_ce = en16 & ~PH1 & ~PH0;       // この縁が q1
+    always @(posedge clk) begin
+        if (last_ce) begin
+            s1a <= {u35_y, u34_y};
+            tsel0 <= trg0[2:0];
+            tsel1 <= trg1[2:0];
+        end
+        if (q1_ce) s1q <= {s1a[1] | vtrig_d[tsel1], s1a[0] | vtrig_d[tsel0]};
+    end
     pal_sts u_sts0 (.clk(clk), .ce(lclk_ce), .S1Q(s1q[0]), .NBSYXN(NBSYXN0), .NRUN0N(NRUN0N0), .STRQ(STRQ0),
                     .STEN(STEN0), .WMQ(WMQ0), .IMM(imm0), .SVN(SVN0), .STLN(nx[15]), .P1N(P1N0), .P0N(P0N0),
                     .ARMXN(ARMXN0), .SYN2N(SYN2N0), .RISEN(RISEN0), .ARMN(ARMN0), .PENDN(PENDN0),

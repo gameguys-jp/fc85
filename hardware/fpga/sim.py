@@ -42,7 +42,8 @@ def compile_sim(cart=None, t20k=False):
     src = os.path.join(SIM, "src")
     names = build.stage(SOURCES, src)
     build.stage(build.DESIGNS["fc85_hdmi"].get("data", []), src)
-    params = [p for p in (build.make_rom(r, src) for r in build.roms("fc85_hdmi", cart)) if p]
+    build.make_gen("fc85_hdmi", src)
+    params =[p for p in (build.make_rom(r, src) for r in build.roms("fc85_hdmi", cart)) if p]
     if not cart:
         params.append(("CART_AW", 0))
     if t20k:
@@ -166,7 +167,7 @@ def main(argv=None):
     ap.add_argument("--bus", action="store_true", help="バスサイクルをエミュレータの記録と突き合わせる（--btrace を含む）")
     ap.add_argument("--cart", help="カートリッジのイメージを差す（例 sdk/samples/video/build/video.bin）")
     ap.add_argument("--t20k", action="store_true",
-                    help="20K の組立てと同じ口で組む（CPY・SCPY・APLL、DSP、Fabric、ADPCM なし、VRAM は SDRAM）")
+                    help="20K の組立てと同じ口で組む（CPY・SCPY・APLL、DSP、Fabric、ADPCM、Temporal なし、VRAM は SDRAM）")
     a = ap.parse_args(argv)
     try:
         lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []), a.cart,

@@ -47,6 +47,23 @@ def cart_rom(path):
     """カートリッジのイメージ（--cart）。リポジトリの根からの道か、絶対の道。"""
     return {"src": path, "hex": "cart_rom.hex", "width": 16, "param": "CART_AW", "make": "サンプルの build.py"}
 
+
+def temporal_power_on():
+    """Temporal RAM の電源投入時の中身（エミュレータ board/src/ports.rs の power_on_pattern と同じ。16 bit の LFSR の
+    下位 8 bit）[P]。$readmemh の行。"""
+    x, out = 0x1985, []
+    for _ in range(0x10000):
+        b = x & 1
+        x >>= 1
+        if b:
+            x ^= 0xB400
+        out.append(f"{x & 0xFF:02x}")
+    return "\n".join(out) + "\n"
+
+
+# 生成して置くデータ（名前と、中身を返す関数）
+GEN_TEMPORAL = {"temporal0.hex": temporal_power_on}
+
 DESIGNS = {
     # HDMI に試験の絵を出す（720×480p）
     "hdmi_test": {
@@ -94,14 +111,17 @@ DESIGNS = {
                             "tests/fabric_hdl/fabric_pal.v", "hardware/fpga/common/fabric_fpga.v",
                             "hardware/fpga/common/staging_fpga.v", "hardware/fpga/common/vram_bram.v",
                             "hardware/fpga/common/msm5205.v", "hardware/fpga/common/adpcm_dac.v",
+                            "hardware/fpga/common/temporal_fpga.v",
                             "hardware/fpga/common/tmds_encoder.v", "hardware/fpga/tang20k/pll48.v",
                             "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/tang20k/fc85_hdmi.v"],
         "data": FX68K_DATA,
+        "gen": GEN_TEMPORAL,
         "roms": [ROM_BOOT, ROM_CHAR],
         "cart": True,
-        # 20K に収めるため、描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric、ADPCM・本体 DAC を外し、VRAM は SDRAM
-        # に置く（模擬の sim.py は外さず、VRAM もブロック RAM。--t20k で同じにする。DR-238、DR-240〜DR-243）
-        "params": [("DRAW_EXT", 0), ("DSP", 0), ("FABRIC", 0), ("VRAM_BRAM", 0), ("AUDIO", 0)],
+        # 20K に収めるため、描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric、ADPCM・本体 DAC、Temporal 子基板を外し、
+        # VRAM は SDRAM に置く（模擬の sim.py は外さず、VRAM もブロック RAM。--t20k で同じにする。DR-238、
+        # DR-240〜DR-244）
+        "params": [("DRAW_EXT", 0), ("DSP", 0), ("FABRIC", 0), ("VRAM_BRAM", 0), ("AUDIO", 0), ("TEMPORAL", 0)],
         "freq": 48,
     },
     # 68000 だけを合成して大きさを見る（--synth）
@@ -130,6 +150,12 @@ DESIGNS = {
         "top": "adpcm_dac",
         "sources": ["hardware/fpga/common/fifo64.v", "hardware/fpga/common/msm5205.v",
                     "hardware/fpga/common/adpcm_dac.v"],
+    },
+    # Temporal 子基板（Temporal RAM、窓）だけを合成して大きさを見る（--synth。DR-244）
+    "temporal_fpga": {
+        "board": "tang20k",
+        "top": "temporal_fpga",
+        "sources": ["hardware/fpga/common/temporal_fpga.v"],
     },
 }
 
@@ -230,6 +256,13 @@ def make_rom(rom, dst):
     return param
 
 
+def make_gen(name, dst):
+    """設計の生成するデータ（DESIGNS の gen）を dst に書く。"""
+    for fname, fn in DESIGNS[name].get("gen", {}).items():
+        with open(os.path.join(dst, fname), "w", encoding="ascii", newline="\n") as f:
+            f.write(fn())
+
+
 def roms(name, cart=None):
     """設計の ROM の列。cart があれば、カートリッジを差す（CART_AW を持つ設計だけ）。"""
     d = DESIGNS[name]
@@ -247,7 +280,8 @@ def synth(name, cart=None):
         shutil.rmtree(src)
     names = stage(d["sources"], src)
     stage(d.get("data", []), src)
-    params = [p for p in (make_rom(r, src) for r in roms(name, cart)) if p] + d.get("params", [])
+    make_gen(name, src)
+    params =[p for p in (make_rom(r, src) for r in roms(name, cart)) if p] + d.get("params", [])
     out = os.path.join(work, name)
     # SystemVerilog の外部のコード（.sv）は slang で、自作の .v は Yosys の読込みで読む（Gowin の部品を
     # 黒箱のまま置けるのは Yosys の読込みだけ）。.v は .sv の部品を使ってよいので、.sv を先に読む

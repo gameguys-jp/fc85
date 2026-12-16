@@ -65,7 +65,7 @@ module fabric (
         .cpu_udsn(cpu_udsn), .cpu_ldsn(cpu_ldsn), .cpu_d(cpu_d), .cpu_q(q), .cpu_rden(rden), .dtackn(dtackn),
         .irq3n(irq3n), .fd_in(fd), .fd_out(fd_out), .fd_wen(fd_wen), .fd(), .pa(pa), .docpresn(docpresn), .doc(),
         .presn(presn), .rdy1(rdy1), .rdy2(rdy2), .ir3(ir3), .or4(or4), .ir5(ir5), .or10(or10), .xrdy(xrdy),
-        .trig(trig), .p1rn(p1rn), .p2rn(p2rn), .p1mn(p1mn), .abqn(abqn), .id(id), .waudn(waudn), .rstn(rstn),
+        .trig(trig), .vtrig(2'b00), .p1rn(p1rn), .p2rn(p2rn), .p1mn(p1mn), .abqn(abqn), .id(id), .waudn(waudn), .rstn(rstn),
         .port_rst(), .slot_end(), .sclk(), .lclk(), .wphn(), .ph1(), .ph0(), .opldn(), .opvd(), .nxlg(), .nxp0(),
         .nxw(), .opp(), .rq0n(), .rq9n(), .abhn(), .abln(), .absn(), .t67n(), .xsn(), .opw(), .sid(), .si3(),
         .si5(), .so4(), .oe4n(), .t6wn(), .t7rn(), .oe2n(), .syn1(syn1), .syn2n(syn2n), .dcsn(dcsn), .bwn(),

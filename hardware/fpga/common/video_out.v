@@ -20,6 +20,7 @@
 //   - VBlank：ラスタの頭で、前のラスタに DISP1 がなかったら 1。立上りで VBL の保留。
 //   - HBlank：DISP1 でない。立上りで HBL の保留（LINE_CMP を許していれば LINE と比べる）。
 //   - LINE：dot 0 のほかの点でラスタの番号。
+//   - VBlank・HBlank のレベルは外にも出す（vblank・hblank）。
 // 表示の範囲（エミュレータの Area::Active：dot 64〜319、ラスタ 43〜234）の色番号を video_fb に、写しが済んだ
 // 表のパレットを video_fb のそのラインの写しに書き、色を frame_crc にかける（フレームの終わりはラスタ 0 の頭）。
 // HDMI の側は色番号とそのラインのパレットから色を作るので、DISP1・DISP2 の外を範囲の中に作る設定（BIOS は
@@ -71,7 +72,11 @@ module video_out (
     output wire [31:0] crc,
     output wire [15:0] frames,
     output reg         frame_end = 1'b0,
-    output reg  [15:0] pal_writes = 0
+    output reg  [15:0] pal_writes = 0,
+    // VBlank・HBlank（Data Fabric のトリガ 1・2 と Temporal の同期へ）。2CLK の縁 t から ⌈t/315⌉＋2 の縁で変わる
+    // （t は時刻 0 からのエミュレータの時刻。48 MHz の 1 周期が 315）
+    output reg         vblank = 1'b0,
+    output reg         hblank = 1'b1
 );
     // ---------------------------------------------------------------- 映像の窓
     reg [11:0] back [0:15];
@@ -82,7 +87,7 @@ module video_out (
     reg [2:0] virq_en = 0;
     reg vbl_pend = 1'b0, hbl_pend = 1'b0;
     reg [7:0] line_cmp = 0;
-    reg vblank = 1'b0, hblank = 1'b1, seen = 1'b0;
+    reg seen = 1'b0;
     reg [8:0] line = 0;
 
     wire pal_a = wa[11:5] == 7'd0;                              // $00〜$1F

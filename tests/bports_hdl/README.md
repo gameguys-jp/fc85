@@ -12,13 +12,15 @@
 | `audio.v` | つなぎ方。module `aboard`（B 基板の APS・ANB・ACT・HLF・DSQ・ACK、74S175、67401×6、74S169×4、74LS21、74LS298×4、74LS244×2、74LS253×4、74LS169×3、74LS273、74LS175） |
 | `tb_temporal.v`・`tb_audio.v` | 記録を読み、68000、Data Fabric（TIM、OP、STB1、U56・IL、PRST、AUDIO_N の書込みの信号）、VBLANK・V̄C̄K̄・音声クロックの入力の代わりをして回し、出てきたものを比べる試験台。決めごとは頭の注 |
 | `tb_audio_fpga.v` | 音声の部の記録で、FPGA の HDL（`hardware/fpga/common/adpcm_dac.v`・`msm5205.v`・`fifo64.v`・`audio_clk.v`）を 48 MHz の周期で回して比べる試験台（DR-243）。部品の模型ではなく、FPGA に入れるものそのもの。MSM5205 も FPGA の HDL が動かし、V̄C̄K̄ の縁を記録と比べる。外部のクロックの記録（`_ext`）は回せない |
+| `tb_temporal_fpga.v` | Temporal の部の記録で、FPGA の HDL（`hardware/fpga/common/temporal_fpga.v`）を 48 MHz の周期で回して比べる試験台（DR-244）。68000 の待ちと読む値、Fabric の port 7 の読む値、スロットごとのポインタと旗、終わりの Temporal RAM を比べる。VBLANK は、FPGA の映像の出力段と同じ遅れ（2CLK の縁から 2 周期）で変える |
 | `run.py` | 記録を作り、組み、回す。シミュレータの探し方は `../hostbus_hdl/run.py` を使う。`test_bports_hdl.py` はその試験（シミュレータがなければ飛ばす。PAL の式をわざと変えると食い違うことも確かめる） |
 
 ## 回し方
 
 ```
 py tests/bports_hdl/run.py                 # 両方の部、記録 2 本ずつ（乱数の筋書き。どれも 3 フレーム）
-py tests/bports_hdl/run.py --part audio    # 1 つの部だけ（temporal か audio。fpga は音声の部の記録で FPGA の HDL）
+py tests/bports_hdl/run.py --part audio    # 1 つの部だけ（temporal か audio。fpga は音声の部の記録で、temporal_fpga は
+                                           # Temporal の部の記録で FPGA の HDL）
 py tests/bports_hdl/run.py --quick         # 記録の長さを 4 分の 1 にする
 py tests/bports_hdl/run.py --yosys         # Yosys でも読む（PAL の検査、つなぎ方のピンの検査）
 py tests/bports_hdl/run.py --seed 7        # 68000 のストローブの遅れ、OPP0、PRST・WAUDN の始まりの乱数を変える
@@ -56,3 +58,4 @@ py tests/bports_hdl/run.py --seed 7        # 68000 のストローブの遅れ�
 - 直した後は、組んだ最初からエミュレータと合った。食い違ったのは筋書きの側だけだった：チャネルを始めた直後（START はまだ効いていない）に PORT_RESET を出し、その間に始まった port 6・7 のアクセスで、回路の早い消去（q1(c)・q1(c+1)）がエミュレータと違った。止まるのを待つ前に少し進めるようにした。
 - 音声の部（DR-174）は、回路を直さずに合った。食い違ったのは試験台と筋書きの側だった：UNDA（H で UNDERRUN）を L で有効と読んでいたことと、RESET 命令が S0 の縁から効くので、q1 で見る直前のスロットの CTRL がもう既定に戻っていたこと（そのスロットも比べないようにした）。
 - FPGA の HDL（DR-243）は、最初から音声の記録と合った。時点の境をわざとずらした版は食い違いを出したが、STATUS の V̄C̄K̄（VS2）を取る縁だけは、ずらしても通った。筋書きに、V̄C̄K̄ の縁の近くで STATUS を読む場面がない（OI-148）。
+- Temporal の FPGA の HDL（DR-244）は、最初の食い違いが試験台の側だった（VBLANK を効かせる縁の計算で、符号のない 64 bit の時刻と符号のある整数を混ぜ、全部の変化を最初に効かせていた）。直した後は 2 本の記録と全部合った。わざと変えた版 12 のうち 11 は食い違いを出した。CPU の W の書込みが消去に勝つ版だけは通った：筋書きに、W の書込みと消去（VBlank、CLEAR、PORT_RESET）が同じ q1 に重なる場面がない（OI-149）。

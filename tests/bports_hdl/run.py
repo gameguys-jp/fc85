@@ -5,6 +5,7 @@
     py tests/bports_hdl/run.py --quick          # 長さを 4 分の 1 にする
     py tests/bports_hdl/run.py --part audio     # 1 つの部だけ（temporal か audio）
     py tests/bports_hdl/run.py --part fpga      # 音声の部の記録で FPGA の HDL（hardware/fpga/common。DR-243）
+    py tests/bports_hdl/run.py --part temporal_fpga   # Temporal の部の記録で FPGA の HDL（DR-244）
 
 1. エミュレータの試験（Temporal は bports_trace、音声は audio_trace）を、環境変数 FC85_BPORTS_TRACE を付けて回し、
    窓の 68000 のバスサイクルと PORT_RESET・AUDIO_N・RESET 命令、Fabric のアクセス、VBLANK・V̄C̄K̄ の変化、状態を
@@ -65,6 +66,17 @@ PARTS = {
         'yosys': [],
         'pal': False,
         'skip': '_ext',
+    },
+    # FPGA の Temporal 子基板と窓（hardware/fpga/common/temporal_fpga.v）を Temporal の部と同じ記録で回す（DR-244）。
+    'temporal_fpga': {
+        'test': 'bports_trace',
+        'top': 'tb_temporal_fpga',
+        'sources': ['../../hardware/fpga/common/temporal_fpga.v', 'tb_temporal_fpga.v'],
+        'key': 'bfab',
+        'files': ('*.bcpu', '*.bfab', '*.bvbl', '*.hex'),
+        'plus': '+cpu=@.bcpu +fab=@.bfab +vbl=@.bvbl +ram0=@.tram0.hex +ram=@.tram.hex',
+        'yosys': [],
+        'pal': False,
     },
 }
 SOURCES = sorted({s for p in PARTS.values() for s in p['sources']})
