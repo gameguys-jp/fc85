@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: CERN-OHL-P-2.0
+// fc85 の A 基板の CPU・メモリ部（docs/spec/hostbus.md）の FPGA 版。
+//
+// - 68000 は fx68k（third_party/fx68k、GPL-3.0）。CPU のクロックの縁は、16 MHz の縁の許可（en16）ごとに
+//   立上りと立下りを交互に置く（74S74 の 2 分周と同じ。CLK8 が Low の縁が立上り）。
+// - 解読、サイクルの終わり（DTACK・VPA・BERR）、Main RAM の RAS とリフレッシュは、実機の PAL の式から生成した
+//   module（tests/hostbus_hdl/hostbus_pal.v の ADEC0・ADEC1・BCT・DRC・RFS、staging_pal.v の CRA）をそのまま
+//   置き、16 MHz の縁と許可で回す。TTL（74S74、74LS393＋74LS30 の時間切れ、74LS163×3 の見張り、74LS138、
+//   74S11、74LS148）は同じ働きの同期の論理にした。待ちの時刻は実機の回路の式で決まる。
+// - 記憶の中身は別に置く：Boot ROM と文字 ROM はブロック RAM、Main RAM と Staging RAM は SDRAM（mem_* の口）。
+//   DRAM の RAS・CAS と遅延線、リフレッシュの行は中身に効かないので置かない。SDRAM の読出しは AS を見て
+//   すぐ始め、9 周期で値を渡す（68000 がデータを取る S6 の終わりは、待ち 0 でも 15 周期後）。SDRAM 自身の
+//   リフレッシュは mem_ref_ok の周期にだけ置かせ、読出しと重ならないようにする（DR-231、LOG-89）。
+//   書込みは UDS・LDS を見て出し、終わりを待たない。
+// - Boot ROM は 2^ROM_AW 語だけをブロック RAM に置き、その先は消した EPROM と同じ FFFF を読む。
+// - カートリッジは差していない（CARTPN＝1）。ACRTC・DOC のブリッジの時間切れの線（BRGN）は 1。
+`default_nettype none
+
+module fc85_host #(
+    parameter integer ROM_AW = 13,
+    parameter ROM_HEX = "boot_rom.hex",
+    parameter CROM_HEX = "char_rom.hex"
+) (
+    input  wire        clk,        // 48 MHz
+    input  wire        por,        // 電源投入のリセット（High の間）
+    input  wire        en16,       // この縁で 16 MHz が立ち上がる
+    input  wire        hsync,      // 映像の HSYNC（High が同期）
+    // 窓の向こう
+    output wire [23:1] a,
+    output wire        asn,
+    output wire        udsn,
+    output wire        ldsn,
+    output wire        rw,
+    output wire [15:0] dout,
+    output wire [2:0]  fc,
+    output wire [7:0]  win_n,      // 74LS138：ACRTC、DOC、DSP bridge、ADPCM、Temporal、Fabric、入力、映像
+    output wire        cpu_rise,   // この縁が CPU の立上り
+    output wire        resn,
+    output wire        prstn,      // RESET 命令（周辺へ）
+    input  wire [15:0] io_rdata,
+    input  wire        iodtkn,
+    input  wire        iovpan,
+    input  wire [7:1]  irqn,
+    // SDRAM の口（sdram.v）
+    output wire        mem_req,
+    output wire        mem_ref_ok,
+    output reg         mem_we = 1'b0,
+    output reg  [21:0] mem_addr = 0,
+    output reg  [15:0] mem_wdata = 0,
+    output reg  [1:0]  mem_wmask = 0,
+    input  wire        mem_busy,
+    input  wire        mem_ack,
+    input  wire [15:0] mem_rdata,
+    // 観察
+    output wire        dtackn,
+    output wire        berrn,
+    output wire        vpan,
+    output wire        iackn,
+    output wire        haltedn
+);
+    // ---------------------------------------------------------------- クロックとリセット
+    reg clk8 = 1'b0;
+    always @(posedge clk) if (en16) clk8 <= ~clk8;
+    assign cpu_rise = en16 & ~clk8;
+    wire cpu_fall = en16 & clk8;
+
+    wire porn = ~por;
+    reg u2_q1 = 1'b0, resn_q = 1'b0;
+    always @(posedge clk)
+        if (!porn) begin
+            u2_q1 <= 1'b0; resn_q <= 1'b0;
+        end else if (cpu_fall) begin
+            u2_q1 <= 1'b1; resn_q <= u2_q1;
+        end
+    assign resn = resn_q;
+
+    reg hs1 = 1'b0;
+    always @(posedge clk) if (en16) hs1 <= hsync;
+
+    // ---------------------------------------------------------------- 68000
+    wire [15:0] iedb;
+    wire erwn, oresetn;
+    wire [2:0] ipln;
+    fx68k cpu (
+        .clk(clk), .HALTn(1'b1), .extReset(por), .pwrUp(por), .enPhi1(cpu_rise), .enPhi2(cpu_fall),
+        .eRWn(erwn), .ASn(asn), .LDSn(ldsn), .UDSn(udsn), .E(), .VMAn(),
+        .FC0(fc[0]), .FC1(fc[1]), .FC2(fc[2]), .BGn(), .oRESETn(oresetn), .oHALTEDn(haltedn),
+        .DTACKn(dtackn), .VPAn(vpan), .BERRn(berrn), .BRn(1'b1), .BGACKn(1'b1),
+        .IPL0n(ipln[0]), .IPL1n(ipln[1]), .IPL2n(ipln[2]),
+        .iEdb(iedb), .oEdb(dout), .eab(a)
+    );
+    assign rw = erwn;
+    assign prstn = oresetn & porn;
+
+    // ---------------------------------------------------------------- 解読
+    wire romn, cromn, ramn, stgn, cartn, ioan, prgsn;
+    wire w1n, roen, crdn, soen, croen;
+    hb_adec0 u3 (
+        .A23(a[23]), .A22(a[22]), .A21(a[21]), .A20(a[20]), .A19(a[19]), .A18(a[18]), .A17(a[17]),
+        .A16(a[16]), .A15(a[15]), .A14(a[14]), .A13(a[13]), .ASN(asn), .FC1(fc[1]), .FC0(fc[0]),
+        .ROMN(romn), .CROMN(cromn), .RAMN(ramn), .STGN(stgn), .CARTN(cartn), .IOAN(ioan), .PRGSN(prgsn),
+        .IACKN(iackn));
+    hb_adec1 u4 (
+        .ROMN(romn), .CROMN(cromn), .CARTN(cartn), .CARTPN(1'b1), .ASN(asn), .RW(rw), .STGN(stgn),
+        .W1N(w1n), .ROEN(roen), .CRDN(crdn), .SOEN(soen), .CROEN(croen));
+    genvar k;
+    generate
+        for (k = 0; k < 8; k = k + 1) begin : dec138
+            assign win_n[k] = ~(~ioan & ~a[12] & (a[18:16] == k));
+        end
+    endgenerate
+
+    // ---------------------------------------------------------------- サイクルの終わり
+    // 時間切れ：74LS393 は AS が High の間 0、CPU の立上りで数える。74LS30 が 63 を解読する
+    reg [6:0] tmo = 0;
+    always @(posedge clk) if (cpu_rise) tmo <= asn ? 7'd0 : tmo + 7'd1;
+    wire c63n = ~(tmo[5:0] == 6'd63);
+    wire f1, f0, asqn, bct_dtkn, xwn;
+    hb_bct u6 (
+        .clk(clk), .ce(cpu_rise), .ASN(asn), .RW(rw), .W1N(w1n), .STGN(stgn), .C63N(c63n), .BRGN(1'b1),
+        .RESN(resn), .F1(f1), .F0(f0), .ASQN(asqn), .DTKN(bct_dtkn), .BERRN(berrn), .XWN(xwn));
+    // 文字 ROM の調停（Fabric の port 9 は動かない）
+    wire cra_ms, cra_k1n, cra_k0, cra_aq, cra_cle, cra_dtkn, cra_rboen, cra_fdoen;
+    stg_cra u40 (
+        .clk(clk), .ce(en16), .CLK8(clk8), .F0(f0), .RQ9N(1'b1), .RQ0N(1'b1), .OPW(1'b1), .ASN(asn),
+        .CROMN(cromn), .MS(cra_ms), .K1N(cra_k1n), .K0(cra_k0), .AQ(cra_aq), .CLE(cra_cle), .DTKN(cra_dtkn),
+        .RBOEN(cra_rboen), .FDOEN(cra_fdoen));
+    wire sdtkn = bct_dtkn & cra_dtkn;
+
+    // ---------------------------------------------------------------- Main RAM の制御とリフレッシュ
+    wire hs2, rfqn, rascn, r1n, r2n, wcln;
+    wire rfbn, b4, b3, b2, b1, b0, rrasn, rckn;
+    reg [11:0] wd = 0;              // 74LS163×3
+    always @(posedge clk) if (en16) wd <= wcln ? wd + 12'd1 : 12'd0;
+    hb_drc u7 (
+        .clk(clk), .ce(en16), .HS1(hs1), .WD7(wd[7]), .WD10(wd[10]), .ASN(asn), .RAMN(ramn), .CLK8(clk8),
+        .RFBN(rfbn), .RESN(resn), .HS2(hs2), .RFQN(rfqn), .RASCN(rascn), .R1N(r1n), .R2N(r2n), .WCLN(wcln));
+    hb_rfs u23 (
+        .clk(clk), .ce(en16), .RFQN(rfqn), .RASCN(rascn), .CLK8(clk8), .RESN(resn),
+        .RFBN(rfbn), .B4(b4), .B3(b3), .B2(b2), .B1(b1), .B0(b0), .RRASN(rrasn), .RCKN(rckn));
+
+    // 74S11：DTACK、VPA。74LS148：割込み
+    assign dtackn = sdtkn & rascn & iodtkn;
+    assign vpan = iackn & iovpan;
+    reg [2:0] lvl;
+    integer i;
+    always @* begin
+        lvl = 3'd0;
+        for (i = 1; i <= 7; i = i + 1) if (!irqn[i]) lvl = i[2:0];
+    end
+    assign ipln = ~lvl;
+
+    // ---------------------------------------------------------------- 記憶の中身
+    // Boot ROM（語）。2^ROM_AW 語より先は FFFF
+    reg [15:0] rom [0:(1 << ROM_AW) - 1];
+    initial $readmemh(ROM_HEX, rom);
+    reg [15:0] rom_raw = 16'hFFFF;
+    reg rom_hi = 1'b0;
+    always @(posedge clk) begin
+        rom_raw <= rom[a[ROM_AW:1]];
+        rom_hi <= |(a[15:1] >> ROM_AW);
+    end
+    wire [15:0] rom_q = rom_hi ? 16'hFFFF : rom_raw;
+
+    // 文字 ROM（バイト。上位レーン。下位レーンは 74LS244 が FF を出す）
+    reg [7:0] crom [0:32767];
+    initial $readmemh(CROM_HEX, crom);
+    reg [7:0] crom_q = 8'hFF;
+    always @(posedge clk) crom_q <= crom[a[15:1]];
+
+    // Main RAM・Staging RAM（SDRAM。語の番地は A22–A1）。読出しは AS を見た周期、書込みは UDS・LDS を見た
+    // 周期に頼みを作り、SDRAM が空いていればすぐ渡す。SDRAM のリフレッシュは、AS が High のまま CPU の
+    // 立上りを過ぎた直後の 1 周期だけ許す（次に AS が下がるのは早くて 6 周期後で、リフレッシュはその前に済む）
+    wire mem_sel = ~ramn | ~stgn;
+    reg rd_issued = 1'b0, wr_issued = 1'b0, want = 1'b0, rd_wait = 1'b0, rise_d = 1'b0;
+    reg [15:0] mem_q = 16'hFFFF;
+    assign mem_req = want & ~mem_busy;
+    always @(posedge clk) rise_d <= cpu_rise;
+    assign mem_ref_ok = rise_d & asn;
+    always @(posedge clk) begin
+        if (mem_req) begin
+            want <= 1'b0;
+            rd_wait <= ~mem_we;
+        end
+        if (asn) begin
+            rd_issued <= 1'b0;
+            wr_issued <= 1'b0;
+        end else if (mem_sel && rw && !rd_issued) begin
+            rd_issued <= 1'b1;
+            want <= 1'b1;
+            mem_we <= 1'b0;
+            mem_addr <= a[22:1];
+        end else if (mem_sel && !rw && !(udsn && ldsn) && !wr_issued) begin
+            wr_issued <= 1'b1;
+            want <= 1'b1;
+            mem_we <= 1'b1;
+            mem_addr <= a[22:1];
+            mem_wdata <= dout;
+            mem_wmask <= {~udsn, ~ldsn};
+        end
+        if (mem_ack && rd_wait) begin
+            mem_q <= mem_rdata;
+            rd_wait <= 1'b0;
+        end
+    end
+
+    // 68000 のデータの入力（だれも出さなければ引上げの FFFF）
+    reg [15:0] idata = 16'hFFFF;
+    always @(posedge clk)
+        if (!romn) idata <= rom_q;
+        else if (!cromn) idata <= {crom_q, 8'hFF};
+        else if (mem_sel) idata <= (mem_ack && rd_wait) ? mem_rdata : mem_q;
+        else if (!ioan) idata <= io_rdata;
+        else idata <= 16'hFFFF;
+    assign iedb = idata;
+endmodule
+
+`default_nettype wire

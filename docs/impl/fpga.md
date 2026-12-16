@@ -43,7 +43,7 @@ GW2AR-18：LUT4 20,736、FF 15,552、ブロック RAM 46 個（828 Kbit、デー
 | 段 | 内容 | 確かめ方 | 状態 |
 |---|---|---|---|
 | 1 | HDMI の試験の絵（`hdmi_test`）：720×480p（27 MHz、59.94 Hz）の中に 256×192 を縦横 2 倍で置く | 状態の行（PLL の引込み、画素クロック、フレームの数、画素の和） | 済み（2026-12-16。画素クロック 27,000,000 Hz、毎秒 60 フレーム。モニタの映りは未確認） |
-| 2 | 68000（fx68k）、Boot ROM、Main RAM、解読と DTACK・BERR、ACIA（MIDI OUT を USB シリアルへ） | BIOS をエミュレータと同じ順に進むか、バスの記録を突き合わせる | 途中。中の SDRAM の口（`common/sdram.v`、48 MHz、1 語ずつ自動のプリチャージ）を `sdram_test` で確かめた（2026-12-16。8 MiB を 4 周して食い違い 0。LOG-88） |
+| 2 | 68000（fx68k）、Boot ROM、Main RAM、解読と DTACK・BERR、ACIA（MIDI OUT を USB シリアルへ） | BIOS をエミュレータと同じ順に進むか、バスの記録を突き合わせる | 途中（`cpu_test`。DR-231）。CPU・メモリ部は実機の PAL の式の生成物をそのまま回し、Boot ROM・文字 ROM はブロック RAM、Main RAM・Staging RAM は中の SDRAM（`common/sdram.v`。`sdram_test` で 8 MiB を 476 周して食い違い 0。LOG-88）。周辺は仮の答え（`common/io_stub.v`）。BIOS がデモのループまで進む（2026-12-16。バスエラー 0、映像の割込み毎秒 60 回、パレットの書込み 16）。バスの記録の突き合わせは未（OI-144） |
 | 3 | HD63484 の HDL と映像の出力段：fc85 の絵を HDMI に出す | エミュレータの hd63484.rs と、命令ごとに VRAM と表示を突き合わせる | 未着手 |
 | 4 | Data Fabric、DSP、DOC、ADPCM、音（HDMI の音か I2S） | エミュレータと突き合わせる | 未着手（20K に入らない分は 138K に回す） |
 

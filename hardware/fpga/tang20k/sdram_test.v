@@ -31,7 +31,7 @@ module sdram_test (
     reg [21:0] a = 0;
     reg [15:0] wd = 0;
     sdram mem (
-        .clk(sys), .rst(rst), .ready(ready), .req(req), .we(we), .addr(a), .wdata(wd), .wmask(2'b11),
+        .clk(sys), .rst(rst), .ready(ready), .req(req), .we(we), .addr(a), .wdata(wd), .wmask(2'b11), .ref_ok(1'b1),
         .busy(busy), .ack(ack), .rdata(rdata),
         .sdram_clk(O_sdram_clk), .sdram_cke(O_sdram_cke), .sdram_cs_n(O_sdram_cs_n),
         .sdram_ras_n(O_sdram_ras_n), .sdram_cas_n(O_sdram_cas_n), .sdram_we_n(O_sdram_wen_n),

@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // SDR SDRAM（32 bit 幅、4 バンク×2048 行×256 列。GW2AR-18 の中の 64 Mbit）の 16 bit の口。1 度に 1 つの
-// 読み書きを、行を開いて自動のプリチャージ付きで済ませる。自動のリフレッシュは REFRESH クロックごと。
+// 読み書きを、行を開いて自動のプリチャージ付きで済ませる。頼みは受けた周期に ACT を出す。
+// 自動のリフレッシュは REFRESH クロックごとに要求を立て、ref_ok が 1 の周期に頼みがなければ出す
+// （使う側が、頼みの来ない時刻を ref_ok で教える。いつでもよければ 1）。
 // SDRAM のクロックは clk を反転して ODDR から出す。読んだ値は clk の立下りで取り、READ を出してから RLAT
 // クロック後の立上りで渡す（48 MHz で CL 2 なら、READ から 3.5 周期後の立下りが値の窓の真ん中に近い）。
+// 時刻（48 MHz）：req の周期の終わりに ACT、2 周期後に READ、その 4 周期後に ack と rdata。busy の間は
+// req を出さない。
 // 番地（16 bit の語）：bit 0 は 32 bit の上下、bit 8–1 は列、bit 19–9 は行、bit 21–20 はバンク。
 `default_nettype none
 
 module sdram #(
     parameter integer INIT_WAIT = 10000,  // 電源の後の待ち（200 µs 以上）
     parameter integer REFRESH = 370,      // リフレッシュの間隔（7.8 µs 以下）
-    parameter integer RLAT = 4,           // READ から値を取るまで（CL 2 ＋ 往復の遅れ）
+    parameter integer RLAT = 4,           // READ から値を渡すまで（CL 2 ＋ 往復の遅れ）
     parameter integer T_RFC = 5,
     parameter integer T_RP = 2,
     parameter integer T_RCD = 2,
@@ -18,11 +22,12 @@ module sdram #(
     input  wire        clk,
     input  wire        rst,
     output reg         ready = 1'b0,     // 初期化が済んだ
-    input  wire        req,              // ready で busy でないときの 1 クロック（受けたら busy になる）
+    input  wire        req,              // busy でないときの 1 クロック
     input  wire        we,
     input  wire [21:0] addr,
     input  wire [15:0] wdata,
     input  wire [1:0]  wmask,            // 書き込むバイト（1 が書く）：{上位, 下位}
+    input  wire        ref_ok,
     output wire        busy,
     output reg         ack = 1'b0,       // 済んだ 1 クロック（読出しは rdata が有効）
     output reg  [15:0] rdata = 0,
@@ -66,9 +71,9 @@ module sdram #(
     reg [21:0] op_a = 0;
     reg [15:0] op_d = 0;
     reg [1:0] op_m = 0;
-    reg [7:0] rpipe = 0;           // 読出しの値を取る時刻
-    reg pend = 0;                  // 受けて、まだ始めていない頼み（リフレッシュと重なっても落とさない）
-    assign busy = pend || s != S_IDLE || ref_due;
+    reg [7:0] rpipe = 0;           // 読出しの値を渡す時刻
+    reg pend = 0;                  // 受けて、まだ始めていない頼み
+    assign busy = !ready || pend || s != S_IDLE || t != 0;
 
     always @(posedge clk) begin
         ack <= 1'b0;
@@ -94,7 +99,6 @@ module sdram #(
             sdram_dqm <= 4'hF;
         end else if (t != 0) begin
             t <= t - 16'd1;
-            if (t == 1 && s == S_WAIT) dq_oe <= 1'b0;
         end else begin
             case (s)
             S_INIT: begin
@@ -105,7 +109,7 @@ module sdram #(
                 if (n != 0) begin
                     cmd(C_REF); t <= T_RFC; n <= n - 4'd1; s <= S_INIT_REF;
                 end else begin
-                    // バースト 1、順、CAS レイテンシ 2、書込みも 1 語
+                    // バースト 1、順、CAS レイテンシ 2
                     cmd(C_MRS); sdram_ba <= 2'b00; sdram_a <= 11'b000_0_010_0_000;
                     t <= 3; s <= S_MRS;
                 end
@@ -114,12 +118,14 @@ module sdram #(
                 ready <= 1'b1; s <= S_IDLE;
             end
             S_IDLE: begin
-                if (ref_due) begin
-                    cmd(C_REF); ref_due <= 1'b0; t <= T_RFC; s <= S_IDLE;
-                end else if (pend) begin
+                if (req || pend) begin
                     pend <= 1'b0;
-                    cmd(C_ACT); sdram_ba <= op_a[21:20]; sdram_a <= op_a[19:9];
+                    cmd(C_ACT);
+                    sdram_ba <= req ? addr[21:20] : op_a[21:20];
+                    sdram_a <= req ? addr[19:9] : op_a[19:9];
                     t <= T_RCD - 1; s <= S_RW;
+                end else if (ref_due && ref_ok) begin
+                    cmd(C_REF); ref_due <= 1'b0; t <= T_RFC;
                 end
             end
             S_RW: begin

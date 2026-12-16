@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: CERN-OHL-P-2.0
+// 段 2 の仮の周辺（docs/impl/fpga.md §04）。HDL をまだ書いていないブロックの窓に、BIOS が進めるだけの答えを返す。
+// 実機の回路ではないので、待ちの時刻とバイトのアクセスの扱いは実機と違う（窓の中は、どの番地もどの幅も
+// 待ち 0 の DTACK で答える）。段 3 以降で、ブロックごとに実機の式の HDL に置き換える。
+//
+// - ACRTC：SR を読むと $FF23（書込み FIFO が空で空きあり、コマンドの終わり）。ほかは 0。書込みは捨てる。
+// - DOC、DSP bridge、ADPCM、Temporal、Data Fabric：読むと 0（FABRIC_MODULES も 0＝子基板なし）、書込みは捨てる。
+// - 入力：0（カートリッジなし）。ACIA（MIDI_CTRL・MIDI_DATA）だけは VPA で答え、状態は TDRE＝1、MIDI OUT へ
+//   書いた値は midi_stb・midi_byte に出す。
+// - 映像の窓：PALETTE（16 語）、PAL_CTRL、VIDEO_IRQ（許可、W1C の保留、今のレベル）、VIDEO_LINE、LINE_CMP。
+//   VBlank・HBlank は fc85 の 2CLK（5.3693175 MHz ＝ 48 MHz×945/8448）の点で数えた 342 点×262 ラインから作る。
+//   表示の位置は BIOS の ACRTC の設定（ACRTC_B_HSR・HDR・VSR・VDR）から見積もった仮の値 [P]。
+//   HSYNC はラインの頭の 26 点（CPU・メモリ部のリフレッシュの要求に使う）。
+`default_nettype none
+
+module io_stub (
+    input  wire        clk,        // 48 MHz
+    input  wire        prstn,      // RESET 命令とリセット（Low で周辺を戻す）
+    input  wire        cpu_rise,
+    input  wire [23:1] a,
+    input  wire        asn,
+    input  wire        udsn,
+    input  wire        ldsn,
+    input  wire        rw,
+    input  wire [15:0] din,        // CPU の書く値
+    input  wire [7:0]  win_n,
+    output wire [15:0] rdata,
+    output wire        iodtkn,
+    output wire        iovpan,
+    output wire [7:1]  irqn,
+    output wire        hsync,
+    output wire        vblank,
+    output wire [8:0]  line,
+    output reg         midi_stb = 1'b0,
+    output reg  [7:0]  midi_byte = 0,
+    output reg  [15:0] pal_writes = 0,
+    input  wire [3:0]  pal_idx,    // パレットの読出し（映像の出力へ）
+    output wire [11:0] pal_rgb
+);
+    localparam integer DOTS = 342, LINES = 262;
+    localparam integer HSW = 26, HBL_DOT = 320;           // HSYNC の幅、HBlank の始まり
+    localparam integer VDISP = 42, VBL_LINE = 234;        // 表示の始まりのライン、VBlank の始まり
+
+    // ---------------------------------------------------------------- 映像の時刻（仮）
+    reg [13:0] nco = 0;
+    reg [8:0] dot = 0, ln = 0;
+    wire dot_tick = nco >= 14'd8448 - 14'd945;
+    always @(posedge clk) begin
+        nco <= dot_tick ? nco + 14'd945 - 14'd8448 : nco + 14'd945;
+        if (dot_tick) begin
+            if (dot == DOTS - 1) begin
+                dot <= 0;
+                ln <= (ln == LINES - 1) ? 9'd0 : ln + 9'd1;
+            end else begin
+                dot <= dot + 9'd1;
+            end
+        end
+    end
+    assign hsync = dot < HSW;
+    assign line = ln;
+    assign vblank = ln < VDISP || ln >= VBL_LINE;
+    wire hblank = dot >= HBL_DOT || dot < 64;
+    wire vbl_edge = dot_tick && dot == DOTS - 1 && ln == VBL_LINE - 1;
+    wire hbl_edge = dot_tick && dot == HBL_DOT - 1 && !vblank;
+
+    // ---------------------------------------------------------------- 窓
+    wire [10:0] wa = a[11:1];
+    wire sel_acrtc = ~win_n[0];
+    wire sel_input = ~win_n[6];
+    wire sel_video = ~win_n[7];
+    wire sel_any = ~&win_n;
+    wire sel_acia = sel_input && wa[10:1] == 10'h005;     // 0x014（制御・状態）、0x016（データ）
+    assign iovpan = ~sel_acia;
+
+    reg dtk = 1'b0;
+    always @(posedge clk) if (cpu_rise) dtk <= sel_any & ~sel_acia;
+    assign iodtkn = ~dtk;
+
+    // 映像の窓のレジスタ
+    reg [11:0] pal [0:15];
+    integer i;
+    initial for (i = 0; i < 16; i = i + 1) pal[i] = 12'h000;
+    reg [15:0] pal_ctrl = 0;
+    reg [2:0] virq_en = 0;
+    reg vbl_pend = 0, hbl_pend = 0;
+    reg [7:0] line_cmp = 0;
+    assign pal_rgb = pal[pal_idx];
+
+    // 書込み（UDS・LDS を見た周期に 1 回）
+    reg wdone = 1'b0;
+    wire wr = sel_any && !rw && !(udsn && ldsn) && !wdone;
+    always @(posedge clk) begin
+        midi_stb <= 1'b0;
+        if (asn) wdone <= 1'b0;
+        else if (wr) wdone <= 1'b1;
+        if (vbl_edge) vbl_pend <= 1'b1;
+        if (hbl_edge && (!virq_en[2] || ln[7:0] == line_cmp)) hbl_pend <= 1'b1;
+        if (wr && sel_video) begin
+            if (wa[10:4] == 0) begin
+                pal[wa[3:0]] <= din[11:0];
+                pal_writes <= pal_writes + 16'd1;
+            end else if (wa == 11'h010) begin
+                pal_ctrl <= din;
+            end else if (wa == 11'h011) begin
+                virq_en <= din[2:0];
+                if (din[8]) vbl_pend <= 1'b0;
+                if (din[9]) hbl_pend <= 1'b0;
+            end else if (wa == 11'h013) begin
+                line_cmp <= din[7:0];
+            end
+        end
+        if (wr && sel_acia && wa[0] && !udsn) begin
+            midi_stb <= 1'b1;
+            midi_byte <= din[15:8];
+        end
+        if (!prstn) begin
+            virq_en <= 0; vbl_pend <= 1'b0; hbl_pend <= 1'b0;
+        end
+    end
+    assign irqn = {1'b1, ~((vbl_pend & virq_en[0]) | (hbl_pend & virq_en[1])), 5'b11111};
+
+    // 読出し
+    reg [15:0] r;
+    always @* begin
+        r = 16'h0000;
+        if (sel_acrtc) r = wa[0] ? 16'h0000 : 16'hFF23;
+        else if (sel_acia) r = wa[0] ? 16'h00FF : 16'h02FF;
+        else if (sel_video) begin
+            if (wa[10:4] == 0) r = {4'h0, pal[wa[3:0]]};
+            else if (wa == 11'h010) r = pal_ctrl;
+            else if (wa == 11'h011) r = {vblank, hblank, 4'b0, hbl_pend, vbl_pend, 5'b0, virq_en};
+            else if (wa == 11'h012) r = {7'd0, ln};
+            else if (wa == 11'h013) r = {8'd0, line_cmp};
+        end
+    end
+    assign rdata = r;
+endmodule
+
+`default_nettype wire

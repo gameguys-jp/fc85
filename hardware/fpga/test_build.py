@@ -38,6 +38,32 @@ class Patches(unittest.TestCase):
                 self.assertTrue(os.path.isfile(os.path.join(build.ROOT, rel)), f"{name}: {rel}")
 
 
+class Roms(unittest.TestCase):
+    def test_boot_rom_is_cut_to_used_power_of_two(self):
+        with tempfile.TemporaryDirectory() as d:
+            img = bytes(range(256)) * 33 + b"\xff" * (65536 - 256 * 33)   # 8448 バイト（4224 語）
+            src = os.path.join(d, "boot.bin")
+            with open(src, "wb") as f:
+                f.write(img)
+            rom = dict(build.ROM_BOOT, src=src)
+            self.assertEqual(build.make_rom(rom, d), ("ROM_AW", 13))
+            with open(os.path.join(d, rom["hex"]), encoding="ascii") as f:
+                lines = f.read().split()
+            self.assertEqual(len(lines), 8192)
+            self.assertEqual(lines[:2], ["0001", "0203"])
+            self.assertEqual(lines[-1], "ffff")
+
+    def test_char_rom_keeps_every_byte(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "char.bin")
+            with open(src, "wb") as f:
+                f.write(bytes([0x5A]) * 32768)
+            rom = dict(build.ROM_CHAR, src=src)
+            self.assertIsNone(build.make_rom(rom, d))
+            with open(os.path.join(d, rom["hex"]), encoding="ascii") as f:
+                self.assertEqual(f.read().split(), ["5a"] * 32768)
+
+
 class Benches(unittest.TestCase):
     def test_tmds_encoder(self):
         t = iverilog()

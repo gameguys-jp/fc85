@@ -2306,3 +2306,13 @@
 | 理由 | 138K は届くまで時間がかかる（ユーザー）。20K には全部は入らない見込み（fpga.md §03。68000 だけで約 4,900 LUT4）だが、HDL のない HD63484 を含めて、書いた HDL を実物で確かめられ、138K にそのまま持っていける。OSS CAD Suite はアカウントが要らずスクリプトで回せ、Apicula に Tang Nano 20K の DVI の例があり、pcb.md §09 の道具の案とも同じ。480p は 27 MHz の水晶からそのまま作れ、fc85 の 1 ライン（約 63.69 µs）が 480p の 2 ライン（約 63.56 µs）にほぼ等しいので、線を倍にするだけで載る |
 | 却下した案 | Gowin の公式の道具を主にする（アカウントと GUI が要る。控えにする）。640×480（25.175 MHz は 27 MHz から割り切れず、PLL の設定が細かくなる）。fx68k のファイルを直して置く（元との差が見えにくくなる）。20K の段では音とアナログも入れる（入らない見込みで、先に HD63484 を確かめる） |
 | 影響 | hardware/fpga/（build.py、common/、tang20k/）、third_party/fx68k/、docs/impl/fpga.md、hardware/README.md、CLAUDE.md の hardware の行、OI-143、LOG-87 |
+
+## DR-231　FPGA の CPU・メモリ部は実機の PAL の式をそのまま回し、記憶の中身だけを別に置く
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-16 |
+| 決定 | エージェントが決めた（段 2 を進めるため。要見直し）[P]。(1) FPGA の CPU・メモリ部（`hardware/fpga/common/fc85_host.v`）は、解読・サイクルの終わり・Main RAM の RAS とリフレッシュを、`tools/hostbus/pal/hostbus.pal` から生成した `tests/hostbus_hdl/hostbus_pal.v`（ADEC0・ADEC1・BCT・DRC・RFS）と、`staging_pal.v` の CRA を、手を入れずに組み込む。生成物は 16 MHz の縁と許可（ce）の形なので、48 MHz の中で 3 周期に 1 回の許可で回す。TTL（74S74 の 2 分周、74LS393＋74LS30 の時間切れ、74LS163×3 の見張り、74LS138、74S11、74LS148）は同じ働きの同期の論理にする。68000（fx68k）の立上りと立下りは、その許可に交互に置く。(2) 記憶の中身は時刻と切り離して置く：Boot ROM（FF でない語までの 2 の冪。今は 16 KiB）と文字 ROM はブロック RAM、Main RAM と Staging RAM は SDRAM。DTACK は実機の式が出し、中身はそれより早く用意する。SDRAM の読出しは AS を見てすぐ始め（9 周期で値が出る。68000 が取るのは 15 周期後）、SDRAM 自身のリフレッシュは、AS が High のまま CPU の立上りを過ぎた直後の 1 周期だけに置く（次の AS まで必ず 6 周期あり、リフレッシュはその間に済む）。書込みは UDS・LDS を見て出し、終わりを待たない。(3) HDL のまだない周辺の窓は、仮の答え（`common/io_stub.v`。待ち 0 の DTACK、ACRTC の SR は $FF23、ACIA は VPA、映像の窓の VIDEO_IRQ と VBlank）で埋め、段ごとに実機の式の HDL に置き換える。(4) 結果：Tang Nano 20K（48 MHz、LUT4 6,763、ブロック RAM 26/46、最高 73 MHz）で BIOS が起動からデモのループまで進み、バスエラー 0、映像の割込みを毎秒 60 回受け、パレットを 16 回書いた |
+| 理由 | DTACK とリフレッシュの待ちは、ホストの時刻の基準（DR-152）で、エミュレータもこの式に合わせてある。式を FPGA の側で書き直すと、3 つ目の実装になって突き合わせの的が増える。生成物をそのまま使えば、PAL の式を直したときに FPGA も同じに変わる。中身を時刻から切り離せば、SDRAM の遅れ（ACT から値まで約 170 ns）が DTACK の時刻に出ない |
+| 却下した案 | DTACK を SDRAM の済んだ時刻で返す（待ちが実機と変わり、リフレッシュの位置で揺れる）。Main RAM をブロック RAM に置く（128 KiB は 20K の 92 KiB に入らない）。SDRAM のリフレッシュを決まった間隔で割り込ませる（読出しと重なると 68000 の取込みに 2 周期遅れる場合がある） |
+| 影響 | hardware/fpga/common/（fc85_host.v、io_stub.v、sdram.v）、hardware/fpga/tang20k/cpu_test.v、build.py（ROM のイメージ、parameter）、docs/impl/fpga.md §04、OI-144、LOG-89 |

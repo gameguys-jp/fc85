@@ -35,6 +35,13 @@ BOARDS = {
 FX68K = ["third_party/fx68k/fx68k.sv", "third_party/fx68k/fx68kAlu.sv", "third_party/fx68k/uaddrPla.sv"]
 FX68K_DATA = ["third_party/fx68k/microrom.mem", "third_party/fx68k/nanorom.mem"]
 
+# ROM のイメージを $readmemh の形にして写す。width は語の bit 数。param があれば、FF でない最後の語までが入る
+# 2 の冪の語数に切り、その番地の幅を top の parameter に渡す（残りは HDL が FF を読ませる）
+ROM_BOOT = {"src": "firmware/boot/build/boot.bin", "hex": "boot_rom.hex", "width": 16, "param": "ROM_AW",
+            "make": "py firmware/boot/build.py"}
+ROM_CHAR = {"src": "firmware/charrom/build/char.bin", "hex": "char_rom.hex", "width": 8,
+            "make": "py firmware/charrom/build.py"}
+
 DESIGNS = {
     # HDMI に試験の絵を出す（720×480p）
     "hdmi_test": {
@@ -50,6 +57,18 @@ DESIGNS = {
         "sources": ["hardware/fpga/common/uart_tx.v", "hardware/fpga/common/status_uart.v",
                     "hardware/fpga/common/sdram.v", "hardware/fpga/tang20k/pll48.v",
                     "hardware/fpga/tang20k/sdram_test.v"],
+    },
+    # 段 2：68000 と CPU・メモリ部で BIOS を動かす（周辺は仮の答え）
+    "cpu_test": {
+        "board": "tang20k",
+        "top": "cpu_test",
+        "sources": FX68K + ["tests/hostbus_hdl/hostbus_pal.v", "tests/hostbus_hdl/staging_pal.v",
+                            "hardware/fpga/common/uart_tx.v", "hardware/fpga/common/status_uart.v",
+                            "hardware/fpga/common/sdram.v", "hardware/fpga/common/fc85_host.v",
+                            "hardware/fpga/common/io_stub.v", "hardware/fpga/tang20k/pll48.v",
+                            "hardware/fpga/tang20k/cpu_test.v"],
+        "data": FX68K_DATA,
+        "roms": [ROM_BOOT, ROM_CHAR],
     },
     # 68000 だけを合成して大きさを見る（--synth）
     "fx68k": {
@@ -133,6 +152,30 @@ def stage(paths, dst):
     return names
 
 
+def make_rom(rom, dst):
+    """ROM のイメージを dst に 16 進の行で書く。(parameter の名前, 番地の幅) か None を返す。"""
+    p = os.path.join(ROOT, rom["src"])
+    if not os.path.isfile(p):
+        raise BuildError(f"{rom['src']} がない（{rom['make']} で作る）")
+    with open(p, "rb") as f:
+        data = f.read()
+    if rom["width"] == 16:
+        words = [data[i] << 8 | data[i + 1] for i in range(0, len(data) - 1, 2)]
+        fill, fmt = 0xFFFF, "{:04x}"
+    else:
+        words = list(data)
+        fill, fmt = 0xFF, "{:02x}"
+    param = None
+    if "param" in rom:
+        used = max((i for i, w in enumerate(words) if w != fill), default=0) + 1
+        aw = max(10, (used - 1).bit_length())
+        words = (words + [fill] * (1 << aw))[:1 << aw]
+        param = (rom["param"], aw)
+    with open(os.path.join(dst, rom["hex"]), "w", encoding="ascii", newline="\n") as f:
+        f.write("\n".join(fmt.format(w) for w in words) + "\n")
+    return param
+
+
 def synth(name):
     d = DESIGNS[name]
     b = BOARDS[d["board"]]
@@ -142,6 +185,7 @@ def synth(name):
         shutil.rmtree(src)
     names = stage(d["sources"], src)
     stage(d.get("data", []), src)
+    params = [p for p in (make_rom(r, src) for r in d.get("roms", [])) if p]
     out = os.path.join(work, name)
     # SystemVerilog の外部のコード（.sv）は slang で、自作の .v は Yosys の読込みで読む（Gowin の部品を
     # 黒箱のまま置けるのは Yosys の読込みだけ）。.v は .sv の部品を使ってよいので、.sv を先に読む
@@ -149,9 +193,11 @@ def synth(name):
     v = [n for n in names if not n.endswith(".sv")]
     reads = []
     if sv:
-        reads.append(f"read_slang --ignore-unknown-modules {' '.join(sv)}")
+        reads.append(f"read_slang {' '.join(sv)}")
     if v:
         reads.append(f"read_verilog -sv {' '.join(v)}")
+    for pname, pval in params:
+        reads.append(f"chparam -set {pname} {pval} {d['top']}")
     script = (f"{'; '.join(reads)}; "
               f"synth_gowin -top {d['top']} -family {b['yosys_family']} -json {out}-synth.json; "
               f"tee -o {out}-stat.txt stat")
