@@ -4,6 +4,7 @@
   py -m unittest discover -s hardware/fpga
 """
 import os
+import random
 import shutil
 import subprocess
 import tempfile
@@ -18,6 +19,27 @@ def iverilog():
         return build.tool("iverilog"), build.tool("vvp")
     except build.BuildError:
         return None
+
+
+# TMS32010 の上位バイト：定義のあるものと、未定義のものをいくつか（tms32010.rs の execute）
+TMS_HI = (list(range(0x00, 0x32)) + [0x38, 0x39] + list(range(0x40, 0x51)) + list(range(0x58, 0x80)) +
+          list(range(0x80, 0xA0, 4)) + [0xF4, 0xF5, 0xF6, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF] * 2 +
+          [0x32, 0x3A, 0x51, 0x72, 0xA0, 0xF0, 0xF7] + [0x7F] * 6)
+# 割込みが起きるように EINT を多めにする
+TMS_7F = [0x80, 0x81, 0x82, 0x88, 0x89, 0x8A, 0x8B, 0x8C, 0x8D, 0x8E, 0x8F, 0x90, 0x9C, 0x9D, 0x83] + [0x82] * 6
+
+
+def tms32010_program(seed):
+    """4096 語の乱数の命令の列（どの語も命令にも分岐の先にもなりうる）。"""
+    g = random.Random(seed)
+    words = []
+    for _ in range(4096):
+        hi = g.choice(TMS_HI)
+        lo = g.choice(TMS_7F) if hi == 0x7F else g.randrange(256)
+        if hi >= 0x80 and hi < 0xA0:
+            hi |= g.randrange(4)
+        words.append(hi << 8 | lo)
+    return words
 
 
 class Patches(unittest.TestCase):
@@ -106,6 +128,47 @@ class Benches(unittest.TestCase):
         for i, (x, y) in enumerate(zip(a, b)):
             self.assertEqual(x, y, f"{i} 行目")
         self.assertEqual(len(a), len(b))
+
+    def test_tms32010_matches_emulator(self):
+        """TMS32010：乱数の命令の列で、マシンサイクルごとのバスの動きとレジスタがエミュレータと同じ。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo がない")
+        e = build.env()
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "tb")
+            subprocess.run([t[0], "-g2012", "-o", out, "common/tms32010_tb.v", "common/tms32010.v"],
+                           cwd=build.HERE, env=e, check=True)
+            seen = set()
+            for seed in (1, 2, 3):
+                prog = os.path.join(d, f"prog{seed}.hex")
+                with open(prog, "w", encoding="ascii") as f:
+                    f.write("\n".join(f"{w:04x}" for w in tms32010_program(seed)) + "\n")
+                emu, hdl = os.path.join(d, f"emu{seed}.txt"), os.path.join(d, f"hdl{seed}.txt")
+                args = [prog, "40000", str(seed * 7919)]
+                subprocess.run([cargo, "run", "--release", "-q", "--manifest-path",
+                                os.path.join(build.ROOT, "emulator", "Cargo.toml"), "-p", "fc85-chips",
+                                "--example", "tms32010_trace", "--"] + args + [emu], check=True,
+                               capture_output=True)
+                subprocess.run([t[1], "-n", out, "+prog=" + prog, "+cycles=" + args[1], "+seed=" + args[2],
+                                "+out=" + hdl], cwd=build.HERE, env=e, capture_output=True, check=True)
+                with open(emu, encoding="ascii") as f:
+                    a = f.read().splitlines()
+                with open(hdl, encoding="ascii") as f:
+                    b = f.read().splitlines()
+                for i, (x, y) in enumerate(zip(a, b)):
+                    self.assertEqual(x, y, f"種 {seed} の {i} 行目")
+                self.assertEqual(len(a), len(b))
+                for x in a[:-2]:
+                    f = x.split()
+                    seen.add(f[1])
+                    seen.update(k for k, v in (("W", f[4]), ("I", f[5]), ("O", f[6]), ("B", f[7]))
+                                if "-" not in v)
+        # RS、再開、命令、途中、割込みと、TBLW・IN・OUT・BIO を通った
+        self.assertEqual(seen, set("ZSXUNWIOB"))
 
     def test_acrtc_cpu_waits_match_emulator(self):
         """68000 から ACRTC へのアクセス：2CLK の位相ごとの T1 と待ちがエミュレータと同じ（DR-158）。"""
