@@ -10,9 +10,9 @@ module tms32010_tb;
 
     reg ce = 1'b0, rs_n = 1'b0, int_n = 1'b1, bio_n = 1'b1;
     reg [31:0] r = 32'd0;
-    wire [11:0] pa;
+    wire [11:0] pa, pwa;
     wire pre, pwe, den, wen;
-    wire [15:0] pwd, dout;
+    wire [15:0] pwd, dout, opcode;
     wire [2:0] port, kind;
     reg [15:0] pmem [0:4095];
     reg [15:0] pd = 16'd0;
@@ -20,30 +20,33 @@ module tms32010_tb;
 
     tms32010 dut (
         .clk(clk), .ce(ce), .rs_n(rs_n), .int_n(int_n), .bio_n(bio_n),
-        .pa(pa), .pre(pre), .pd(pd), .pwe(pwe), .pwd(pwd),
-        .port(port), .den(den), .din(din), .wen(wen), .dout(dout), .kind(kind)
+        .pa(pa), .pre(pre), .pd(pd), .pwe(pwe), .pwa(pwa), .pwd(pwd),
+        .port(port), .den(den), .din(din), .wen(wen), .dout(dout), .opcode(opcode), .kind(kind)
     );
 
     always @(posedge clk) begin
         pd <= pmem[pa];
-        if (pwe) pmem[pa] <= pwd;
+        if (pwe) pmem[pwa] <= pwd;
     end
 
-    // そのサイクルの出来事
-    integer nrd;
+    // そのサイクル（ce の周期）の出来事
     reg [11:0] rd0, rd1, wa;
     reg [15:0] wd, iv, ov;
     reg [2:0] ip, op_;
-    reg hw, hi, ho, hb, bv;
-    always @(posedge clk) begin
-        if (pre) begin
-            if (nrd == 0) rd0 <= pa; else rd1 <= pa;
-            nrd <= nrd + 1;
+    reg h0, h1, hw, hi, ho, hb, bv;
+    always @(posedge clk) if (ce) begin
+        h0 <= 1'b0; h1 <= 1'b0; hw <= 1'b0; hi <= 1'b0; ho <= 1'b0; hb <= 1'b0;
+        if (dut.exec) begin
+            h0 <= 1'b1; rd0 <= dut.pc;
+            if (dut.op[15:8] == 8'hF4 || dut.op[15:8] == 8'hF5 || dut.op[15:8] == 8'hF6 || dut.op[15:8] >= 8'hF8) begin
+                h1 <= 1'b1; rd1 <= dut.pc + 12'd1;
+            end
+            if (dut.op[15:8] == 8'hF6) begin hb <= 1'b1; bv <= !bio_n; end
         end
-        if (pwe) begin hw <= 1'b1; wa <= pa; wd <= pwd; end
+        if (dut.table2 && !dut.pend_w) begin h0 <= 1'b1; rd0 <= dut.pend_a; end
+        if (pwe) begin hw <= 1'b1; wa <= pwa; wd <= pwd; end
         if (den) begin hi <= 1'b1; ip <= port; iv <= din; end
         if (wen) begin ho <= 1'b1; op_ <= port; ov <= dout; end
-        if (dut.st == 3'd4 && dut.op[15:8] == 8'hF6) begin hb <= 1'b1; bv <= !bio_n; end
     end
 
     function [31:0] xs(input [31:0] x);
@@ -74,17 +77,16 @@ module tms32010_tb;
             rs_n = !(n < 5 || (n >= cycles / 2 && n < cycles / 2 + 5));
             int_n = (r[31:26] != 6'd0);
             bio_n = !r[0];
-            nrd = 0; hw = 1'b0; hi = 1'b0; ho = 1'b0; hb = 1'b0;
             @(posedge clk); @(posedge clk);
             #1 ce = 1'b1;
             @(posedge clk);
             #1 ce = 1'b0;
-            repeat (8) @(posedge clk);
+            repeat (5 + n % 4) @(posedge clk);     // ce の間は 8〜11 周期（基板の CLKOUT と同じ幅）
             #1;
             $fwrite(fd, "%0d %s ", n, kind == 3'd0 ? "Z" : kind == 3'd1 ? "S" : kind == 3'd2 ? "X" :
                     kind == 3'd3 ? "U" : "N");
-            if (nrd > 0) $fwrite(fd, "%h ", rd0); else $fwrite(fd, "--- ");
-            if (nrd > 1) $fwrite(fd, "%h ", rd1); else $fwrite(fd, "--- ");
+            if (h0) $fwrite(fd, "%h ", rd0); else $fwrite(fd, "--- ");
+            if (h1) $fwrite(fd, "%h ", rd1); else $fwrite(fd, "--- ");
             if (hw) $fwrite(fd, "%h:%h ", wa, wd); else $fwrite(fd, "---:---- ");
             if (hi) $fwrite(fd, "%0d:%h ", ip, iv); else $fwrite(fd, "-:---- ");
             if (ho) $fwrite(fd, "%0d:%h ", op_, ov); else $fwrite(fd, "-:---- ");

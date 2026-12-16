@@ -13,7 +13,9 @@
 module fc85_hdmi #(
     parameter integer ROM_AW = 13,
     parameter integer CART_AW = 0,     // カートリッジ（0 は差していない。fc85_host.v）
-    parameter integer DRAW_EXT = 1     // 描画の CPY・SCPY・APLL を置く（acrtc_draw.v。20K の組立てでは 0）
+    parameter integer DRAW_EXT = 1,    // 描画の CPY・SCPY・APLL を置く（acrtc_draw.v。20K の組立てでは 0）
+    parameter integer DSP = 1          // DSP 子基板と音声クロック（dsp_port.v、audio_clk.v。20K の組立てでは 0
+                                       // で、DSP bridge の窓は仮の答え）
 ) (
     input  wire        clk,             // 27 MHz
     output wire [5:0]  led,
@@ -90,7 +92,7 @@ module fc85_hdmi #(
 
     // ---------------------------------------------------------------- 68000 と CPU・メモリ部
     wire [23:1] a;
-    wire asn, udsn, ldsn, rw, cpu_rise, resn, prstn;
+    wire asn, udsn, ldsn, rw, cpu_rise, resn, prstn, prgsn;
     wire dtackn, berrn, vpan, iackn, haltedn;
     wire [15:0] dout;
     wire [2:0] fc;
@@ -101,7 +103,7 @@ module fc85_hdmi #(
     wire [7:1] irqn;
     fc85_host #(.ROM_AW(ROM_AW), .CART_AW(CART_AW)) host (
         .clk(sys), .por(por), .en16(en16), .hsync(hsync_la),
-        .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .dout(dout), .fc(fc), .win_n(win_n),
+        .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .dout(dout), .fc(fc), .win_n(win_n), .prgsn(prgsn),
         .cpu_rise(cpu_rise), .q0(q0), .t0(t0), .run(run), .resn(resn), .prstn(prstn), .io_rdata(io_rdata),
         .iodtkn(iodtkn),
         .iovpan(iovpan), .irqn(irqn),
@@ -116,7 +118,7 @@ module fc85_hdmi #(
     wire [7:1] stub_irqn;
     wire midi_stb;
     wire [7:0] midi_byte;
-    io_stub #(.STUB_VIDEO(0), .CART(CART_AW != 0)) io (
+    io_stub #(.STUB_VIDEO(0), .STUB_DSP(DSP == 0), .CART(CART_AW != 0)) io (
         .clk(sys), .prstn(prstn), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn),
         .rw(rw), .din(dout), .win_n(win_n), .rdata(stub_rdata), .iodtkn(stub_dtkn), .iovpan(iovpan), .irqn(stub_irqn),
         .hsync(), .vblank(), .line(), .midi_stb(midi_stb), .midi_byte(midi_byte),
@@ -162,13 +164,39 @@ module fc85_hdmi #(
         .crc(crc), .frames(frames), .frame_end(frame_end), .pal_writes(pal_writes)
     );
 
+    // DSP 子基板と音声クロック（段 4）
+    wire [15:0] dsp_rdata;
+    wire dsp_dtkn, dsp_irqn2;
+    generate
+        if (DSP != 0) begin : g_dsp
+            wire beat;
+            audio_clk aclk (
+                .clk(sys), .t0(t0), .run(run), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn),
+                .ldsn(ldsn), .rw(rw), .din(dout), .sel_fab(~win_n[5]), .beat(beat), .level()
+            );
+            wire [15:0] p4_q;
+            dsp_port dsp (
+                .clk(sys), .t0(t0), .prstn(prstn), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn),
+                .ldsn(ldsn), .rw(rw), .din(dout), .sel_br(~win_n[2]), .sel_pg(~prgsn), .beat(beat),
+                .rdata(dsp_rdata), .dtackn(dsp_dtkn), .irq2n(dsp_irqn2),
+                .p3_mr(1'b0), .p3_si(1'b0), .p3_d(16'd0), .p3_ir(), .p4_mr(1'b0), .p4_so(1'b0), .p4_q(p4_q),
+                .p4_or()
+            );
+        end else begin : g_nodsp
+            assign dsp_rdata = 16'd0;
+            assign dsp_dtkn = 1'b1;
+            assign dsp_irqn2 = 1'b1;
+        end
+    endgenerate
+
     always @* begin
         io_rdata = stub_rdata;
         if (!win_n[0]) io_rdata = ac_rdata;
         else if (!win_n[7]) io_rdata = vo_rdata;
+        else if (DSP != 0 && (!win_n[2] || !prgsn)) io_rdata = dsp_rdata;
     end
-    assign iodtkn = stub_dtkn & ac_dtkn & vo_dtkn;
-    assign irqn = {stub_irqn[7], stub_irqn[6] & vo_irqn6, stub_irqn[5:1]};
+    assign iodtkn = stub_dtkn & ac_dtkn & vo_dtkn & dsp_dtkn;
+    assign irqn = {stub_irqn[7], stub_irqn[6] & vo_irqn6, stub_irqn[5:3], stub_irqn[2] & dsp_irqn2, stub_irqn[1]};
 
     // ---------------------------------------------------------------- HDMI
     wire clk_px, hdmi_lock;

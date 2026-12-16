@@ -38,6 +38,7 @@ module fc85_host #(
     output wire [15:0] dout,
     output wire [2:0]  fc,
     output wire [7:0]  win_n,      // 74LS138：ACRTC、DOC、DSP bridge、ADPCM、Temporal、Fabric、入力、映像
+    output wire        prgsn,      // DSP のプログラムの窓（$280000〜$281FFF。io_rdata・iodtkn で答える）
     output wire        cpu_rise,   // この縁が CPU の立上り
     output wire        q0,         // この CPU の立上りは q0（時刻 0 から偶数のクロック）
     output wire        t0,         // この周期が時刻 0 の縁（リセットを解いた後の最初の CPU の立上り）
@@ -146,7 +147,7 @@ module fc85_host #(
     assign prstn = oresetn & porn;
 
     // ---------------------------------------------------------------- 解読
-    wire romn, cromn, ramn, stgn, cartn, ioan, prgsn;
+    wire romn, cromn, ramn, stgn, cartn, ioan;
     wire w1n, roen, crdn, soen, croen;
     hb_adec0 u3 (
         .A23(a[23]), .A22(a[22]), .A21(a[21]), .A20(a[20]), .A19(a[19]), .A18(a[18]), .A17(a[17]),
@@ -290,7 +291,7 @@ module fc85_host #(
         else if (!cromn) idata <= {crom_q, 8'hFF};
         else if (!cartn && CART_AW > 0) idata <= cart_q;
         else if (mem_sel) idata <= (mem_ack && rd_wait) ? mem_rdata : mem_q;
-        else if (!ioan) idata <= io_rdata;
+        else if (!ioan || !prgsn) idata <= io_rdata;
         else idata <= 16'hFFFF;
     assign iedb = idata;
 endmodule

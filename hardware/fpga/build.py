@@ -89,13 +89,15 @@ DESIGNS = {
                             "hardware/fpga/common/acrtc.v", "hardware/fpga/common/acrtc_cpu.v",
                             "hardware/fpga/common/frame_crc.v",
                             "hardware/fpga/common/video_out.v", "hardware/fpga/common/video_fb.v",
+                            "hardware/fpga/common/tms32010.v", "hardware/fpga/common/fifo64.v",
+                            "hardware/fpga/common/dsp_port.v", "hardware/fpga/common/audio_clk.v",
                             "hardware/fpga/common/tmds_encoder.v", "hardware/fpga/tang20k/pll48.v",
                             "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/tang20k/fc85_hdmi.v"],
         "data": FX68K_DATA,
         "roms": [ROM_BOOT, ROM_CHAR],
         "cart": True,
-        # 20K に収めるため、描画の CPY・SCPY・APLL を外す（模擬の sim.py は外さない。DR-238）
-        "params": [("DRAW_EXT", 0)],
+        # 20K に収めるため、描画の CPY・SCPY・APLL と DSP 子基板を外す（模擬の sim.py は外さない。DR-238、DR-240）
+        "params": [("DRAW_EXT", 0), ("DSP", 0)],
         "freq": 48,
     },
     # 68000 だけを合成して大きさを見る（--synth）
@@ -104,6 +106,13 @@ DESIGNS = {
         "top": "fx68k",
         "sources": FX68K,
         "data": FX68K_DATA,
+    },
+    # DSP 子基板（TMS32010、FIFO、プログラム RAM）だけを合成して大きさを見る（--synth。DR-240）
+    "dsp_port": {
+        "board": "tang20k",
+        "top": "dsp_port",
+        "sources": ["hardware/fpga/common/tms32010.v", "hardware/fpga/common/fifo64.v",
+                    "hardware/fpga/common/dsp_port.v"],
     },
 }
 

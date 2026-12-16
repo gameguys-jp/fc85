@@ -5,7 +5,8 @@
 //!
 //! - プログラム：16 進の語を 1 行に 1 つ（4096 語まで。足りない所は 0）。TBLW で書き換わる。
 //! - サイクルごとに xorshift32 で 1 つ値 r を引き、RS・INT・BIO と IN の値をそこから決める。RS は初めの
-//!   5 サイクルと、真ん中からの 5 サイクルで Low。INT は r の上位 6 bit が 0 のサイクルだけ Low。BIO は r の
+//!   5 サイクルと、真ん中からの 5 サイクルで Low（変わったときだけ `set_rs` を呼ぶ。board 層と同じ）。
+//!   INT は r の上位 6 bit が 0 のサイクルだけ Low（毎サイクル `set_int` を呼ぶ）。BIO は r の
 //!   bit 0 が 1 なら Low。IN の値は r の bit 19〜4 にポートの番号を 12 bit 左に寄せて排他的論理和をとったもの。
 //! - 行：サイクル、種類（Z RS、S 再開、X 命令、U 途中、N 割込み）、プログラムの読出し 2 つ、書込み、IN、OUT、
 //!   BIO、と、そのサイクルの後の PC・ACC・P・T・AR0・AR1・状態語・スタック。最後にデータ RAM と未定義の数。
@@ -81,10 +82,15 @@ fn main() {
         ev: Ev::default(),
     };
     let mut out = String::new();
+    // RS は変わったときだけ渡す（board 層の dsp.rs と同じ。電源投入の後の最初のサイクルで Low にする）
+    let mut rs_prev = false;
     for n in 0..cycles {
         b.r = xorshift(b.r);
         let rs_low = n < 5 || (n >= cycles / 2 && n < cycles / 2 + 5);
-        dsp.set_rs(rs_low);
+        if rs_low != rs_prev {
+            dsp.set_rs(rs_low);
+            rs_prev = rs_low;
+        }
         dsp.set_int(b.r >> 26 != 0);
         b.ev = Ev::default();
         let kind = match dsp.tick(&mut b) {
