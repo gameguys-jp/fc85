@@ -17,6 +17,7 @@
 py tests/fabric_hdl/run.py            # 記録 74（筋書き、DOC 子基板、延びたアクセス 8、擬似乱数 64）
 py tests/fabric_hdl/run.py --quick    # 擬似乱数を 4 つにする
 py tests/fabric_hdl/run.py --yosys    # Yosys でも読む（PAL の検査、つなぎ方のピンの検査）
+py tests/fabric_hdl/run.py --fpga     # FPGA 版（hardware/fpga/common/fabric_fpga.v）を包み fpga_wrap.v で回す（DR-241）
 ```
 
 - 要るもの：cargo と、Icarus Verilog（`iverilog`・`vvp`）。PATH になければ、Windows では WSL の中のもの（`wsl -d <名前>`。名前は環境変数 `FC85_WSL_DISTRO`、既定は `Ubuntu`）。Yosys は任意。

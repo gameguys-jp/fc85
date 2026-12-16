@@ -16,7 +16,7 @@ class FabricHdlTest(unittest.TestCase):
         self.assertEqual(run.wsl_path(r'F:\x'), '/mnt/f/x')
 
     def test_sources_exist(self):
-        for s in run.SOURCES + ['tb_fabric.v', 'tb_67401.v']:
+        for s in run.SOURCES + run.SOURCES_FPGA + ['tb_fabric.v', 'tb_67401.v']:
             self.assertTrue((run.HERE / s).exists(), s)
 
     def test_matches_the_emulator(self):
@@ -25,6 +25,14 @@ class FabricHdlTest(unittest.TestCase):
         if shutil.which('cargo') is None:
             self.skipTest('cargo がない')
         self.assertEqual(run.main(['--quick']), 0)
+
+    def test_fpga_matches_the_emulator(self):
+        """FPGA 版（hardware/fpga/common/fabric_fpga.v）も同じ記録で突き合わせる。"""
+        if run.find_sim() is None:
+            self.skipTest('iverilog・vvp がない')
+        if shutil.which('cargo') is None:
+            self.skipTest('cargo がない')
+        self.assertEqual(run.main(['--fpga', '--quick']), 0)
 
 
 if __name__ == '__main__':

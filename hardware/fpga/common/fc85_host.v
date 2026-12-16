@@ -16,6 +16,9 @@
 // - カートリッジ：CART_AW が 0 なら差していない（CARTPN＝1）。1 以上なら差してあり（CARTPN＝0）、2^CART_AW 語を
 //   ブロック RAM に置き、その先の窓は FFFF を読む（エミュレータの console.rs と同じ）。書込みは捨てる。
 // - ACRTC・DOC のブリッジの時間切れの線（BRGN）は 1。
+// - STG_EXT が 1 なら、Staging RAM は外（staging_fpga.v。Data Fabric の port 0 と分ける）に置き、読出しは stg_q
+//   （CPU の読出しのラッチ）を取る。SDRAM は使わない。文字 ROM の調停（CRA）には Data Fabric の RQ0N・RQ9N・OPW を
+//   入れ、FD のラッチの /OE（FDOEN）を出す。STG_EXT が 0 なら、それらの入力は使わない。
 `default_nettype none
 
 module fc85_host #(
@@ -23,7 +26,8 @@ module fc85_host #(
     parameter ROM_HEX = "boot_rom.hex",
     parameter CROM_HEX = "char_rom.hex",
     parameter integer CART_AW = 0,
-    parameter CART_HEX = "cart_rom.hex"
+    parameter CART_HEX = "cart_rom.hex",
+    parameter integer STG_EXT = 0
 ) (
     input  wire        clk,        // 48 MHz
     input  wire        por,        // 電源投入のリセット（High の間）
@@ -60,6 +64,16 @@ module fc85_host #(
     input  wire        mem_busy,
     input  wire        mem_ack,
     input  wire [15:0] mem_rdata,
+    // Staging RAM と Data Fabric（STG_EXT＝1 のとき）
+    output wire        bct_clk8,
+    output wire        bct_f1,
+    output wire        bct_f0,
+    output wire        bct_xwn,
+    input  wire [15:0] stg_q,
+    input  wire        fab_rq0n,
+    input  wire        fab_rq9n,
+    input  wire        fab_opw,
+    output wire        cra_fdoen,
     // 観察
     output wire        dtackn,
     output wire        berrn,
@@ -173,13 +187,18 @@ module fc85_host #(
     hb_bct u6 (
         .clk(clk), .ce(cpu_rise), .ASN(asn), .RW(rw), .W1N(w1n), .STGN(stgn), .C63N(c63n), .BRGN(1'b1),
         .RESN(resn), .F1(f1), .F0(f0), .ASQN(asqn), .DTKN(bct_dtkn), .BERRN(berrn), .XWN(xwn));
-    // 文字 ROM の調停（Fabric の port 9 は動かない）
-    wire cra_ms, cra_k1n, cra_k0, cra_aq, cra_cle, cra_dtkn, cra_rboen, cra_fdoen;
+    // 文字 ROM の調停（STG_EXT＝0 なら Fabric の port 0・9 は動かない）
+    wire cra_ms, cra_k1n, cra_k0, cra_aq, cra_cle, cra_dtkn, cra_rboen;
     stg_cra u40 (
-        .clk(clk), .ce(en16), .CLK8(clk8), .F0(f0), .RQ9N(1'b1), .RQ0N(1'b1), .OPW(1'b1), .ASN(asn),
+        .clk(clk), .ce(en16), .CLK8(clk8), .F0(f0), .RQ9N(STG_EXT != 0 ? fab_rq9n : 1'b1),
+        .RQ0N(STG_EXT != 0 ? fab_rq0n : 1'b1), .OPW(STG_EXT != 0 ? fab_opw : 1'b1), .ASN(asn),
         .CROMN(cromn), .MS(cra_ms), .K1N(cra_k1n), .K0(cra_k0), .AQ(cra_aq), .CLE(cra_cle), .DTKN(cra_dtkn),
         .RBOEN(cra_rboen), .FDOEN(cra_fdoen));
     wire sdtkn = bct_dtkn & cra_dtkn;
+    assign bct_clk8 = clk8;
+    assign bct_f1 = f1;
+    assign bct_f0 = f0;
+    assign bct_xwn = xwn;
 
     // ---------------------------------------------------------------- Main RAM の制御とリフレッシュ
     wire hs2, rfqn, rascn, r1n, r2n, wcln;
@@ -243,7 +262,7 @@ module fc85_host #(
     // Main RAM・Staging RAM（SDRAM。語の番地は A22–A1）。読出しは AS を見た周期、書込みは UDS・LDS を見た
     // 周期に頼みを作り、SDRAM が空いていればすぐ渡す。SDRAM のリフレッシュは、AS が High のまま CPU の
     // 立上りを過ぎた直後の 1 周期だけ許す（次に AS が下がるのは早くて 6 周期後で、リフレッシュはその前に済む）
-    wire mem_sel = ~ramn | ~stgn;
+    wire mem_sel = ~ramn | (~stgn & (STG_EXT == 0));
     reg rd_issued = 1'b0, wr_issued = 1'b0, want = 1'b0, rd_wait = 1'b0, rise_d = 1'b0, rise_d2 = 1'b0;
     reg [15:0] mem_q = 16'hFFFF;
     assign mem_req = want & ~mem_busy;
@@ -290,6 +309,7 @@ module fc85_host #(
         if (!romn) idata <= rom_q;
         else if (!cromn) idata <= {crom_q, 8'hFF};
         else if (!cartn && CART_AW > 0) idata <= cart_q;
+        else if (!stgn && STG_EXT != 0) idata <= stg_q;
         else if (mem_sel) idata <= (mem_ack && rd_wait) ? mem_rdata : mem_q;
         else if (!ioan || !prgsn) idata <= io_rdata;
         else idata <= 16'hFFFF;

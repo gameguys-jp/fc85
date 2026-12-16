@@ -25,6 +25,8 @@ ROOT = HERE.parents[1]
 EMU = ROOT / 'emulator'
 OUT = EMU / 'target' / 'fabric-hdl'
 SOURCES = ['fabric_pal.v', '../hostbus_hdl/ttl.v', 'ttl.v', 'fabric.v']     # 部品は hostbus の ttl.v が土台
+# --fpga：FPGA 版（hardware/fpga/common/fabric_fpga.v）を包み（fpga_wrap.v）に入れて同じ試験台で回す
+SOURCES_FPGA = ['fabric_pal.v', '../../hardware/fpga/common/fabric_fpga.v', 'fpga_wrap.v']
 QUICK = ['scenarios', 'doc_board'] + [f'long_{i}' for i in range(8)] + [f'random_{i}' for i in range(4)]
 
 
@@ -87,6 +89,8 @@ def main(argv=None):
     ap.add_argument('--no-cargo', action='store_true', help='記録を作り直さない（前の記録を使う）')
     ap.add_argument('--yosys', action='store_true',
                     help='Yosys でも読む（PAL の module の検査と、つなぎ方のピンの名前と数の検査）')
+    ap.add_argument('--fpga', action='store_true',
+                    help='FPGA 版（hardware/fpga/common/fabric_fpga.v）を回す')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 2, help='同時に回す vvp の数')
     ap.add_argument('names', nargs='*', help='回す記録の名前（既定は全部）')
     a = ap.parse_args(argv)
@@ -107,7 +111,7 @@ def main(argv=None):
     for n in names:
         (OUT / f'{n}.log').unlink(missing_ok=True)
 
-    src = ' '.join(shlex.quote(sim.path(HERE / s)) for s in SOURCES)
+    src = ' '.join(shlex.quote(sim.path((HERE / s).resolve())) for s in (SOURCES_FPGA if a.fpga else SOURCES))
     out = sim.path(OUT)
     lines = [
         'set -e',

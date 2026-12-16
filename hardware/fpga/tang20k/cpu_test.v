@@ -69,6 +69,8 @@ module cpu_test #(
         .iodtkn(iodtkn), .iovpan(iovpan), .irqn(irqn),
         .mem_req(mreq), .mem_ref_ok(mref_ok), .mem_we(mwe), .mem_addr(maddr), .mem_wdata(mwdata),
         .mem_wmask(mwmask), .mem_busy(mbusy), .mem_ack(mack), .mem_rdata(mrdata),
+        .bct_clk8(), .bct_f1(), .bct_f0(), .bct_xwn(), .stg_q(16'hFFFF), .fab_rq0n(1'b1), .fab_rq9n(1'b1),
+        .fab_opw(1'b1), .cra_fdoen(),
         .dtackn(dtackn), .berrn(berrn), .vpan(vpan), .iackn(iackn), .haltedn(haltedn)
     );
 
