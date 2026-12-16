@@ -11,7 +11,8 @@
 OSS CAD Suite の Verilator と、PATH の make・g++。組んだものは hardware/fpga/build/fx68k_irq（リポジトリには
 入れない）。--tsv で、ブロックごとのメモリの中身と命令ごとの決める所を decide.tsv に書く（エミュレータの試験
 crates/chips/tests/hd68000_irq.rs が読む）。決める所は、決める所の 1.5 クロック後に S0 が始まるとしたバス
-サイクルの AS の時刻から、その命令の最後の np の AS を引いた半クロックの数（ふつうは 0）。
+サイクルの AS の時刻から、その命令の最後の np の AS を引いた半クロックの数（ふつうは 0）。ほかに、レベル 1 の
+割込みの例外処理の中でレベル 2 を決める所（入れ子）も測る。
 """
 import argparse
 import concurrent.futures
@@ -450,18 +451,76 @@ def analyze(blk, ex):
     return rows
 
 
-def write_tsv(path, bl, offsets):
+SLED = 0xF80        # 入れ子の測定で、レベル 1 の処理ルーチン（NOP の列）
+NESTED_T1 = 150     # 入れ子の測定で、レベル 1 を上げる時刻（前置きの後の NOP の列の途中）
+
+
+def nested_program():
+    """入れ子の割込みを測るメモリ：前置きの最初（MOVE #$2000,SR）と NOP の列。ベクタ 25 は NOP の列、26 は HALT。"""
+    mem = [0] * 32768
+
+    def put(addr, words):
+        for i, w in enumerate(words):
+            mem[addr // 2 + i] = w & 0xFFFF
+    put(0, [0x0000, 0x8000, 0x0000, 0x0100])
+    for v in range(2, 64):
+        put(v * 4, [0x0000, {25: SLED, 26: HALT}.get(v, TRAPPED)])
+    put(0x100, PRELUDE[0] + [NOP] * 30 + [0x60FE])
+    put(SLED, [NOP] * 16 + [0x60FE])
+    put(HALT, [0x60FE])
+    put(TRAPPED, [0x60FE])
+    os.makedirs(SRC, exist_ok=True)
+    with open(os.path.join(SRC, "nested.hex"), "w") as f:
+        f.writelines(f"{w:04x}\n" for w in mem)
+
+
+def nested():
+    """入れ子の割込み：レベル 1 を受け付けた後、レベル 2 を上げる時刻を動かし、レベル 1 の処理ルーチンを 1 つも
+    実行せずに受け付ける最後の時刻から決める所を求める。レベル 1 の例外処理の最後の np の AS からの半クロックを
+    返す。"""
+    nested_program()
+
+    def go(*plus):
+        r = subprocess.run([EXE, "+hex=nested.hex"] + list(plus), cwd=SRC, capture_output=True, text=True)
+        return [(int(p[1]), int(p[2], 16), int(p[3]), int(p[4]), int(p[5], 16))
+                for p in (ln.split() for ln in r.stdout.splitlines()) if p and p[0] == "C"]
+
+    def runs(t2):
+        """レベル 1 の処理ルーチンの NOP をいくつ実行してからレベル 2 を受け付けたか。"""
+        cyc = go(f"+irq={NESTED_T1}", f"+irq2={t2}")
+        ias = [i for i, c in enumerate(cyc) if c[3] == 7]
+        j = max(i for i in range(ias[1]) if cyc[i][2] == 0 and cyc[i][1] >= 0x7000)
+        return (cyc[j][4] - SLED) // 2
+
+    base = go(f"+irq={NESTED_T1}", f"+irq2={1 << 20}")
+    last = next(c[0] for c in base if c[1] == SLED + 2 and kind(c) == "np")
+    # レベル 1 を決める前にレベル 2 を上げると、レベル 2 だけを受け付けるので、探すのは last の少し前から
+    lo, hi = last - 40, last + 64
+    if runs(lo) != 0 or runs(hi) == 0:
+        raise SystemExit("入れ子の測定：レベル 2 を上げる時刻の範囲が合わない")
+    while hi - lo > 1:
+        m = (lo + hi) // 2
+        if runs(m) == 0:
+            lo = m
+        else:
+            hi = m
+    return lo + 6 - last
+
+
+def write_tsv(path, bl, offsets, nest):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("# fx68k で測った、割込みを決める所（tests/fx68k_irq/run.py --tsv で作る。OI-146）。\n"
                 "# ブロックごとのメモリの中身（ベクタと止まる所 $E00・$F00 は run.py の program を見る）と、命令ごとの\n"
                 "# 決める所（最後の np の AS からの半クロック。- は測らない行）。「（ベクタ）」の行は、例外になる命令の\n"
-                "# 行き先を次の命令に向け直したベクタ。\n"
+                "# 行き先を次の命令に向け直したベクタ。最後の「入れ子」の行は、レベル 1 の割込みの例外処理の中で\n"
+                "# レベル 2 を決める所（例外処理の最後の np の AS からの半クロック。メモリは run.py の nested_program）。\n"
                 "# ブロック\t番地\t語\t決める所\t名前\n")
         for blk in bl:
             for addr, words, name, i in blk.rows:
                 off = "-" if i is None else offsets[(blk.k, i)]
                 ws = " ".join(f"{w & 0xFFFF:04x}" for w in words)
                 f.write(f"{blk.k}\t{addr:04x}\t{ws}\t{'?' if off is None else off}\t{name}\n")
+        f.write(f"入れ子\t-\t-\t{nest}\tレベル 1 の例外処理の中でレベル 2\n")
 
 
 def main(argv=None):
@@ -485,8 +544,10 @@ def main(argv=None):
             print(f"{name:28} {where:24} {seq}")
     odd = [r for r in rows if r[1] != "最後の np"]
     print(f"命令 {len(rows)}、最後の np で決めないもの {len(odd)}")
+    nest = nested()
+    print(f"入れ子：レベル 1 の例外処理の最後の np の {nest} 半クロック後で、レベル 2 を決める")
     if a.tsv:
-        write_tsv(os.path.join(HERE, "decide.tsv"), bl, offsets)
+        write_tsv(os.path.join(HERE, "decide.tsv"), bl, offsets, nest)
     return 0
 
 

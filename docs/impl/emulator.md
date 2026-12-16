@@ -658,7 +658,7 @@ SAMPLE 4（`sdk/samples/video`）は、分割画面・ウィンドウ・ズー�
 | MOVEM | `movem_saves_and_restores_registers`、`movem_word_sign_extends` | -(An) は最後のレジスタから下位の語を先に書く。.W は符号拡張 | 合格 |
 | 例外 | `trap_stacks_next_pc_and_sr`、`illegal_and_line_a_f_stack_their_own_pc`、`privilege_violation_from_user_mode`、`chk_traps_below_zero_and_above_bound`、`divide_by_zero_traps`、`trapv_traps_on_overflow`、`trace_runs_after_each_instruction` | 時間（34・40・38・38・34）、積む SR・PC、ベクタ | 合格 |
 | 割込み | `autovector_interrupt_takes_44_clocks`、`vectored_and_spurious_interrupts`、`masked_interrupt_waits`、`level_7_is_taken_on_the_edge`、`stop_waits_for_an_interrupt`、`stop_in_user_mode_is_a_privilege_violation` | 44 クロックとバスサイクルの順、ベクタ番号・スプリアス（ベクタ 24）、マスク、レベル 7 の立上り、STOP からの再開 | 合格 |
-| 割込みを決める所（DR-235） | `decides_where_fx68k_does`（`hd68000_irq.rs`） | `tests/fx68k_irq/decide.tsv`（fx68k で測った値。`py tests/fx68k_irq/run.py --tsv` で作る）と同じ命令の列を回し、1001 命令（例外になる命令は、ベクタを次の命令に向けて 1 命令として測る）の決める所（最後のプリフェッチからの半クロック）が全部一致する | 合格 |
+| 割込みを決める所（DR-235） | `decides_where_fx68k_does`（`hd68000_irq.rs`） | `tests/fx68k_irq/decide.tsv`（fx68k で測った値。`py tests/fx68k_irq/run.py --tsv` で作る）と同じ命令の列を回し、1001 命令（例外になる命令は、ベクタを次の命令に向けて 1 命令として測る）の決める所（最後のプリフェッチからの半クロック）が全部一致する。`nested_decides_where_fx68k_does` は入れ子（レベル 1 の例外処理の中でレベル 2 を決める所）を同じ表の「入れ子」の行と比べる | 合格 |
 | RESET 命令 | `reset_instruction_resets_the_peripherals` | `reset_out` を 4 クロック目に 1 回、全体 132 | 合格 |
 | グループ 0 | `bus_error_frame`、`address_error_on_data_read`、`address_error_on_branch_target`、`double_bus_fault_halts` | 7 語のフレーム（状態語、番地、命令、SR、PC）と 50 クロック。奇数番地はバスに出ない。フレームを積む途中のフォルトで Halted、リセットで戻る | 合格 |
 | 速さ | `speed_against_real_time`（`--ignored`） | 実時間より十分速い（目安の表示） | 約 90 倍 |

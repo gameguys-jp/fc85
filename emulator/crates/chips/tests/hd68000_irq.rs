@@ -21,14 +21,23 @@ struct Row {
     name: String,
 }
 
-fn load() -> Vec<Row> {
+fn tsv() -> String {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../tests/fx68k_irq/decide.tsv"
     );
-    let text = std::fs::read_to_string(path).expect("decide.tsv");
+    std::fs::read_to_string(path).expect("decide.tsv")
+}
+
+/// 命令の行（ブロックの番号で始まる行）。
+fn load() -> Vec<Row> {
+    let text = tsv();
     text.lines()
-        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .filter(|l| {
+            l.split('\t')
+                .next()
+                .is_some_and(|b| b.parse::<usize>().is_ok())
+        })
         .map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
             Row {
@@ -56,6 +65,8 @@ struct Board {
     m: Vec<u16>,
     /// IPL は、この縁の後にレベル 1 になる（その次の縁から見える）。
     irq_after: i64,
+    /// この縁の後にレベル 2 になる（入れ子の試験）。
+    irq2_after: i64,
     /// バスサイクルの S0 と種類。
     log: Vec<(u64, Kind)>,
 }
@@ -97,7 +108,12 @@ impl Bus for Board {
 
     fn ipl(&mut self, at: u64) -> u8 {
         // S0 の 1.5 クロック前の立下り（半クロックで 2at−3）で取り込む
-        u8::from(2 * at as i64 - 3 > self.irq_after)
+        let h = 2 * at as i64 - 3;
+        if h > self.irq2_after {
+            2
+        } else {
+            u8::from(h > self.irq_after)
+        }
     }
 }
 
@@ -135,6 +151,7 @@ fn run(mem: &[u16], irq_after: i64, stop: u32) -> Run {
     let mut b = Board {
         m: mem.to_vec(),
         irq_after,
+        irq2_after: i64::MAX,
         log: Vec::new(),
     };
     let mut cpu = Hd68000::new();
@@ -244,4 +261,87 @@ fn decides_where_fx68k_does() {
         bad.len(),
         bad[..bad.len().min(30)].join("\n")
     );
+}
+
+/// 入れ子の測定の、レベル 1 の処理ルーチン（NOP の列）と、レベル 1 を上げる時刻（run.py と同じ）。
+const SLED: u32 = 0xF80;
+const NESTED_T1: i64 = 150;
+
+/// run.py の `nested_program` と同じメモリ。
+fn nested_memory() -> Vec<u16> {
+    let mut m = vec![0u16; 0x8000];
+    m[0..4].copy_from_slice(&[0x0000, 0x8000, 0x0000, 0x0100]);
+    for v in 2..64 {
+        m[v * 2 + 1] = match v {
+            25 => SLED as u16,
+            26 => HALT as u16,
+            _ => TRAPPED as u16,
+        };
+    }
+    m[0x80..0x82].copy_from_slice(&[0x46FC, 0x2000]);
+    m[0x82..0x82 + 30].fill(0x4E71);
+    m[0x82 + 30] = 0x60FE;
+    let s = (SLED / 2) as usize;
+    m[s..s + 16].fill(0x4E71);
+    m[s + 16] = 0x60FE;
+    m[(HALT / 2) as usize] = 0x60FE;
+    m[(TRAPPED / 2) as usize] = 0x60FE;
+    m
+}
+
+/// 入れ子：レベル 2 を受け付ける前に実行したレベル 1 の処理ルーチンの NOP の数（受け付けなければ `None`）と、
+/// レベル 1 を受け付けた step までのバスサイクル。
+fn run_nested(mem: &[u16], irq2_after: i64) -> (Option<u32>, Vec<(u64, Kind)>) {
+    let mut b = Board {
+        m: mem.to_vec(),
+        irq_after: NESTED_T1,
+        irq2_after,
+        log: Vec::new(),
+    };
+    let mut cpu = Hd68000::new();
+    cpu.reset(&mut b);
+    let mut level1 = None;
+    for _ in 0..200 {
+        let pc = cpu.pc;
+        assert_ne!(pc, TRAPPED, "例外に入った");
+        cpu.step(&mut b);
+        match cpu.sr & 0x0700 {
+            0x0100 if level1.is_none() => level1 = Some(b.log.clone()),
+            0x0200 => {
+                let l1 = level1.expect("レベル 1 より先にレベル 2 を受け付けた");
+                return (Some((pc - SLED) / 2), l1);
+            }
+            _ => {}
+        }
+    }
+    (None, level1.expect("レベル 1"))
+}
+
+#[test]
+fn nested_decides_where_fx68k_does() {
+    let text = tsv();
+    let want: i64 = text
+        .lines()
+        .find_map(|l| l.strip_prefix("入れ子\t"))
+        .and_then(|l| l.split('\t').nth(2))
+        .and_then(|v| v.parse().ok())
+        .expect("decide.tsv の入れ子の行");
+    let mem = nested_memory();
+    let (_, l1) = run_nested(&mem, i64::MAX);
+    let np = l1.iter().rev().find(|c| c.1 == Kind::Prog).expect("np");
+    let last = 2 * np.0 as i64 + 2;
+    let nops = |h: i64| run_nested(&mem, h).0.expect("レベル 2");
+    // run.py と同じく、last の少し前から探す（レベル 1 を決める前だと、レベル 2 だけを受け付ける）
+    let (mut lo, mut hi) = (last - 40, last + 64);
+    assert_eq!(nops(lo), 0);
+    assert!(nops(hi) > 0);
+    while hi - lo > 1 {
+        let m = (lo + hi) / 2;
+        if nops(m) == 0 {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+    assert_eq!(lo + 6 - last, want, "レベル 2 を決める所");
 }
