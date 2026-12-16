@@ -43,6 +43,14 @@ DESIGNS = {
         "sources": ["hardware/fpga/common/tmds_encoder.v", "hardware/fpga/common/uart_tx.v",
                     "hardware/fpga/common/status_uart.v", "hardware/fpga/tang20k/hdmi_test.v"],
     },
+    # 中の SDRAM を書いて読み返す
+    "sdram_test": {
+        "board": "tang20k",
+        "top": "sdram_test",
+        "sources": ["hardware/fpga/common/uart_tx.v", "hardware/fpga/common/status_uart.v",
+                    "hardware/fpga/common/sdram.v", "hardware/fpga/tang20k/pll48.v",
+                    "hardware/fpga/tang20k/sdram_test.v"],
+    },
     # 68000 だけを合成して大きさを見る（--synth）
     "fx68k": {
         "board": "tang20k",
