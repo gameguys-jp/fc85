@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
-// Tang Console 138K（GW5AST-LV138PG484AC1/I0、C 版）のピン。使わない名前は合成で消えるので、書いておいてよい。
+// Tang Mega 138K Dock（GW5AST-LV138PG484AC1/I0、C 版）のピン。使わない名前は合成で消えるので、書いておいてよい。
+// 下の出典は Tang Console のものだが、この板でそのまま動いた（DR-250）。
 // 出典：nand2mario/snestang の src/boards/console.cst（Tang Console 60K・138K 共通）と、apicula の
 // examples/gw5a/tangconsole138k.cst（クロックと UART が一致）。板の上の LED とボタンは出典が食い違うので書かない。
 IO_LOC  "clk" V22;

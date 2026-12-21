@@ -16,6 +16,9 @@ module hdmi_fb (
     output wire [3:0]  rp_idx,
     input  wire [11:0] rp_rgb,
     input  wire [11:0] border,
+    input  wire        a_tog,           // 音（138K の hdmi_fb と同じ口。20K は DVI なので使わない）
+    input  wire [15:0] a_l,
+    input  wire [15:0] a_r,
     output wire        frame_end,
     output wire        tmds_clk_p,
     output wire        tmds_clk_n,

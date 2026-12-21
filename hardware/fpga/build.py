@@ -11,7 +11,7 @@
 build/<設計>/src に写してから、そこで合成する。道具は環境変数 OSS_CAD_SUITE（OSS CAD Suite の根）の bin、
 なければ PATH から探す。Python 3 の標準ライブラリだけで書く。
 
-Tang Console 138K（GW5AST-138C）は、OSS CAD Suite が PLL を置けないので、Gowin EDA（教育版 1.9.11.03 以降）の
+Tang Mega 138K Dock（GW5AST-138C）は、OSS CAD Suite が PLL を置けないので、Gowin EDA（教育版 1.9.11.03 以降）の
 gw_sh で組む（書くのは openFPGALoader）。Gowin EDA の根（IDE のあるフォルダ）を環境変数 GOWIN_HOME で示す（なければ
 PATH から探す）。作業のフォルダは build/<設計>/gowin。
 """
@@ -36,7 +36,7 @@ BOARDS = {
         "cst": "hardware/fpga/tang20k/tang20k.cst",
         "loader": "tangnano20k",
     },
-    # Tang Console 138K。組むのも書くのも Gowin EDA（上の説明）
+    # Tang Mega 138K Dock。組むのは Gowin EDA（上の説明）
     "tang138k": {
         "flow": "gowin",
         "device": "GW5AST-LV138PG484AC1/I0",
@@ -44,8 +44,10 @@ BOARDS = {
         "family": "GW5AST-138C",
         "yosys_family": "gw5a",
         "cst": "hardware/fpga/tang138k/tang138k.cst",
+        # 時間の制約（クロックは Gowin が PLL の設定から導く。ここでは報告する道の数を増やすだけ）
+        "sdc": "hardware/fpga/tang138k/tang138k.sdc",
         # Gowin の programmer_cli（1.9.11.03 教育版）は Sipeed の書込み器（BL616）で止まるので、openFPGALoader で書く
-        # （書込み器の Interface 0 を WinUSB にしておく）
+        # （書込み器の Interface 0 を WinUSB にしておく。板の名前は Tang Console のものだが、同じ書込み器とチップで書ける）
         "loader": "tangconsole",
     },
 }
@@ -82,6 +84,29 @@ def temporal_power_on():
 # 生成して置くデータ（名前と、中身を返す関数）
 GEN_TEMPORAL = {"temporal0.hex": temporal_power_on}
 
+# 段 3 の fc85_hdmi のソース（20K の板の部品つき）。138K は板の部品を差し替えて包む（DR-250）
+FC85_SOURCES = FX68K + [
+    "tests/hostbus_hdl/hostbus_pal.v", "tests/hostbus_hdl/staging_pal.v",
+    "hardware/fpga/common/uart_tx.v", "hardware/fpga/common/uart_rx.v", "hardware/fpga/common/status_uart.v",
+    "hardware/fpga/common/sdram.v", "hardware/fpga/common/mem_arb.v", "hardware/fpga/common/mainram_bram.v",
+    "hardware/fpga/common/fc85_host.v", "hardware/fpga/common/io_stub.v",
+    "hardware/fpga/common/acrtc_disp.v", "hardware/fpga/common/acrtc_draw.v",
+    "hardware/fpga/common/acrtc.v", "hardware/fpga/common/acrtc_cpu.v",
+    "hardware/fpga/common/acrtc_bridge.v", "hardware/fpga/common/frame_crc.v",
+    "hardware/fpga/common/video_out.v", "hardware/fpga/common/video_fb.v",
+    "hardware/fpga/common/tms32010.v", "hardware/fpga/common/fifo64.v",
+    "hardware/fpga/common/dsp_port.v", "hardware/fpga/common/audio_clk.v",
+    "tests/fabric_hdl/fabric_pal.v", "hardware/fpga/common/fabric_fpga.v",
+    "hardware/fpga/common/staging_fpga.v", "hardware/fpga/common/vram_bram.v",
+    "hardware/fpga/common/msm5205.v", "hardware/fpga/common/adpcm_dac.v",
+    "hardware/fpga/common/temporal_fpga.v",
+    "hardware/fpga/common/tmds_encoder.v", "hardware/fpga/tang20k/pll48.v",
+    "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/tang20k/fc85_hdmi.v"]
+FC85_138K_SOURCES = ([s.replace("/tang20k/pll48.v", "/tang138k/pll48.v").replace("/tang20k/hdmi_fb.v",
+                                                                                 "/tang138k/hdmi_fb.v")
+                      for s in FC85_SOURCES] + ["hardware/fpga/common/hdmi_island.v",
+                                                "hardware/fpga/tang138k/fc85_138k.v"])
+
 DESIGNS = {
     # HDMI に試験の絵を出す（720×480p）
     "hdmi_test": {
@@ -90,7 +115,7 @@ DESIGNS = {
         "sources": ["hardware/fpga/common/tmds_encoder.v", "hardware/fpga/common/uart_tx.v",
                     "hardware/fpga/common/status_uart.v", "hardware/fpga/tang20k/hdmi_test.v"],
     },
-    # 同じ絵を Tang Console 138K で。状態の行は PC から 1 バイト受けたときだけ返す
+    # 同じ絵を Tang Mega 138K Dock で。状態の行は PC から 1 バイト受けたときだけ返す
     "hdmi_test_138k": {
         "board": "tang138k",
         "top": "hdmi_test",
@@ -125,22 +150,7 @@ DESIGNS = {
     "fc85_hdmi": {
         "board": "tang20k",
         "top": "fc85_hdmi",
-        "sources": FX68K + ["tests/hostbus_hdl/hostbus_pal.v", "tests/hostbus_hdl/staging_pal.v",
-                            "hardware/fpga/common/uart_tx.v", "hardware/fpga/common/status_uart.v",
-                            "hardware/fpga/common/sdram.v", "hardware/fpga/common/mem_arb.v",
-                            "hardware/fpga/common/fc85_host.v", "hardware/fpga/common/io_stub.v",
-                            "hardware/fpga/common/acrtc_disp.v", "hardware/fpga/common/acrtc_draw.v",
-                            "hardware/fpga/common/acrtc.v", "hardware/fpga/common/acrtc_cpu.v",
-                            "hardware/fpga/common/acrtc_bridge.v", "hardware/fpga/common/frame_crc.v",
-                            "hardware/fpga/common/video_out.v", "hardware/fpga/common/video_fb.v",
-                            "hardware/fpga/common/tms32010.v", "hardware/fpga/common/fifo64.v",
-                            "hardware/fpga/common/dsp_port.v", "hardware/fpga/common/audio_clk.v",
-                            "tests/fabric_hdl/fabric_pal.v", "hardware/fpga/common/fabric_fpga.v",
-                            "hardware/fpga/common/staging_fpga.v", "hardware/fpga/common/vram_bram.v",
-                            "hardware/fpga/common/msm5205.v", "hardware/fpga/common/adpcm_dac.v",
-                            "hardware/fpga/common/temporal_fpga.v",
-                            "hardware/fpga/common/tmds_encoder.v", "hardware/fpga/tang20k/pll48.v",
-                            "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/tang20k/fc85_hdmi.v"],
+        "sources": FC85_SOURCES,
         "data": FX68K_DATA,
         "gen": GEN_TEMPORAL,
         "roms": [ROM_BOOT, ROM_CHAR],
@@ -150,6 +160,18 @@ DESIGNS = {
         # --t20k で同じにする。DR-238、DR-240〜DR-244）
         "params": [("DRAW_EXT", 0), ("DSP", 0), ("FABRIC", 0), ("VRAM_BRAM", 0), ("AUDIO", 0), ("TEMPORAL", 0)],
         "freq": 48,
+    },
+    # 段 3 を 138K で：模擬の既定と同じ全部入り。Main RAM もブロック RAM で、HDMI は 720p（DR-250）
+    "fc85_138k": {
+        "board": "tang138k",
+        "top": "fc85_138k",
+        "sources": FC85_138K_SOURCES,
+        "data": FX68K_DATA,
+        "gen": GEN_TEMPORAL,
+        "roms": [ROM_BOOT, ROM_CHAR],
+        "cart": True,
+        "freq": 48,
+        "freq_by": {"div5": 74.17},     # HDMI の画素クロック（hdmi_fb.v の CLKDIV）
     },
     # 68000 だけを合成して大きさを見る（--synth）
     "fx68k": {
@@ -200,6 +222,9 @@ PATCHES = [
      "\t\t\t\t\tstype = ird[ 4:3];\n\n"
      "\t\t\t\tcase( {stype, ird[8]})\n",
      "\t\t\t\tcase( {(size11 ? ird[ 10:9] : ird[ 4:3]), ird[8]})\n"),
+    ("third_party/fx68k/fx68kAlu.sv",
+     "\tlogic [MASK_NBITS-1:0] ccrMask1;\n\n\talways_comb begin\n\t\tunique case( col)\n",
+     "\tlogic [MASK_NBITS-1:0] ccrMask1;\n\n\talways_comb begin\n\t\tccrMask = CUNUSED;\n\t\tunique case( col)\n"),
 ]
 
 
@@ -373,13 +398,31 @@ def place(name, out):
     return out + ".fs"
 
 
+def set_top_params(src, names, top, params):
+    """Gowin の道具は top の parameter を外から変えられないので、写した top の既定の値を書き換える。"""
+    path = next((os.path.join(src, n) for n in names
+                 if re.search(rf"^\s*module\s+{top}\b", open(os.path.join(src, n), encoding="utf-8").read(), re.M)),
+                None)
+    if path is None:
+        raise BuildError(f"top の module {top} が見つからない")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    for pname, pval in params:
+        pat = rf"(parameter\s+(?:integer\s+)?{pname}\s*=\s*)[^,)\s]+"
+        text, n = re.subn(pat, rf"\g<1>{pval}", text, count=1)
+        if n != 1:
+            raise BuildError(f"top の {top} に parameter {pname} がない")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
 def gowin_build(name, cart=None):
     """Gowin EDA の gw_sh で合成から書込みのファイルまで組む。build/<設計>/<設計> を返す（.fs はその隣）。"""
     d = DESIGNS[name]
     b = BOARDS[d["board"]]
     work, src, names, params = prepare(name, cart)
     if params:
-        raise BuildError("Gowin の道では top の parameter をまだ渡せない")
+        set_top_params(src, names, d["top"], params)
     proj = os.path.join(work, "gowin")
     if os.path.isdir(proj):
         def writable(fn, path, _exc):    # Gowin は書込みのファイルを読取り専用で作る
@@ -387,16 +430,24 @@ def gowin_build(name, cart=None):
             fn(path)
         shutil.rmtree(proj, onerror=writable)
     os.makedirs(proj)
+    # $readmemh・$readmemb のデータ（.hex・.mem）は、道具が走るフォルダにも置く
+    for fn in os.listdir(src):
+        if fn.endswith((".hex", ".mem")):
+            shutil.copyfile(os.path.join(src, fn), os.path.join(proj, fn))
 
     def fwd(p):
         return p.replace("\\", "/")
 
     lines = [f"set_device -device_version {b['device_version']} {b['device']}"]
     lines += [f"add_file {fwd(os.path.join(src, n))}" for n in names]
-    lines += [f"add_file {fwd(os.path.join(ROOT, b['cst']))}",
-              f"set_option -top_module {d['top']}",
+    lines += [f"add_file {fwd(os.path.join(ROOT, b['cst']))}"]
+    if b.get("sdc"):
+        lines.append(f"add_file {fwd(os.path.join(ROOT, b['sdc']))}")
+    lines += [f"set_option -top_module {d['top']}",
               f"set_option -output_base_name {name}",
               "set_option -verilog_std sysv2017",
+              # 記憶を消す initial の for（65,536 語まで）が、既定の 2,000 回で止まらないように
+              "set_option -looplimit 100000",
               f"set_option -include_path {fwd(src)}",
               "set_option -gen_text_timing_rpt 1",
               "run all"]
@@ -476,9 +527,14 @@ def main(argv=None):
         print("使った量：" + "、".join(f"{k} {v}" for k, v in use.items()))
         print("最高の周波数（MHz）：" + "、".join(f"{k} {v}" for k, v in fmax.items()))
         want = DESIGNS[a.design].get("freq")
-        slow = [k for k, v in fmax.items() if want and v < want]
+        by = DESIGNS[a.design].get("freq_by", {})     # クロックの名前に含む文字列ごとの目標
+
+        def target(k):
+            return next((v for s, v in by.items() if s in k), want)
+        slow = [k for k, v in fmax.items() if target(k) and v < target(k)]
         if slow:
-            raise BuildError(f"目標の {want} MHz に届かないクロックがある：{'、'.join(slow)}（書き込まない）")
+            raise BuildError("目標の周波数に届かないクロックがある："
+                             f"{'、'.join(f'{k}（{target(k)} MHz）' for k in slow)}（書き込まない）")
         if a.flash and gowin:
             raise BuildError("138K の flash への書込みはまだ用意していない（SRAM で確かめてから）")
         if a.load or a.flash:

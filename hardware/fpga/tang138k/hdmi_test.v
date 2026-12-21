@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
-// Tang Console 138K：HDMI（DVI）に試験の絵を出す。絵は Tang Nano 20K の hdmi_test と同じ（256×192 を縦横 2 倍で
+// Tang Mega 138K Dock：HDMI（DVI）に試験の絵を出す。絵は Tang Nano 20K の hdmi_test と同じ（256×192 を縦横 2 倍で
 // 置き、16 色の縦の帯と、毎フレーム 1 ドット動く四角）。時刻は MODE720 で選ぶ：1 なら 1280×720p（CEA-861 の 4 番の
 // 59.94 Hz の版。画素クロックは 74.1667 MHz で、74.176 MHz との差は 0.01%。同期は正）、0 なら 20K と同じ
 // 720×480p（2/3 番、27 MHz、59.94 Hz、同期は負）。Gowin の道具は

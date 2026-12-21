@@ -87,6 +87,10 @@ module acrtc_bridge (
     localparam [63:0] PER = 64'd2661120, MPER = 64'h9BAF33B57C68B700;
     reg [63:0] n1 = 64'd2656395, n2 = 64'd2437155;
     reg [63:0] m1 = 64'h65C586FB12A48767, m2 = 64'hA037D1FE4D7BE6DF;    // n×C1
+    // 次の周期へ進める判定（tabs＞n＋4096）は 1 周期前の値で見る（138K の Gowin で 48 MHz に間に合わせるため。DR-250）。
+    // 1 周期遅れても、使うのは縁の 1,890 後までなので結果は同じ。t0 の周期は偽にして、0 に戻す前の tabs を持ち越さない
+    reg [63:0] n1x = 64'd2656395 + 64'd4096, n2x = 64'd2437155 + 64'd4096;
+    reg past1 = 1'b0, past2 = 1'b0;
     reg b_dreq = 1'b0, b_done = 1'b0, b_dtack = 1'b0;
     reg need1 = 1'b1, need2 = 1'b1;
     // 1 bit ずつの掛け算：job 1 DREQ、2 DONE、3 DTACK。st 0 は 1 回目、1 は 2 回目
@@ -126,11 +130,13 @@ module acrtc_bridge (
                 job <= 0;
         end
         // 一致の時刻を過ぎたら次の周期へ（使うのは縁の 1,890 後まで）
-        if (tvalid && job == 0 && !need1 && tabs > n1 + 64'd4096) begin
-            n1 <= n1 + PER; m1 <= m1 + MPER; need1 <= 1'b1;
+        past1 <= !t0 && tabs > n1x;
+        past2 <= !t0 && tabs > n2x;
+        if (tvalid && job == 0 && !need1 && past1) begin
+            n1 <= n1 + PER; n1x <= n1x + PER; m1 <= m1 + MPER; need1 <= 1'b1;
         end
-        if (tvalid && job == 0 && !need2 && tabs > n2 + 64'd4096) begin
-            n2 <= n2 + PER; m2 <= m2 + MPER; need2 <= 1'b1;
+        if (tvalid && job == 0 && !need2 && past2) begin
+            n2 <= n2 + PER; n2x <= n2x + PER; m2 <= m2 + MPER; need2 <= 1'b1;
         end
     end
 

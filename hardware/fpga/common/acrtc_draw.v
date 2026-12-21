@@ -481,6 +481,10 @@ module acrtc_draw #(
     wire [15:0] w_ay = (cmd == C_CLR) ? p2 : is_cpy ? p3 : p1;
     wire [16:0] w_w = (w_ax[15] ? -{1'b1, w_ax} : {1'b0, w_ax}) + 17'd1;
     wire [16:0] w_h = (w_ay[15] ? -{1'b1, w_ay} : {1'b0, w_ay}) + 17'd1;
+    // w_h×10 を 1 周期前に作っておく（SQ_PRIME の cost の和で使う。p0〜p3・cmd は SQ_START でしか変わらないので、
+    // SQ_EXEC3 から SQ_PRIME の間は同じ値。138K の Gowin で 48 MHz に間に合わせるため。DR-250）
+    reg [20:0] w_h10 = 0;
+    always @(posedge clk) w_h10 <= {1'b0, w_h, 3'b000} + {3'b000, w_h, 1'b0};
     // CPY・SCPY の差：元は AX・AY の向き（+Y は画面の上で −MW）、先は DSD（bit 1 が X−、bit 0 が Y−）
     wire [19:0] c_mw = {8'd0, mw_rwp};
     wire [19:0] c_sx = w_ax[15] ? 20'hFFFFF : 20'd1;
@@ -961,14 +965,14 @@ module acrtc_draw #(
                         C_CPY: begin
                             // cost＝(6x＋10)y＋12、メモリサイクルは語ごとに 2（読出し、書込み）
                             n_tot <= {5'd0, prod, 1'b0};
-                            spare <= {5'd0, prod, 1'b0} + {20'd0, w_h, 3'b000} + {22'd0, w_h, 1'b0} + 40'd12 - cred;
-                            dd <= {5'd0, prod, 1'b0} + {20'd0, w_h, 3'b000} + {22'd0, w_h, 1'b0} + 40'd12 - cred;
+                            spare <= {5'd0, prod, 1'b0} + {19'd0, w_h10} + 40'd12 - cred;
+                            dd <= {5'd0, prod, 1'b0} + {19'd0, w_h10} + 40'd12 - cred;
                         end
                         C_SCPY: begin
                             // メモリサイクルは語ごとに 3（元の読出し、先の読出し、書込み）
                             n_tot <= {5'd0, prod, 1'b0} + {6'd0, prod};
-                            spare <= {20'd0, w_h, 3'b000} + {22'd0, w_h, 1'b0} + 40'd12 - cred;
-                            dd <= {20'd0, w_h, 3'b000} + {22'd0, w_h, 1'b0} + 40'd12 - cred;
+                            spare <= {19'd0, w_h10} + 40'd12 - cred;
+                            dd <= {19'd0, w_h10} + 40'd12 - cred;
                         end
                         C_AFRCT: begin
                             n_tot <= {5'd0, prod, 1'b0};

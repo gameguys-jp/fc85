@@ -8,6 +8,8 @@
 //   L  VRAM の先読みが表示の読出しの点に間に合わなかった数（累計）
 //   K  始めた描画のコマンドの数（累計）       W  描画が VRAM に書いた語の数（累計）
 //   H  68000 が止まった    B  バスエラーの数（累計）    P  最後に読んだ命令の番地
+// Tang Mega 138K Dock でも、この module をそのまま使う（tang138k/fc85_138k.v が包む。DR-250）。板ごとの部品
+// （pll48、hdmi_fb）は、組むときに板のフォルダの同じ名前の module と差し替える（模擬の sim_stubs.v と同じ）。
 `default_nettype none
 
 module fc85_hdmi #(
@@ -22,12 +24,17 @@ module fc85_hdmi #(
                                        // で、VRAM は SDRAM）
     parameter integer AUDIO = 1,       // ADPCM と本体 DAC（adpcm_dac.v、msm5205.v。20K の組立てでは 0 で、ADPCM の
                                        // 窓は仮の答え）
-    parameter integer TEMPORAL = 1     // Temporal 子基板（temporal_fpga.v。Temporal RAM はブロック RAM。20K の組立て
+    parameter integer TEMPORAL = 1,    // Temporal 子基板（temporal_fpga.v。Temporal RAM はブロック RAM。20K の組立て
                                        // では 0 で、Temporal の窓は仮の答え）
+    parameter integer MAIN_BRAM = 0,   // Main RAM をブロック RAM に置く（mainram_bram.v。138K 向け。VRAM_BRAM も 1
+                                       // なら SDRAM を使わない）
+    parameter integer UART_ASK = 0     // 1 なら、状態の行は PC から 1 バイト受けるたびに送る・止めるを切り替え、
+                                       // 構成の直後は送らない（書込み器の橋を止めないため。OI-145、LOG-108）
 ) (
-    input  wire        clk,             // 27 MHz
+    input  wire        clk,             // 板の水晶（20K は 27 MHz、138K は 50 MHz。pll48 と hdmi_fb が受ける）
     output wire [5:0]  led,
     output wire        uart_tx,
+    input  wire        uart_rx,
     output wire        tmds_clk_p,
     output wire        tmds_clk_n,
     output wire [2:0]  tmds_d_p,
@@ -74,13 +81,33 @@ module fc85_hdmi #(
     wire [21:0] s_addr;
     wire [15:0] s_wdata, s_rdata;
     wire [1:0] s_wmask;
-    sdram mem (
-        .clk(sys), .rst(mrst), .ready(mready), .req(s_req), .we(s_we), .addr(s_addr), .wdata(s_wdata),
-        .wmask(s_wmask), .ref_ok(s_ref_ok), .busy(s_busy), .ack(s_ack), .rdata(s_rdata),
-        .sdram_clk(O_sdram_clk), .sdram_cke(O_sdram_cke), .sdram_cs_n(O_sdram_cs_n),
-        .sdram_ras_n(O_sdram_ras_n), .sdram_cas_n(O_sdram_cas_n), .sdram_we_n(O_sdram_wen_n),
-        .sdram_ba(O_sdram_ba), .sdram_a(O_sdram_addr), .sdram_dqm(O_sdram_dqm), .sdram_dq(IO_sdram_dq)
-    );
+    generate
+        if (MAIN_BRAM != 0 && VRAM_BRAM != 0) begin : g_mbram
+            // SDRAM を使わない：68000 の側の頼み（Main RAM だけ。Staging RAM は FABRIC で外）をブロック RAM に渡す
+            mainram_bram mem (
+                .clk(sys), .req(s_req), .we(s_we), .addr(s_addr), .wdata(s_wdata), .wmask(s_wmask),
+                .busy(s_busy), .ack(s_ack), .rdata(s_rdata)
+            );
+            assign mready = 1'b1;
+            assign O_sdram_clk = 1'b0;
+            assign O_sdram_cke = 1'b0;
+            assign O_sdram_cs_n = 1'b1;
+            assign O_sdram_ras_n = 1'b1;
+            assign O_sdram_cas_n = 1'b1;
+            assign O_sdram_wen_n = 1'b1;
+            assign O_sdram_dqm = 4'hF;
+            assign O_sdram_addr = 11'd0;
+            assign O_sdram_ba = 2'd0;
+        end else begin : g_sdram
+            sdram mem (
+                .clk(sys), .rst(mrst), .ready(mready), .req(s_req), .we(s_we), .addr(s_addr), .wdata(s_wdata),
+                .wmask(s_wmask), .ref_ok(s_ref_ok), .busy(s_busy), .ack(s_ack), .rdata(s_rdata),
+                .sdram_clk(O_sdram_clk), .sdram_cke(O_sdram_cke), .sdram_cs_n(O_sdram_cs_n),
+                .sdram_ras_n(O_sdram_ras_n), .sdram_cas_n(O_sdram_cas_n), .sdram_we_n(O_sdram_wen_n),
+                .sdram_ba(O_sdram_ba), .sdram_a(O_sdram_addr), .sdram_dqm(O_sdram_dqm), .sdram_dq(IO_sdram_dq)
+            );
+        end
+    endgenerate
 
     wire c_req, c_we, c_busy, c_ack, c_ok2;
     wire [21:0] c_addr;
@@ -326,7 +353,8 @@ module fc85_hdmi #(
     endgenerate
 
     // ADPCM と本体 DAC（port 2・5。Fabric のアクセスはスロットの終わりの縁）
-    wire [15:0] adp_rdata;
+    wire [15:0] adp_rdata, dac_latch;
+    wire signed [11:0] adpcm_signal;
     wire adp_dtkn, adp_irq;
     generate
         if (AUDIO != 0) begin : g_audio
@@ -335,9 +363,11 @@ module fc85_hdmi #(
                 .udsn(udsn), .ldsn(ldsn), .rw(rw), .din(dout), .sel(~win_n[3]), .rdata(adp_rdata),
                 .dtackn(adp_dtkn), .irq(adp_irq), .si2(fab_slot_end & fab_sid), .si5(fab_slot_end & fab_si5),
                 .fd(fab_fd), .mr2(fab_prst[2]), .mr5(fab_prst[5]), .ir2(adp_ir2), .ir5(adp_ir5), .beat(beat),
-                .vck(), .vck_trig(adp_vck), .adpcm_signal(), .dac_latch()
+                .vck(), .vck_trig(adp_vck), .adpcm_signal(adpcm_signal), .dac_latch(dac_latch)
             );
         end else begin : g_noaudio
+            assign adpcm_signal = 12'sd0;
+            assign dac_latch = 16'h8080;
             assign adp_rdata = 16'd0;
             assign adp_dtkn = 1'b1;
             assign adp_irq = 1'b0;
@@ -378,6 +408,26 @@ module fc85_hdmi #(
     assign irqn = {stub_irqn[7], stub_irqn[6] & vo_irqn6, stub_irqn[5:4], stub_irqn[3] & fab_irqn3 & !adp_irq,
                    stub_irqn[2] & dsp_irqn2, stub_irqn[1]};
 
+    // ---------------------------------------------------------------- 音（HDMI に載せる。138K の hdmi_fb）
+    // 48 kHz（48 MHz の 1,000 周期ごと）に、エミュレータの console.rs の mix と同じ式で混ぜる（DOC 子基板はないので
+    // 本体 DAC。上位の byte が L、下位が R で、各 (u8−128)≪7。ADPCM は DAC の符号（signal≫2）≪3 の半分を両方に）
+    reg [9:0] a_cnt = 0;
+    reg a_tog = 1'b0;
+    reg signed [15:0] a_l = 0, a_r = 0;
+    wire signed [15:0] a_adp = {{4{adpcm_signal[11]}}, adpcm_signal[11:2], 2'b00};   // (signal≫2)≪3 の半分
+    wire signed [15:0] a_dl = $signed({1'b0, dac_latch[15:8], 7'd0}) - 16'sd16384;
+    wire signed [15:0] a_dr = $signed({1'b0, dac_latch[7:0], 7'd0}) - 16'sd16384;
+    always @(posedge sys) begin
+        if (a_cnt == 10'd999) begin
+            a_cnt <= 0;
+            a_tog <= ~a_tog;
+            a_l <= a_dl + a_adp;
+            a_r <= a_dr + a_adp;
+        end else begin
+            a_cnt <= a_cnt + 10'd1;
+        end
+    end
+
     // ---------------------------------------------------------------- HDMI
     wire clk_px, hdmi_lock;
     wire [7:0] rx, ry, rp_line;
@@ -390,7 +440,8 @@ module fc85_hdmi #(
     );
     hdmi_fb hdmi (
         .clk27(clk), .clk_px(clk_px), .lock(hdmi_lock), .rx(rx), .ry(ry), .r_idx(r_idx),
-        .rp_line(rp_line), .rp_idx(rp_idx), .rp_rgb(rp_rgb), .border(12'h000), .frame_end(),
+        .rp_line(rp_line), .rp_idx(rp_idx), .rp_rgb(rp_rgb), .border(12'h000),
+        .a_tog(a_tog), .a_l(a_l), .a_r(a_r), .frame_end(),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n)
     );
 
@@ -400,9 +451,20 @@ module fc85_hdmi #(
     reg [15:0] berr = 0;
     reg send = 1'b0;
     reg [24:0] quiet = 0;            // フレームが来ないときも 0.5 秒ごとに送る
+    // UART_ASK：PC から 1 バイト受けるたびに、送る・止めるを切り替える（構成の直後は止めている）
+    wire ask;
+    reg talk = (UART_ASK == 0);
+    generate
+        if (UART_ASK != 0) begin : g_ask
+            uart_rx #(.DIV(417)) urx (.clk(sys), .rx(uart_rx), .data(), .valid(ask));
+        end else begin : g_noask
+            assign ask = 1'b0;
+        end
+    endgenerate
     always @(posedge sys) begin
         asn_d <= asn; berrn_d <= berrn;
-        send <= frame_end || quiet == 25'd24_000_000;
+        if (ask) talk <= ~talk;
+        send <= talk && (frame_end || quiet == 25'd24_000_000);
         quiet <= (frame_end || quiet == 25'd24_000_000) ? 25'd0 : quiet + 25'd1;
         if (asn_d && !asn && fc[1:0] == 2'b10 && rw) pc <= {a, 1'b0};
         if (berrn_d && !berrn) berr <= berr + 16'd1;
