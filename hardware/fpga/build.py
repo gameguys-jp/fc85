@@ -416,6 +416,43 @@ def set_top_params(src, names, top, params):
         f.write(text)
 
 
+PROM_RE = re.compile(r"module (prom_\w+) \(\n    input  wire \[(\d+):0\] A,\n    input  wire       E1N,\n"
+                     r"    input  wire       E2N,\n    output wire \[(\d+):0\] Q\n\);\n(.*?)endmodule", re.S)
+
+
+def flat_proms(src):
+    """写しの fabric_pal.v の PROM（全番地の case と、許可で 'z にする出力）を、定数の表を番地で引く形に
+    書き換える。Gowin の合成は属性の PROM（prom_atr）を板の上で違う値にした（FMT_16_16 で W16 が 0。
+    DR-251）。値は同じ。fabric_fpga.v は許可を Low につなぐので、許可のないときの 'z は 1 にする。"""
+    p = os.path.join(src, "fabric_pal.v")
+    if not os.path.isfile(p):
+        return
+
+    def repl(m):
+        name, aw, w = m.group(1), int(m.group(2)) + 1, int(m.group(3)) + 1
+        tab = {int(a, 16): int(q, 16) for a, q in re.findall(r"'h([0-9A-Fa-f]+): v = \d+'h([0-9A-Fa-f]+);", m.group(4))}
+        n = 1 << aw
+        if sorted(tab) != list(range(n)):
+            raise BuildError(f"{name} の表が {n} 語そろっていない")
+        val = 0
+        for a in range(n):
+            val |= tab[a] << (a * w)
+        return (f"module {name} (\n    input  wire [{aw - 1}:0] A,\n    input  wire       E1N,\n"
+                f"    input  wire       E2N,\n    output wire [{w - 1}:0] Q\n);\n"
+                f"    // build.py の flat_proms が書き換えた（元は全番地の case。DR-251）\n"
+                f"    localparam [{n * w - 1}:0] T = {n * w}'h{val:0{(n * w + 3) // 4}X};\n"
+                f"    assign Q = (~E1N & ~E2N) ? T[A * {w} +: {w}] : {{{w}{{1'b1}}}};\n"
+                "endmodule")
+
+    with open(p, encoding="utf-8") as f:
+        text = f.read()
+    text, k = PROM_RE.subn(repl, text)
+    if k == 0:
+        raise BuildError("fabric_pal.v に PROM が見つからない")
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
 def gowin_build(name, cart=None):
     """Gowin EDA の gw_sh で合成から書込みのファイルまで組む。build/<設計>/<設計> を返す（.fs はその隣）。"""
     d = DESIGNS[name]
@@ -423,6 +460,7 @@ def gowin_build(name, cart=None):
     work, src, names, params = prepare(name, cart)
     if params:
         set_top_params(src, names, d["top"], params)
+    flat_proms(src)
     proj = os.path.join(work, "gowin")
     if os.path.isdir(proj):
         def writable(fn, path, _exc):    # Gowin は書込みのファイルを読取り専用で作る
