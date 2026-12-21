@@ -19,6 +19,8 @@
 - 設計ごとの目標の周波数（`DESIGNS` の `freq`、MHz）を配置配線に渡し、届かないクロックがあれば書き込まずに止める（渡さないと nextpnr は 12 MHz で測る。LOG-90）。
 - 外部のコードはリポジトリには元のまま置き、組むときに写しを直す（`build.py` の `PATCHES`。理由は `third_party/<名前>/SOURCE.md`）。SystemVerilog の外部のコードは slang で、自作の .v は Yosys の読込みで読む（Gowin の部品を黒箱で置けるのは後者だけ）。
 - Gowin で組むときは、写しの `fabric_pal.v` の PROM を、定数の表を番地で引く形に書き換える（`build.py` の `flat_proms`）。Gowin は全番地の `case` で書いた PROM を、警告なしに板の上で違う値にした（DR-251）。
+- Gowin の IP（DDR3）は、組むときに Gowin のインストール先（`GOWIN_HOME`）の暗号化されたソースを写し、リポジトリの設定（`tang138k/ddr3_ip/`。IP の中に include される）を置いて、設計といっしょに合成する（`DESIGNS` の `gowin_ip`）。Gowin のソースも生成した回路表もリポジトリに入れない [P]（DR-252）。
+- 138K の板の制約（`tang138k/tang138k.cst`）はクロックと UART だけ。HDMI（`hdmi.cst`）と DDR3（`ddr3.cst`・`ddr3.sdc`）のピンは設計ごとに足す（`DESIGNS` の `cst`・`sdc`。`build.py` がつないで 1 つにする）。Gowin は top にない名前が制約にあると誤りにする（LOG-112）。
 - Windows では、板の書込み器（USB では「USB Debugger」、FT2232 と同じ 0403:6010）の Interface 0 のドライバを Zadig で WinUSB に替えておく（openFPGALoader が libusb で開くため）。Interface 1 は USB シリアルのまま使う。Gowin EDA を入れると FTDI のドライバに戻ることがある（LOG-109）。
 - 試験は `py -m unittest discover -s hardware/fpga`（外部のコードの直しが当たること。Icarus があれば自作の部品の試験台も回す）。
 - 確かめ方：画面を PC から見られないので、設計ごとに 1 秒ごとの状態を板の USB シリアル（115200 bit/s、8N1）に 1 行で送らせる（`common/status_uart.v`。値は 16 進）。
@@ -56,3 +58,4 @@ GW2AR-18：LUT4 20,736、FF 15,552、ブロック RAM 46 個（828 Kbit、デー
 - 21.47727 MHz は 27 MHz の 35/44 倍にちょうど等しい（どちらも NTSC の色副搬送波から決まる）。
 - 138K では HDMI を 720p で出す（DR-249）。fc85 の画面は縦横 3 倍（768×576）で置ける。480p の線を倍にする作りは使えないので、線の緩衝とフレームの頻度の差の扱いは、138K の段 3 で決める [O]。
 - 138K の段 3 では、20K と同じ画面の緩衝（`common/video_fb.v`）を 720p の画素クロックで読む。フレームの頻度の差（59.92 Hz と 59.94 Hz）は、20K と同じく、約 50 秒に 1 回、同じフレームを 2 回出して吸収する [P]（DR-250）。音は HDMI に載せる（`common/hdmi_island.v`）。
+- 138K のコア基板の DDR3（1 GiB、32 bit、DDR3-800）は、2 台目のローカルメモリの置き場の候補 [P]。`ddr3_test_138k` が Gowin の DDR3 の IP（1:4、利用者の側は 100 MHz で 256 bit）で、全体に番地を埋め込んだ値を書いて読み返すのを繰り返す。28 周で食い違い 0（2026-12-21）。1 GiB を書くのに 0.376 秒、読むのに 0.367 秒（約 2.9 GB/s）。較正は 0.70 秒（DR-252、LOG-112）。状態の行は D（較正など）、N（周）、E（食い違ったバースト）、M（食い違った DQ の線）、A（最初の番地）、W・R（周ごとのサイクル数）、T（較正までのサイクル数）。

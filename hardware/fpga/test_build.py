@@ -57,8 +57,41 @@ class Patches(unittest.TestCase):
 
     def test_designs_name_existing_files(self):
         for name, d in build.DESIGNS.items():
-            for rel in d["sources"] + d.get("data", []):
+            extra = [d[k] for k in ("cst", "sdc") if d.get(k)]
+            config = [rel for ip in d.get("gowin_ip", []) for rel in ip.get("config", [])]
+            for rel in d["sources"] + d.get("data", []) + extra + config:
                 self.assertTrue(os.path.isfile(os.path.join(build.ROOT, rel)), f"{name}: {rel}")
+
+
+class Gowin(unittest.TestCase):
+    def test_join_files_appends_design_constraints_to_board(self):
+        with tempfile.TemporaryDirectory() as d:
+            dst = os.path.join(d, "x.cst")
+            self.assertEqual(build.join_files(["hardware/fpga/tang138k/tang138k.cst",
+                                               "hardware/fpga/tang138k/ddr3.cst"], dst), dst)
+            with open(dst, encoding="utf-8") as f:
+                text = f.read()
+            self.assertLess(text.index('IO_LOC  "clk" V22;'), text.index('INS_LOC "u_pll/PLL_inst"'))
+            self.assertIn('"ddr_dq[31]"', text)
+            self.assertIsNone(build.join_files([None, None], dst))
+
+    def test_gowin_ip_copies_sources_and_stages_config(self):
+        ip = dict(build.DDR3_IP)
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as src:
+            base = os.path.join(home, *ip["dir"].split("/"))
+            os.makedirs(base)
+            for fn in ip["files"] + ip["include"]:
+                with open(os.path.join(base, fn), "wb") as f:
+                    f.write(b"`pragma protect\r\n" + fn.encode())   # CR LF も変えずに写すこと
+            names = build.gowin_ip({"gowin_ip": [ip]}, src, home)
+            self.assertEqual(names, ip["files"])
+            with open(os.path.join(src, "DDR3_TOP.v"), "rb") as f:
+                self.assertEqual(f.read(), b"`pragma protect\r\nDDR3_TOP.v")
+            for rel in ip["config"]:
+                self.assertTrue(os.path.isfile(os.path.join(src, os.path.basename(rel))))
+            os.remove(os.path.join(base, "gwmc_local_param.v"))
+            with self.assertRaises(build.BuildError):
+                build.gowin_ip({"gowin_ip": [ip]}, src, home)
 
 
 class Roms(unittest.TestCase):

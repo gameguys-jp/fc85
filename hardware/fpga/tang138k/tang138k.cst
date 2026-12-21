@@ -1,28 +1,11 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
-// Tang Mega 138K Dock（GW5AST-LV138PG484AC1/I0、C 版）のピン。使わない名前は合成で消えるので、書いておいてよい。
-// 下の出典は Tang Console のものだが、この板でそのまま動いた（DR-250）。
+// Tang Mega 138K Dock（GW5AST-LV138PG484AC1/I0、C 版）のピンのうち、どの設計も使うもの（クロックと UART）。
+// Gowin は top にない名前を誤りにするので、HDMI（hdmi.cst）と DDR3（ddr3.cst）は設計ごとに足す（build.py の
+// DESIGNS の cst）。下の出典は Tang Console のものだが、この板でそのまま動いた（DR-250）。
 // 出典：nand2mario/snestang の src/boards/console.cst（Tang Console 60K・138K 共通）と、apicula の
 // examples/gw5a/tangconsole138k.cst（クロックと UART が一致）。板の上の LED とボタンは出典が食い違うので書かない。
 IO_LOC  "clk" V22;
 IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-
-// HDMI（DVI）。0 青、1 緑、2 赤。3.3 V のバンクの擬似の差動（ELVDS_OBUF）
-IO_LOC  "tmds_clk_p" G15;
-IO_PORT "tmds_clk_p" IO_TYPE=LVCMOS33D PULL_MODE=NONE;
-IO_LOC  "tmds_clk_n" G16;
-IO_PORT "tmds_clk_n" IO_TYPE=LVCMOS33D PULL_MODE=NONE;
-IO_LOC  "tmds_d_p[0]" J14;
-IO_PORT "tmds_d_p[0]" IO_TYPE=LVCMOS33D PULL_MODE=NONE;
-IO_LOC  "tmds_d_n[0]" H14;
-IO_PORT "tmds_d_n[0]" IO_TYPE=LVCMOS33D PULL_MODE=NONE;
-IO_LOC  "tmds_d_p[1]" J15;
-IO_PORT "tmds_d_p[1]" IO_TYPE=LVCMOS33D PULL_MODE=NONE;
-IO_LOC  "tmds_d_n[1]" H15;
-IO_PORT "tmds_d_n[1]" IO_TYPE=LVCMOS33D PULL_MODE=NONE;
-IO_LOC  "tmds_d_p[2]" K17;
-IO_PORT "tmds_d_p[2]" IO_TYPE=LVCMOS33D PULL_MODE=NONE;
-IO_LOC  "tmds_d_n[2]" J17;
-IO_PORT "tmds_d_n[2]" IO_TYPE=LVCMOS33D PULL_MODE=NONE;
 
 // USB の UART（書込み器の BL616 の側）
 IO_LOC  "uart_tx" U15;

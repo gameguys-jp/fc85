@@ -13,7 +13,9 @@ build/<設計>/src に写してから、そこで合成する。道具は環境�
 
 Tang Mega 138K Dock（GW5AST-138C）は、OSS CAD Suite が PLL を置けないので、Gowin EDA（教育版 1.9.11.03 以降）の
 gw_sh で組む（書くのは openFPGALoader）。Gowin EDA の根（IDE のあるフォルダ）を環境変数 GOWIN_HOME で示す（なければ
-PATH から探す）。作業のフォルダは build/<設計>/gowin。
+PATH から探す）。作業のフォルダは build/<設計>/gowin。Gowin の IP を使う設計（DESIGNS の gowin_ip）は、IP の
+ソースを Gowin のインストール先から写し、リポジトリの設定を include して一緒に組む（Gowin のソースはリポジトリに
+入れない。DR-252）。
 """
 import argparse
 import json
@@ -102,6 +104,15 @@ FC85_SOURCES = FX68K + [
     "hardware/fpga/common/temporal_fpga.v",
     "hardware/fpga/common/tmds_encoder.v", "hardware/fpga/tang20k/pll48.v",
     "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/tang20k/fc85_hdmi.v"]
+# Gowin の DDR3 の IP（コントローラと PHY、1:4）。dir は Gowin の根からの道、files は add_file するもの、include は
+# 写すだけのもの、config はリポジトリの設定（IP の中に include される）。教育版 1.9.11.03 にもある
+DDR3_IP = {"dir": "IDE/ipcore/DDR3/data/ddr3_1_4code_hs",
+           "files": ["ddr3_1_4code_hs.v", "DDR3_TOP.v"],
+           "include": ["gwmc_local_param.v"],
+           "config": ["hardware/fpga/tang138k/ddr3_ip/gwmc_param.v",
+                      "hardware/fpga/tang138k/ddr3_ip/DDR3_define.v",
+                      "hardware/fpga/tang138k/ddr3_ip/ddr3_name.v"]}
+
 FC85_138K_SOURCES = ([s.replace("/tang20k/pll48.v", "/tang138k/pll48.v").replace("/tang20k/hdmi_fb.v",
                                                                                  "/tang138k/hdmi_fb.v")
                       for s in FC85_SOURCES] + ["hardware/fpga/common/hdmi_island.v",
@@ -122,6 +133,7 @@ DESIGNS = {
         "sources": ["hardware/fpga/common/tmds_encoder.v", "hardware/fpga/common/uart_tx.v",
                     "hardware/fpga/common/uart_rx.v", "hardware/fpga/common/status_uart.v",
                     "hardware/fpga/tang138k/hdmi_test.v"],
+        "cst": "hardware/fpga/tang138k/hdmi.cst",     # 板の制約に足す
         "freq": 74.17,                  # 720p（hdmi_test.v の MODE720）。480p にしたら 27
     },
     # 中の SDRAM を書いて読み返す
@@ -170,8 +182,21 @@ DESIGNS = {
         "gen": GEN_TEMPORAL,
         "roms": [ROM_BOOT, ROM_CHAR],
         "cart": True,
+        "cst": "hardware/fpga/tang138k/hdmi.cst",
         "freq": 48,
         "freq_by": {"div5": 74.17},     # HDMI の画素クロック（hdmi_fb.v の CLKDIV）
+    },
+    # DDR3（1 GiB）の全体に書いて読み返すのを繰り返す。状態の行は PC から 1 バイト受けたときだけ返す（DR-252）
+    "ddr3_test_138k": {
+        "board": "tang138k",
+        "top": "ddr3_test",
+        "sources": ["hardware/fpga/common/uart_tx.v", "hardware/fpga/common/uart_rx.v",
+                    "hardware/fpga/common/status_uart.v", "hardware/fpga/tang138k/pll_ddr3.v",
+                    "hardware/fpga/tang138k/ddr3_test.v"],
+        "gowin_ip": [DDR3_IP],
+        "cst": "hardware/fpga/tang138k/ddr3.cst",     # 板の制約に足す
+        "sdc": "hardware/fpga/tang138k/ddr3.sdc",
+        "freq_by": {"clk50": 50, "clk400": 400, "sysclk": 100},
     },
     # 68000 だけを合成して大きさを見る（--synth）
     "fx68k": {
@@ -266,6 +291,44 @@ def gowin_tool(name):
     if not p:
         raise BuildError(f"{name} がない（Gowin EDA を入れて GOWIN_HOME か PATH で示す）")
     return p
+
+
+def gowin_home():
+    """Gowin EDA の根（GOWIN_HOME、なければ PATH の gw_sh の 3 つ上）。"""
+    root = os.environ.get("GOWIN_HOME")
+    if root:
+        return root
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(gowin_tool("gw_sh")))))
+
+
+def gowin_ip(d, src, home=None):
+    """設計の Gowin の IP（DESIGNS の gowin_ip）のソースを Gowin のインストール先から src に写し、リポジトリの
+    設定を置く。add_file するソースの名前を返す（include されるものは写すだけ）。"""
+    names = []
+    for ip in d.get("gowin_ip", []):
+        base = os.path.join(home or gowin_home(), *ip["dir"].split("/"))
+        for fn in ip["files"] + ip.get("include", []):
+            p = os.path.join(base, fn)
+            if not os.path.isfile(p):
+                raise BuildError(f"Gowin の IP のソース {p} がない（Gowin EDA の版と GOWIN_HOME を確かめる）")
+            shutil.copyfile(p, os.path.join(src, fn))     # 暗号化された部分を変えないように、そのまま写す
+        stage(ip.get("config", []), src)
+        names += ip["files"]
+    return names
+
+
+def join_files(rels, dst):
+    """板と設計の制約のファイルをつないで dst に書く（Gowin は CST を 1 つしか使わない）。dst か None を返す。"""
+    rels = [r for r in rels if r]
+    if not rels:
+        return None
+    text = ""
+    for rel in rels:
+        with open(os.path.join(ROOT, rel), encoding="utf-8", newline="") as f:
+            text += f.read().replace("\r\n", "\n").rstrip("\n") + "\n"
+    with open(dst, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    return dst
 
 
 def gowin_env():
@@ -461,6 +524,7 @@ def gowin_build(name, cart=None):
     if params:
         set_top_params(src, names, d["top"], params)
     flat_proms(src)
+    names = gowin_ip(d, src) + names
     proj = os.path.join(work, "gowin")
     if os.path.isdir(proj):
         def writable(fn, path, _exc):    # Gowin は書込みのファイルを読取り専用で作る
@@ -478,9 +542,10 @@ def gowin_build(name, cart=None):
 
     lines = [f"set_device -device_version {b['device_version']} {b['device']}"]
     lines += [f"add_file {fwd(os.path.join(src, n))}" for n in names]
-    lines += [f"add_file {fwd(os.path.join(ROOT, b['cst']))}"]
-    if b.get("sdc"):
-        lines.append(f"add_file {fwd(os.path.join(ROOT, b['sdc']))}")
+    for ext in ("cst", "sdc"):
+        p = join_files([b.get(ext), d.get(ext)], os.path.join(proj, f"{name}.{ext}"))
+        if p:
+            lines.append(f"add_file {fwd(p)}")
     lines += [f"set_option -top_module {d['top']}",
               f"set_option -output_base_name {name}",
               "set_option -verilog_std sysv2017",
