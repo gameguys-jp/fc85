@@ -215,6 +215,16 @@ DESIGNS = {
         "sdc": "hardware/fpga/tang138k/ddr3.sdc",
         "freq_by": {"clk50": 50, "clk400": 400, "sysclk": 100},
     },
+    # Dock の SDRAM の口に挿した子基板の大きさと読む時刻を調べ、書いて読み返す
+    "sdram_test_138k": {
+        "board": "tang138k",
+        "top": "sdram16_test",
+        "sources": ["hardware/fpga/common/uart_tx.v", "hardware/fpga/common/uart_rx.v",
+                    "hardware/fpga/common/status_uart.v", "hardware/fpga/tang138k/sdram16_test.v"],
+        "cst": "hardware/fpga/tang138k/sdram.cst",    # 板の制約に足す
+        "sdc": "hardware/fpga/tang138k/sdram.sdc",
+        "freq_by": {"clk50": 50},
+    },
     # 68000 だけを合成して大きさを見る（--synth）
     "fx68k": {
         "board": "tang20k",
