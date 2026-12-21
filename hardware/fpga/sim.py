@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CERN-OHL-P-2.0
-"""FPGA の設計 fc85_hdmi を Verilator で模擬し、フレームごとの画面の CRC を出す（板なしでエミュレータと突き合わせる）。
+"""FPGA の設計 fc85_hdmi の 1 台の部品（common/fc85_core.v）を Verilator で模擬し、フレームごとの画面の CRC を出す
+（板なしでエミュレータと突き合わせる）。
 
   py hardware/fpga/sim.py [フレーム数]          模擬してフレームごとに 1 行を出す
   py hardware/fpga/sim.py [フレーム数] --emu    エミュレータの例 frame_crc とも突き合わせる
@@ -10,6 +11,7 @@
   --cart <イメージ> でカートリッジを差す（模擬とエミュレータの両方）。--fabtest は試験のカートリッジ sim/fabtest.s
   （Data Fabric の port 0 の 8 bit、port 9 の文字 ROM、文字 ROM の調停、port 1 の ACRTC の DMA）を組んで差す。
   口は既定で 138K 向け（描画の全部、DSP 子基板、Data Fabric、VRAM はブロック RAM）。--t20k で 20K の組立てと同じ。
+  --xm で Main RAM と Staging RAM を外の記憶の模型（sim/xm_model.v。乱数の待ち）に置く（138K の DDR3 の形。DR-254）。
 
 ソースは build.py の fc85_hdmi と同じものを同じ直しで写し、Gowin の部品と HDMI の側は sim/sim_stubs.v に、
 SDRAM は模型（sim/sdram_chip.v）に替える。top は sim/fc85_sim.sv。道具は OSS CAD Suite の Verilator と、
@@ -26,7 +28,8 @@ import build
 SIM = os.path.join(build.BUILD, "sim")
 REPLACED = {"hardware/fpga/tang20k/pll48.v", "hardware/fpga/tang20k/hdmi_fb.v"}
 SOURCES = ([s for s in build.DESIGNS["fc85_hdmi"]["sources"] if s not in REPLACED] +
-           ["hardware/fpga/sim/sim_stubs.v", "hardware/fpga/sim/sdram_chip.v", "hardware/fpga/sim/fc85_sim.sv"])
+           ["hardware/fpga/sim/sim_stubs.v", "hardware/fpga/sim/sdram_chip.v", "hardware/fpga/sim/xm_model.v",
+            "hardware/fpga/sim/fc85_sim.sv"])
 
 
 def verilator_env():
@@ -38,9 +41,10 @@ def verilator_env():
     return e
 
 
-def compile_sim(cart=None, t20k=False):
+def compile_sim(cart=None, t20k=False, xm=False):
     """写して Verilator で組む。実行ファイルの道と、動かすフォルダを返す。t20k なら、口を 20K の組立てと同じにする
-    （描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric を外し、VRAM を SDRAM に置く）。"""
+    （描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric を外し、VRAM を SDRAM に置く）。xm なら Main RAM と
+    Staging RAM を外の記憶の模型に置く。"""
     src = os.path.join(SIM, "src")
     names = build.stage(SOURCES, src)
     build.stage(build.DESIGNS["fc85_hdmi"].get("data", []), src)
@@ -50,6 +54,8 @@ def compile_sim(cart=None, t20k=False):
         params.append(("CART_AW", 0))
     if t20k:
         params += build.DESIGNS["fc85_hdmi"].get("params", [])
+    if xm:
+        params.append(("XM", 1))
     obj = os.path.join(SIM, "obj_dir")
     args = [build.tool("verilator_bin"), "--binary", "--timing", "-j", "0", "--top-module", "fc85_sim",
             "-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-TIMESCALEMOD", "-Wno-MULTIDRIVEN",
@@ -68,13 +74,13 @@ def compile_sim(cart=None, t20k=False):
     return exe, src
 
 
-def run_sim(frames, plus=(), cart=None, t20k=False):
-    exe, src = compile_sim(cart, t20k)
+def run_sim(frames, plus=(), cart=None, t20k=False, xm=False):
+    exe, src = compile_sim(cart, t20k, xm)
     r = subprocess.run([exe, f"+frames={frames}"] + [f"+{p}" for p in plus], cwd=src, env=verilator_env(),
                        capture_output=True,
                        encoding="utf-8", errors="replace")
     # フレームの行と、部品の知らせ（acrtc_bridge.v の同期化の判定点の一致など）
-    lines = [ln for ln in r.stdout.splitlines() if ln.startswith(("F ", "  ", "acrtc_bridge:"))]
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith(("F ", "  ", "acrtc_bridge:", "staging_fpga:"))]
     if r.returncode != 0 and not lines:
         raise build.BuildError(f"模擬が失敗した：\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
     return lines
@@ -220,6 +226,7 @@ def main(argv=None):
     ap.add_argument("--cart", help="カートリッジのイメージを差す（例 sdk/samples/video/build/video.bin）")
     ap.add_argument("--t20k", action="store_true",
                     help="20K の組立てと同じ口で組む（CPY・SCPY・APLL、DSP、Fabric、ADPCM、Temporal なし、VRAM は SDRAM）")
+    ap.add_argument("--xm", action="store_true", help="Main RAM と Staging RAM を外の記憶の模型に置く（DR-254）")
     ap.add_argument("--fabtest", action="store_true",
                     help="試験のカートリッジ sim/fabtest.s（Fabric の port 0・1・9 と文字 ROM の調停）を差す")
     a = ap.parse_args(argv)
@@ -227,7 +234,7 @@ def main(argv=None):
         a.cart = build_fabtest()
     try:
         lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []), a.cart,
-                        a.t20k)
+                        a.t20k, a.xm)
     except build.BuildError as e:
         print(e, file=sys.stderr)
         return 1

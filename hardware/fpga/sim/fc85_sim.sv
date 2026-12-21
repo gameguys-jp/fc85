@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
-// 模擬の top（sim.py）：tang20k/fc85_hdmi.v を、48 MHz のクロックと SDRAM の模型（sdram_chip.v）でそのまま動かし、
-// フレームの終わりごとに、板が USB シリアルに送る値と同じものを 1 行で出す：
+// 模擬の top（sim.py）：fc85 の 1 台（common/fc85_core.v）を、48 MHz のクロックと SDRAM の模型（sdram_chip.v）で
+// そのまま動かし、フレームの終わりごとに、板が USB シリアルに送る値と同じものを 1 行で出す：
 //   F <フレーム> C <CRC> L <late> K <コマンド> W <VRAM の書込み> S <stalls> B <バスエラー> P <命令の番地>
 // その後ろに描画の stalls の理由ごとの数と VRAM の待ちの最大を、次の行（空白で始める）に SDRAM の使い方を足す。
-// +frames=<数> のフレームで終える。
+// XM＝1（sim.py --xm）なら、Main RAM と Staging RAM を外の記憶の模型（xm_model.v）に置き（fc85_core の XT）、
+// 行に X（外から入れた行）と Y（1 台の時計を止めた周期）を足す。
+// 観察はどれも 1 台の時計（dut.sys）の縁で数える（止めた周期は数えない）。+frames=<数> のフレームで終える。
 `timescale 1ns/1ps
 `default_nettype none
 
 module fc85_sim #(
     parameter integer ROM_AW = 13,
     parameter integer CART_AW = 0,
-    // fc85_hdmi の口（既定は 138K 向け。sim.py --t20k で 20K の組立てと同じにする）
+    // fc85_core の口（既定は 138K 向け。sim.py --t20k で 20K の組立てと同じにする）
     parameter integer DRAW_EXT = 1,
     parameter integer DSP = 1,
     parameter integer FABRIC = 1,
     parameter integer VRAM_BRAM = 1,
     parameter integer AUDIO = 1,
-    parameter integer TEMPORAL = 1
+    parameter integer TEMPORAL = 1,
+    parameter integer XM = 0
 );
     reg clk = 1'b0;
     always #10 clk = ~clk;
@@ -29,23 +32,44 @@ module fc85_sim #(
     wire [5:0] led;
     wire uart_tx, tmds_clk_p, tmds_clk_n;
     wire [2:0] tmds_d_p, tmds_d_n;
+    wire xsys, xok, xcv, xcr, xcw, xrv, xrr;
+    wire [16:0] xca;
+    wire [15:0] xcd;
+    wire [1:0] xcm;
+    wire [255:0] xrd;
 
-    fc85_hdmi #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(DRAW_EXT), .DSP(DSP), .FABRIC(FABRIC),
-                .VRAM_BRAM(VRAM_BRAM), .AUDIO(AUDIO), .TEMPORAL(TEMPORAL)) dut (
+    fc85_core #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(DRAW_EXT), .DSP(DSP), .FABRIC(FABRIC),
+                .VRAM_BRAM(VRAM_BRAM), .AUDIO(AUDIO), .TEMPORAL(TEMPORAL), .XT(XM)) dut (
         .clk(clk), .led(led), .uart_tx(uart_tx), .uart_rx(1'b1),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .O_sdram_clk(sclk), .O_sdram_cke(cke), .O_sdram_cs_n(cs_n), .O_sdram_cas_n(cas_n),
         .O_sdram_ras_n(ras_n), .O_sdram_wen_n(we_n), .O_sdram_dqm(dqm), .O_sdram_addr(sa), .O_sdram_ba(ba),
-        .IO_sdram_dq(dq)
+        .IO_sdram_dq(dq),
+        .sysf_o(xsys), .xm_ok(xok), .xm_cv(xcv), .xm_cr(xcr), .xm_cw(xcw), .xm_ca(xca), .xm_cd(xcd), .xm_cm(xcm),
+        .xm_rv(xrv), .xm_rr(xrr), .xm_rd(xrd), .xm_st(4'd0)
     );
     sdram_chip chip (
         .clk(sclk), .cs_n(cs_n), .ras_n(ras_n), .cas_n(cas_n), .we_n(we_n), .ba(ba), .a(sa), .dqm(dqm), .dq(dq)
     );
+    generate
+        if (XM != 0) begin : g_xm
+            xm_model xmm (
+                .clk(xsys), .ok(xok), .cv(xcv), .cr(xcr), .cw(xcw), .ca(xca), .cd(xcd), .cm(xcm),
+                .rv(xrv), .rr(xrr), .rd(xrd)
+            );
+        end else begin : g_noxm
+            assign xok = 1'b0;
+            assign xcr = 1'b0;
+            assign xrv = 1'b0;
+            assign xrd = 256'd0;
+        end
+    endgenerate
 
     integer frames_max;
     initial begin
         if (!$value$plusargs("frames=%d", frames_max)) frames_max = 10;
     end
+    wire usys = dut.sys;             // 1 台の時計（XM のときは外の記憶を待つ間止まる）
 
     // 描画の stalls を理由ごとに数える（acrtc_draw.v の数える所と同じ条件）：
     //   so 次の ov までに tick の処理が済まない、sc CRCL の点の数が分からないまま比べた、
@@ -54,7 +78,7 @@ module fc85_sim #(
     integer so = 0, sc = 0, sg = 0, sr = 0, sv = 0;
     integer sf = 0;                  // sr のうち頼みの列が満ちていたもの
     wire [2:0] dsq = dut.ac.draw.sq;
-    always @(posedge clk) begin
+    always @(posedge usys) begin
         if (dut.ac.draw.ov && dut.ac.draw.run && dsq != 3'd0) so = so + 1;
         if (dsq == 3'd6 && dut.ac.draw.ops_active && !dut.ac.draw.gap_now) begin
             if (dut.ac.draw.cmp_unknown) sc = sc + 1;
@@ -70,7 +94,7 @@ module fc85_sim #(
     end
     // VRAM の頼みが答えを待った周期の数の最大（描画の頼みと先読みの頼み）
     integer vw = 0, vmax = 0;
-    always @(posedge clk) begin
+    always @(posedge usys) begin
         if (dut.ac.v_req && !dut.ac.v_ack) vw = vw + 1;
         else begin
             if (vw > vmax) vmax = vw;
@@ -79,7 +103,7 @@ module fc85_sim #(
     end
     // SDRAM の使い方（フレームごと）：68000、描画の読出し・書込み、表示の先読みの頼みの数と、busy の周期の数
     integer nc = 0, ndr = 0, ndw = 0, npf = 0, nbusy = 0;
-    always @(posedge clk) begin
+    always @(posedge usys) begin
         if (dut.c_req) nc = nc + 1;
         if (dut.arb.v_go) begin
             if (!dut.ac.v_draw) npf = npf + 1;
@@ -107,7 +131,7 @@ module fc85_sim #(
     // リセットの解除と、最初のリフレッシュの要求（CPU クロックの数と 16 MHz の縁の数）
     reg resn_d = 1'b0, rfq_d = 1'b1, rfq_seen = 1'b0;
     integer nedge = 0;
-    always @(posedge clk) begin
+    always @(posedge usys) begin
         if (dut.en16) nedge = nedge + 1;
         resn_d <= dut.host.resn;
         rfq_d <= dut.host.rfqn;
@@ -117,7 +141,7 @@ module fc85_sim #(
             $fdisplay(btr, "Q %0d %0d", nclk, nedge);
         end
     end
-    always @(posedge clk) begin
+    always @(posedge usys) begin
         if (dut.cpu_rise) nclk = nclk + 1;
         as_d <= dut.asn;
         if (as_d && !dut.asn) begin
@@ -143,7 +167,7 @@ module fc85_sim #(
     generate
         if (FABRIC != 0) begin : g_ftr
             longint fe = 0;          // 時刻 0 からの 48 MHz の縁の番号（スロット k の終わりは 12(k＋1)）
-            always @(posedge clk) begin
+            always @(posedge usys) begin
                 fe = dut.t0 ? 0 : fe + 1;
                 if (btr != 0 && dut.g_fab.fab.sclk_ce && dut.g_fab.fab.op_v &&
                     (dut.g_fab.fab.op_port == 4'd0 || dut.g_fab.fab.op_port == 4'd1 ||
@@ -167,7 +191,7 @@ module fc85_sim #(
     reg [2:0] ipl_d = 3'b111;
     reg vb_d = 1'b0;
     integer ne = 0;
-    always @(posedge clk) begin
+    always @(posedge usys) begin
         if (dut.tick) nticks = nticks + 1;
         ncyc = dut.t0 ? 0 : ncyc + 1;
         // HSYNC の始まり（この周期の 2CLK の縁で dot が 0 になる）の時刻
@@ -197,13 +221,14 @@ module fc85_sim #(
         if (vlog != 0 && dut.frame_end) $fdisplay(vlog, "frame %0d", dut.frames);
     end
 
-    always @(posedge clk) begin
+    always @(posedge usys) begin
         if (dut.frame_end) begin
             $display("F %0d C %08x L %0d K %0d W %0d S %0d B %0d P %06x  so %0d sc %0d sg %0d sr %0d sf %0d sv %0d vmax %0d",
                      dut.frames, dut.crc, dut.late, dut.cmds, dut.vwrites, dut.stalls, dut.berr, dut.pc,
                      so, sc, sg, sr, sf, sv, vmax);
             $display("    SDRAM：68000 %0d、描画の読出し %0d、書込み %0d、先読み %0d、busy %0d 周期", nc, ndr, ndw, npf,
                      nbusy);
+            if (XM != 0) $display("    外の記憶：X %0d Y %0d", dut.xm_fills, dut.xm_stops);
             nc = 0; ndr = 0; ndw = 0; npf = 0; nbusy = 0;
             if (dut.frames >= frames_max) $finish;
         end

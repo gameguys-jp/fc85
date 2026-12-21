@@ -101,9 +101,9 @@ FC85_SOURCES = FX68K + [
     "tests/fabric_hdl/fabric_pal.v", "hardware/fpga/common/fabric_fpga.v",
     "hardware/fpga/common/staging_fpga.v", "hardware/fpga/common/vram_bram.v",
     "hardware/fpga/common/msm5205.v", "hardware/fpga/common/adpcm_dac.v",
-    "hardware/fpga/common/temporal_fpga.v",
+    "hardware/fpga/common/temporal_fpga.v", "hardware/fpga/common/xcache.v", "hardware/fpga/common/xmem.v",
     "hardware/fpga/common/tmds_encoder.v", "hardware/fpga/tang20k/pll48.v",
-    "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/tang20k/fc85_hdmi.v"]
+    "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/common/fc85_core.v", "hardware/fpga/tang20k/fc85_hdmi.v"]
 # Gowin の DDR3 の IP（コントローラと PHY、1:4）。dir は Gowin の根からの道、files は add_file するもの、include は
 # 写すだけのもの、config はリポジトリの設定（IP の中に include される）。教育版 1.9.11.03 にもある
 DDR3_IP = {"dir": "IDE/ipcore/DDR3/data/ddr3_1_4code_hs",
@@ -113,10 +113,10 @@ DDR3_IP = {"dir": "IDE/ipcore/DDR3/data/ddr3_1_4code_hs",
                       "hardware/fpga/tang138k/ddr3_ip/DDR3_define.v",
                       "hardware/fpga/tang138k/ddr3_ip/ddr3_name.v"]}
 
-FC85_138K_SOURCES = ([s.replace("/tang20k/pll48.v", "/tang138k/pll48.v").replace("/tang20k/hdmi_fb.v",
-                                                                                 "/tang138k/hdmi_fb.v")
-                      for s in FC85_SOURCES] + ["hardware/fpga/common/hdmi_island.v",
-                                                "hardware/fpga/tang138k/fc85_138k.v"])
+FC85_138K_CORE = ([s.replace("/tang20k/pll48.v", "/tang138k/pll48.v").replace("/tang20k/hdmi_fb.v",
+                                                                              "/tang138k/hdmi_fb.v")
+                   for s in FC85_SOURCES if not s.endswith("/fc85_hdmi.v")] + ["hardware/fpga/common/hdmi_island.v"])
+FC85_138K_SOURCES = FC85_138K_CORE + ["hardware/fpga/tang138k/fc85_138k.v"]
 
 DESIGNS = {
     # HDMI に試験の絵を出す（720×480p）
@@ -185,6 +185,23 @@ DESIGNS = {
         "cst": "hardware/fpga/tang138k/hdmi.cst",
         "freq": 48,
         "freq_by": {"div5": 74.17},     # HDMI の画素クロック（hdmi_fb.v の CLKDIV）
+    },
+    # 138K の全部入りの Main RAM と Staging RAM を DDR3 に置く（記憶ごとのキャッシュで、外れたら 1 台の時計を止めて
+    # 待つ。DR-253、DR-254）。状態の行の後ろに X（入れた行）、Y（止めた周期）、Z（DDR3 の口の状態）
+    "fc85_ddr3_138k": {
+        "board": "tang138k",
+        "top": "fc85_ddr3_138k",
+        "sources": FC85_138K_CORE + ["hardware/fpga/common/afifo.v", "hardware/fpga/tang138k/pll_ddr3.v",
+                                     "hardware/fpga/tang138k/xm_ddr3.v", "hardware/fpga/tang138k/fc85_ddr3_138k.v"],
+        "data": FX68K_DATA,
+        "gen": GEN_TEMPORAL,
+        "roms": [ROM_BOOT, ROM_CHAR],
+        "cart": True,
+        "gowin_ip": [DDR3_IP],
+        "cst": ["hardware/fpga/tang138k/hdmi.cst", "hardware/fpga/tang138k/ddr3.cst"],
+        "sdc": "hardware/fpga/tang138k/fc85_ddr3.sdc",
+        "freq": 48,
+        "freq_by": {"div5": 74.17, "clk400": 400, "sysclk": 100},
     },
     # DDR3（1 GiB）の全体に書いて読み返すのを繰り返す。状態の行は PC から 1 バイト受けたときだけ返す（DR-252）
     "ddr3_test_138k": {
@@ -318,8 +335,9 @@ def gowin_ip(d, src, home=None):
 
 
 def join_files(rels, dst):
-    """板と設計の制約のファイルをつないで dst に書く（Gowin は CST を 1 つしか使わない）。dst か None を返す。"""
-    rels = [r for r in rels if r]
+    """板と設計の制約のファイルをつないで dst に書く（Gowin は CST を 1 つしか使わない）。dst か None を返す。
+    設計の制約は、ファイルの道の並びでもよい。"""
+    rels = [r for x in rels for r in (x if isinstance(x, list) else [x]) if r]
     if not rels:
         return None
     text = ""

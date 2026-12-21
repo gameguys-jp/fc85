@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // Tang Mega 138K Dock：50 MHz → 48 MHz（GW5A の PLL。比較 50 MHz、VCO 50×24＝1200 MHz、÷25）。48 MHz は fc85 の
-// 16 MHz のちょうど 3 倍。tang20k/pll48.v と同じ口（fc85_hdmi.v が使う。DR-250）。
+// 16 MHz のちょうど 3 倍。tang20k/pll48.v と同じ口（common/fc85_core.v が使う。DR-250）。
 `default_nettype none
 
 module pll48 (

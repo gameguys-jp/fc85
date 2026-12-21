@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // Tang Mega 138K Dock：fc85 の画面（video_fb.v）と音を HDMI の 1280×720p（74.1667 MHz、59.94 Hz、同期は正）に、
-// 縦横 3 倍（768×576、左上 256, 72）で出す。外は縁の色。tang20k/hdmi_fb.v と同じ口（fc85_hdmi.v が使う。
+// 縦横 3 倍（768×576、左上 256, 72）で出す。外は縁の色。tang20k/hdmi_fb.v と同じ口（common/fc85_core.v が使う。
 // DR-250）で、clk27 には板の 50 MHz が来る。クロックと出し方は hdmi_test.v と同じ（DR-249：50 MHz → PLL の
 // VCO 1112.5 MHz ÷3 → CLKDIV ÷5、OSER10 で TMDS、クロックの線は画素クロックをそのまま、ELVDS_OBUF）。
 // 画面の読出しは video_fb の 2 段（色番号 → そのラインのパレット）で、その後に 1 段受けてから符号器に入れるので、

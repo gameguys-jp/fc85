@@ -57,7 +57,7 @@ class Patches(unittest.TestCase):
 
     def test_designs_name_existing_files(self):
         for name, d in build.DESIGNS.items():
-            extra = [d[k] for k in ("cst", "sdc") if d.get(k)]
+            extra = [r for k in ("cst", "sdc") if d.get(k) for r in (d[k] if isinstance(d[k], list) else [d[k]])]
             config = [rel for ip in d.get("gowin_ip", []) for rel in ip.get("config", [])]
             for rel in d["sources"] + d.get("data", []) + extra + config:
                 self.assertTrue(os.path.isfile(os.path.join(build.ROOT, rel)), f"{name}: {rel}")

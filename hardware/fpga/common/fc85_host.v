@@ -70,6 +70,7 @@ module fc85_host #(
     output wire        bct_f1,
     output wire        bct_f0,
     output wire        bct_xwn,
+    output wire        stg_rd,     // CPU が Staging RAM を読んでいる（ADEC の STGN が Low で R/W が High。DR-254）
     input  wire [15:0] stg_q,
     input  wire        fab_rq0n,
     input  wire        fab_rq9n,
@@ -203,6 +204,7 @@ module fc85_host #(
     assign bct_f1 = f1;
     assign bct_f0 = f0;
     assign bct_xwn = xwn;
+    assign stg_rd = !stgn && rw;
 
     // ---------------------------------------------------------------- Main RAM の制御とリフレッシュ
     wire hs2, rfqn, rascn, r1n, r2n, wcln;

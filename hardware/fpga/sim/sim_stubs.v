@@ -3,7 +3,19 @@
 //   pll48：入力をそのまま 48 MHz として出す（模擬のクロックは 48 MHz で与える）。
 //   ODDR：D0 を立上りから、D1 を立下りから出す（sdram.v の SDRAM のクロック）。
 //   hdmi_fb：何もしない（画面は CRC で見る）。
+//   DCE：Gowin のクロックの止め口。CE を CLKIN が Low の間に取り（ここでは立下りで取る）、CLKOUT は CLKIN と
+//   取った CE の AND（fc85_core.v の XT。DR-254）。
 `default_nettype none
+
+module DCE (
+    input  wire CLKIN,
+    input  wire CE,
+    output wire CLKOUT
+);
+    reg ce_r = 1'b1;
+    always @(negedge CLKIN) ce_r <= CE;
+    assign CLKOUT = CLKIN & ce_r;
+endmodule
 
 module pll48 (
     input  wire clkin,
