@@ -5,16 +5,22 @@
   py hardware/fpga/build.py <設計>              組んで hardware/fpga/build/<設計>/<設計>.fs を作る
   py hardware/fpga/build.py <設計> --load       組んで SRAM に書く（電源を切ると消える）
   py hardware/fpga/build.py <設計> --flash      組んで内蔵の flash に書く
-  py hardware/fpga/build.py <設計> --synth      合成だけ（使う量を見る）
+  py hardware/fpga/build.py <設計> --synth      合成だけ（使う量を見る。Yosys）
 
 設計は DESIGNS の名前。ソースと読み込むデータ（.mem）は、外部のコードの直し（PATCHES）をかけて
 build/<設計>/src に写してから、そこで合成する。道具は環境変数 OSS_CAD_SUITE（OSS CAD Suite の根）の bin、
 なければ PATH から探す。Python 3 の標準ライブラリだけで書く。
+
+Tang Console 138K（GW5AST-138C）は、OSS CAD Suite が PLL を置けないので、Gowin EDA（教育版 1.9.11.03 以降）の
+gw_sh で組む（書くのは openFPGALoader）。Gowin EDA の根（IDE のあるフォルダ）を環境変数 GOWIN_HOME で示す（なければ
+PATH から探す）。作業のフォルダは build/<設計>/gowin。
 """
 import argparse
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -29,6 +35,18 @@ BOARDS = {
         "yosys_family": "gw2a",
         "cst": "hardware/fpga/tang20k/tang20k.cst",
         "loader": "tangnano20k",
+    },
+    # Tang Console 138K。組むのも書くのも Gowin EDA（上の説明）
+    "tang138k": {
+        "flow": "gowin",
+        "device": "GW5AST-LV138PG484AC1/I0",
+        "device_version": "C",
+        "family": "GW5AST-138C",
+        "yosys_family": "gw5a",
+        "cst": "hardware/fpga/tang138k/tang138k.cst",
+        # Gowin の programmer_cli（1.9.11.03 教育版）は Sipeed の書込み器（BL616）で止まるので、openFPGALoader で書く
+        # （書込み器の Interface 0 を WinUSB にしておく）
+        "loader": "tangconsole",
     },
 }
 
@@ -71,6 +89,15 @@ DESIGNS = {
         "top": "hdmi_test",
         "sources": ["hardware/fpga/common/tmds_encoder.v", "hardware/fpga/common/uart_tx.v",
                     "hardware/fpga/common/status_uart.v", "hardware/fpga/tang20k/hdmi_test.v"],
+    },
+    # 同じ絵を Tang Console 138K で。状態の行は PC から 1 バイト受けたときだけ返す
+    "hdmi_test_138k": {
+        "board": "tang138k",
+        "top": "hdmi_test",
+        "sources": ["hardware/fpga/common/tmds_encoder.v", "hardware/fpga/common/uart_tx.v",
+                    "hardware/fpga/common/uart_rx.v", "hardware/fpga/common/status_uart.v",
+                    "hardware/fpga/tang138k/hdmi_test.v"],
+        "freq": 74.17,                  # 720p（hdmi_test.v の MODE720）。480p にしたら 27
     },
     # 中の SDRAM を書いて読み返す
     "sdram_test": {
@@ -201,9 +228,33 @@ def env():
     return e
 
 
-def run(args, log, cwd):
+def gowin_tool(name):
+    """Gowin EDA の道具（GOWIN_HOME の IDE/bin か Programmer/bin、なければ PATH）。"""
+    root = os.environ.get("GOWIN_HOME")
+    if root:
+        for sub in ("IDE", "Programmer"):
+            for ext in (".exe", ""):
+                p = os.path.join(root, sub, "bin", name + ext)
+                if os.path.isfile(p):
+                    return p
+    p = shutil.which(name)
+    if not p:
+        raise BuildError(f"{name} がない（Gowin EDA を入れて GOWIN_HOME か PATH で示す）")
+    return p
+
+
+def gowin_env():
+    """Gowin の道具の環境。Gowin の道具の中の Python（programmer_cli など）は PYTHONIOENCODING の
+    'utf-8:surrogateescape' を読めずに止まるので、Python の変数を外す。"""
+    e = dict(os.environ)
+    for k in ("PYTHONIOENCODING", "PYTHONUTF8", "PYTHONHOME", "PYTHONPATH"):
+        e.pop(k, None)
+    return e
+
+
+def run(args, log, cwd, e=None):
     with open(log, "w", encoding="utf-8", errors="replace") as f:
-        r = subprocess.run(args, stdout=f, stderr=subprocess.STDOUT, env=env(), cwd=cwd)
+        r = subprocess.run(args, stdout=f, stderr=subprocess.STDOUT, env=e or env(), cwd=cwd)
     if r.returncode != 0:
         with open(log, encoding="utf-8", errors="replace") as f:
             tail = f.read()[-3000:]
@@ -271,9 +322,9 @@ def roms(name, cart=None):
     return d.get("roms", []) + ([cart_rom(cart)] if cart else [])
 
 
-def synth(name, cart=None):
+def prepare(name, cart=None):
+    """ソース・データ・ROM を build/<設計>/src に置く。(作業のフォルダ, src, ソースの名前, top の parameter)。"""
     d = DESIGNS[name]
-    b = BOARDS[d["board"]]
     work = os.path.join(BUILD, name)
     src = os.path.join(work, "src")
     if os.path.isdir(src):
@@ -281,7 +332,14 @@ def synth(name, cart=None):
     names = stage(d["sources"], src)
     stage(d.get("data", []), src)
     make_gen(name, src)
-    params =[p for p in (make_rom(r, src) for r in roms(name, cart)) if p] + d.get("params", [])
+    params = [p for p in (make_rom(r, src) for r in roms(name, cart)) if p] + d.get("params", [])
+    return work, src, names, params
+
+
+def synth(name, cart=None):
+    d = DESIGNS[name]
+    b = BOARDS[d["board"]]
+    work, src, names, params = prepare(name, cart)
     out = os.path.join(work, name)
     # SystemVerilog の外部のコード（.sv）は slang で、自作の .v は Yosys の読込みで読む（Gowin の部品を
     # 黒箱のまま置けるのは Yosys の読込みだけ）。.v は .sv の部品を使ってよいので、.sv を先に読む
@@ -315,6 +373,68 @@ def place(name, out):
     return out + ".fs"
 
 
+def gowin_build(name, cart=None):
+    """Gowin EDA の gw_sh で合成から書込みのファイルまで組む。build/<設計>/<設計> を返す（.fs はその隣）。"""
+    d = DESIGNS[name]
+    b = BOARDS[d["board"]]
+    work, src, names, params = prepare(name, cart)
+    if params:
+        raise BuildError("Gowin の道では top の parameter をまだ渡せない")
+    proj = os.path.join(work, "gowin")
+    if os.path.isdir(proj):
+        def writable(fn, path, _exc):    # Gowin は書込みのファイルを読取り専用で作る
+            os.chmod(path, stat.S_IWRITE)
+            fn(path)
+        shutil.rmtree(proj, onerror=writable)
+    os.makedirs(proj)
+
+    def fwd(p):
+        return p.replace("\\", "/")
+
+    lines = [f"set_device -device_version {b['device_version']} {b['device']}"]
+    lines += [f"add_file {fwd(os.path.join(src, n))}" for n in names]
+    lines += [f"add_file {fwd(os.path.join(ROOT, b['cst']))}",
+              f"set_option -top_module {d['top']}",
+              f"set_option -output_base_name {name}",
+              "set_option -verilog_std sysv2017",
+              f"set_option -include_path {fwd(src)}",
+              "set_option -gen_text_timing_rpt 1",
+              "run all"]
+    with open(os.path.join(proj, "build.tcl"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    out = os.path.join(work, name)
+    run([gowin_tool("gw_sh"), "build.tcl"], out + "-gowin.log", proj, gowin_env())
+    fs = os.path.join(proj, "impl", "pnr", name + ".fs")
+    if not os.path.isfile(fs):
+        raise BuildError(f"{fs} ができなかった（{out}-gowin.log）")
+    if os.path.isfile(out + ".fs"):
+        os.chmod(out + ".fs", stat.S_IWRITE)
+    shutil.copyfile(fs, out + ".fs")
+    return out
+
+
+def gowin_report(out):
+    """Gowin の配置配線の報告から、使った量の行と、クロックごとの最高の周波数を返す。"""
+    pnr = os.path.join(os.path.dirname(out), "gowin", "impl", "pnr")
+    name = os.path.basename(out)
+    use, fmax = {}, {}
+    p = os.path.join(pnr, name + ".rpt.txt")
+    if os.path.isfile(p):
+        with open(p, encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                m = re.match(r"\s*(Logic|Register|BSRAM|SSRAM|DSP|PLL|I/O Port)\s*\|\s*(\S+)", ln)
+                if m and m.group(1) not in use:
+                    use[m.group(1)] = m.group(2)
+    for fn in os.listdir(pnr) if os.path.isdir(pnr) else []:
+        if fn.startswith(name) and fn.endswith(".tr"):
+            with open(os.path.join(pnr, fn), encoding="utf-8", errors="replace") as f:
+                for ln in f:
+                    m = re.match(r"\s*\d+\s+(\S+)\s+[\d.]+\(MHz\)\s+([\d.]+)\(MHz\)", ln)
+                    if m and m.group(1) not in fmax:
+                        fmax[m.group(1)] = float(m.group(2))
+    return use, fmax
+
+
 def report(out):
     """配置配線の報告から、使った量と、クロックごとの最高の周波数を返す。"""
     p = out + "-report.json"
@@ -336,14 +456,22 @@ def main(argv=None):
     g.add_argument("--synth", action="store_true", help="合成だけ")
     ap.add_argument("--cart", help="カートリッジのイメージ（fc85_hdmi。ブロック RAM に置く）")
     a = ap.parse_args(argv)
+    b = BOARDS[DESIGNS[a.design]["board"]]
+    gowin = b.get("flow") == "gowin"
     try:
-        out = synth(a.design, a.cart)
+        if a.synth or not gowin:
+            out = synth(a.design, a.cart)
         if a.synth:
             with open(out + "-stat.txt", encoding="utf-8", errors="replace") as f:
                 print(f.read())
             return 0
-        fs = place(a.design, out)
-        use, fmax = report(out) or ({}, {})
+        if gowin:
+            out = gowin_build(a.design, a.cart)
+            fs = out + ".fs"
+            use, fmax = gowin_report(out)
+        else:
+            fs = place(a.design, out)
+            use, fmax = report(out) or ({}, {})
         print(fs)
         print("使った量：" + "、".join(f"{k} {v}" for k, v in use.items()))
         print("最高の周波数（MHz）：" + "、".join(f"{k} {v}" for k, v in fmax.items()))
@@ -351,8 +479,9 @@ def main(argv=None):
         slow = [k for k, v in fmax.items() if want and v < want]
         if slow:
             raise BuildError(f"目標の {want} MHz に届かないクロックがある：{'、'.join(slow)}（書き込まない）")
+        if a.flash and gowin:
+            raise BuildError("138K の flash への書込みはまだ用意していない（SRAM で確かめてから）")
         if a.load or a.flash:
-            b = BOARDS[DESIGNS[a.design]["board"]]
             args = [tool("openFPGALoader"), "-b", b["loader"]] + (["-f"] if a.flash else []) + [fs]
             r = subprocess.run(args, env=env())
             if r.returncode != 0:

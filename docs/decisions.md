@@ -2486,3 +2486,13 @@
 | 理由 | FPGA の ACRTC は段階を tick の後の周期で進めるので、ピンの値が出る周期がエミュレータの時刻より遅れる。同期化を FF のまま縁ごとに進めると、その遅れを FF の側で吸収する工夫が要り、エミュレータとの一致を保ちにくい。取る側の値を線の時刻から求める形なら、エミュレータの模型と式が 1 対 1 になる。擬似乱数を使う時刻が前もって分かるので、64 bit の掛け算を 1 周期でする必要がない |
 | 却下した案 | 部品ごとの回路（74LS175、74S32、ABR の PAL）を 16 MHz で組む：実機の時間（tDAKS、tDDTZL など）を 48 MHz の周期に丸めることになり、判定点の前後でエミュレータと食い違う。判定点の一致を常に新しい値にする：まれだが一致の時刻は周期的に来るので、長く回すとエミュレータと食い違う。擬似乱数の値を表にする：縁の時刻を混ぜるので周期ごとに値が変わり、表にならない |
 | 影響 | hardware/fpga/common/acrtc_bridge.v・acrtc_bridge_tb.v・acrtc_cpu.v・acrtc_cpu_tb.v・acrtc.v・acrtc_draw.v、hardware/fpga/tang20k/fc85_hdmi.v、hardware/fpga/build.py・sim.py・test_build.py、hardware/fpga/sim/fc85_sim.sv・fabtest.s、emulator/crates/board/tests/hostbus_trace.rs、docs/impl/fpga.md |
+
+## DR-249　Tang Console 138K は Gowin EDA の gw_sh で組み、openFPGALoader で書き、HDMI の試験の絵を 720p で出す
+
+| 項目 | 内容 |
+|---|---|
+| 日付 | 2026-12-21 |
+| 決定 | エージェントが決めた（段 1 の 138K。要見直し）[P]。(1) 138K（GW5AST-LV138PG484AC1/I0、C 版）の設計は、`build.py` から Gowin EDA（教育版 1.9.11.03）の `gw_sh` で組む。板の定義に `flow: gowin` を持たせ、作業のフォルダは `build/<設計>/gowin`、道具の場所は環境変数 `GOWIN_HOME`。Gowin の道具は頭の parameter を外から変えられないので、parameter のある設計は止める（包む top を書く）。(2) 書込みは 20K と同じ openFPGALoader（`-b tangconsole`）で、SRAM だけ。flash への書込みは用意しない。(3) 試験の絵 `hdmi_test_138k`（`tang138k/hdmi_test.v`）は 1280×720p（CEA-861 の 4 番の 59.94 Hz の版）で出す。50 MHz の水晶 → PLL（50 MHz × 22.25 ＝ VCO 1112.5 MHz、÷3 ＝ 370.83 MHz）→ CLKDIV ÷5 で画素クロック 74.1667 MHz。TMDS のクロックの線には画素クロックをそのまま出す。480p の作りは parameter `MODE720` で残す。(4) 状態の行は、PC から 1 バイト受けたときだけ返す（`common/uart_rx.v`。OI-145 の疑いを避ける） |
+| 理由 | OSS CAD Suite の Apicula（0.37.dev29）は GW5AST-138C に PLL を置けない（nextpnr が PLL の場所を見つけない）。Gowin の programmer_cli は Sipeed の書込み器（BL616）で、チップを読む段で 3 回とも止まった。openFPGALoader は書込み器の Interface 0 が WinUSB なら読めて、書けた。480p では、FPGA の中は正しく回った（PLL の引込み、画素クロック 27,000,000 Hz、毎秒 60 フレーム）が、キャプチャ機が信号を見つけなかった。画素クロックを PLL の別の出口から取る作りと、CLKDIV で割る作りの両方で同じだった。Tang Console で HDMI が映っている例（snestang、nestang、Sipeed の 138K の例）はどれも 720p で、720p にしたら映った（状態の行で画素クロック 74,166,667 Hz、毎秒 60 フレーム）。74.25 MHz ちょうどは、比較の周波数の範囲（19〜81.25 MHz）の中では出力の分周にも端数が要る。掛け算の側の端数だけなら差は 0.01% |
+| 却下した案 | Apicula で PLL を使わずに組む：HDMI の 5 倍のクロックが作れない。programmer_cli を使い続ける：止まると板の電源から入れ直すことになる。74.25 MHz ちょうど（MDIV と ODIV の両方に端数）：揺れの元を 2 つにする。480p のまま原因を探す：映る形が先に要る。480p が映らない理由（キャプチャ機が 480p の DVI を受けないのか、138K の出し方か）は分けていない [V] |
+| 影響 | hardware/fpga/build.py、hardware/fpga/tang138k/（tang138k.cst、hdmi_test.v）、hardware/fpga/common/uart_rx.v、docs/impl/fpga.md、LOG-109 |
