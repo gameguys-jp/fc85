@@ -140,8 +140,12 @@ module xmem #(
     wire f_way = ec ? s_way : m_way;
     wire pf_go = PF != 0 && nxt_in && !f_have;
 
+    // 止めた周期は 1 周期遅れて数える（go を数えの足し算の桁上げに入れない。2 台の版で、1 台の番地から go を
+    // 経て数えに入る道が 48 MHz に届かなかった。LOG-117）
+    reg stop_d = 1'b0;
     always @(posedge clk) begin
-        if (!go) n_stop <= n_stop + 32'd1;
+        stop_d <= !go;
+        if (stop_d) n_stop <= n_stop + 32'd1;
         case (st)
             E_IDLE: begin
                 if (!m_empty) begin

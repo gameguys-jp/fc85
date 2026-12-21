@@ -103,7 +103,8 @@ FC85_SOURCES = FX68K + [
     "hardware/fpga/common/msm5205.v", "hardware/fpga/common/adpcm_dac.v",
     "hardware/fpga/common/temporal_fpga.v", "hardware/fpga/common/xcache.v", "hardware/fpga/common/xmem.v",
     "hardware/fpga/common/tmds_encoder.v", "hardware/fpga/tang20k/pll48.v",
-    "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/common/fc85_core.v", "hardware/fpga/tang20k/fc85_hdmi.v"]
+    "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/common/fc85_unit.v", "hardware/fpga/common/fc85_core.v",
+    "hardware/fpga/tang20k/fc85_hdmi.v"]
 # Gowin の DDR3 の IP（コントローラと PHY、1:4）。dir は Gowin の根からの道、files は add_file するもの、include は
 # 写すだけのもの、config はリポジトリの設定（IP の中に include される）。教育版 1.9.11.03 にもある
 DDR3_IP = {"dir": "IDE/ipcore/DDR3/data/ddr3_1_4code_hs",
@@ -200,6 +201,24 @@ DESIGNS = {
         "gowin_ip": [DDR3_IP],
         "cst": ["hardware/fpga/tang138k/hdmi.cst", "hardware/fpga/tang138k/ddr3.cst"],
         "sdc": "hardware/fpga/tang138k/fc85_ddr3.sdc",
+        "freq": 48,
+        "freq_by": {"div5": 74.17, "clk400": 400, "sysclk": 100},
+    },
+    # fc85 の 2 台（common/fc85_twin.v）。2 台の Main RAM と Staging RAM を 1 つの DDR3 に置き、ROM は 2 台で 1 つ。
+    # 画面は左右に並べ、音は足す。状態の行は 2 台ぶん（DR-255）
+    "fc85_twin_138k": {
+        "board": "tang138k",
+        "top": "fc85_twin_138k",
+        "sources": FC85_138K_CORE + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
+                                     "hardware/fpga/common/afifo.v", "hardware/fpga/tang138k/pll_ddr3.v",
+                                     "hardware/fpga/tang138k/xm_ddr3.v", "hardware/fpga/tang138k/fc85_twin_138k.v"],
+        "data": FX68K_DATA,
+        "gen": GEN_TEMPORAL,
+        "roms": [ROM_BOOT, ROM_CHAR],
+        "cart": True,
+        "gowin_ip": [DDR3_IP],
+        "cst": ["hardware/fpga/tang138k/hdmi.cst", "hardware/fpga/tang138k/ddr3.cst"],
+        "sdc": "hardware/fpga/tang138k/fc85_twin.sdc",
         "freq": 48,
         "freq_by": {"div5": 74.17, "clk400": 400, "sysclk": 100},
     },
@@ -544,6 +563,79 @@ def flat_proms(src):
         f.write(text)
 
 
+def dpb_inits(bits):
+    """16 Kbit の中身（整数。bit 0 が番地 0 の下位）を、DPB の INIT_RAM_00〜3F の parameter の文字列にする。"""
+    return ", ".join(f".INIT_RAM_{k:02X}(256'h{(bits >> (256 * k)) & ((1 << 256) - 1):064X})" for k in range(64))
+
+
+def rom_share_dpb(boot, char):
+    """2 台で分ける ROM（common/rom_share.v と同じ口）を、Gowin の 2 口のブロック RAM（DPB。読むだけ、bypass で
+    番地を取った縁の次に値）を直に置く形で書く。boot は Boot ROM の語（2^n 語、1,024 語以上）、char は文字 ROM の
+    byte（32,768）。DPB は 1 つ 16 Kbit で、Boot ROM は 16 bit 幅で 1,024 語、文字 ROM は 8 bit 幅で 2,048 byte ずつ。
+    出口は、番地を取った縁で覚えた DPB の番号で選ぶ。"""
+    aw = (len(boot) - 1).bit_length()
+    if len(boot) != 1 << aw or aw < 10 or len(char) != 32768:
+        raise BuildError(f"共有の ROM の大きさが合わない（Boot ROM {len(boot)} 語、文字 ROM {len(char)} byte）")
+    nb, sw = 1 << (aw - 10), aw - 10
+    out = ["// SPDX-License-Identifier: CERN-OHL-P-2.0",
+           "// build.py の gowin_rom_share が書いた（元は common/rom_share.v。Gowin の合成は 2 つの時計で読む ROM を",
+           "// 2 つに写したので、2 口のブロック RAM（DPB）を直に置く。DR-255）",
+           "`default_nettype none", "",
+           "module rom_share #(", f"    parameter integer ROM_AW = {aw},",
+           '    parameter ROM_HEX = "boot_rom.hex",', '    parameter CROM_HEX = "char_rom.hex"', ") (",
+           "    input  wire              clka,", "    input  wire [ROM_AW-1:0] ra,", "    output wire [15:0]       rqa,",
+           "    input  wire [14:0]       ca,", "    output wire [7:0]        cqa,",
+           "    input  wire              clkb,", "    input  wire [ROM_AW-1:0] rb,", "    output wire [15:0]       rqb,",
+           "    input  wire [14:0]       cb,", "    output wire [7:0]        cqb", ");",
+           f"    wire [{16 * nb - 1}:0] boa, bob;", "    wire [127:0] coa, cob;",
+           "    reg [3:0] ta = 0, tb = 0;"]
+    if sw:
+        out += [f"    reg [{sw - 1}:0] sa = 0, sb = 0;",
+                f"    always @(posedge clka) begin sa <= ra[{aw - 1}:10]; ta <= ca[14:11]; end",
+                f"    always @(posedge clkb) begin sb <= rb[{aw - 1}:10]; tb <= cb[14:11]; end",
+                "    assign rqa = boa[16 * sa +: 16];", "    assign rqb = bob[16 * sb +: 16];"]
+    else:
+        out += ["    always @(posedge clka) ta <= ca[14:11];", "    always @(posedge clkb) tb <= cb[14:11];",
+                "    assign rqa = boa;", "    assign rqb = bob;"]
+    out += ["    assign cqa = coa[8 * ta +: 8];", "    assign cqb = cob[8 * tb +: 8];"]
+    common = (".BLKSELA(3'b000), .BLKSELB(3'b000), .WREA(1'b0), .WREB(1'b0), .CLKA(clka), .CLKB(clkb), "
+              ".CEA(1'b1), .CEB(1'b1), .OCEA(1'b1), .OCEB(1'b1), .RESETA(1'b0), .RESETB(1'b0)")
+
+    def dpb(name, width, bits, doa, dob, ada, adb, di):
+        return [f"    DPB #(.READ_MODE0(1'b0), .READ_MODE1(1'b0), .WRITE_MODE0(2'b00), .WRITE_MODE1(2'b00), "
+                f".BIT_WIDTH_0({width}), .BIT_WIDTH_1({width}), .BLK_SEL_0(3'b000), .BLK_SEL_1(3'b000), "
+                f'.RESET_MODE("SYNC"), {dpb_inits(bits)}) {name} (',
+                f"        .DOA({doa}), .DOB({dob}), .DIA({di}), .DIB({di}), .ADA({ada}), .ADB({adb}), {common});"]
+
+    for i in range(nb):
+        bits = sum(w << (16 * j) for j, w in enumerate(boot[1024 * i:1024 * (i + 1)]))
+        out += dpb(f"b{i}", 16, bits, f"boa[{16 * i + 15}:{16 * i}]", f"bob[{16 * i + 15}:{16 * i}]",
+                   "{ra[9:0], 4'b0000}", "{rb[9:0], 4'b0000}", "16'd0")
+    for i in range(16):
+        bits = sum(b << (8 * j) for j, b in enumerate(char[2048 * i:2048 * (i + 1)]))
+        # 8 bit 幅の DIA・DOA は下位の 8 bit を使う
+        out += [f"    wire [7:0] coa{i}_h, cob{i}_h;"]
+        out += dpb(f"c{i}", 8, bits, f"{{coa{i}_h, coa[{8 * i + 7}:{8 * i}]}}", f"{{cob{i}_h, cob[{8 * i + 7}:{8 * i}]}}",
+                   "{ca[10:0], 3'b000}", "{cb[10:0], 3'b000}", "16'd0")
+    out += ["endmodule", "", "`default_nettype wire", ""]
+    return "\n".join(out)
+
+
+def gowin_rom_share(src):
+    """写しの rom_share.v があれば、src の boot_rom.hex と char_rom.hex から、DPB を直に置く形（rom_share_dpb）に
+    書き換える（DR-255）。"""
+    p = os.path.join(src, "rom_share.v")
+    if not os.path.isfile(p):
+        return
+
+    def read(fn):
+        with open(os.path.join(src, fn), encoding="ascii") as f:
+            return [int(x, 16) for x in f.read().split()]
+
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(rom_share_dpb(read("boot_rom.hex"), read("char_rom.hex")))
+
+
 def gowin_build(name, cart=None):
     """Gowin EDA の gw_sh で合成から書込みのファイルまで組む。build/<設計>/<設計> を返す（.fs はその隣）。"""
     d = DESIGNS[name]
@@ -552,6 +644,7 @@ def gowin_build(name, cart=None):
     if params:
         set_top_params(src, names, d["top"], params)
     flat_proms(src)
+    gowin_rom_share(src)
     names = gowin_ip(d, src) + names
     proj = os.path.join(work, "gowin")
     if os.path.isdir(proj):
@@ -580,8 +673,9 @@ def gowin_build(name, cart=None):
               # 記憶を消す initial の for（65,536 語まで）が、既定の 2,000 回で止まらないように
               "set_option -looplimit 100000",
               f"set_option -include_path {fwd(src)}",
-              "set_option -gen_text_timing_rpt 1",
-              "run all"]
+              "set_option -gen_text_timing_rpt 1"]
+    lines += [f"set_option {o}" for o in d.get("gowin_options", [])]
+    lines += ["run all"]
     with open(os.path.join(proj, "build.tcl"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     out = os.path.join(work, name)

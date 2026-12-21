@@ -93,6 +93,21 @@ class Gowin(unittest.TestCase):
             with self.assertRaises(build.BuildError):
                 build.gowin_ip({"gowin_ip": [ip]}, src, home)
 
+    def test_rom_share_dpb_places_words_from_bit_0(self):
+        # 2 台で分ける ROM（DR-255）：INIT_RAM_00 の下位の桁が番地 0。Boot ROM は 1,024 語ずつ、文字 ROM は
+        # 2,048 byte ずつ DPB に入る
+        boot = list(range(2048))
+        char = [i & 0xFF for i in range(32768)]
+        v = build.rom_share_dpb(boot, char)
+        self.assertEqual(v.count("    DPB #("), 2 + 16)
+        b1 = v[v.index(") b1 ("):]
+        self.assertIn("INIT_RAM_00(256'h" + "".join(f"{w:04X}" for w in range(1024 + 15, 1024 - 1, -1)) + ")",
+                      v[:v.index(") b1 (")].rsplit("DPB #(", 1)[1])
+        self.assertIn("boa[31:16]", b1[:200])
+        self.assertIn("INIT_RAM_00(256'h" + "".join(f"{b:02X}" for b in range(31, -1, -1)) + ")", v)
+        with self.assertRaises(build.BuildError):
+            build.rom_share_dpb(boot[:1000], char)
+
 
 class Roms(unittest.TestCase):
     def test_boot_rom_is_cut_to_used_power_of_two(self):

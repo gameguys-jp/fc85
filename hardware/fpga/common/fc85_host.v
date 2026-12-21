@@ -20,6 +20,9 @@
 //   （CPU の読出しのラッチ）を取る。SDRAM は使わない。文字 ROM の調停（CRA）には Data Fabric の RQ0N・RQ9N・OPW を
 //   入れ、FD のラッチの /OE（FDOEN）を出す。port 9 には、MS の間 Fabric の PA で読んだ文字 ROM の値（crom_fq）と、
 //   それを FD の上位の線に出す許可（RBOEN）を出す。STG_EXT が 0 なら、それらの入力は使わない。
+// - ROM_EXT が 1 なら、Boot ROM と文字 ROM の中身を外に置く（2 台で 1 つを分ける。common/rom_share.v）。番地
+//   （rom_xa・crom_xa）を出し、その縁で外の ROM が取った値（rom_xq・crom_xq）を次の周期に受ける。中に置くときと
+//   同じ時刻になる。
 `default_nettype none
 
 module fc85_host #(
@@ -28,7 +31,8 @@ module fc85_host #(
     parameter CROM_HEX = "char_rom.hex",
     parameter integer CART_AW = 0,
     parameter CART_HEX = "cart_rom.hex",
-    parameter integer STG_EXT = 0
+    parameter integer STG_EXT = 0,
+    parameter integer ROM_EXT = 0
 ) (
     input  wire        clk,        // 48 MHz
     input  wire        por,        // 電源投入のリセット（High の間）
@@ -79,6 +83,11 @@ module fc85_host #(
     output wire        cra_fdoen,
     output wire        cra_rboen,  // 文字 ROM の値を FD の上位の線に出す（74LS245。port 9）
     output wire [7:0]  crom_fq,    // 文字 ROM の出力（MS の間は Fabric の番地）
+    // 外の ROM（ROM_EXT＝1 のとき）
+    output wire [ROM_AW-1:0] rom_xa,
+    input  wire [15:0]       rom_xq,
+    output wire [14:0]       crom_xa,
+    input  wire [7:0]        crom_xq,
     // 観察
     output wire        dtackn,
     output wire        berrn,
@@ -231,27 +240,41 @@ module fc85_host #(
 
     // ---------------------------------------------------------------- 記憶の中身
     // Boot ROM（語）。2^ROM_AW 語より先は FFFF
-    reg [15:0] rom [0:(1 << ROM_AW) - 1];
-    initial $readmemh(ROM_HEX, rom);
-    reg [15:0] rom_raw = 16'hFFFF;
+    wire [15:0] rom_raw;
     reg rom_hi = 1'b0;
-    always @(posedge clk) begin
-        rom_raw <= rom[a[ROM_AW:1]];
-        rom_hi <= |(a[15:1] >> ROM_AW);
-    end
+    always @(posedge clk) rom_hi <= |(a[15:1] >> ROM_AW);
     wire [15:0] rom_q = rom_hi ? 16'hFFFF : rom_raw;
 
     // 文字 ROM（バイト。上位レーン。下位レーンは 74LS244 が FF を出す）。番地は 74S157 で、MS が High なら Fabric の
     // PA14–PA0、Low なら CPU の A15–A1。CPU の側は 74LS373（CLE が High の間は通し、Low で閉じる）を通す
     // （staging.md §04）
-    reg [7:0] crom [0:32767];
-    initial $readmemh(CROM_HEX, crom);
-    reg [7:0] crom_q = 8'hFF, crom_l = 8'hFF;
+    wire [7:0] crom_q;
+    reg [7:0] crom_l = 8'hFF;
     wire [14:0] crom_a = (STG_EXT != 0 && cra_ms) ? fab_pa : a[15:1];
-    always @(posedge clk) begin
-        crom_q <= crom[crom_a];
-        if (cra_cle) crom_l <= crom_q;
-    end
+    always @(posedge clk) if (cra_cle) crom_l <= crom_q;
+    generate
+        if (ROM_EXT != 0) begin : g_xrom
+            assign rom_xa = a[ROM_AW:1];
+            assign rom_raw = rom_xq;
+            assign crom_xa = crom_a;
+            assign crom_q = crom_xq;
+        end else begin : g_rom
+            reg [15:0] rom [0:(1 << ROM_AW) - 1];
+            initial $readmemh(ROM_HEX, rom);
+            reg [15:0] raw = 16'hFFFF;
+            reg [7:0] crom [0:32767];
+            initial $readmemh(CROM_HEX, crom);
+            reg [7:0] cq = 8'hFF;
+            always @(posedge clk) begin
+                raw <= rom[a[ROM_AW:1]];
+                cq <= crom[crom_a];
+            end
+            assign rom_raw = raw;
+            assign crom_q = cq;
+            assign rom_xa = {ROM_AW{1'b0}};
+            assign crom_xa = 15'd0;
+        end
+    endgenerate
     wire [7:0] crom_cpu = cra_cle ? crom_q : crom_l;
     assign crom_fq = crom_q;
 

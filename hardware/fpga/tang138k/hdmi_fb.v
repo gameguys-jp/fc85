@@ -7,10 +7,13 @@
 // 同期と表示の印は 3 周期遅らせる。3 倍の拡大は割り算をせず、画面の左上から数える。
 // HDMI_AUDIO が 1 なら HDMI にして音を載せる（common/hdmi_island.v）。音の標本は 48 MHz の側で a_l・a_r を置いてから
 // a_tog を返すので、こちらで a_tog の変わり目を同期化して取る。
+// TWIN が 1 なら、2 台の画面を縦横 2 倍（512×384）で左右に並べる（左上 64, 168 と 704, 168。DR-255）。2 台目の画面
+// の緩衝にも同じ rx・ry・rp_line を渡し、その色番号をそのまま 2 台目のパレットの番地にして、値を rp_rgb_b で受ける。
 `default_nettype none
 
 module hdmi_fb #(
-    parameter integer HDMI_AUDIO = 1
+    parameter integer HDMI_AUDIO = 1,
+    parameter integer TWIN = 0
 ) (
     input  wire        clk27,           // 板の水晶（138K は 50 MHz）
     output wire        clk_px,
@@ -21,6 +24,7 @@ module hdmi_fb #(
     output wire [7:0]  rp_line,
     output wire [3:0]  rp_idx,
     input  wire [11:0] rp_rgb,
+    input  wire [11:0] rp_rgb_b,        // 2 台目のパレットの値（TWIN）
     input  wire [11:0] border,
     input  wire        a_tog,           // 音の標本（48 kHz。変わるたびに 1 つ）
     input  wire [15:0] a_l,
@@ -60,8 +64,11 @@ module hdmi_fb #(
     wire rst = rst_cnt != 0;
     always @(posedge clk_px) if (!lock) rst_cnt <= 4'd15; else if (rst) rst_cnt <= rst_cnt - 4'd1;
 
-    // 1280×720p：横 1280+110+40+220＝1650、縦 720+5+5+20＝750、同期は正
-    localparam [10:0] HT = 11'd1649, VT = 11'd749, X0 = 11'd256, Y0 = 11'd72;
+    // 1280×720p：横 1280+110+40+220＝1650、縦 720+5+5+20＝750、同期は正。SC は拡大の倍率、X0・X1・Y0 は画面の左上
+    localparam [10:0] HT = 11'd1649, VT = 11'd749;
+    localparam [1:0] SC = TWIN != 0 ? 2'd2 : 2'd3;
+    localparam [10:0] X0 = TWIN != 0 ? 11'd64 : 11'd256, X1 = 11'd704, Y0 = TWIN != 0 ? 11'd168 : 11'd72;
+    localparam [10:0] WD = 11'd256 * SC, HG = 11'd192 * SC;
     reg [10:0] hx = 0, vy = 0;
     wire [10:0] vy_next = (vy == VT) ? 11'd0 : vy + 11'd1;
     always @(posedge clk_px) begin
@@ -78,15 +85,17 @@ module hdmi_fb #(
     wire de0 = hx < 11'd1280 && vy < 11'd720;
     wire hs0 = hx >= 11'd1390 && hx < 11'd1430;
     wire vs0 = vy >= 11'd725 && vy < 11'd730;
-    wire in0 = hx >= X0 && hx < X0 + 11'd768 && vy >= Y0 && vy < Y0 + 11'd576;
+    wire in0 = hx >= X0 && hx < X0 + WD && vy >= Y0 && vy < Y0 + HG;
+    wire in1 = TWIN != 0 && hx >= X1 && hx < X1 + WD && vy >= Y0 && vy < Y0 + HG;
 
-    // 3 倍：画面の左上（X0, Y0）で 0 にし、3 画素・3 ラインごとに 1 進める（画面の外では印 in0 が隠す）
+    // SC 倍：画面の左上（X0, Y0。TWIN なら X1 も）で 0 にし、SC 画素・SC ラインごとに 1 進める（画面の外では印
+    // in0・in1 が隠す）
     reg [7:0] rxc = 0, ryc = 0;
     reg [1:0] hsub = 0, vsub = 0;
     always @(posedge clk_px) begin
-        if (hx == X0 - 11'd1) begin
+        if (hx == X0 - 11'd1 || (TWIN != 0 && hx == X1 - 11'd1)) begin
             rxc <= 0; hsub <= 0;
-        end else if (hsub == 2'd2) begin
+        end else if (hsub == SC - 2'd1) begin
             rxc <= rxc + 8'd1; hsub <= 0;
         end else begin
             hsub <= hsub + 2'd1;
@@ -94,7 +103,7 @@ module hdmi_fb #(
         if (hx == HT) begin
             if (vy_next == Y0) begin
                 ryc <= 0; vsub <= 0;
-            end else if (vsub == 2'd2) begin
+            end else if (vsub == SC - 2'd1) begin
                 ryc <= ryc + 8'd1; vsub <= 0;
             end else begin
                 vsub <= vsub + 2'd1;
@@ -105,19 +114,20 @@ module hdmi_fb #(
     assign ry = ryc;
 
     reg [7:0] ry1 = 0;
-    reg [2:0] de_d = 0, hs_d = 0, vs_d = 0, in_d = 0;
+    reg [2:0] de_d = 0, hs_d = 0, vs_d = 0, in_d = 0, in1_d = 0;
     always @(posedge clk_px) begin
         ry1 <= ry;
         de_d <= {de_d[1:0], de0};
         hs_d <= {hs_d[1:0], hs0};
         vs_d <= {vs_d[1:0], vs0};
         in_d <= {in_d[1:0], in0};
+        in1_d <= {in1_d[1:0], in1};
     end
     assign rp_line = ry1;
     assign rp_idx = r_idx;
     // パレットの値（rx を出してから 2 周期後）を 1 段受ける
     reg [11:0] rgb = 0;
-    always @(posedge clk_px) rgb <= in_d[1] ? rp_rgb : border;
+    always @(posedge clk_px) rgb <= in_d[1] ? rp_rgb : in1_d[1] ? rp_rgb_b : border;
 
     // 符号器に入る段（3 周期後）の位置
     reg [10:0] hx1 = 0, hx2 = 0, hx3 = 0, vy1 = 0, vy2 = 0, vy3 = 0;

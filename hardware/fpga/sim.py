@@ -12,10 +12,14 @@
   （Data Fabric の port 0 の 8 bit、port 9 の文字 ROM、文字 ROM の調停、port 1 の ACRTC の DMA）を組んで差す。
   口は既定で 138K 向け（描画の全部、DSP 子基板、Data Fabric、VRAM はブロック RAM）。--t20k で 20K の組立てと同じ。
   --xm で Main RAM と Staging RAM を外の記憶の模型（sim/xm_model.v。乱数の待ち）に置く（138K の DDR3 の形。DR-254）。
+  --twin で 2 台（common/fc85_twin.v。設計 fc85_twin_138k と同じ形）を、2 台で 1 つの DDR3 の口
+  （tang138k/xm_ddr3.v）と DDR3 の IP の模型（sim/ddr3_model.v）で動かし、台ごとの CRC を出す（DR-255。--bus は
+  使えない）。
 
 ソースは build.py の fc85_hdmi と同じものを同じ直しで写し、Gowin の部品と HDMI の側は sim/sim_stubs.v に、
-SDRAM は模型（sim/sdram_chip.v）に替える。top は sim/fc85_sim.sv。道具は OSS CAD Suite の Verilator と、
-PATH の make・g++（Windows では w64devkit など）。組んだものは hardware/fpga/build/sim。
+SDRAM は模型（sim/sdram_chip.v）に替える。top は sim/fc85_sim.sv（--twin は sim/fc85_twin_sim.sv）。道具は
+OSS CAD Suite の Verilator と、PATH の make・g++（Windows では w64devkit など）。組んだものは
+hardware/fpga/build/sim。
 """
 import argparse
 import collections
@@ -30,6 +34,9 @@ REPLACED = {"hardware/fpga/tang20k/pll48.v", "hardware/fpga/tang20k/hdmi_fb.v"}
 SOURCES = ([s for s in build.DESIGNS["fc85_hdmi"]["sources"] if s not in REPLACED] +
            ["hardware/fpga/sim/sim_stubs.v", "hardware/fpga/sim/sdram_chip.v", "hardware/fpga/sim/xm_model.v",
             "hardware/fpga/sim/fc85_sim.sv"])
+TWIN_SOURCES = SOURCES + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
+                          "hardware/fpga/common/afifo.v", "hardware/fpga/tang138k/xm_ddr3.v",
+                          "hardware/fpga/sim/ddr3_model.v", "hardware/fpga/sim/fc85_twin_sim.sv"]
 
 
 def verilator_env():
@@ -41,12 +48,12 @@ def verilator_env():
     return e
 
 
-def compile_sim(cart=None, t20k=False, xm=False):
+def compile_sim(cart=None, t20k=False, xm=False, twin=False):
     """写して Verilator で組む。実行ファイルの道と、動かすフォルダを返す。t20k なら、口を 20K の組立てと同じにする
     （描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric を外し、VRAM を SDRAM に置く）。xm なら Main RAM と
-    Staging RAM を外の記憶の模型に置く。"""
+    Staging RAM を外の記憶の模型に置く。twin なら 2 台（fc85_twin_sim）を組む。"""
     src = os.path.join(SIM, "src")
-    names = build.stage(SOURCES, src)
+    names = build.stage(TWIN_SOURCES if twin else SOURCES, src)
     build.stage(build.DESIGNS["fc85_hdmi"].get("data", []), src)
     build.make_gen("fc85_hdmi", src)
     params =[p for p in (build.make_rom(r, src) for r in build.roms("fc85_hdmi", cart)) if p]
@@ -56,8 +63,9 @@ def compile_sim(cart=None, t20k=False, xm=False):
         params += build.DESIGNS["fc85_hdmi"].get("params", [])
     if xm:
         params.append(("XM", 1))
-    obj = os.path.join(SIM, "obj_dir")
-    args = [build.tool("verilator_bin"), "--binary", "--timing", "-j", "0", "--top-module", "fc85_sim",
+    top = "fc85_twin_sim" if twin else "fc85_sim"
+    obj = os.path.join(SIM, "obj_twin" if twin else "obj_dir")
+    args = [build.tool("verilator_bin"), "--binary", "--timing", "-j", "0", "--top-module", top,
             "-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-TIMESCALEMOD", "-Wno-MULTIDRIVEN",
             # fx68k の unique case はリセットの前の値で当たらないことがある（合成では意味を持たない）
             "--no-assert",
@@ -70,17 +78,18 @@ def compile_sim(cart=None, t20k=False, xm=False):
     if r.returncode != 0:
         with open(log, encoding="utf-8", errors="replace") as f:
             raise build.BuildError(f"Verilator が失敗した（{log}）：\n{f.read()[-3000:]}")
-    exe = os.path.join(obj, "Vfc85_sim" + (".exe" if os.name == "nt" else ""))
+    exe = os.path.join(obj, f"V{top}" + (".exe" if os.name == "nt" else ""))
     return exe, src
 
 
-def run_sim(frames, plus=(), cart=None, t20k=False, xm=False):
-    exe, src = compile_sim(cart, t20k, xm)
+def run_sim(frames, plus=(), cart=None, t20k=False, xm=False, twin=False):
+    exe, src = compile_sim(cart, t20k, xm, twin)
     r = subprocess.run([exe, f"+frames={frames}"] + [f"+{p}" for p in plus], cwd=src, env=verilator_env(),
                        capture_output=True,
                        encoding="utf-8", errors="replace")
-    # フレームの行と、部品の知らせ（acrtc_bridge.v の同期化の判定点の一致など）
-    lines = [ln for ln in r.stdout.splitlines() if ln.startswith(("F ", "  ", "acrtc_bridge:", "staging_fpga:"))]
+    # フレームの行（2 台は A・B）と、部品の知らせ（acrtc_bridge.v の同期化の判定点の一致など）
+    lines = [ln for ln in r.stdout.splitlines()
+             if ln.startswith(("F ", "A F ", "B F ", "  ", "acrtc_bridge:", "staging_fpga:", "ddr3_model:"))]
     if r.returncode != 0 and not lines:
         raise build.BuildError(f"模擬が失敗した：\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
     return lines
@@ -229,12 +238,16 @@ def main(argv=None):
     ap.add_argument("--xm", action="store_true", help="Main RAM と Staging RAM を外の記憶の模型に置く（DR-254）")
     ap.add_argument("--fabtest", action="store_true",
                     help="試験のカートリッジ sim/fabtest.s（Fabric の port 0・1・9 と文字 ROM の調停）を差す")
+    ap.add_argument("--twin", action="store_true",
+                    help="2 台（fc85_twin）を 1 つの DDR3 の口と IP の模型で動かす（DR-255）")
     a = ap.parse_args(argv)
+    if a.twin and (a.bus or a.btrace or a.vlog or a.t20k or a.xm):
+        ap.error("--twin は --bus・--btrace・--vlog・--t20k・--xm と使えない")
     if a.fabtest:
         a.cart = build_fabtest()
     try:
         lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []), a.cart,
-                        a.t20k, a.xm)
+                        a.t20k, a.xm, a.twin)
     except build.BuildError as e:
         print(e, file=sys.stderr)
         return 1
@@ -242,12 +255,13 @@ def main(argv=None):
         print(ln)
     if a.emu:
         emu = emu_crcs(a.frames + 60, a.cart)
-        hdl = [ln.split()[3] for ln in lines if ln.startswith("F ")]
-        # FPGA のフレーム n（1 から）の CRC は、エミュレータのフレーム n−1（0 から）のもの
-        same = [i for i, c in enumerate(hdl) if i < len(emu) and emu[i] == c]
-        bad = next((i for i, c in enumerate(hdl) if i >= len(emu) or emu[i] != c), None)
-        print(f"エミュレータの CRC と一致したフレーム：{len(same)}/{len(hdl)}" +
-              (f"（最初に違うのは FPGA のフレーム {bad + 1}）" if bad is not None else ""))
+        for tag, name in ((("A F ", "1 台目"), ("B F ", "2 台目")) if a.twin else (("F ", ""),)):
+            hdl = [ln[len(tag):].split()[2] for ln in lines if ln.startswith(tag)]
+            # FPGA のフレーム n（1 から）の CRC は、エミュレータのフレーム n−1（0 から）のもの
+            same = [i for i, c in enumerate(hdl) if i < len(emu) and emu[i] == c]
+            bad = next((i for i, c in enumerate(hdl) if i >= len(emu) or emu[i] != c), None)
+            print(f"{name + '：' if name else ''}エミュレータの CRC と一致したフレーム：{len(same)}/{len(hdl)}" +
+                  (f"（最初に違うのは FPGA のフレーム {bad + 1}）" if bad is not None else ""))
     if a.bus:
         emu = emu_bus_trace(a.frames, a.cart)
         hdl = os.path.join(SIM, "src", "btrace.txt")

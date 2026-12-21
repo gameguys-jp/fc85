@@ -38,7 +38,10 @@ module ODDR (
     assign Q1 = 1'b0;
 endmodule
 
-module hdmi_fb (
+module hdmi_fb #(
+    parameter integer HDMI_AUDIO = 1,
+    parameter integer TWIN = 0
+) (
     input  wire        clk27,
     output wire        clk_px,
     output wire        lock,
@@ -48,6 +51,7 @@ module hdmi_fb (
     output wire [7:0]  rp_line,
     output wire [3:0]  rp_idx,
     input  wire [11:0] rp_rgb,
+    input  wire [11:0] rp_rgb_b,
     input  wire [11:0] border,
     input  wire        a_tog,
     input  wire [15:0] a_l,

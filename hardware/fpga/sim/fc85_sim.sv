@@ -5,7 +5,7 @@
 // その後ろに描画の stalls の理由ごとの数と VRAM の待ちの最大を、次の行（空白で始める）に SDRAM の使い方を足す。
 // XM＝1（sim.py --xm）なら、Main RAM と Staging RAM を外の記憶の模型（xm_model.v）に置き（fc85_core の XT）、
 // 行に X（外から入れた行）と Y（1 台の時計を止めた周期）を足す。
-// 観察はどれも 1 台の時計（dut.sys）の縁で数える（止めた周期は数えない）。+frames=<数> のフレームで終える。
+// 観察はどれも 1 台の時計（dut.u.sys）の縁で数える（止めた周期は数えない）。+frames=<数> のフレームで終える。
 `timescale 1ns/1ps
 `default_nettype none
 
@@ -69,7 +69,7 @@ module fc85_sim #(
     initial begin
         if (!$value$plusargs("frames=%d", frames_max)) frames_max = 10;
     end
-    wire usys = dut.sys;             // 1 台の時計（XM のときは外の記憶を待つ間止まる）
+    wire usys = dut.u.sys;             // 1 台の時計（XM のときは外の記憶を待つ間止まる）
 
     // 描画の stalls を理由ごとに数える（acrtc_draw.v の数える所と同じ条件）：
     //   so 次の ov までに tick の処理が済まない、sc CRCL の点の数が分からないまま比べた、
@@ -77,25 +77,25 @@ module fc85_sim #(
     //   間に合わない（どれもフレーム 1 からの和）
     integer so = 0, sc = 0, sg = 0, sr = 0, sv = 0;
     integer sf = 0;                  // sr のうち頼みの列が満ちていたもの
-    wire [2:0] dsq = dut.ac.draw.sq;
+    wire [2:0] dsq = dut.u.ac.draw.sq;
     always @(posedge usys) begin
-        if (dut.ac.draw.ov && dut.ac.draw.run && dsq != 3'd0) so = so + 1;
-        if (dsq == 3'd6 && dut.ac.draw.ops_active && !dut.ac.draw.gap_now) begin
-            if (dut.ac.draw.cmp_unknown) sc = sc + 1;
-            if (dut.ac.draw.free_t && !dut.ac.draw.half && !dut.ac.draw.oq_v0 && !dut.ac.draw.gen_done) sg = sg + 1;
-            if (dut.ac.draw.free_t && dut.ac.draw.half && dut.ac.draw.oq_ro0 && !dut.ac.draw.have0) sv = sv + 1;
-            if (dut.ac.draw.free_t && dut.ac.draw.half && !dut.ac.draw.oq_ro0 &&
-                !(dut.ac.draw.oq_rmw0 && !dut.ac.draw.phase) &&
-                ((dut.ac.draw.oq_rmw0 && !dut.ac.draw.have0) || dut.ac.draw.mq_full)) begin
+        if (dut.u.ac.draw.ov && dut.u.ac.draw.run && dsq != 3'd0) so = so + 1;
+        if (dsq == 3'd6 && dut.u.ac.draw.ops_active && !dut.u.ac.draw.gap_now) begin
+            if (dut.u.ac.draw.cmp_unknown) sc = sc + 1;
+            if (dut.u.ac.draw.free_t && !dut.u.ac.draw.half && !dut.u.ac.draw.oq_v0 && !dut.u.ac.draw.gen_done) sg = sg + 1;
+            if (dut.u.ac.draw.free_t && dut.u.ac.draw.half && dut.u.ac.draw.oq_ro0 && !dut.u.ac.draw.have0) sv = sv + 1;
+            if (dut.u.ac.draw.free_t && dut.u.ac.draw.half && !dut.u.ac.draw.oq_ro0 &&
+                !(dut.u.ac.draw.oq_rmw0 && !dut.u.ac.draw.phase) &&
+                ((dut.u.ac.draw.oq_rmw0 && !dut.u.ac.draw.have0) || dut.u.ac.draw.mq_full)) begin
                 sr = sr + 1;
-                if (dut.ac.draw.mq_full) sf = sf + 1;
+                if (dut.u.ac.draw.mq_full) sf = sf + 1;
             end
         end
     end
     // VRAM の頼みが答えを待った周期の数の最大（描画の頼みと先読みの頼み）
     integer vw = 0, vmax = 0;
     always @(posedge usys) begin
-        if (dut.ac.v_req && !dut.ac.v_ack) vw = vw + 1;
+        if (dut.u.ac.v_req && !dut.u.ac.v_ack) vw = vw + 1;
         else begin
             if (vw > vmax) vmax = vw;
             vw = 0;
@@ -104,13 +104,13 @@ module fc85_sim #(
     // SDRAM の使い方（フレームごと）：68000、描画の読出し・書込み、表示の先読みの頼みの数と、busy の周期の数
     integer nc = 0, ndr = 0, ndw = 0, npf = 0, nbusy = 0;
     always @(posedge usys) begin
-        if (dut.c_req) nc = nc + 1;
-        if (dut.arb.v_go) begin
-            if (!dut.ac.v_draw) npf = npf + 1;
-            else if (dut.ac.v_we) ndw = ndw + 1;
+        if (dut.u.c_req) nc = nc + 1;
+        if (dut.u.arb.v_go) begin
+            if (!dut.u.ac.v_draw) npf = npf + 1;
+            else if (dut.u.ac.v_we) ndw = ndw + 1;
             else ndr = ndr + 1;
         end
-        if (dut.s_busy) nbusy = nbusy + 1;
+        if (dut.u.s_busy) nbusy = nbusy + 1;
     end
 
     // +btrace で、68000 のバスサイクルを btrace.txt に出す（エミュレータの試験 hostbus_trace の C の行に近い形）：
@@ -132,29 +132,29 @@ module fc85_sim #(
     reg resn_d = 1'b0, rfq_d = 1'b1, rfq_seen = 1'b0;
     integer nedge = 0;
     always @(posedge usys) begin
-        if (dut.en16) nedge = nedge + 1;
-        resn_d <= dut.host.resn;
-        rfq_d <= dut.host.rfqn;
-        if (btr != 0 && !resn_d && dut.host.resn) $fdisplay(btr, "R %0d %0d", nclk, nedge);
-        if (btr != 0 && rfq_d && !dut.host.rfqn && !rfq_seen) begin
+        if (dut.u.en16) nedge = nedge + 1;
+        resn_d <= dut.u.host.resn;
+        rfq_d <= dut.u.host.rfqn;
+        if (btr != 0 && !resn_d && dut.u.host.resn) $fdisplay(btr, "R %0d %0d", nclk, nedge);
+        if (btr != 0 && rfq_d && !dut.u.host.rfqn && !rfq_seen) begin
             rfq_seen <= 1'b1;
             $fdisplay(btr, "Q %0d %0d", nclk, nedge);
         end
     end
     always @(posedge usys) begin
-        if (dut.cpu_rise) nclk = nclk + 1;
-        as_d <= dut.asn;
-        if (as_d && !dut.asn) begin
+        if (dut.u.cpu_rise) nclk = nclk + 1;
+        as_d <= dut.u.asn;
+        if (as_d && !dut.u.asn) begin
             bat = nclk; nlow = 0; bseen = 1'b0; vseen = 1'b0; dseen = 0;
-            baddr = dut.a; brw = dut.rw;
+            baddr = dut.u.a; brw = dut.u.rw;
         end
-        if (!dut.asn) begin
-            if (dut.cpu_rise) nlow = nlow + 1;
-            if (!dut.berrn) bseen = 1'b1;
-            if (!dut.vpan) vseen = 1'b1;
-            dseen = dseen | {~dut.udsn, ~dut.ldsn};
+        if (!dut.u.asn) begin
+            if (dut.u.cpu_rise) nlow = nlow + 1;
+            if (!dut.u.berrn) bseen = 1'b1;
+            if (!dut.u.vpan) vseen = 1'b1;
+            dseen = dseen | {~dut.u.udsn, ~dut.u.ldsn};
         end
-        if (!as_d && dut.asn && btr != 0)
+        if (!as_d && dut.u.asn && btr != 0)
             $fdisplay(btr, "C %0d %06X %0d %0d %s %0d", bat, {baddr, 1'b0}, dseen, brw,
                       bseen ? "B" : vseen ? "V" : "D", nlow);
     end
@@ -168,14 +168,14 @@ module fc85_sim #(
         if (FABRIC != 0) begin : g_ftr
             longint fe = 0;          // 時刻 0 からの 48 MHz の縁の番号（スロット k の終わりは 12(k＋1)）
             always @(posedge usys) begin
-                fe = dut.t0 ? 0 : fe + 1;
-                if (btr != 0 && dut.g_fab.fab.sclk_ce && dut.g_fab.fab.op_v &&
-                    (dut.g_fab.fab.op_port == 4'd0 || dut.g_fab.fab.op_port == 4'd1 ||
-                     dut.g_fab.fab.op_port == 4'd9))
-                    $fdisplay(btr, "%s %0d %0d %0d %04X %0d %0d %04X", dut.g_fab.fab.op_port == 4'd1 ? "G" : "F",
-                              fe / 12 - 1, dut.g_fab.fab.op_port,
-                              !dut.g_fab.fab.op_w, dut.g_fab.fab.pa, dut.g_fab.fab.op_w16, dut.g_fab.fab.ODN,
-                              dut.g_fab.fab.fd);
+                fe = dut.u.t0 ? 0 : fe + 1;
+                if (btr != 0 && dut.u.g_fab.fab.sclk_ce && dut.u.g_fab.fab.op_v &&
+                    (dut.u.g_fab.fab.op_port == 4'd0 || dut.u.g_fab.fab.op_port == 4'd1 ||
+                     dut.u.g_fab.fab.op_port == 4'd9))
+                    $fdisplay(btr, "%s %0d %0d %0d %04X %0d %0d %04X", dut.u.g_fab.fab.op_port == 4'd1 ? "G" : "F",
+                              fe / 12 - 1, dut.u.g_fab.fab.op_port,
+                              !dut.u.g_fab.fab.op_w, dut.u.g_fab.fab.pa, dut.u.g_fab.fab.op_w16, dut.u.g_fab.fab.ODN,
+                              dut.u.g_fab.fab.fd);
             end
         end
     endgenerate
@@ -192,45 +192,45 @@ module fc85_sim #(
     reg vb_d = 1'b0;
     integer ne = 0;
     always @(posedge usys) begin
-        if (dut.tick) nticks = nticks + 1;
-        ncyc = dut.t0 ? 0 : ncyc + 1;
+        if (dut.u.tick) nticks = nticks + 1;
+        ncyc = dut.u.t0 ? 0 : ncyc + 1;
         // HSYNC の始まり（この周期の 2CLK の縁で dot が 0 になる）の時刻
-        if (btr != 0 && dut.tick && dut.ac.disp.str && dut.ac.disp.wrap && dut.ac.disp.started)
-            $fdisplay(btr, "H %0d", (ncyc - 1) * 315 + 2816 - dut.nco);
-        if (btr != 0 && dut.tick && dut.ac.disp.str && !dut.ac.disp.started)
-            $fdisplay(btr, "S %0d", (ncyc - 1) * 315 + 2816 - dut.nco);
-        if (btr != 0 && rfq_d && !dut.host.rfqn) $fdisplay(btr, "RQ %0d", (ncyc - 1) * 315 + 315);
+        if (btr != 0 && dut.u.tick && dut.u.ac.disp.str && dut.u.ac.disp.wrap && dut.u.ac.disp.started)
+            $fdisplay(btr, "H %0d", (ncyc - 1) * 315 + 2816 - dut.u.nco);
+        if (btr != 0 && dut.u.tick && dut.u.ac.disp.str && !dut.u.ac.disp.started)
+            $fdisplay(btr, "S %0d", (ncyc - 1) * 315 + 2816 - dut.u.nco);
+        if (btr != 0 && rfq_d && !dut.u.host.rfqn) $fdisplay(btr, "RQ %0d", (ncyc - 1) * 315 + 315);
         // IPL の変わり目（この周期の頭で変わった：前の周期の終わりの時刻）
-        ipl_d <= dut.host.ipln;
-        if (btr != 0 && dut.host.ipln != ipl_d) $fdisplay(btr, "I %0d %0d", (ncyc - 1) * 315, ~dut.host.ipln & 3'd7);
+        ipl_d <= dut.u.host.ipln;
+        if (btr != 0 && dut.u.host.ipln != ipl_d) $fdisplay(btr, "I %0d %0d", (ncyc - 1) * 315, ~dut.u.host.ipln & 3'd7);
         // video_out の VBlank の変わり目（この周期の頭で変わった：前の周期の終わりの時刻）
-        vb_d <= dut.vo.vblank;
-        if (btr != 0 && dut.vo.vblank != vb_d) $fdisplay(btr, "VB %0d %0d", (ncyc - 1) * 315, dut.vo.vblank);
+        vb_d <= dut.u.vo.vblank;
+        if (btr != 0 && dut.u.vo.vblank != vb_d) $fdisplay(btr, "VB %0d %0d", (ncyc - 1) * 315, dut.u.vo.vblank);
         // E↑ の時刻（この周期の頭で E が変わった：前の周期の終わり）。エミュレータは 1890(10k＋5.5)
-        e_d <= dut.host.cpu.E;
-        if (btr != 0 && dut.host.cpu.E && !e_d && ne < 4) begin
+        e_d <= dut.u.host.cpu.E;
+        if (btr != 0 && dut.u.host.cpu.E && !e_d && ne < 4) begin
             $fdisplay(btr, "E %0d", (ncyc - 1) * 315);
             ne = ne + 1;
         end
         // T1 の 2CLK の縁の時刻（エミュレータの時刻の単位。時刻 0 は t0 の周期の終わり。この周期の頭から nco の
         // 残りの後）
-        if (vlog != 0 && dut.acc_t1)
-            $fdisplay(vlog, "acc %0d %0d %04x %0d", dut.ac.a1, !dut.ac.rw, dut.ac.din,
-                      (ncyc - 1) * 315 + 2816 - dut.nco);
-        if (vlog != 0 && dut.ac.draw.mirror_we) $fdisplay(vlog, "%04x %04x", dut.ac.draw.mirror_addr, dut.ac.draw.mirror_data);
-        if (vlog != 0 && dut.frame_end) $fdisplay(vlog, "frame %0d", dut.frames);
+        if (vlog != 0 && dut.u.acc_t1)
+            $fdisplay(vlog, "acc %0d %0d %04x %0d", dut.u.ac.a1, !dut.u.ac.rw, dut.u.ac.din,
+                      (ncyc - 1) * 315 + 2816 - dut.u.nco);
+        if (vlog != 0 && dut.u.ac.draw.mirror_we) $fdisplay(vlog, "%04x %04x", dut.u.ac.draw.mirror_addr, dut.u.ac.draw.mirror_data);
+        if (vlog != 0 && dut.u.frame_end) $fdisplay(vlog, "frame %0d", dut.u.frames);
     end
 
     always @(posedge usys) begin
-        if (dut.frame_end) begin
+        if (dut.u.frame_end) begin
             $display("F %0d C %08x L %0d K %0d W %0d S %0d B %0d P %06x  so %0d sc %0d sg %0d sr %0d sf %0d sv %0d vmax %0d",
-                     dut.frames, dut.crc, dut.late, dut.cmds, dut.vwrites, dut.stalls, dut.berr, dut.pc,
+                     dut.u.frames, dut.u.crc, dut.u.late, dut.u.cmds, dut.u.vwrites, dut.u.stalls, dut.u.berr, dut.u.pc,
                      so, sc, sg, sr, sf, sv, vmax);
             $display("    SDRAM：68000 %0d、描画の読出し %0d、書込み %0d、先読み %0d、busy %0d 周期", nc, ndr, ndw, npf,
                      nbusy);
-            if (XM != 0) $display("    外の記憶：X %0d Y %0d", dut.xm_fills, dut.xm_stops);
+            if (XM != 0) $display("    外の記憶：X %0d Y %0d", dut.u.xm_fills, dut.u.xm_stops);
             nc = 0; ndr = 0; ndw = 0; npf = 0; nbusy = 0;
-            if (dut.frames >= frames_max) $finish;
+            if (dut.u.frames >= frames_max) $finish;
         end
     end
 endmodule
