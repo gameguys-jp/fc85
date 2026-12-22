@@ -1,0 +1,59 @@
+; SPDX-License-Identifier: MIT
+; fc85pci test driver for the fc85 FPGA board (the ID is the one of the Gowin PCIe IP example).
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Fc85
+ClassGuid   = {C2E0D7B1-6A0B-4E0F-9B63-6F0A1E5D0C85}
+Provider    = %Prov%
+CatalogFile = fc85pci.cat
+DriverVer   = 12/22/2026,0.1.2.0
+PnpLockdown = 1
+
+[ClassInstall32]
+AddReg = Fc85_Class
+
+[Fc85_Class]
+HKR,,,0,%ClassName%
+HKR,,Icon,,-5
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+fc85pci.sys = 1
+
+[Manufacturer]
+%Prov% = Models, NTamd64.10.0...16299
+
+[Models.NTamd64.10.0...16299]
+%Dev% = Fc85_Install, PCI\VEN_22C2&DEV_1100
+
+[Fc85_Install.NT]
+CopyFiles = Fc85_Files
+
+[Fc85_Files]
+fc85pci.sys
+
+[Fc85_Install.NT.Services]
+AddService = fc85pci, 0x00000002, Fc85_Service
+
+[Fc85_Service]
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\fc85pci.sys
+
+[Fc85_Install.NT.Wdf]
+KmdfService = fc85pci, Fc85_Wdf
+
+[Fc85_Wdf]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+Prov      = "fc85 test"
+ClassName = "fc85"
+Disk      = "fc85pci"
+Dev       = "fc85 FPGA board (test driver)"
