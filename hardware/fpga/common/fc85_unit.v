@@ -62,6 +62,10 @@ module fc85_unit #(
     output reg          a_tog = 1'b0,
     output reg  signed [15:0] a_l = 0,
     output reg  signed [15:0] a_r = 0,
+    // MIDI の線（ACIA。common/acia.v。1 台の時計で読み書きする。High が休み）
+    input  wire         midi_rxd,
+    output wire         midi_txd,
+    output wire [63:0]  midi_cnt,       // 観察：{送った数、その和、受けた数、その和}（io_stub.v）
     // 観察（1 台の時計）
     output wire         frame_end,
     output wire [15:0]  frames,
@@ -253,11 +257,11 @@ module fc85_unit #(
     wire midi_stb;
     wire [7:0] midi_byte;
     io_stub #(.STUB_VIDEO(0), .STUB_DSP(DSP == 0), .STUB_FABRIC(FABRIC == 0), .STUB_ADPCM(AUDIO == 0),
-              .STUB_TEMPORAL(TEMPORAL == 0), .CART(CART_AW != 0)) io (
-        .clk(sys), .prstn(prstn), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn),
-        .rw(rw), .din(dout), .win_n(win_n), .rdata(stub_rdata), .iodtkn(stub_dtkn), .iovpan(iovpan), .irqn(stub_irqn),
-        .hsync(), .vblank(), .line(), .midi_stb(midi_stb), .midi_byte(midi_byte),
-        .pal_writes(), .pal_idx(4'd0), .pal_rgb()
+              .STUB_TEMPORAL(TEMPORAL == 0), .CART(CART_AW != 0), .ACIA(1)) io (
+        .clk(sys), .prstn(prstn), .t0(t0), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn),
+        .ldsn(ldsn), .rw(rw), .din(dout), .win_n(win_n), .rdata(stub_rdata), .iodtkn(stub_dtkn), .iovpan(iovpan),
+        .irqn(stub_irqn), .hsync(), .vblank(), .line(), .midi_stb(midi_stb), .midi_byte(midi_byte),
+        .midi_rxd(midi_rxd), .midi_txd(midi_txd), .midi_cnt(midi_cnt), .pal_writes(), .pal_idx(4'd0), .pal_rgb()
     );
 
     wire ov, disp1, disp2, cud, fetch, attr_we, attr_blink1;

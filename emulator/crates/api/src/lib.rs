@@ -1165,6 +1165,12 @@ impl Machine {
         self.console.sys.midi_receive(at, bytes);
     }
 
+    /// MIDI IN の線に `bytes` を置く。68000 のクロック `clock`（電源を入れてから）に線に来たとする（FPGA の模擬と
+    /// 突き合わせるため。`midi_in` と同じく、前に置いた byte より早くはならない）。
+    pub fn midi_in_at(&mut self, clock: u64, bytes: &[u8]) {
+        self.console.sys.midi_receive(clock, bytes);
+    }
+
     /// Audio IN（背面の RCA）に音を足す（DR-129）。48 kHz の L・R で、±32768 が ±1 V。今から順に 1 標本ずつ
     /// 使われ、ミキサ（LINE OUT）と DOC の A/D の段に入る。溜まりは 1 秒まで（古いものを捨てる）。
     pub fn audio_in(&mut self, samples: &[(i16, i16)]) {

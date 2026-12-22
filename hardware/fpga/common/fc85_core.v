@@ -36,9 +36,11 @@ module fc85_core #(
                                        // なら SDRAM を使わない）
     parameter integer UART_ASK = 0,    // 1 なら、状態の行は PC から 1 バイト受けるたびに送る・止めるを切り替え、
                                        // 構成の直後は送らない（書込み器の橋を止めないため。OI-145、LOG-108）
-    parameter integer XT = 0           // 1 なら、Main RAM と Staging RAM を外の記憶に置き（xmem.v のキャッシュと
+    parameter integer XT = 0,          // 1 なら、Main RAM と Staging RAM を外の記憶に置き（xmem.v のキャッシュと
                                        // xm_* の口）、外れた行を待つ間 1 台の時計を止める（DR-253、DR-254。
                                        // FABRIC と VRAM_BRAM も 1 にする）
+    parameter integer MIDI_LOOP = 0    // 1 なら MIDI OUT の線を MIDI IN に戻す（模擬の試験。sim.py --midi）。0 なら
+                                       // MIDI IN は休み
 ) (
     input  wire        clk,             // 板の水晶（20K は 27 MHz、138K は 50 MHz。pll48 と hdmi_fb が受ける）
     output wire [5:0]  led,
@@ -87,6 +89,7 @@ module fc85_core #(
     wire [31:0] xm_fills, xm_stops;
     wire [95:0] xm_dbg;
     wire signed [15:0] a_l, a_r;
+    wire midi_txd;
     fc85_unit #(
         .ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(DRAW_EXT), .DSP(DSP), .FABRIC(FABRIC), .VRAM_BRAM(VRAM_BRAM),
         .AUDIO(AUDIO), .TEMPORAL(TEMPORAL), .MAIN_BRAM(MAIN_BRAM), .XT(XT), .ROM_EXT(0)
@@ -101,6 +104,7 @@ module fc85_core #(
         .px_we(px_we), .px_x(px_x), .px_y(px_y), .px_idx(px_idx),
         .pal_we(pal_we), .pal_line(pal_line), .pal_idx(pal_idx), .pal_rgb(pal_rgb),
         .a_tog(a_tog), .a_l(a_l), .a_r(a_r),
+        .midi_rxd(MIDI_LOOP != 0 ? midi_txd : 1'b1), .midi_txd(midi_txd), .midi_cnt(),
         .frame_end(frame_end), .frames(frames), .crc(crc), .late(late), .cmds(cmds), .vwrites(vwrites),
         .stalls(stalls), .dbg(dbg), .mready(mready), .str(str), .haltedn(haltedn), .por_o(por), .berr(berr),
         .pc(pc), .xm_fills(xm_fills), .xm_stops(xm_stops), .xm_dbg(xm_dbg)

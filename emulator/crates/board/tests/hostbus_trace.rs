@@ -693,9 +693,22 @@ fn scenarios(quick: bool) -> Vec<Scenario> {
 
     // Boot ROM で起動する（はじめは表示が止まっていて見張りだけ、BIOS が ACRTC を動かすと HSYNC）。
     // FPGA の模擬と突き合わせるときは、長さを FC85_HOSTBUS_BIOS_FRAMES で変え、FC85_HOSTBUS_BIOS_CART で
-    // カートリッジ（絶対の道）を差す（hardware/fpga/sim.py）
+    // カートリッジ（絶対の道）を差す（hardware/fpga/sim.py）。FC85_HOSTBUS_BIOS_MIDI のファイルの行「68000 の
+    // クロック byte（16 進）」は、始めに MIDI IN の線に置く（sim.py --midi）
     let bios_cart = std::env::var("FC85_HOSTBUS_BIOS_CART").ok();
     if let Some(mut c) = boot(bios_cart.as_deref()) {
+        if let Ok(p) = std::env::var("FC85_HOSTBUS_BIOS_MIDI") {
+            let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}：{e}"));
+            for line in text.lines() {
+                let mut w = line.split_whitespace();
+                if let (Some(t), Some(b)) = (w.next(), w.next()) {
+                    let t: u64 = t.parse().unwrap_or_else(|e| panic!("{p}：{line}：{e}"));
+                    let b =
+                        u8::from_str_radix(b, 16).unwrap_or_else(|e| panic!("{p}：{line}：{e}"));
+                    c.sys.midi_receive(t, &[b]);
+                }
+            }
+        }
         let mut log = Log::default();
         let n = std::env::var("FC85_HOSTBUS_BIOS_FRAMES")
             .ok()

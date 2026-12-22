@@ -66,6 +66,32 @@ module fc85_twin_sim #(
         end
     end
     always @(posedge clk) if (done0 && done1) $finish;
+
+    // +midilog で、台ごとの ACIA の線の 1 文字を midi_a.txt・midi_b.txt に出す（形は fc85_sim.sv の midi.txt）
+    integer ma = 0, mb = 0;
+    initial if ($test$plusargs("midilog")) begin
+        ma = $fopen("midi_a.txt", "w");
+        mb = $fopen("midi_b.txt", "w");
+    end
+    longint ka = 0, ja = 0, kb = 0, jb = 0;
+    always @(posedge dut.u0.sys_o) begin
+        if (dut.u0.t0) ka = 0;
+        else if (dut.u0.io.g_acia.acia.tick) begin
+            if (dut.u0.io.g_acia.acia.rx_start) ja = ka;
+            if (ma != 0 && dut.u0.io.g_acia.acia.rx_done) $fdisplay(ma, "R %0d %02x", ja, dut.u0.io.g_acia.acia.rx_byte);
+            if (ma != 0 && dut.u0.io.g_acia.acia.tx_done) $fdisplay(ma, "T %0d %02x", ka, dut.u0.io.g_acia.acia.tx_byte);
+            ka = ka + 1;
+        end
+    end
+    always @(posedge dut.u1.sys_o) begin
+        if (dut.u1.t0) kb = 0;
+        else if (dut.u1.io.g_acia.acia.tick) begin
+            if (dut.u1.io.g_acia.acia.rx_start) jb = kb;
+            if (mb != 0 && dut.u1.io.g_acia.acia.rx_done) $fdisplay(mb, "R %0d %02x", jb, dut.u1.io.g_acia.acia.rx_byte);
+            if (mb != 0 && dut.u1.io.g_acia.acia.tx_done) $fdisplay(mb, "T %0d %02x", kb, dut.u1.io.g_acia.acia.tx_byte);
+            kb = kb + 1;
+        end
+    end
 endmodule
 
 `default_nettype wire

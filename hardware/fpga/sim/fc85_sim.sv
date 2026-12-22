@@ -19,7 +19,8 @@ module fc85_sim #(
     parameter integer VRAM_BRAM = 1,
     parameter integer AUDIO = 1,
     parameter integer TEMPORAL = 1,
-    parameter integer XM = 0
+    parameter integer XM = 0,
+    parameter integer MIDI_LOOP = 0    // MIDI OUT を MIDI IN に戻す（sim.py --midi）
 );
     reg clk = 1'b0;
     always #10 clk = ~clk;
@@ -39,7 +40,7 @@ module fc85_sim #(
     wire [255:0] xrd;
 
     fc85_core #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(DRAW_EXT), .DSP(DSP), .FABRIC(FABRIC),
-                .VRAM_BRAM(VRAM_BRAM), .AUDIO(AUDIO), .TEMPORAL(TEMPORAL), .XT(XM)) dut (
+                .VRAM_BRAM(VRAM_BRAM), .AUDIO(AUDIO), .TEMPORAL(TEMPORAL), .XT(XM), .MIDI_LOOP(MIDI_LOOP)) dut (
         .clk(clk), .led(led), .uart_tx(uart_tx), .uart_rx(1'b1),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .O_sdram_clk(sclk), .O_sdram_cke(cke), .O_sdram_cs_n(cs_n), .O_sdram_cas_n(cas_n),
@@ -219,6 +220,25 @@ module fc85_sim #(
                       (ncyc - 1) * 315 + 2816 - dut.u.nco);
         if (vlog != 0 && dut.u.ac.draw.mirror_we) $fdisplay(vlog, "%04x %04x", dut.u.ac.draw.mirror_addr, dut.u.ac.draw.mirror_data);
         if (vlog != 0 && dut.u.frame_end) $fdisplay(vlog, "frame %0d", dut.u.frames);
+    end
+
+    // +midilog で、ACIA の線の 1 文字ごとに midi.txt に出す（時刻はエミュレータの縁の番号 k＝68000 のクロック
+    // ÷16。sim.py --midi がエミュレータに渡す）：
+    //   R <スタートを見た縁> <byte>  受け終えた（エミュレータでは、その縁の 1 つ前の縁に線に来た）
+    //   T <送り終えた縁> <byte>      送り終えた（エミュレータの MIDI OUT の時刻）
+    integer mlog = 0;
+    initial if ($test$plusargs("midilog")) mlog = $fopen("midi.txt", "w");
+    longint mk = 0, mj = 0;
+    always @(posedge usys) begin
+        if (dut.u.t0) mk = 0;
+        else if (dut.u.io.g_acia.acia.tick) begin
+            if (dut.u.io.g_acia.acia.rx_start) mj = mk;
+            if (mlog != 0 && dut.u.io.g_acia.acia.rx_done)
+                $fdisplay(mlog, "R %0d %02x", mj, dut.u.io.g_acia.acia.rx_byte);
+            if (mlog != 0 && dut.u.io.g_acia.acia.tx_done)
+                $fdisplay(mlog, "T %0d %02x", mk, dut.u.io.g_acia.acia.tx_byte);
+            mk = mk + 1;
+        end
     end
 
     always @(posedge usys) begin

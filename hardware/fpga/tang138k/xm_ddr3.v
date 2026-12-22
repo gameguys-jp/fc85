@@ -61,6 +61,15 @@ module xm_ddr3 #(
     initial for (i = 0; i < 8; i = i + 1) tq[i] = 1'b0;
     reg [2:0] tw = 0, tr = 0;
     wire t_u = tq[tr];
+    // 読んだ行は 1 段の register に受けてから台の FIFO に入れる（状態の解読と台の列の選びを、256 bit に広がる
+    // 書込みの許可の道から外す。DR-256）
+    reg         r_v = 1'b0, r_u = 1'b0;
+    reg [255:0] r_d = 0;
+    always @(posedge clk_x1) begin
+        r_v <= rd_data_valid && s == S_RUN;
+        r_u <= t_u;
+        r_d <= rd_data;
+    end
     wire [N-1:0] c_full, c_empty, c_re, r_empty;
     wire [36*N-1:0] c_q;
     genvar u;
@@ -72,7 +81,7 @@ module xm_ddr3 #(
                 .rclk(clk_x1), .re(c_re[u]), .rq(c_q[36 * u +: 36]), .empty(c_empty[u])
             );
             afifo #(.W(256), .AW(2)) rf (
-                .wclk(clk_x1), .we(rd_data_valid && s == S_RUN && (N == 1 || t_u == u)), .wd(rd_data), .full(),
+                .wclk(clk_x1), .we(r_v && (N == 1 || r_u == u)), .wd(r_d), .full(),
                 .rclk(clk48), .re(rr[u]), .rq(rd[256 * u +: 256]), .empty(r_empty[u])
             );
         end

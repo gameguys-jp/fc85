@@ -5,9 +5,12 @@
 // 止まる。
 // 画面：台ごとの緩衝（video_fb.v）を、hdmi_fb の TWIN で左右に並べる（左が 1 台目）。
 // 音：2 台の標本を足し、16 bit に収まらなければ端で止める（1 台が黙っていれば、1 台のときと同じ値）。
+// MIDI：1 台目の MIDI OUT を 2 台目の MIDI IN に、2 台目の MIDI OUT を 1 台目の MIDI IN につなぐ（2 本のケーブルで
+// 互いにつないだ形。線は送る台の時計の register で、受ける台の ACIA が自分の時計で読む）。
 // 状態の行（1 台目のフレームの終わりごと。UART_ASK と同じく、PC から 1 バイト受けるたびに送る・止めるを切り替える）：
 //   F C L H B P X Y  1 台目（fc85_core.v と同じ意味）
-//   f c l h b p x y  2 台目（そのときに終わっている最後のフレーム）
+//   M                1 台目の ACIA が送った数、送った byte の和、受けた数、受けた byte の和（各 16 bit。io_stub.v）
+//   f c l h b p x y m  2 台目（そのときに終わっている最後のフレーム）
 //   Z                外の記憶の口の状態（xm_st）
 // ROM_AW・CART_AW は板の top を通して build.py が書き換える。カートリッジは台ごとに置く（2 台に同じ像）。
 `default_nettype none
@@ -42,11 +45,12 @@ module fc85_twin #(
     assign sysf_o = sysf;
 
     // ------------------------------------------------------------ 2 台
-    wire [1:0] sys, px_we, pal_we, frame_end, mready, str, haltedn, a_tog;
+    wire [1:0] sys, px_we, pal_we, frame_end, mready, str, haltedn, a_tog, midi;
     wire [15:0] px_x, px_y, pal_line;
     wire [7:0] px_idx, pal_idx;
     wire [23:0] pal_rgb;
     wire [63:0] crc, xm_fills, xm_stops;
+    wire [127:0] midi_cnt;
     wire [31:0] frames, late, berr;
     wire [47:0] pc;
     wire [31:0] a_l, a_r;
@@ -67,7 +71,8 @@ module fc85_twin #(
         .rom_xa(rom_xa[ROM_AW - 1:0]), .rom_xq(rom_xq[15:0]), .crom_xa(crom_xa[14:0]), .crom_xq(crom_xq[7:0]),
         .px_we(px_we[0]), .px_x(px_x[7:0]), .px_y(px_y[7:0]), .px_idx(px_idx[3:0]),
         .pal_we(pal_we[0]), .pal_line(pal_line[7:0]), .pal_idx(pal_idx[3:0]), .pal_rgb(pal_rgb[11:0]),
-        .a_tog(a_tog[0]), .a_l(a_l[15:0]), .a_r(a_r[15:0]),
+        .a_tog(a_tog[0]), .a_l(a_l[15:0]), .a_r(a_r[15:0]), .midi_rxd(midi[1]), .midi_txd(midi[0]),
+        .midi_cnt(midi_cnt[63:0]),
         .frame_end(frame_end[0]), .frames(frames[15:0]), .crc(crc[31:0]), .late(late[15:0]), .cmds(),
         .vwrites(), .stalls(), .dbg(), .mready(mready[0]), .str(str[0]), .haltedn(haltedn[0]), .por_o(),
         .berr(berr[15:0]), .pc(pc[23:0]), .xm_fills(xm_fills[31:0]), .xm_stops(xm_stops[31:0]), .xm_dbg()
@@ -85,7 +90,8 @@ module fc85_twin #(
         .crom_xq(crom_xq[15:8]),
         .px_we(px_we[1]), .px_x(px_x[15:8]), .px_y(px_y[15:8]), .px_idx(px_idx[7:4]),
         .pal_we(pal_we[1]), .pal_line(pal_line[15:8]), .pal_idx(pal_idx[7:4]), .pal_rgb(pal_rgb[23:12]),
-        .a_tog(a_tog[1]), .a_l(a_l[31:16]), .a_r(a_r[31:16]),
+        .a_tog(a_tog[1]), .a_l(a_l[31:16]), .a_r(a_r[31:16]), .midi_rxd(midi[0]), .midi_txd(midi[1]),
+        .midi_cnt(midi_cnt[127:64]),
         .frame_end(frame_end[1]), .frames(frames[31:16]), .crc(crc[63:32]), .late(late[31:16]), .cmds(),
         .vwrites(), .stalls(), .dbg(), .mready(mready[1]), .str(str[1]), .haltedn(haltedn[1]), .por_o(),
         .berr(berr[31:16]), .pc(pc[47:24]), .xm_fills(xm_fills[63:32]), .xm_stops(xm_stops[63:32]), .xm_dbg()
@@ -151,17 +157,17 @@ module fc85_twin #(
         quiet <= (fe || quiet == 25'd24_000_000) ? 25'd0 : quiet + 25'd1;
     end
     status_uart #(
-        .LEN(120),
-        .TPL({"F%%%% C%%%%%%%% L%%%% H% B%%%% P%%%%%% X%%%%%%%% Y%%%%%%%% ",
-              "f%%%% c%%%%%%%% l%%%% h% b%%%% p%%%%%% x%%%%%%%% y%%%%%%%% Z%"}),
-        .NDIG(87),
+        .LEN(156),
+        .TPL({"F%%%% C%%%%%%%% L%%%% H% B%%%% P%%%%%% X%%%%%%%% Y%%%%%%%% M%%%%%%%%%%%%%%%% ",
+              "f%%%% c%%%%%%%% l%%%% h% b%%%% p%%%%%% x%%%%%%%% y%%%%%%%% m%%%%%%%%%%%%%%%% Z%"}),
+        .NDIG(119),
         .DIV(417)
     ) st (
         .clk(sysf), .send(send),
         .v({frames[15:0], crc[31:0], late[15:0], 1'b0, mready[0], str[0], ~haltedn[0], berr[15:0], pc[23:0],
-            xm_fills[31:0], xm_stops[31:0],
+            xm_fills[31:0], xm_stops[31:0], midi_cnt[63:0],
             frames[31:16], crc[63:32], late[31:16], 1'b0, mready[1], str[1], ~haltedn[1], berr[31:16], pc[47:24],
-            xm_fills[63:32], xm_stops[63:32], xm_st}),
+            xm_fills[63:32], xm_stops[63:32], midi_cnt[127:64], xm_st}),
         .tx(uart_tx)
     );
 endmodule

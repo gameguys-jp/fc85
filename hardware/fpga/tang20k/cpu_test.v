@@ -80,10 +80,10 @@ module cpu_test #(
     wire [8:0] line;
     wire [11:0] pal_rgb;
     io_stub io (
-        .clk(sys), .prstn(prstn), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn),
-        .rw(rw), .din(dout), .win_n(win_n), .rdata(io_rdata), .iodtkn(iodtkn), .iovpan(iovpan), .irqn(irqn),
-        .hsync(hsync), .vblank(vblank), .line(line), .midi_stb(midi_stb), .midi_byte(midi_byte),
-        .pal_writes(pal_writes), .pal_idx(4'd0), .pal_rgb(pal_rgb)
+        .clk(sys), .prstn(prstn), .t0(1'b0), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn),
+        .ldsn(ldsn), .rw(rw), .din(dout), .win_n(win_n), .rdata(io_rdata), .iodtkn(iodtkn), .iovpan(iovpan),
+        .irqn(irqn), .hsync(hsync), .vblank(vblank), .line(line), .midi_stb(midi_stb), .midi_byte(midi_byte),
+        .midi_rxd(1'b1), .midi_txd(), .midi_cnt(), .pal_writes(pal_writes), .pal_idx(4'd0), .pal_rgb(pal_rgb)
     );
 
     // ---------------------------------------------------------------- 観察

@@ -11,7 +11,9 @@
 // - ACRTC：SR を読むと $FF23（書込み FIFO が空で空きあり、コマンドの終わり）。ほかは 0。書込みは捨てる。
 // - DOC、DSP bridge、ADPCM、Temporal、Data Fabric：読むと 0（FABRIC_MODULES も 0＝子基板なし）、書込みは捨てる。
 // - 入力：0。ただし CART＝1 なら INPUT_IRQ_STATUS の bit 4（カートリッジ）を立てる。ACIA（MIDI_CTRL・MIDI_DATA）
-//   だけは VPA で答え、状態は TDRE＝1、MIDI OUT へ書いた値は midi_stb・midi_byte に出す。
+//   は VPA で答える（読出しは UDS のときだけ。奇数番地のバイトの読出しは答えずバスエラー）。ACIA＝1 なら HD6850 の
+//   HDL（common/acia.v。線は midi_rxd・midi_txd、IRQ̅ はレベル 5 と INPUT_IRQ_STATUS の bit 2）、0 なら仮の答え
+//   （状態は TDRE＝1）。MIDI OUT へ書いた値は midi_stb・midi_byte にも出す。
 // - 映像の窓：PALETTE（16 語）、PAL_CTRL、VIDEO_IRQ（許可、W1C の保留、今のレベル）、VIDEO_LINE、LINE_CMP。
 //   VBlank・HBlank は fc85 の 2CLK（5.3693175 MHz ＝ 48 MHz×945/8448）の点で数えた 342 点×262 ラインから作る。
 //   表示の位置は BIOS の ACRTC の設定（ACRTC_B_HSR・HDR・VSR・VDR）から見積もった仮の値 [P]。
@@ -29,10 +31,12 @@ module io_stub #(
     parameter integer STUB_FABRIC = 1,
     parameter integer STUB_ADPCM = 1,
     parameter integer STUB_TEMPORAL = 1,
-    parameter integer CART = 0
+    parameter integer CART = 0,
+    parameter integer ACIA = 0
 ) (
     input  wire        clk,        // 48 MHz
     input  wire        prstn,      // RESET 命令とリセット（Low で周辺を戻す）
+    input  wire        t0,         // 時刻 0 の周期（fc85_host。ACIA の送受信のクロックの位相）
     input  wire        cpu_rise,
     input  wire        q0,         // この CPU の立上りは q0（偶数のクロック）
     input  wire [23:1] a,
@@ -51,6 +55,10 @@ module io_stub #(
     output wire [8:0]  line,
     output reg         midi_stb = 1'b0,
     output reg  [7:0]  midi_byte = 0,
+    input  wire        midi_rxd,   // MIDI IN の線（ACIA＝1。High が休み）
+    output wire        midi_txd,   // MIDI OUT の線
+    output wire [63:0] midi_cnt,   // 観察：{送った数、送った byte の和、受けた数、受けた byte の和}（各 16 bit。
+                                   // 受けたものは OVRN で捨てたものも数える）
     output reg  [15:0] pal_writes = 0,
     input  wire [3:0]  pal_idx,    // パレットの読出し（映像の出力へ）
     output wire [11:0] pal_rgb
@@ -90,7 +98,40 @@ module io_stub #(
                                  STUB_DSP == 0, 1'b0, STUB_VIDEO == 0};
     wire sel_any = ~&stub_n;
     wire sel_acia = sel_input && wa[10:1] == 10'h005;     // 0x014（制御・状態）、0x016（データ）
-    assign iovpan = ~sel_acia;
+    assign iovpan = ~(sel_acia && (!rw || !udsn));
+
+    wire [7:0] acia_q;
+    wire acia_irq, acia_irq_s0;
+    generate
+        if (ACIA != 0) begin : g_acia
+            wire rx_done, tx_done;
+            wire [7:0] rx_byte, tx_byte;
+            acia acia (
+                .clk(clk), .t0(t0), .cpu_rise(cpu_rise), .asn(asn), .rw(rw), .udsn(udsn), .sel(sel_acia),
+                .rs(wa[0]), .din(din[15:8]), .q(acia_q), .irq(acia_irq), .irq_s0(acia_irq_s0),
+                .rxd(midi_rxd), .txd(midi_txd), .tick(), .rx_start(), .rx_done(rx_done), .rx_byte(rx_byte),
+                .tx_done(tx_done), .tx_byte(tx_byte)
+            );
+            reg [15:0] tn = 0, ts = 0, rn = 0, rs = 0;
+            always @(posedge clk) begin
+                if (tx_done) begin
+                    tn <= tn + 16'd1;
+                    ts <= ts + {8'd0, tx_byte};
+                end
+                if (rx_done) begin
+                    rn <= rn + 16'd1;
+                    rs <= rs + {8'd0, rx_byte};
+                end
+            end
+            assign midi_cnt = {tn, ts, rn, rs};
+        end else begin : g_noacia
+            assign acia_q = wa[0] ? 8'h00 : 8'h02;
+            assign acia_irq = 1'b0;
+            assign acia_irq_s0 = 1'b0;
+            assign midi_txd = 1'b1;
+            assign midi_cnt = 64'd0;
+        end
+    endgenerate
 
     // 待ち（S4 の立上りで決め、その w 個あとの立上りで DTACK を出す）
     wire word = !udsn && !ldsn;
@@ -172,15 +213,16 @@ module io_stub #(
             virq_en <= 0; vbl_pend <= 1'b0; hbl_pend <= 1'b0;
         end
     end
-    assign irqn = {1'b1, ~((vbl_pend & virq_en[0]) | (hbl_pend & virq_en[1])) | (STUB_VIDEO == 0), 5'b11111};
+    assign irqn = {1'b1, ~((vbl_pend & virq_en[0]) | (hbl_pend & virq_en[1])) | (STUB_VIDEO == 0), ~acia_irq,
+                   4'b1111};
 
     // 読出し
     reg [15:0] r;
     always @* begin
         r = 16'h0000;
         if (sel_acrtc) r = wa[0] ? 16'h0000 : 16'hFF23;
-        else if (sel_acia) r = wa[0] ? 16'h00FF : 16'h02FF;
-        else if (sel_input && ia == 8'h18 && CART != 0) r = 16'h0010;
+        else if (sel_acia) r = {acia_q, 8'hFF};
+        else if (sel_input && ia == 8'h18) r = {11'd0, CART != 0, 1'b0, acia_irq_s0, 2'b00};
         else if (sel_video) begin
             if (wa[10:4] == 0) r = {4'h0, pal[wa[3:0]]};
             else if (wa == 11'h010) r = pal_ctrl;
