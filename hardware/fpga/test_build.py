@@ -42,6 +42,58 @@ def tms32010_program(seed):
     return words
 
 
+def es5503_ops(seed, cycles=24000):
+    """ES5503 の試験の手順（es5503_trace.rs の頭の形の語の列）と、波形 RAM の中身。"""
+    g = random.Random(seed)
+    # 波形の 0 はオシレータを止めるので少なくし、0 のない所と、0 の多い所を作る
+    zero = [g.choice([0, 0, 0.002, 0.02, 0.3] + [1] * (seed % 2)) for _ in range(64)]
+    wave = [0 if g.random() < zero[i >> 10] else g.randrange(1, 256) for i in range(0x10000)]
+    ops = []
+
+    def op(kind=0, reg=0, v=0, flags=0):
+        ops.append(g.randrange(256) << 24 | flags << 18 | kind << 16 | reg << 8 | v)
+
+    def osc(n, fast):
+        mode = g.choice([0, 1, 2, 2, 3] + [1, 3, 3] * (seed % 2))                     # 組で働くもの（同期・スワップ）を多めに
+        c = g.randrange(16) << 4 | (g.random() < 0.4) << 3 | mode << 1 | (g.random() < 0.15)
+        size = g.randrange(128) if g.random() < 0.8 else g.randrange(8) << 3
+        for r, v in ((0x00, g.randrange(256)), (0x20, g.randrange(256 if fast else 8)), (0x40, g.randrange(256)),
+                     (0x80, g.randrange(256)), (0xC0, size), (0xA0, c)):
+            op(1, r | n, v)
+
+    n = g.choice([1, 2, 3, 8, 31, 32, 32])
+    for _ in range(5):
+        op(g.randrange(3), g.randrange(0xE1), g.randrange(256))         # 0xE1 に書くまでは走査しない
+    op(1, 0xE1, (n - 1) << 1)
+    for k in range(32):
+        osc(k, g.random() < 0.4)
+    while len(ops) < cycles:
+        x = g.random()
+        if x < 0.55:
+            for _ in range(g.randrange(1, 60)):
+                op()
+        elif x < 0.70:
+            op(2, 0xE0)                                                 # 割込みの読出し
+        elif x < 0.80:
+            op(2, g.randrange(256))
+        elif x < 0.86:
+            osc(g.randrange(n), g.random() < 0.5)
+        elif x < 0.94:
+            r = g.choice([0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xA0, 0xC0]) | g.randrange(32)
+            op(1, r, g.randrange(256) & (0xFF if r & 0xE0 != 0xA0 or g.random() < 0.3 else 0xFE))
+        elif x < 0.98:
+            op(0, g.randrange(256), g.randrange(256), 1)                # 波形 RAM へ書く
+        elif x < 0.992:
+            n = g.choice([1, 2, 5, 16, 22, 23, 32])
+            op(1, 0xE1, (n - 1) << 1 | g.randrange(2) << 6 | g.randrange(2))
+        elif x < 0.994:
+            op(0, 0, 0, 2)                                              # RES
+            for _ in range(g.randrange(4)):
+                op(g.randrange(3), g.randrange(0xE1), g.randrange(256))
+            op(1, 0xE1, (n - 1) << 1)
+    return ops[:cycles], wave
+
+
 class Patches(unittest.TestCase):
     def test_every_patch_applies_once(self):
         files = sorted({p[0] for p in build.PATCHES})
@@ -271,6 +323,45 @@ class Benches(unittest.TestCase):
                                 if "-" not in v)
         # RS、再開、命令、途中、割込みと、TBLW・IN・OUT・BIO を通った
         self.assertEqual(seen, set("ZSXUNWIOB"))
+
+    def test_es5503_matches_emulator(self):
+        """ES5503：乱数のレジスタの読み書きと波形で、DOC サイクルごとの読んだ値・CA・CSTRB・SIG・IRQ・波形の番地が
+        エミュレータと同じ（DR-264）。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo がない")
+        e = build.env()
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "tb")
+            subprocess.run([t[0], "-g2012", "-o", out, "common/es5503_tb.v", "common/es5503.v"],
+                           cwd=build.HERE, env=e, check=True)
+            irq = sound = 0
+            for seed in range(1, 7):
+                ops, wave = es5503_ops(seed)
+                p = {k: os.path.join(d, f"{k}{seed}.txt") for k in ("ops", "wave", "emu", "hdl")}
+                for k, v in (("ops", [f"{x:08x}" for x in ops]), ("wave", [f"{x:02x}" for x in wave])):
+                    with open(p[k], "w", encoding="ascii") as f:
+                        f.write("\n".join(v) + "\n")
+                subprocess.run([cargo, "run", "--release", "-q", "--manifest-path",
+                                os.path.join(build.ROOT, "emulator", "Cargo.toml"), "-p", "fc85-chips",
+                                "--example", "es5503_trace", "--", p["ops"], p["wave"], p["emu"]], check=True,
+                               capture_output=True)
+                subprocess.run([t[1], "-n", out, "+ops=" + p["ops"], "+wave=" + p["wave"], "+out=" + p["hdl"]],
+                               cwd=build.HERE, env=e, capture_output=True, check=True)
+                with open(p["emu"], encoding="ascii") as f:
+                    a = f.read().splitlines()
+                with open(p["hdl"], encoding="ascii") as f:
+                    b = f.read().splitlines()
+                for i, (x, y) in enumerate(zip(a, b)):
+                    self.assertEqual(x, y, f"種 {seed} の {i} 行目")
+                self.assertEqual(len(a), len(b))
+                irq += sum(x.split()[5] == "1" for x in a)
+                sound += sum(x.split()[4] != "0" for x in a)
+        self.assertGreater(irq, 1000)
+        self.assertGreater(sound, 10000)
 
     def test_acrtc_cpu_waits_match_emulator(self):
         """68000 から ACRTC へのアクセス：2CLK の位相ごとの T1 と待ちがエミュレータと同じ（DR-158）。"""
