@@ -65,6 +65,7 @@ py sdk/samples/midi/build.py        # 同じく C
 py sdk/samples/sampler/build.py     # 同じく C
 py sdk/samples/dspwave/build.py     # 同じく C（DSP の側は dspasm）
 py sdk/samples/feedback/build.py
+py sdk/samples/duet/build.py        # C。2 台を MIDI でつないで鳴らす 2 つの像（sdk/samples/duet/README.md）
 cd emulator
 cargo run --release -p fc85-host                                              # Boot ROM の内蔵のデモ
 cargo run --release -p fc85-host -- --cart ../sdk/samples/game/build/game.bin  # サンプルのカートリッジ

@@ -7,6 +7,10 @@
 //! MIDI（FPGA の模擬の `sim.py --midi`）：環境変数 FC85_MIDI_IN のファイルの行「68000 のクロック byte（16 進）」を
 //! 始めに MIDI IN の線に置き、FC85_MIDI_OUT があれば、ACIA が送り終えた byte を同じ形の行で書く（クロックは
 //! 送り終えた時刻）。
+//!
+//! 本体 DAC：環境変数 FC85_DAC_OUT があれば、音声クロックの拍ごとの DAC のラッチの値（16 bit の語）を、時刻 0 から
+//! 256 拍ずつ同じ CRC-32 にかけ、ブロックごとに 1 行を書く。FPGA の common/dac_crc.v と同じ数え方。拍より短い間隔で
+//! 進めてラッチを見るので、CPU が DIRECT で書く値は、拍の時点の値と違うことがある。
 use std::io::Write;
 
 use fc85_api::{Area, Config, Machine};
@@ -24,6 +28,10 @@ fn crc_word(mut c: u32, d: u16) -> u32 {
 
 /// 1 µs の 68000 のクロック。
 const CPU_CLOCKS_PER_US: u64 = 8;
+/// 本体 DAC のラッチを見る間隔（µs）。行き過ぎ（命令 1 つ）を足しても、拍（N＝512 で 64 µs）より短い。
+const DAC_STEP_US: u64 = 20;
+/// 検査値の 1 ブロックの拍の数。
+const DAC_BLOCK: u64 = 256;
 
 fn main() {
     let frames: u64 = std::env::args()
@@ -59,9 +67,33 @@ fn main() {
     let mut midi_out = std::env::var("FC85_MIDI_OUT").ok().map(|p| {
         std::io::BufWriter::new(std::fs::File::create(&p).unwrap_or_else(|e| panic!("{p}：{e}")))
     });
+    let mut dac_out = std::env::var("FC85_DAC_OUT").ok().map(|p| {
+        std::io::BufWriter::new(std::fs::File::create(&p).unwrap_or_else(|e| panic!("{p}：{e}")))
+    });
+    let (mut beats, mut dac_crc, mut missed) = (0u64, 0xFFFF_FFFFu32, 0u64);
     let mut pic = Vec::new();
     for f in 0..frames {
-        m.run_frames(1);
+        if let Some(w) = dac_out.as_mut() {
+            // フレームの終わりを DAC_STEP_US まで過ぎるが、次の表示はまだ始まっていない
+            loop {
+                let done = m.run_us(DAC_STEP_US);
+                let dac = &m.console.sys.ports.main_dac;
+                missed += (dac.beats - beats).saturating_sub(1);
+                while beats < dac.beats {
+                    beats += 1;
+                    dac_crc = crc_word(dac_crc, dac.latch);
+                    if beats % DAC_BLOCK == 0 {
+                        writeln!(w, "{dac_crc:08x}").expect("FC85_DAC_OUT");
+                        dac_crc = 0xFFFF_FFFF;
+                    }
+                }
+                if done > 0 {
+                    break;
+                }
+            }
+        } else {
+            m.run_frames(1);
+        }
         m.screen_xrgb(Area::Active, &mut pic);
         let mut c = 0xFFFF_FFFFu32;
         for &p in &pic {
@@ -75,5 +107,8 @@ fn main() {
                 writeln!(w, "{} {:02x}", b.us * CPU_CLOCKS_PER_US, b.byte).expect("FC85_MIDI_OUT");
             }
         }
+    }
+    if missed > 0 {
+        eprintln!("本体 DAC の拍が見る間隔より短く、{missed} 回を見落とした");
     }
 }

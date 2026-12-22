@@ -2,7 +2,7 @@
 // 模擬の top（sim.py）：fc85 の 1 台（common/fc85_core.v）を、48 MHz のクロックと SDRAM の模型（sdram_chip.v）で
 // そのまま動かし、フレームの終わりごとに、板が USB シリアルに送る値と同じものを 1 行で出す：
 //   F <フレーム> C <CRC> L <late> K <コマンド> W <VRAM の書込み> S <stalls> B <バスエラー> P <命令の番地>
-// その後ろに描画の stalls の理由ごとの数と VRAM の待ちの最大を、次の行（空白で始める）に SDRAM の使い方を足す。
+// その後ろに描画の stalls の理由ごとの数、VRAM の待ちの最大、本体 DAC の値の列（D <終わったブロックの数> <最後のブロックの検査値>。dac_crc.v）を、次の行（空白で始める）に SDRAM の使い方を足す。
 // XM＝1（sim.py --xm）なら、Main RAM と Staging RAM を外の記憶の模型（xm_model.v）に置き（fc85_core の XT）、
 // 行に X（外から入れた行）と Y（1 台の時計を止めた周期）を足す。
 // 観察はどれも 1 台の時計（dut.u.sys）の縁で数える（止めた周期は数えない）。+frames=<数> のフレームで終える。
@@ -243,9 +243,9 @@ module fc85_sim #(
 
     always @(posedge usys) begin
         if (dut.u.frame_end) begin
-            $display("F %0d C %08x L %0d K %0d W %0d S %0d B %0d P %06x  so %0d sc %0d sg %0d sr %0d sf %0d sv %0d vmax %0d",
+            $display("F %0d C %08x L %0d K %0d W %0d S %0d B %0d P %06x  so %0d sc %0d sg %0d sr %0d sf %0d sv %0d vmax %0d D %0d %08x",
                      dut.u.frames, dut.u.crc, dut.u.late, dut.u.cmds, dut.u.vwrites, dut.u.stalls, dut.u.berr, dut.u.pc,
-                     so, sc, sg, sr, sf, sv, vmax);
+                     so, sc, sg, sr, sf, sv, vmax, dut.u.dac_n, dut.u.dac_crc);
             $display("    SDRAM：68000 %0d、描画の読出し %0d、書込み %0d、先読み %0d、busy %0d 周期", nc, ndr, ndw, npf,
                      nbusy);
             if (XM != 0) $display("    外の記憶：X %0d Y %0d", dut.u.xm_fills, dut.u.xm_stops);

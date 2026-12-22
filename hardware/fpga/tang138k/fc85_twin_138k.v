@@ -2,12 +2,13 @@
 // Tang Mega 138K Dock：fc85 の 2 台（common/fc85_twin.v。DR-255）。2 台の Main RAM と Staging RAM を 1 つの DDR3 に
 // 置く（tang138k/xm_ddr3.v の N＝2。DDR3 の IP とピンは fc85_ddr3_138k と同じ）。画面は 2 台を左右に並べ、音は
 // 足して HDMI に出す。状態の行は fc85_twin.v の頭。
-// ROM_AW・CART_AW は build.py が組むときに既定の値を書き換える。
+// ROM_AW・CART_AW・CART_B_AW は build.py が組むときに既定の値を書き換える。
 `default_nettype none
 
 module fc85_twin_138k #(
     parameter integer ROM_AW = 13,
-    parameter integer CART_AW = 0
+    parameter integer CART_AW = 0,
+    parameter integer CART_B_AW = 0
 ) (
     input  wire        clk,             // 50 MHz
     output wire        uart_tx,
@@ -39,7 +40,7 @@ module fc85_twin_138k #(
     wire [31:0] xcd;
     wire [3:0] xcm, xst;
     wire [511:0] xrd;
-    fc85_twin #(.ROM_AW(ROM_AW), .CART_AW(CART_AW)) tw (
+    fc85_twin #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_B_AW(CART_B_AW)) tw (
         .clk(clk), .uart_tx(uart_tx), .uart_rx(uart_rx),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .sysf_o(sysf), .xm_ok(xok), .xm_cv(xcv), .xm_cr(xcr), .xm_cw(xcw), .xm_ca(xca), .xm_cd(xcd), .xm_cm(xcm),

@@ -51,7 +51,8 @@ module adpcm_dac (
     output wire        vck,
     output wire        vck_trig,    // トリガ 5：この周期の縁の後の V̄C̄K̄
     output wire signed [11:0] adpcm_signal,
-    output reg  [15:0] dac_latch = 16'd0
+    output reg  [15:0] dac_latch = 16'd0,
+    output wire        dac_beat     // 観察：この周期の縁が本体 DAC の拍の取込み（DIRECT と空の FIFO のときも）
 );
     // ---------------------------------------------------------------- 時刻
     reg [3:0] n12 = 4'd0;           // この周期の終わりの縁の番号 mod 12
@@ -120,7 +121,8 @@ module adpcm_dac (
     reg a_go = 1'b0;                // この頭（E＋2）で置く
     reg second = 1'b0;
     reg [3:0] other = 4'd0;
-    wire dac_act = e_act && (b_q2 ^ b_q0) && !d_direct;
+    assign dac_beat = e_act && (b_q2 ^ b_q0);
+    wire dac_act = dac_beat && !d_direct;
     assign so2 = dac_act && or2;
     wire adp_act = e_act && a_go && !c_reset;
     assign so5 = adp_act && !second && or5;

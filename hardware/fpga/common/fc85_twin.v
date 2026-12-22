@@ -10,14 +10,18 @@
 // 状態の行（1 台目のフレームの終わりごと。UART_ASK と同じく、PC から 1 バイト受けるたびに送る・止めるを切り替える）：
 //   F C L H B P X Y  1 台目（fc85_core.v と同じ意味）
 //   M                1 台目の ACIA が送った数、送った byte の和、受けた数、受けた byte の和（各 16 bit。io_stub.v）
-//   f c l h b p x y m  2 台目（そのときに終わっている最後のフレーム）
+//   D                1 台目の本体 DAC の値の列の、終わったブロック（256 拍）の数と、最後のブロックの検査値
+//                    （16 bit と 32 bit。dac_crc.v）
+//   f c l h b p x y m d  2 台目（そのときに終わっている最後のフレーム。y・m・d はその時点の値）
 //   Z                外の記憶の口の状態（xm_st）
-// ROM_AW・CART_AW は板の top を通して build.py が書き換える。カートリッジは台ごとに置く（2 台に同じ像）。
+// ROM_AW・CART_AW・CART_B_AW は板の top を通して build.py が書き換える。カートリッジは台ごとに置く（1 台目は
+// cart_rom.hex、2 台目は cart_b.hex。--cart-b がなければ同じ像。DR-258）。
 `default_nettype none
 
 module fc85_twin #(
     parameter integer ROM_AW = 13,
-    parameter integer CART_AW = 0
+    parameter integer CART_AW = 0,
+    parameter integer CART_B_AW = 0
 ) (
     input  wire         clk,            // 板の水晶（138K は 50 MHz。pll48 と hdmi_fb が受ける）
     output wire         uart_tx,
@@ -51,6 +55,8 @@ module fc85_twin #(
     wire [23:0] pal_rgb;
     wire [63:0] crc, xm_fills, xm_stops;
     wire [127:0] midi_cnt;
+    wire [31:0] dac_n;
+    wire [63:0] dac_crc;
     wire [31:0] frames, late, berr;
     wire [47:0] pc;
     wire [31:0] a_l, a_r;
@@ -72,14 +78,14 @@ module fc85_twin #(
         .px_we(px_we[0]), .px_x(px_x[7:0]), .px_y(px_y[7:0]), .px_idx(px_idx[3:0]),
         .pal_we(pal_we[0]), .pal_line(pal_line[7:0]), .pal_idx(pal_idx[3:0]), .pal_rgb(pal_rgb[11:0]),
         .a_tog(a_tog[0]), .a_l(a_l[15:0]), .a_r(a_r[15:0]), .midi_rxd(midi[1]), .midi_txd(midi[0]),
-        .midi_cnt(midi_cnt[63:0]),
+        .midi_cnt(midi_cnt[63:0]), .dac_n(dac_n[15:0]), .dac_crc(dac_crc[31:0]),
         .frame_end(frame_end[0]), .frames(frames[15:0]), .crc(crc[31:0]), .late(late[15:0]), .cmds(),
         .vwrites(), .stalls(), .dbg(), .mready(mready[0]), .str(str[0]), .haltedn(haltedn[0]), .por_o(),
         .berr(berr[15:0]), .pc(pc[23:0]), .xm_fills(xm_fills[31:0]), .xm_stops(xm_stops[31:0]), .xm_dbg()
     );
     fc85_unit #(
-        .ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(1), .DSP(1), .FABRIC(1), .VRAM_BRAM(1), .AUDIO(1),
-        .TEMPORAL(1), .MAIN_BRAM(1), .XT(1), .ROM_EXT(1)
+        .ROM_AW(ROM_AW), .CART_AW(CART_B_AW), .CART_HEX("cart_b.hex"), .DRAW_EXT(1), .DSP(1), .FABRIC(1),
+        .VRAM_BRAM(1), .AUDIO(1), .TEMPORAL(1), .MAIN_BRAM(1), .XT(1), .ROM_EXT(1)
     ) u1 (
         .sysf(sysf), .lock(lock), .sys_o(sys[1]),
         .O_sdram_clk(), .O_sdram_cke(), .O_sdram_cs_n(), .O_sdram_cas_n(), .O_sdram_ras_n(),
@@ -91,7 +97,7 @@ module fc85_twin #(
         .px_we(px_we[1]), .px_x(px_x[15:8]), .px_y(px_y[15:8]), .px_idx(px_idx[7:4]),
         .pal_we(pal_we[1]), .pal_line(pal_line[15:8]), .pal_idx(pal_idx[7:4]), .pal_rgb(pal_rgb[23:12]),
         .a_tog(a_tog[1]), .a_l(a_l[31:16]), .a_r(a_r[31:16]), .midi_rxd(midi[0]), .midi_txd(midi[1]),
-        .midi_cnt(midi_cnt[127:64]),
+        .midi_cnt(midi_cnt[127:64]), .dac_n(dac_n[31:16]), .dac_crc(dac_crc[63:32]),
         .frame_end(frame_end[1]), .frames(frames[31:16]), .crc(crc[63:32]), .late(late[31:16]), .cmds(),
         .vwrites(), .stalls(), .dbg(), .mready(mready[1]), .str(str[1]), .haltedn(haltedn[1]), .por_o(),
         .berr(berr[31:16]), .pc(pc[47:24]), .xm_fills(xm_fills[63:32]), .xm_stops(xm_stops[63:32]), .xm_dbg()
@@ -157,17 +163,17 @@ module fc85_twin #(
         quiet <= (fe || quiet == 25'd24_000_000) ? 25'd0 : quiet + 25'd1;
     end
     status_uart #(
-        .LEN(156),
-        .TPL({"F%%%% C%%%%%%%% L%%%% H% B%%%% P%%%%%% X%%%%%%%% Y%%%%%%%% M%%%%%%%%%%%%%%%% ",
-              "f%%%% c%%%%%%%% l%%%% h% b%%%% p%%%%%% x%%%%%%%% y%%%%%%%% m%%%%%%%%%%%%%%%% Z%"}),
-        .NDIG(119),
+        .LEN(184),                  // CR LF と合わせて 16.16 ms で、1 フレーム（16.69 ms）に収まる
+        .TPL({"F%%%% C%%%%%%%% L%%%% H% B%%%% P%%%%%% X%%%%%%%% Y%%%%%%%% M%%%%%%%%%%%%%%%% D%%%%%%%%%%%% ",
+              "f%%%% c%%%%%%%% l%%%% h% b%%%% p%%%%%% x%%%%%%%% y%%%%%%%% m%%%%%%%%%%%%%%%% d%%%%%%%%%%%% Z%"}),
+        .NDIG(143),
         .DIV(417)
     ) st (
         .clk(sysf), .send(send),
         .v({frames[15:0], crc[31:0], late[15:0], 1'b0, mready[0], str[0], ~haltedn[0], berr[15:0], pc[23:0],
-            xm_fills[31:0], xm_stops[31:0], midi_cnt[63:0],
+            xm_fills[31:0], xm_stops[31:0], midi_cnt[63:0], dac_n[15:0], dac_crc[31:0],
             frames[31:16], crc[63:32], late[31:16], 1'b0, mready[1], str[1], ~haltedn[1], berr[31:16], pc[47:24],
-            xm_fills[63:32], xm_stops[63:32], midi_cnt[127:64], xm_st}),
+            xm_fills[63:32], xm_stops[63:32], midi_cnt[127:64], dac_n[31:16], dac_crc[63:32], xm_st}),
         .tx(uart_tx)
     );
 endmodule

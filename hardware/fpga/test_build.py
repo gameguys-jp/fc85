@@ -124,6 +124,18 @@ class Roms(unittest.TestCase):
             self.assertEqual(lines[:2], ["0001", "0203"])
             self.assertEqual(lines[-1], "ffff")
 
+    def test_second_unit_takes_its_own_cartridge(self):
+        # 2 台の設計（DR-258）：--cart-b がなければ 2 台とも同じ像、あれば台ごと。1 台の設計では使えない
+        def carts(name, *c):
+            return [(r["src"], r["hex"], r["param"]) for r in build.roms(name, *c) if "cart" in r["hex"]]
+        self.assertEqual(carts("fc85_twin_138k"), [])
+        self.assertEqual(carts("fc85_twin_138k", "a.bin"),
+                         [("a.bin", "cart_rom.hex", "CART_AW"), ("a.bin", "cart_b.hex", "CART_B_AW")])
+        self.assertEqual(carts("fc85_twin_138k", "a.bin", "b.bin")[1], ("b.bin", "cart_b.hex", "CART_B_AW"))
+        self.assertEqual(carts("fc85_138k", "a.bin"), [("a.bin", "cart_rom.hex", "CART_AW")])
+        with self.assertRaises(build.BuildError):
+            build.roms("fc85_138k", "a.bin", "b.bin")
+
     def test_char_rom_keeps_every_byte(self):
         with tempfile.TemporaryDirectory() as d:
             src = os.path.join(d, "char.bin")

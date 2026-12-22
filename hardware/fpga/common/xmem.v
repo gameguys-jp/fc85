@@ -143,8 +143,14 @@ module xmem #(
     // 止めた周期は 1 周期遅れて数える（go を数えの足し算の桁上げに入れない。2 台の版で、1 台の番地から go を
     // 経て数えに入る道が 48 MHz に届かなかった。LOG-117）
     reg stop_d = 1'b0;
+    // 外れは 1 段の register に受けてから手順を始める（1 台の番地から、札の比較を経て手順の状態に入る道が 48 MHz に
+    // 届かなかった。DR-258）。外れた周期から 1 台の時計は止まっているので、番地は次の周期も同じ。入れ終わった
+    // 周期の値は使わない（札はその縁で変わる）
+    reg m_miss_d = 1'b0, s_miss_d = 1'b0;
     always @(posedge clk) begin
         stop_d <= !go;
+        m_miss_d <= m_miss && st == E_IDLE;
+        s_miss_d <= s_miss && st == E_IDLE;
         if (stop_d) n_stop <= n_stop + 32'd1;
         case (st)
             E_IDLE: begin
@@ -152,9 +158,9 @@ module xmem #(
                     if (xm_cr) mrp <= mrp + 4'd1;
                 end else if (!s_empty) begin
                     if (xm_cr) srp <= srp + 4'd1;
-                end else if (m_miss) begin
+                end else if (m_miss_d) begin
                     ec <= 1'b0; eline <= m_addr[15:4]; st <= E_RD1;
-                end else if (s_miss) begin
+                end else if (s_miss_d) begin
                     ec <= 1'b1; eline <= {1'b0, s_adr[14:4]}; st <= E_RD1;
                 end
             end

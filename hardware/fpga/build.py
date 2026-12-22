@@ -65,9 +65,10 @@ ROM_CHAR = {"src": "firmware/charrom/build/char.bin", "hex": "char_rom.hex", "wi
             "make": "py firmware/charrom/build.py"}
 
 
-def cart_rom(path):
-    """カートリッジのイメージ（--cart）。リポジトリの根からの道か、絶対の道。"""
-    return {"src": path, "hex": "cart_rom.hex", "width": 16, "param": "CART_AW", "make": "サンプルの build.py"}
+def cart_rom(path, second=False):
+    """カートリッジのイメージ（--cart。second は 2 台目の --cart-b）。リポジトリの根からの道か、絶対の道。"""
+    return {"src": path, "hex": "cart_b.hex" if second else "cart_rom.hex", "width": 16,
+            "param": "CART_B_AW" if second else "CART_AW", "make": "サンプルの build.py"}
 
 
 def temporal_power_on():
@@ -95,7 +96,7 @@ FC85_SOURCES = FX68K + [
     "hardware/fpga/common/acrtc_disp.v", "hardware/fpga/common/acrtc_draw.v",
     "hardware/fpga/common/acrtc.v", "hardware/fpga/common/acrtc_cpu.v",
     "hardware/fpga/common/acrtc_bridge.v", "hardware/fpga/common/frame_crc.v",
-    "hardware/fpga/common/video_out.v", "hardware/fpga/common/video_fb.v",
+    "hardware/fpga/common/dac_crc.v", "hardware/fpga/common/video_out.v", "hardware/fpga/common/video_fb.v",
     "hardware/fpga/common/tms32010.v", "hardware/fpga/common/fifo64.v",
     "hardware/fpga/common/dsp_port.v", "hardware/fpga/common/audio_clk.v",
     "tests/fabric_hdl/fabric_pal.v", "hardware/fpga/common/fabric_fpga.v",
@@ -206,7 +207,7 @@ DESIGNS = {
         "freq_by": {"div5": 74.17, "clk400": 400, "sysclk": 100},
     },
     # fc85 の 2 台（common/fc85_twin.v）。2 台の Main RAM と Staging RAM を 1 つの DDR3 に置き、ROM は 2 台で 1 つ。
-    # 画面は左右に並べ、音は足す。状態の行は 2 台ぶん（DR-255）
+    # 画面は左右に並べ、音は足す。状態の行は 2 台ぶん（DR-255）。カートリッジは台ごと（--cart と --cart-b。DR-258）
     "fc85_twin_138k": {
         "board": "tang138k",
         "top": "fc85_twin_138k",
@@ -217,6 +218,7 @@ DESIGNS = {
         "gen": GEN_TEMPORAL,
         "roms": [ROM_BOOT, ROM_CHAR],
         "cart": True,
+        "cart_b": True,
         "gowin_ip": [DDR3_IP],
         "cst": ["hardware/fpga/tang138k/hdmi.cst", "hardware/fpga/tang138k/ddr3.cst"],
         "sdc": "hardware/fpga/tang138k/fc85_twin.sdc",
@@ -450,32 +452,37 @@ def make_gen(name, dst):
             f.write(fn())
 
 
-def roms(name, cart=None):
-    """設計の ROM の列。cart があれば、カートリッジを差す（CART_AW を持つ設計だけ）。"""
+def roms(name, cart=None, cart_b=None):
+    """設計の ROM の列。cart があれば、カートリッジを差す（CART_AW を持つ設計だけ）。2 台の設計では、2 台目に
+    cart_b（なければ cart と同じ像）を差す。"""
     d = DESIGNS[name]
     if cart and not d.get("cart"):
         raise BuildError(f"{name} はカートリッジを差せない")
-    return d.get("roms", []) + ([cart_rom(cart)] if cart else [])
+    if cart_b and not d.get("cart_b"):
+        raise BuildError(f"{name} は 2 台目のカートリッジを差せない")
+    second = (cart_b or cart) if d.get("cart_b") else None
+    return (d.get("roms", []) + ([cart_rom(cart)] if cart else []) +
+            ([cart_rom(second, True)] if second else []))
 
 
-def prepare(name, cart=None):
-    """ソース・データ・ROM を build/<設計>/src に置く。(作業のフォルダ, src, ソースの名前, top の parameter)。"""
+def prepare(name, cart=None, cart_b=None, sub=None):
+    """ソース・データ・ROM を build/<設計>/src（sub があれば build/<設計>-<sub>/src）に置く。(作業のフォルダ, src, ソースの名前, top の parameter)。"""
     d = DESIGNS[name]
-    work = os.path.join(BUILD, name)
+    work = os.path.join(BUILD, name + ("-" + sub if sub else ""))
     src = os.path.join(work, "src")
     if os.path.isdir(src):
         shutil.rmtree(src)
     names = stage(d["sources"], src)
     stage(d.get("data", []), src)
     make_gen(name, src)
-    params = [p for p in (make_rom(r, src) for r in roms(name, cart)) if p] + d.get("params", [])
+    params = [p for p in (make_rom(r, src) for r in roms(name, cart, cart_b)) if p] + d.get("params", [])
     return work, src, names, params
 
 
-def synth(name, cart=None):
+def synth(name, cart=None, cart_b=None):
     d = DESIGNS[name]
     b = BOARDS[d["board"]]
-    work, src, names, params = prepare(name, cart)
+    work, src, names, params = prepare(name, cart, cart_b)
     out = os.path.join(work, name)
     # SystemVerilog の外部のコード（.sv）は slang で、自作の .v は Yosys の読込みで読む（Gowin の部品を
     # 黒箱のまま置けるのは Yosys の読込みだけ）。.v は .sv の部品を使ってよいので、.sv を先に読む
@@ -637,11 +644,12 @@ def gowin_rom_share(src):
         f.write(rom_share_dpb(read("boot_rom.hex"), read("char_rom.hex")))
 
 
-def gowin_build(name, cart=None):
-    """Gowin EDA の gw_sh で合成から書込みのファイルまで組む。build/<設計>/<設計> を返す（.fs はその隣）。"""
+def gowin_build(name, cart=None, cart_b=None, sub=None, options=()):
+    """Gowin EDA の gw_sh で合成から書込みのファイルまで組む。build/<設計>/<設計> を返す（.fs はその隣）。sub で作業の
+    フォルダを分け、options（gw_sh の set_option の引数）を足して、並べて組める。"""
     d = DESIGNS[name]
     b = BOARDS[d["board"]]
-    work, src, names, params = prepare(name, cart)
+    work, src, names, params = prepare(name, cart, cart_b, sub)
     if params:
         set_top_params(src, names, d["top"], params)
     flat_proms(src)
@@ -675,7 +683,7 @@ def gowin_build(name, cart=None):
               "set_option -looplimit 100000",
               f"set_option -include_path {fwd(src)}",
               "set_option -gen_text_timing_rpt 1"]
-    lines += [f"set_option {o}" for o in d.get("gowin_options", [])]
+    lines += [f"set_option {o}" for o in d.get("gowin_options", []) + list(options)]
     lines += ["run all"]
     with open(os.path.join(proj, "build.tcl"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
@@ -732,18 +740,22 @@ def main(argv=None):
     g.add_argument("--flash", action="store_true", help="内蔵の flash に書く")
     g.add_argument("--synth", action="store_true", help="合成だけ")
     ap.add_argument("--cart", help="カートリッジのイメージ（fc85_hdmi。ブロック RAM に置く）")
+    ap.add_argument("--cart-b", help="2 台の設計で、2 台目に差すイメージ（なければ --cart と同じ）")
+    ap.add_argument("--dir", help="作業のフォルダを build/<設計>-<名前> にする（Gowin の設計を並べて組むとき）")
+    ap.add_argument("--gowin-option", action="append", default=[], metavar="OPT",
+                    help="gw_sh の set_option に足す引数（例 '-place_option 2'。= でつなぐ）")
     a = ap.parse_args(argv)
     b = BOARDS[DESIGNS[a.design]["board"]]
     gowin = b.get("flow") == "gowin"
     try:
         if a.synth or not gowin:
-            out = synth(a.design, a.cart)
+            out = synth(a.design, a.cart, a.cart_b)
         if a.synth:
             with open(out + "-stat.txt", encoding="utf-8", errors="replace") as f:
                 print(f.read())
             return 0
         if gowin:
-            out = gowin_build(a.design, a.cart)
+            out = gowin_build(a.design, a.cart, a.cart_b, a.dir, a.gowin_option)
             fs = out + ".fs"
             use, fmax = gowin_report(out)
         else:

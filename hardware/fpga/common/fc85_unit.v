@@ -10,6 +10,7 @@
 module fc85_unit #(
     parameter integer ROM_AW = 13,
     parameter integer CART_AW = 0,
+    parameter CART_HEX = "cart_rom.hex",
     parameter integer DRAW_EXT = 1,
     parameter integer DSP = 1,
     parameter integer FABRIC = 1,
@@ -66,6 +67,8 @@ module fc85_unit #(
     input  wire         midi_rxd,
     output wire         midi_txd,
     output wire [63:0]  midi_cnt,       // 観察：{送った数、その和、受けた数、その和}（io_stub.v）
+    output wire [15:0]  dac_n,          // 観察：本体 DAC の値の列の、終わったブロックの数と検査値（dac_crc.v）
+    output wire [31:0]  dac_crc,
     // 観察（1 台の時計）
     output wire         frame_end,
     output wire [15:0]  frames,
@@ -235,7 +238,7 @@ module fc85_unit #(
     wire bct_clk8, bct_f1, bct_f0, bct_xwn, stg_rd, cra_fdoen, cra_rboen, fab_rq0n, fab_rq9n, fab_opw;
     wire [15:0] stg_q, fab_pa;
     wire [7:0] crom_fq;
-    fc85_host #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .STG_EXT(FABRIC != 0), .ROM_EXT(ROM_EXT)) host (
+    fc85_host #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_HEX(CART_HEX), .STG_EXT(FABRIC != 0), .ROM_EXT(ROM_EXT)) host (
         .clk(sys), .por(por), .en16(en16), .hsync(hsync_la),
         .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .dout(dout), .fc(fc), .win_n(win_n), .prgsn(prgsn),
         .cpu_rise(cpu_rise), .q0(q0), .t0(t0), .run(run), .resn(resn), .prstn(prstn), .io_rdata(io_rdata),
@@ -444,7 +447,7 @@ module fc85_unit #(
     // ADPCM と本体 DAC（port 2・5。Fabric のアクセスはスロットの終わりの縁）
     wire [15:0] adp_rdata, dac_latch;
     wire signed [11:0] adpcm_signal;
-    wire adp_dtkn, adp_irq;
+    wire adp_dtkn, adp_irq, dac_beat;
     generate
         if (AUDIO != 0) begin : g_audio
             adpcm_dac adp (
@@ -452,11 +455,13 @@ module fc85_unit #(
                 .udsn(udsn), .ldsn(ldsn), .rw(rw), .din(dout), .sel(~win_n[3]), .rdata(adp_rdata),
                 .dtackn(adp_dtkn), .irq(adp_irq), .si2(fab_slot_end & fab_sid), .si5(fab_slot_end & fab_si5),
                 .fd(fab_fd), .mr2(fab_prst[2]), .mr5(fab_prst[5]), .ir2(adp_ir2), .ir5(adp_ir5), .beat(beat),
-                .vck(), .vck_trig(adp_vck), .adpcm_signal(adpcm_signal), .dac_latch(dac_latch)
+                .vck(), .vck_trig(adp_vck), .adpcm_signal(adpcm_signal), .dac_latch(dac_latch),
+                .dac_beat(dac_beat)
             );
         end else begin : g_noaudio
             assign adpcm_signal = 12'sd0;
             assign dac_latch = 16'h8080;
+            assign dac_beat = 1'b0;
             assign adp_rdata = 16'd0;
             assign adp_dtkn = 1'b1;
             assign adp_irq = 1'b0;
@@ -500,11 +505,19 @@ module fc85_unit #(
     // ---------------------------------------------------------------- 音
     // 48 kHz（48 MHz の 1,000 周期ごと）に、エミュレータの console.rs の mix と同じ式で混ぜる（DOC 子基板はないので
     // 本体 DAC。上位の byte が L、下位が R で、各 (u8−128)≪7。ADPCM は DAC の符号（signal≫2）≪3 の半分を両方に）。
-    // 標本は止めない時計（sysf）で取る：1 台の時計を止めている間は、止まった値を取る（DR-253）
+    // 標本は止めない時計（sysf）で取る：1 台の時計を止めている間は、止まった値を取る（DR-253）。1 台の時計の
+    // register は、DCE の分だけ遅れた縁で変わるので、間の立下りで受けてから使う（値は同じで、保持の余裕が半周期。
+    // DR-258）
     reg [9:0] a_cnt = 0;
-    wire signed [15:0] a_adp = {{4{adpcm_signal[11]}}, adpcm_signal[11:2], 2'b00};   // (signal≫2)≪3 の半分
-    wire signed [15:0] a_dl = $signed({1'b0, dac_latch[15:8], 7'd0}) - 16'sd16384;
-    wire signed [15:0] a_dr = $signed({1'b0, dac_latch[7:0], 7'd0}) - 16'sd16384;
+    reg [15:0] dac_h = 16'd0;
+    reg signed [11:0] adp_h = 12'sd0;
+    always @(negedge sysf) begin
+        dac_h <= dac_latch;
+        adp_h <= adpcm_signal;
+    end
+    wire signed [15:0] a_adp = {{4{adp_h[11]}}, adp_h[11:2], 2'b00};   // (signal≫2)≪3 の半分
+    wire signed [15:0] a_dl = $signed({1'b0, dac_h[15:8], 7'd0}) - 16'sd16384;
+    wire signed [15:0] a_dr = $signed({1'b0, dac_h[7:0], 7'd0}) - 16'sd16384;
     always @(posedge sysf) begin
         if (a_cnt == 10'd999) begin
             a_cnt <= 0;
@@ -517,6 +530,7 @@ module fc85_unit #(
     end
 
     // ---------------------------------------------------------------- 観察
+    dac_crc dcrc (.clk(sys), .beat(dac_beat), .q(dac_latch), .count(dac_n), .crc(dac_crc));
     reg asn_d = 1'b1, berrn_d = 1'b1;
     always @(posedge sys) begin
         asn_d <= asn; berrn_d <= berrn;
