@@ -3,12 +3,12 @@
 138K の板を PCI Express で Windows の PC につなぎ、FPGA から PC へ送る速さと中身を確かめるための、小さな KMDF のドライバと試験のプログラムです（DR-261、LOG-124）。製品に入れる形ではありません。
 
 - ライセンスは MIT（このフォルダのファイルの頭の SPDX）。自作で、Gowin の Linux のドライバ（GPL）のコードは使っていません。
-- 相手は、Gowin の PCI Express の IP に付く DMA の例（ID は 22C2:1100）です。例のソースと組んだ像は、リポジトリに入れていません。
+- 相手は 2 つで、どちらも ID は 22C2:1100 です。1 つは Gowin の PCI Express の IP に付く DMA の例（速さを測るとき。例のソースと組んだ像は、リポジトリに入れていません）、もう 1 つは fc85 の 2 台の画面と音を送る設計 `fc85_twin_pcie_138k`（DR-262）です。
 
 ## 組み方
 
 - Visual Studio 2022 の C++ と、Windows SDK 10.0.26100、NuGet の `Microsoft.Windows.WDK.x64`（展開したフォルダの中の `c` を `-wdk` か環境変数 `FC85_WDK` で渡す）。
-- `build.ps1 -wdk <c のフォルダ>`：`build\pkg` に `fc85pci.sys`・`.inf`・`fc85pci_test.exe` を作る。
+- `build.ps1 -wdk <c のフォルダ>`：`build\pkg` に `fc85pci.sys`・`.inf`・`fc85pci_test.exe`・`fc85pci_view.exe` を作る。
 - `sign.ps1 -wdk <c のフォルダ>`：自分で作った試験の証明書（この PC の利用者の証明書の置き場に作る。秘密鍵は取り出せない）で署名し、`.cat` を作る。公開の証明書は `build\fc85_test.cer`。
 
 ## 入れ方と、守りが弱くなる所
@@ -37,3 +37,16 @@
 | `wdma <bar> <n>` | FPGA に n 語を PC の緩衝へ書かせて見る |
 | `loop <bar> <n>` | FPGA が PC の緩衝を n 語読み、反転して 2 MB 先に書く。中身を確かめる |
 | `bench <bar> <n> <ms>` | n 語ずつ、ms の間書かせて速さを測る（中身を確かめるのは最後の塊だけ） |
+
+## 2 台の画面を受けるプログラム
+
+`fc85_twin_pcie_138k` を入れた板で、管理者で動かします。置き場の並びは `hardware/fpga/common/pcie_app.v` の頭にあります。
+
+| 命令 | 内容 |
+|---|---|
+| `check <秒> [図.bmp]` | 着いた全部のフレームの検査値を数え直し、抜けたフレームと音の標本の数も数える。最後の画面を図に書く |
+| `view [秒]` | 2 台の画面を窓に出す |
+| `regs` | FPGA の側の register |
+| `file <塊.bin> <図.bmp>` | 板なしで、`sim.py --twin --pcie` が書いた PC の記憶（`build/sim-…/pcie_mem.bin`）を読む |
+
+FPGA は、ドライバが置き場の番地を渡してから、PC の記憶に書き続けます。プログラムが終わったとき、PC が眠るとき、ドライバを外すときは、ドライバが書込みを止めます。リンクが切れると FPGA も自分で止めます。

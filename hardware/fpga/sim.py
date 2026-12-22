@@ -44,6 +44,8 @@ SOURCES = ([s for s in build.DESIGNS["fc85_hdmi"]["sources"] if s not in REPLACE
             "hardware/fpga/sim/fc85_sim.sv"])
 TWIN_SOURCES = SOURCES + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
                           "hardware/fpga/common/afifo.v", "hardware/fpga/tang138k/xm_ddr3.v",
+                          "hardware/fpga/common/pcie_tap.v", "hardware/fpga/common/pcie_app.v",
+                          "hardware/fpga/common/pcie_twin.v", "hardware/fpga/sim/pcie_host.sv",
                           "hardware/fpga/sim/ddr3_model.v", "hardware/fpga/sim/fc85_twin_sim.sv"]
 
 
@@ -56,11 +58,11 @@ def verilator_env():
     return e
 
 
-def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None):
+def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False):
     """写して Verilator で組む。実行ファイルの道と、動かすフォルダを返す。t20k なら、口を 20K の組立てと同じにする
     （描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric を外し、VRAM を SDRAM に置く）。xm なら Main RAM と
     Staging RAM を外の記憶の模型に置く。twin なら 2 台（fc85_twin_sim）を組み、cart_b があれば 2 台目に差す。
-    midi なら 1 台の MIDI OUT を MIDI IN に戻す。"""
+    midi なら 1 台の MIDI OUT を MIDI IN に戻す。pcie なら 2 台の画面と音を PCI Express の模型に送る。"""
     src = os.path.join(SIM, "src")
     names = build.stage(TWIN_SOURCES if twin else SOURCES, src)
     build.stage(build.DESIGNS["fc85_hdmi"].get("data", []), src)
@@ -75,6 +77,8 @@ def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=
         params.append(("XM", 1))
     if midi and not twin:
         params.append(("MIDI_LOOP", 1))
+    if pcie:
+        params.append(("PCIE", 1))
     top = "fc85_twin_sim" if twin else "fc85_sim"
     obj = os.path.join(SIM, "obj_twin" if twin else "obj_dir")
     args = [build.tool("verilator_bin"), "--binary", "--timing", "-j", "0", "--top-module", top,
@@ -94,14 +98,14 @@ def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=
     return exe, src
 
 
-def run_sim(frames, plus=(), cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None):
-    exe, src = compile_sim(cart, t20k, xm, twin, midi, cart_b)
+def run_sim(frames, plus=(), cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False):
+    exe, src = compile_sim(cart, t20k, xm, twin, midi, cart_b, pcie)
     r = subprocess.run([exe, f"+frames={frames}"] + [f"+{p}" for p in plus], cwd=src, env=verilator_env(),
                        capture_output=True,
                        encoding="utf-8", errors="replace")
     # フレームの行（2 台は A・B）と、部品の知らせ（acrtc_bridge.v の同期化の判定点の一致など）
     lines = [ln for ln in r.stdout.splitlines()
-             if ln.startswith(("F ", "A F ", "B F ", "  ", "acrtc_bridge:", "staging_fpga:", "ddr3_model:"))]
+             if ln.startswith(("F ", "A F ", "B F ", "P0 F ", "P1 F ", "NG ", "  ", "acrtc_bridge:", "staging_fpga:", "ddr3_model:"))]
     if r.returncode != 0 and not lines:
         raise build.BuildError(f"模擬が失敗した：\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
     return lines
@@ -323,12 +327,16 @@ def main(argv=None):
     ap.add_argument("--midi", action="store_true",
                     help="試験のカートリッジ sim/miditest.s（ACIA の送受信）を差し、MIDI OUT を MIDI IN に戻す")
     ap.add_argument("--cart-b", help="--twin の 2 台目に差すイメージ（なければ --cart と同じ）")
+    ap.add_argument("--pcie", action="store_true",
+                    help="--twin の画面と音を PCI Express で PC の側の模型に送り、着いた画面の CRC を数え直す（DR-262）")
     ap.add_argument("--dir", help="作業のフォルダを build/sim-<名前> にする（並べて走らせるとき）")
     a = ap.parse_args(argv)
     if a.dir:
         SIM = os.path.join(build.BUILD, "sim-" + a.dir)
     if a.cart_b and not a.twin:
         ap.error("--cart-b は --twin と使う")
+    if a.pcie and not a.twin:
+        ap.error("--pcie は --twin と使う")
     if a.twin and (a.bus or a.btrace or a.vlog or a.t20k or a.xm):
         ap.error("--twin は --bus・--btrace・--vlog・--t20k・--xm と使えない")
     if a.fabtest and a.midi:
@@ -340,12 +348,22 @@ def main(argv=None):
     midi = a.midi or a.twin             # ACIA の線の記録を取り、エミュレータに渡す
     try:
         lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []) +
-                        (["midilog"] if midi else []) + (["dsplog"] if a.dsplog else []), a.cart, a.t20k, a.xm, a.twin, a.midi, a.cart_b)
+                        (["midilog"] if midi else []) + (["dsplog"] if a.dsplog else []), a.cart, a.t20k, a.xm, a.twin, a.midi,
+                        a.cart_b, a.pcie)
     except build.BuildError as e:
         print(e, file=sys.stderr)
         return 1
     for ln in lines:
         print(ln)
+    if a.pcie:
+        for k, name in enumerate(("1 台目", "2 台目")):
+            got = [ln.split()[4:6] for ln in lines if ln.startswith(f"P{k} F ")]
+            print(f"{name}：PC に着いて CRC が合ったフレーム：{sum(x == y for x, y in got)}/{len(got)}")
+        # PC の記憶の 1 MB（pcie_win/fc85pci_view の file で読める）
+        with open(os.path.join(SIM, "src", "pcie_mem.hex"), encoding="ascii") as f:
+            words = [int(w, 16) for ln in f for w in ln.split() if not ln.startswith(("//", "@"))]
+        with open(os.path.join(SIM, "pcie_mem.bin"), "wb") as f:
+            f.write(b"".join(w.to_bytes(4, "little") for w in words))
     # 台ごと：（フレームの行の頭、名前、模擬の MIDI の記録とエミュレータの記録のファイルの名前、カートリッジ）
     units = ((("A F ", "1 台目", "midi_a", a.cart), ("B F ", "2 台目", "midi_b", a.cart_b or a.cart)) if a.twin
              else (("F ", "", "midi", a.cart),))

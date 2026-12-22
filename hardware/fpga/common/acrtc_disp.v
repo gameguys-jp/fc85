@@ -246,8 +246,9 @@ module acrtc_disp (
     wire q_ge = q_rem2 >= {1'b0, q_div};
 
     // ---------------------------------------------------------------- 先読みの写し
-    reg [15:0] lbb [0:127];          // 背景
-    reg [15:0] lbw [0:127];          // ウィンドウ
+    // ブロック RAM が足りない板があるので、分散 RAM に置く（Gowin の Standard 版は指定しないとブロック RAM にする）
+    reg [15:0] lbb [0:127] /* synthesis syn_ramstyle = "distributed_ram" */;          // 背景
+    reg [15:0] lbw [0:127] /* synthesis syn_ramstyle = "distributed_ram" */;          // ウィンドウ
     reg [15:0] base_b = 0, base_w = 0;
     reg [7:0] nb = 0, nw = 0;        // このラスタで読みうる語の数（番地の計算が済むまで 0）
     reg [7:0] pkb = 0, rkb = 0, pkw = 0, rkw = 0;   // 次に頼む語、次に来る語の番号

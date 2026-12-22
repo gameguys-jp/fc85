@@ -53,7 +53,7 @@ module tms32010 (
     reg [15:0] illegal = 16'd0;         // 未定義の命令の数（エミュレータの illegal_count の下位）
 
     // ---- データ RAM（ra を次の縁で読む。書込みは rwe の次の縁） ----
-    reg [15:0] ram [0:255];
+    reg [15:0] ram [0:255] /* synthesis syn_ramstyle = "distributed_ram" */;      // 小さいので、ブロック RAM を使わない
     reg [7:0]  ra = 8'd0, rwa = 8'd0;
     reg        rwe = 1'b0;
     reg [15:0] rwd = 16'd0, rq = 16'd0;

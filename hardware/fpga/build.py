@@ -115,6 +115,14 @@ DDR3_IP = {"dir": "IDE/ipcore/DDR3/data/ddr3_1_4code_hs",
                       "hardware/fpga/tang138k/ddr3_ip/DDR3_define.v",
                       "hardware/fpga/tang138k/ddr3_ip/ddr3_name.v"]}
 
+# Gowin の SerDes・PCIe の IP（第 2 世代、2 レーン）と、その起動の設定を書き直す回路。リポジトリには入れない。
+# Sipeed の例（github.com/sipeed の TangMega の PCIe の DMA の例）の gen2/src を環境変数 FC85_PCIE_IP で示す（DR-262）
+PCIE_IP = {"env": "FC85_PCIE_IP",
+           "files": ["serdes/pcie_controller/pcie_controller.v", "serdes/serdes.v",
+                     "serdes/upar_arbiter/upar_arbiter.v", "serdes_reinit.v"],
+           "include": ["include/serdes_reinit_rom.vh"],
+           "csr": "serdes/serdes.csr"}      # SerDes の起動の設定（gw_sh の set_csr）
+
 FC85_138K_CORE = ([s.replace("/tang20k/pll48.v", "/tang138k/pll48.v").replace("/tang20k/hdmi_fb.v",
                                                                               "/tang138k/hdmi_fb.v")
                    for s in FC85_SOURCES if not s.endswith("/fc85_hdmi.v")] + ["hardware/fpga/common/hdmi_island.v"])
@@ -224,6 +232,27 @@ DESIGNS = {
         "sdc": "hardware/fpga/tang138k/fc85_twin.sdc",
         "freq": 48,
         "freq_by": {"div5": 74.17, "clk400": 400, "sysclk": 100},
+    },
+    # 2 台に、PCI Express で PC に画面と音を送る回路を足す（DR-262）。Gowin の Standard 版で組む
+    "fc85_twin_pcie_138k": {
+        "board": "tang138k",
+        "top": "fc85_twin_pcie_138k",
+        "sources": FC85_138K_CORE + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
+                                     "hardware/fpga/common/afifo.v", "hardware/fpga/tang138k/pll_ddr3.v",
+                                     "hardware/fpga/tang138k/xm_ddr3.v", "hardware/fpga/common/pcie_tap.v",
+                                     "hardware/fpga/common/pcie_app.v", "hardware/fpga/common/pcie_twin.v",
+                                     "hardware/fpga/tang138k/pcie_138k.v",
+                                     "hardware/fpga/tang138k/fc85_twin_pcie_138k.v"],
+        "data": FX68K_DATA,
+        "gen": GEN_TEMPORAL,
+        "roms": [ROM_BOOT, ROM_CHAR],
+        "cart": True,
+        "cart_b": True,
+        "gowin_ip": [DDR3_IP, PCIE_IP],
+        "cst": ["hardware/fpga/tang138k/hdmi.cst", "hardware/fpga/tang138k/ddr3.cst"],
+        "sdc": ["hardware/fpga/tang138k/fc85_twin.sdc", "hardware/fpga/tang138k/pcie.sdc"],
+        "freq": 48,
+        "freq_by": {"div5": 74.17, "clk400": 400, "sysclk": 100, "tlp100": 100, "pcieref": 100},
     },
     # DDR3（1 GiB）の全体に書いて読み返すのを繰り返す。状態の行は PC から 1 バイト受けたときだけ返す（DR-252）
     "ddr3_test_138k": {
@@ -355,14 +384,20 @@ def gowin_ip(d, src, home=None):
     設定を置く。add_file するソースの名前を返す（include されるものは写すだけ）。"""
     names = []
     for ip in d.get("gowin_ip", []):
-        base = os.path.join(home or gowin_home(), *ip["dir"].split("/"))
-        for fn in ip["files"] + ip.get("include", []):
-            p = os.path.join(base, fn)
+        var = ip.get("env", "GOWIN_HOME")
+        if "env" in ip:
+            base = os.environ.get(var)
+            if not base:
+                raise BuildError(f"環境変数 {var} で IP のソースのフォルダを示す（docs/impl/fpga.md）")
+        else:
+            base = os.path.join(home or gowin_home(), *ip["dir"].split("/"))
+        for fn in ip["files"] + ip.get("include", []) + ([ip["csr"]] if "csr" in ip else []):
+            p = os.path.join(base, *fn.split("/"))
             if not os.path.isfile(p):
-                raise BuildError(f"Gowin の IP のソース {p} がない（Gowin EDA の版と GOWIN_HOME を確かめる）")
-            shutil.copyfile(p, os.path.join(src, fn))     # 暗号化された部分を変えないように、そのまま写す
+                raise BuildError(f"IP のソース {p} がない（Gowin EDA の版と {var} を確かめる）")
+            shutil.copyfile(p, os.path.join(src, os.path.basename(p)))    # 暗号化された部分を変えずに、そのまま写す
         stage(ip.get("config", []), src)
-        names += ip["files"]
+        names += [os.path.basename(fn) for fn in ip["files"]]
     return names
 
 
@@ -676,13 +711,15 @@ def gowin_build(name, cart=None, cart_b=None, sub=None, options=()):
         p = join_files([b.get(ext), d.get(ext)], os.path.join(proj, f"{name}.{ext}"))
         if p:
             lines.append(f"add_file {fwd(p)}")
+    lines += [f"set_csr {fwd(os.path.join(src, os.path.basename(ip['csr'])))}" for ip in d.get("gowin_ip", []) if "csr" in ip]
     lines += [f"set_option -top_module {d['top']}",
               f"set_option -output_base_name {name}",
               "set_option -verilog_std sysv2017",
               # 記憶を消す initial の for（65,536 語まで）が、既定の 2,000 回で止まらないように
               "set_option -looplimit 100000",
               f"set_option -include_path {fwd(src)}",
-              "set_option -gen_text_timing_rpt 1"]
+              # Standard 版 1.9.12 にはこの設定がない（文字の報告はいつも出る）
+              "catch {set_option -gen_text_timing_rpt 1}"]
     lines += [f"set_option {o}" for o in d.get("gowin_options", []) + list(options)]
     lines += ["run all"]
     with open(os.path.join(proj, "build.tcl"), "w", encoding="utf-8", newline="\n") as f:

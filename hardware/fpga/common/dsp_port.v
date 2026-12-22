@@ -126,8 +126,9 @@ module dsp_port (
     wire cpu_we;
     wire [11:0] adr = prgbus ? a[12:1] : dsp_we ? pwa : pa;
     always @(posedge clk) begin
+        // 書く周期は読まない（次の周期に読み直すので、その値は使わない。vram_bram.v と同じ理由）
         if (prgbus ? cpu_we : dsp_we) prog[adr] <= prgbus ? din : pwd;
-        pq_a <= prog[adr];
+        else pq_a <= prog[adr];
     end
 
     // ---------------------------------------------------------------- 68000 の窓

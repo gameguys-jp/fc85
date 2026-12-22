@@ -17,6 +17,22 @@ DEFINE_GUID(GUID_DEVINTERFACE_FC85PCI, 0x5b6b2b0e, 0x0f0c, 0x4b0b, 0x9c, 0x57, 0
 
 #define IOCTL_FC85PCI_CONFIG FC85PCI_CTL(5, METHOD_BUFFERED)    // out: the first 256 bytes of config space
 
+// in: ULONG FC85PCI_STREAM_*, out: ULONG offset in the DMA buffer of the 1 MB block the FPGA writes. It stops when the
+// handle is closed. Only for the fc85 design (hardware/fpga/common/pcie_app.v).
+#define IOCTL_FC85PCI_STREAM FC85PCI_CTL(6, METHOD_BUFFERED)
+#define FC85PCI_STREAM_OFF 0u
+#define FC85PCI_STREAM_ON 1u
+#define FC85PCI_STREAM_SWAP 2u                  // with ON: the other byte order for the data
+
+// Registers of the fc85 design in BAR 0
+#define FC85_REG_ID 0x00                        // FC85_ID, or its bytes reversed
+#define FC85_REG_CTRL 0x08
+#define FC85_REG_STATE 0x0C
+#define FC85_REG_BASE_LO 0x10
+#define FC85_REG_BASE_HI 0x14
+#define FC85_ID 0x46433835u                     // "FC85"
+#define FC85_BLOCK_BYTES 0x100000u
+
 typedef struct _FC85PCI_INFO {
     ULONG Version;                          // 1
     ULONG BarCount;

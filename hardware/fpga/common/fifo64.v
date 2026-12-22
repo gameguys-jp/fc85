@@ -17,7 +17,7 @@ module fifo64 #(
     output wire         ir,          // 空きがある
     output wire         or_          // 語がある
 );
-    reg [W-1:0] mem [0:63];
+    reg [W-1:0] mem [0:63] /* synthesis syn_ramstyle = "distributed_ram" */;      // 小さいので、ブロック RAM を使わない
     reg [5:0] rd = 6'd0, wr = 6'd0;
     reg [6:0] n = 7'd0;
     reg [W-1:0] last = {W{1'b0}};

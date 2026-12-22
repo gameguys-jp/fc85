@@ -83,7 +83,7 @@ module acrtc #(
     reg [7:0] ar = 0;
     reg [15:0] ccr = 16'h8000, omr = 0, dcr = 16'h4000;
     reg [7:0] flags = SR_CED;
-    reg [15:0] regs [0:63];
+    reg [15:0] regs [0:63] /* synthesis syn_ramstyle = "distributed_ram" */;      // 小さいので、ブロック RAM を使わない
     integer i;
     initial for (i = 0; i < 64; i = i + 1) regs[i] = 16'h0000;
     // 表示の側（t1 の時点で書く。r82〜rEA は acrtc_disp.v）

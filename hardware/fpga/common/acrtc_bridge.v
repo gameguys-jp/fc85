@@ -84,12 +84,18 @@ module acrtc_bridge (
     // 鍵：splitmix64(0x5EC0000000000000 ^ FF の番号)（個体 0）。番号は acrtc.rs の ID_DREQ[0]・ID_DTACK[0]・ID_DONE
     localparam [63:0] K_DREQ = 64'hD96D3223E9F9A0F4, K_DTACK = 64'h11454C352120689E, K_DONE = 64'hFD091021827B41DB;
     // 一致する縁の時刻：DREQ・DONE は e＋907、DTACK は e＋1315 が 945 の倍数になる縁。周期 2,661,120
+    // PER と PER×C1 の下位 8 bit は 0 なので、時刻とその積の下位の byte は変わらない。変わらない bit は、レジスタで
+    // なく定数で書く：レジスタで書くと、Gowin 1.9.12.04 の合成がその bit に、関係のない回路（HDMI の音の足し算の
+    // 途中）の値をつないだ（LOG-125）
     localparam [63:0] PER = 64'd2661120, MPER = 64'h9BAF33B57C68B700;
-    reg [63:0] n1 = 64'd2656395, n2 = 64'd2437155;
-    reg [63:0] m1 = 64'h65C586FB12A48767, m2 = 64'hA037D1FE4D7BE6DF;    // n×C1
+    localparam [63:0] M1_0 = 64'h65C586FB12A48767, M2_0 = 64'hA037D1FE4D7BE6DF;    // 初めの時刻（2656395、2437155）×C1
+    reg [63:8] m1h = M1_0[63:8], m2h = M2_0[63:8];
+    wire [63:0] m1 = {m1h, M1_0[7:0]}, m2 = {m2h, M2_0[7:0]};
     // 次の周期へ進める判定（tabs＞n＋4096）は 1 周期前の値で見る（138K の Gowin で 48 MHz に間に合わせるため。DR-250）。
     // 1 周期遅れても、使うのは縁の 1,890 後までなので結果は同じ。t0 の周期は偽にして、0 に戻す前の tabs を持ち越さない
-    reg [63:0] n1x = 64'd2656395 + 64'd4096, n2x = 64'd2437155 + 64'd4096;
+    localparam [63:0] N1X_0 = 64'd2656395 + 64'd4096, N2X_0 = 64'd2437155 + 64'd4096;
+    reg [63:8] n1xh = N1X_0[63:8], n2xh = N2X_0[63:8];
+    wire [63:0] n1x = {n1xh, N1X_0[7:0]}, n2x = {n2xh, N2X_0[7:0]};
     reg past1 = 1'b0, past2 = 1'b0;
     reg b_dreq = 1'b0, b_done = 1'b0, b_dtack = 1'b0;
     reg need1 = 1'b1, need2 = 1'b1;
@@ -133,10 +139,10 @@ module acrtc_bridge (
         past1 <= !t0 && tabs > n1x;
         past2 <= !t0 && tabs > n2x;
         if (tvalid && job == 0 && !need1 && past1) begin
-            n1 <= n1 + PER; n1x <= n1x + PER; m1 <= m1 + MPER; need1 <= 1'b1;
+            n1xh <= n1xh + PER[63:8]; m1h <= m1h + MPER[63:8]; need1 <= 1'b1;
         end
         if (tvalid && job == 0 && !need2 && past2) begin
-            n2 <= n2 + PER; n2x <= n2x + PER; m2 <= m2 + MPER; need2 <= 1'b1;
+            n2xh <= n2xh + PER[63:8]; m2h <= m2h + MPER[63:8]; need2 <= 1'b1;
         end
     end
 
@@ -220,6 +226,7 @@ module acrtc_bridge (
 
 `ifndef SYNTHESIS
     // 一致の時刻が、前もって求めた時刻と同じか。一致したら知らせる（擬似乱数の道を通ったか）
+    wire [31:0] n1 = n1x[31:0] - 32'd4096, n2 = n2x[31:0] - 32'd4096;
     always @(posedge clk)
         if (en16 && tvalid) begin
             if (xa == dt_at && dt_l != dt_p)
@@ -228,12 +235,12 @@ module acrtc_bridge (
                 $display("acrtc_bridge: DREQ の 1 段目の一致（縁 %0d、%s）", tq - 32'd1890, b_dreq ? "前" : "新");
             if (xb == dn_at && dn_l != dn_p)
                 $display("acrtc_bridge: DONE の 1 段目の一致（縁 %0d、%s）", tq - 32'd945, b_done ? "前" : "新");
-            if (xa == dt_at && dt_l != dt_p && {tq - 32'd1890} != n2[31:0])
-                $display("acrtc_bridge: DTACK の一致の時刻 %0d が %0d でない", tq - 32'd1890, n2[31:0]);
-            if (xa == dq_at && dq_l != dq_p && {tq - 32'd1890} != n1[31:0])
-                $display("acrtc_bridge: DREQ の一致の時刻 %0d が %0d でない", tq - 32'd1890, n1[31:0]);
-            if (xb == dn_at && dn_l != dn_p && {tq - 32'd945} != n1[31:0])
-                $display("acrtc_bridge: DONE の一致の時刻 %0d が %0d でない", tq - 32'd945, n1[31:0]);
+            if (xa == dt_at && dt_l != dt_p && {tq - 32'd1890} != n2)
+                $display("acrtc_bridge: DTACK の一致の時刻 %0d が %0d でない", tq - 32'd1890, n2);
+            if (xa == dq_at && dq_l != dq_p && {tq - 32'd1890} != n1)
+                $display("acrtc_bridge: DREQ の一致の時刻 %0d が %0d でない", tq - 32'd1890, n1);
+            if (xb == dn_at && dn_l != dn_p && {tq - 32'd945} != n1)
+                $display("acrtc_bridge: DONE の一致の時刻 %0d が %0d でない", tq - 32'd945, n1);
         end
 `endif
 endmodule

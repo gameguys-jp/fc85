@@ -6,7 +6,7 @@ Class       = Fc85
 ClassGuid   = {C2E0D7B1-6A0B-4E0F-9B63-6F0A1E5D0C85}
 Provider    = %Prov%
 CatalogFile = fc85pci.cat
-DriverVer   = 12/22/2026,0.1.2.0
+DriverVer   = 12/22/2026,0.1.3.0
 PnpLockdown = 1
 
 [ClassInstall32]

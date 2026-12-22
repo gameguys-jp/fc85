@@ -20,8 +20,9 @@ module vram_bram (
 `endif
     always @(posedge clk) begin
         ack <= req && !ack;
+        // 書く周期は読まない（その値は使わない。GW5AST-138 の C 版のブロック RAM には、書きながら前の値を読む形がない）
         if (req && !ack && we) mem[addr] <= wdata;
-        rdata <= mem[addr];
+        else rdata <= mem[addr];
     end
 endmodule
 

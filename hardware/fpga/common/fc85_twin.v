@@ -14,6 +14,8 @@
 //                    （16 bit と 32 bit。dac_crc.v）
 //   f c l h b p x y m d  2 台目（そのときに終わっている最後のフレーム。y・m・d はその時点の値）
 //   Z                外の記憶の口の状態（xm_st）
+// 文字 p だけは切り替えに使わず、dbg_ask を返す（外の回路が自分の行を dbg_tx で送る。tang138k/pcie_138k.v）。
+// tap_*：2 台の画面と音をそのまま外に出す（common/pcie_twin.v が PC に送る。DR-262）。使わない板では空ける。
 // ROM_AW・CART_AW・CART_B_AW は板の top を通して build.py が書き換える。カートリッジは台ごとに置く（1 台目は
 // cart_rom.hex、2 台目は cart_b.hex。--cart-b がなければ同じ像。DR-258）。
 `default_nettype none
@@ -42,7 +44,24 @@ module fc85_twin #(
     input  wire [1:0]   xm_rv,
     output wire [1:0]   xm_rr,
     input  wire [511:0] xm_rd,
-    input  wire [3:0]   xm_st
+    input  wire [3:0]   xm_st,
+    // 画面と音の写し（台 u は bit u など。tap_clk は 1 台の時計、tap_a_* は sysf_o の側）
+    output wire [1:0]   tap_clk,
+    output wire [1:0]   tap_px_we,
+    output wire [15:0]  tap_px_x,
+    output wire [15:0]  tap_px_y,
+    output wire [7:0]   tap_px_idx,
+    output wire [1:0]   tap_pal_we,
+    output wire [7:0]   tap_pal_idx,
+    output wire [23:0]  tap_pal_rgb,
+    output wire [1:0]   tap_fe,
+    output wire [567:0] tap_snap,       // フレームの記録（common/pcie_tap.v の snap）
+    output wire         tap_a_tog,
+    output wire [31:0]  tap_a_l,
+    output wire [31:0]  tap_a_r,
+    // 外の回路の観察の行（使わなければ dbg_tx は 1）
+    output wire         dbg_ask,
+    input  wire         dbg_tx
 );
     wire sysf, lock;
     pll48 pll (.clkin(clk), .clkout(sysf), .lock(lock));
@@ -154,8 +173,12 @@ module fc85_twin #(
     reg send = 1'b0, fe_d = 1'b0, talk = 1'b0;
     reg [24:0] quiet = 0;            // フレームが来ないときも 0.5 秒ごとに送る
     wire fe = frame_end[0] && !fe_d;
-    wire ask;
-    uart_rx #(.DIV(417)) urx (.clk(sysf), .rx(uart_rx), .data(), .valid(ask));
+    wire rxv, st_tx;
+    wire [7:0] rxb;
+    wire ask = rxv && rxb != "p";
+    assign dbg_ask = rxv && rxb == "p";
+    assign uart_tx = st_tx && dbg_tx;
+    uart_rx #(.DIV(417)) urx (.clk(sysf), .rx(uart_rx), .data(rxb), .valid(rxv));
     always @(posedge sysf) begin
         fe_d <= frame_end[0];
         if (ask) talk <= ~talk;
@@ -174,8 +197,27 @@ module fc85_twin #(
             xm_fills[31:0], xm_stops[31:0], midi_cnt[63:0], dac_n[15:0], dac_crc[31:0],
             frames[31:16], crc[63:32], late[31:16], 1'b0, mready[1], str[1], ~haltedn[1], berr[31:16], pc[47:24],
             xm_fills[63:32], xm_stops[63:32], midi_cnt[127:64], dac_n[31:16], dac_crc[63:32], xm_st}),
-        .tx(uart_tx)
+        .tx(st_tx)
     );
+
+    // ------------------------------------------------------------ 画面と音の写し
+    assign tap_clk = sys;
+    assign tap_px_we = px_we;
+    assign tap_px_x = px_x;
+    assign tap_px_y = px_y;
+    assign tap_px_idx = px_idx;
+    assign tap_pal_we = pal_we;
+    assign tap_pal_idx = pal_idx;
+    assign tap_pal_rgb = pal_rgb;
+    assign tap_fe = frame_end;
+    assign tap_snap = {
+        frames[31:16], crc[63:32], late[31:16], 1'b0, mready[1], str[1], ~haltedn[1], berr[31:16], pc[47:24],
+        xm_fills[63:32], xm_stops[63:32], midi_cnt[127:64], dac_n[31:16], dac_crc[63:32],
+        frames[15:0], crc[31:0], late[15:0], 1'b0, mready[0], str[0], ~haltedn[0], berr[15:0], pc[23:0],
+        xm_fills[31:0], xm_stops[31:0], midi_cnt[63:0], dac_n[15:0], dac_crc[31:0]};
+    assign tap_a_tog = a_tog[0];
+    assign tap_a_l = a_l;
+    assign tap_a_r = a_r;
 endmodule
 
 `default_nettype wire

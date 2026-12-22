@@ -44,7 +44,9 @@ module fc85_twin_138k #(
         .clk(clk), .uart_tx(uart_tx), .uart_rx(uart_rx),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .sysf_o(sysf), .xm_ok(xok), .xm_cv(xcv), .xm_cr(xcr), .xm_cw(xcw), .xm_ca(xca), .xm_cd(xcd), .xm_cm(xcm),
-        .xm_rv(xrv), .xm_rr(xrr), .xm_rd(xrd), .xm_st(xst)
+        .xm_rv(xrv), .xm_rr(xrr), .xm_rd(xrd), .xm_st(xst),
+        .tap_clk(), .tap_px_we(), .tap_px_x(), .tap_px_y(), .tap_px_idx(), .tap_pal_we(), .tap_pal_idx(),
+        .tap_pal_rgb(), .tap_fe(), .tap_snap(), .tap_a_tog(), .tap_a_l(), .tap_a_r(), .dbg_ask(), .dbg_tx(1'b1)
     );
 
     // ------------------------------------------------------------ PLL と DDR3 の IP
