@@ -15,7 +15,7 @@ module xm_model #(
     input  wire         cv,
     output wire         cr,
     input  wire         cw,
-    input  wire [16:0]  ca,
+    input  wire [19:0]  ca,
     input  wire [15:0]  cd,
     input  wire [1:0]   cm,
     output wire         rv,
@@ -42,8 +42,8 @@ module xm_model #(
         if (now == OKD) ok <= 1'b1;
         if (cv && cr) begin
             if (cw) begin
-                if (cm[1]) mem[ca][15:8] <= cd[15:8];
-                if (cm[0]) mem[ca][7:0] <= cd[7:0];
+                if (cm[1]) mem[ca[16:0]][15:8] <= cd[15:8];
+                if (cm[0]) mem[ca[16:0]][7:0] <= cd[7:0];
             end else begin
                 qd[qw[2:0]] <= line;
                 qt[qw[2:0]] <= now + LMIN + (lfsr[15:8] % (LMAX - LMIN + 1));

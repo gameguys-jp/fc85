@@ -36,7 +36,7 @@ module fc85_twin_138k #(
     // ------------------------------------------------------------ 2 台
     wire sysf, xok;
     wire [1:0] xcv, xcr, xcw, xrv, xrr;
-    wire [33:0] xca;
+    wire [39:0] xca;
     wire [31:0] xcd;
     wire [3:0] xcm, xst;
     wire [511:0] xrd;
@@ -45,6 +45,7 @@ module fc85_twin_138k #(
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .sysf_o(sysf), .xm_ok(xok), .xm_cv(xcv), .xm_cr(xcr), .xm_cw(xcw), .xm_ca(xca), .xm_cd(xcd), .xm_cm(xcm),
         .xm_rv(xrv), .xm_rr(xrr), .xm_rd(xrd), .xm_st(xst),
+        .ctl_hold(2'b00), .ctl_cart(2'b00), .ctl_pad(32'd0), .ctl_link(1'b1), .ctl_rxd(2'b11), .ctl_txd(),
         .tap_clk(), .tap_px_we(), .tap_px_x(), .tap_px_y(), .tap_px_idx(), .tap_pal_we(), .tap_pal_idx(),
         .tap_pal_rgb(), .tap_fe(), .tap_snap(), .tap_a_tog(), .tap_a_l(), .tap_a_r(), .dbg_ask(), .dbg_tx(1'b1)
     );
@@ -80,6 +81,7 @@ module fc85_twin_138k #(
     xm_ddr3 #(.N(2)) xm (
         .clk48(sysf), .ok(xok), .cv(xcv), .cr(xcr), .cw(xcw), .ca(xca), .cd(xcd), .cm(xcm),
         .rv(xrv), .rr(xrr), .rd(xrd), .st(xst),
+        .hclk(sysf), .hwe(1'b0), .hwd(274'd0), .hfull(), .hrv(), .hrr(1'b0), .hrd(),
         .clk_x1(clk_x1), .calib(calib), .cmd_ready(cmd_ready), .cmd(cmd), .cmd_en(cmd_en), .addr(addr),
         .wr_data_rdy(wr_data_rdy), .wr_data(wr_data), .wr_data_en(wr_go), .wr_data_mask(wr_mask),
         .rd_data(rd_data), .rd_data_valid(rd_data_valid)

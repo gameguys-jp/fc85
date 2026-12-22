@@ -4,6 +4,9 @@
 // 包む側が持つ：1 台は common/fc85_core.v、2 台は common/fc85_twin.v（DR-255）。
 // 口（parameter）は fc85_core.v と同じ。ROM_EXT が 1 なら Boot ROM と文字 ROM を外（rom_* の口。2 台で分ける
 // common/rom_share.v）に置く。
+// CART_EXT が 1 なら（XT のときだけ）カートリッジも外の記憶に置き（DR-263）、cart_in が 1 の間だけ差してある。hold が
+// 1 の間は 1 台を電源投入のリセットに止める。止めて 4,096 周期（85 µs）の後から、離すまで、キャッシュをない事に
+// するので、外の記憶の中身（カートリッジと RAM）は、止めている間に外から書き換えてよい。
 // 画面は video_out の書く側（px_*・pal_*。1 台の時計）を出し、音は止めない 48 MHz で 48 kHz の標本（a_*）にして出す。
 `default_nettype none
 
@@ -19,7 +22,8 @@ module fc85_unit #(
     parameter integer TEMPORAL = 1,
     parameter integer MAIN_BRAM = 0,
     parameter integer XT = 0,
-    parameter integer ROM_EXT = 0
+    parameter integer ROM_EXT = 0,
+    parameter integer CART_EXT = 0
 ) (
     input  wire         sysf,           // 止めない 48 MHz
     input  wire         lock,           // その PLL が引き込んだ
@@ -39,7 +43,7 @@ module fc85_unit #(
     output wire         xm_cv,
     input  wire         xm_cr,
     output wire         xm_cw,
-    output wire [16:0]  xm_ca,
+    output wire [19:0]  xm_ca,
     output wire [15:0]  xm_cd,
     output wire [1:0]   xm_cm,
     input  wire         xm_rv,
@@ -63,6 +67,11 @@ module fc85_unit #(
     output reg          a_tog = 1'b0,
     output reg  signed [15:0] a_l = 0,
     output reg  signed [15:0] a_r = 0,
+    // 外からの指図（ほかの時計の register から。止まっている値として扱い、ここで 2 段に受ける）
+    input  wire         hold,           // 1 台を止める
+    input  wire         cart_in,        // カートリッジが差してある（CART_EXT。変えるのは hold の間）
+    input  wire [7:0]   pad_a,          // パッド（押すと 1。io_stub.v）
+    input  wire [7:0]   pad_b,
     // MIDI の線（ACIA。common/acia.v。1 台の時計で読み書きする。High が休み）
     input  wire         midi_rxd,
     output wire         midi_txd,
@@ -101,13 +110,29 @@ module fc85_unit #(
     endgenerate
     assign sys_o = sys;
 
+    // 外からの指図を受ける。inv は、止めてから十分に後（1 台の回路が止まり、書込みの列も空）で立てる
+    reg [1:0] hold_s = 2'b00, cart_s = 2'b00, hold_f = 2'b00;
+    reg [11:0] hold_n = 12'd0;
+    reg inv = 1'b0;
+    always @(posedge sys) begin
+        hold_s <= {hold_s[0], hold};
+        cart_s <= {cart_s[0], cart_in};
+    end
+    always @(posedge sysf) begin
+        hold_f <= {hold_f[0], hold};
+        if (!hold_f[1]) hold_n <= 12'd0;
+        else if (!(&hold_n)) hold_n <= hold_n + 12'd1;
+        inv <= &hold_n;
+    end
+    wire cart_on = CART_EXT != 0 ? cart_s[1] : CART_AW != 0;
+
     // リセット：PLL が引き込み、SDRAM の初期化が済んでから 68000 を放す
     reg [3:0] mrst_cnt = 4'd15;
     wire mrst = mrst_cnt != 0;
     always @(posedge sys) if (!lock) mrst_cnt <= 4'd15; else if (mrst) mrst_cnt <= mrst_cnt - 4'd1;
     reg [15:0] por_cnt = 16'hFFFF;
     wire por = por_cnt != 0;
-    always @(posedge sys) if (mrst || !mready) por_cnt <= 16'hFFFF; else if (por) por_cnt <= por_cnt - 16'd1;
+    always @(posedge sys) if (mrst || !mready || hold_s[1]) por_cnt <= 16'hFFFF; else if (por) por_cnt <= por_cnt - 16'd1;
     assign por_o = por;
 
     // 16 MHz の縁（3 周期に 1 回）と 2CLK（48 MHz×315/2816＝5.3693175 MHz。NCO の単位はエミュレータの時刻の
@@ -137,17 +162,21 @@ module fc85_unit #(
     wire [14:0] stg_xa;
     wire stg_xneed, stg_xweu, stg_xwel;
     wire [15:0] stg_xwd, stg_xq;
+    // カートリッジを外に置くときの口（fc85_host.v の cart_x*）
+    wire [18:0] cart_xa;
+    wire cart_xneed;
+    wire [15:0] cart_xq;
     generate
         if (XT != 0) begin : g_xmem
             // Main RAM と Staging RAM は外の記憶（xmem.v のキャッシュの向こう）。68000 の側の頼みは Main RAM だけ
             // （Staging RAM は FABRIC の staging_fpga.v から。VRAM はブロック RAM なので、mem_arb の s_* は 68000 の
             // c_* と同じ。外れの判定の道を短くするため、c_* から直に取る）
-            xmem xm (
-                .clk(sysf), .uclk(sys), .go(go),
+            xmem #(.CART(CART_EXT)) xm (
+                .clk(sysf), .uclk(sys), .go(go), .inv(inv),
                 .m_req(c_req), .m_we(c_we), .m_addr(c_addr[15:0]), .m_wdata(c_wdata), .m_wmask(c_wmask),
                 .m_ack(s_ack), .m_rdata(s_rdata),
                 .s_adr(stg_xa), .s_need(stg_xneed), .s_weu(stg_xweu), .s_wel(stg_xwel), .s_wd(stg_xwd),
-                .s_q(stg_xq),
+                .s_q(stg_xq), .c_adr(cart_xa), .c_need(cart_xneed), .c_q(cart_xq),
                 .xm_cv(xm_cv), .xm_cr(xm_cr), .xm_cw(xm_cw), .xm_ca(xm_ca), .xm_cd(xm_cd), .xm_cm(xm_cm),
                 .xm_rv(xm_rv), .xm_rr(xm_rr), .xm_rd(xm_rd), .n_fill(xm_fills), .n_stop(xm_stops),
                 .dbg(xm_dbg)
@@ -191,7 +220,8 @@ module fc85_unit #(
         if (XT == 0) begin : g_noxm
             assign xm_cv = 1'b0;
             assign xm_cw = 1'b0;
-            assign xm_ca = 17'd0;
+            assign xm_ca = 20'd0;
+            assign cart_xq = 16'hFFFF;
             assign xm_cd = 16'd0;
             assign xm_cm = 2'b00;
             assign xm_rr = 1'b0;
@@ -238,7 +268,8 @@ module fc85_unit #(
     wire bct_clk8, bct_f1, bct_f0, bct_xwn, stg_rd, cra_fdoen, cra_rboen, fab_rq0n, fab_rq9n, fab_opw;
     wire [15:0] stg_q, fab_pa;
     wire [7:0] crom_fq;
-    fc85_host #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_HEX(CART_HEX), .STG_EXT(FABRIC != 0), .ROM_EXT(ROM_EXT)) host (
+    fc85_host #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_HEX(CART_HEX), .STG_EXT(FABRIC != 0), .ROM_EXT(ROM_EXT),
+              .CART_EXT(CART_EXT)) host (
         .clk(sys), .por(por), .en16(en16), .hsync(hsync_la),
         .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .dout(dout), .fc(fc), .win_n(win_n), .prgsn(prgsn),
         .cpu_rise(cpu_rise), .q0(q0), .t0(t0), .run(run), .resn(resn), .prstn(prstn), .io_rdata(io_rdata),
@@ -250,6 +281,7 @@ module fc85_unit #(
         .fab_rq0n(fab_rq0n), .fab_rq9n(fab_rq9n), .fab_opw(fab_opw), .fab_pa(fab_pa[14:0]), .cra_fdoen(cra_fdoen),
         .cra_rboen(cra_rboen), .crom_fq(crom_fq),
         .rom_xa(rom_xa), .rom_xq(rom_xq), .crom_xa(crom_xa), .crom_xq(crom_xq),
+        .cart_in(cart_on), .cart_xa(cart_xa), .cart_xneed(cart_xneed), .cart_xq(cart_xq),
         .dtackn(dtackn), .berrn(berrn), .vpan(vpan), .iackn(iackn), .haltedn(haltedn)
     );
 
@@ -260,10 +292,11 @@ module fc85_unit #(
     wire midi_stb;
     wire [7:0] midi_byte;
     io_stub #(.STUB_VIDEO(0), .STUB_DSP(DSP == 0), .STUB_FABRIC(FABRIC == 0), .STUB_ADPCM(AUDIO == 0),
-              .STUB_TEMPORAL(TEMPORAL == 0), .CART(CART_AW != 0), .ACIA(1)) io (
-        .clk(sys), .prstn(prstn), .t0(t0), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn),
+              .STUB_TEMPORAL(TEMPORAL == 0), .ACIA(1)) io (
+        .clk(sys), .prstn(prstn), .por(por), .t0(t0), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn),
         .ldsn(ldsn), .rw(rw), .din(dout), .win_n(win_n), .rdata(stub_rdata), .iodtkn(stub_dtkn), .iovpan(iovpan),
         .irqn(stub_irqn), .hsync(), .vblank(), .line(), .midi_stb(midi_stb), .midi_byte(midi_byte),
+        .cart_in(cart_on), .pad_a(pad_a), .pad_b(pad_b),
         .midi_rxd(midi_rxd), .midi_txd(midi_txd), .midi_cnt(midi_cnt), .pal_writes(), .pal_idx(4'd0), .pal_rgb()
     );
 
@@ -297,7 +330,7 @@ module fc85_unit #(
     wire vblank, hblank;
     wire [15:0] pal_writes;
     video_out vo (
-        .clk(sys), .prstn(prstn), .en16(en16), .cpu_rise(cpu_rise), .q0(q0), .hsync(hsync_la),
+        .clk(sys), .prstn(prstn), .rst(por), .en16(en16), .cpu_rise(cpu_rise), .q0(q0), .hsync(hsync_la),
         .sel(~win_n[7]), .wa(a[11:1]), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .din(dout),
         .rdata(vo_rdata), .dtackn(vo_dtkn), .irqn6(vo_irqn6),
         .str(str), .ov(ov), .dot(dot), .raster(raster), .disp1(disp1), .disp2(disp2), .cud(cud),
@@ -530,7 +563,7 @@ module fc85_unit #(
     end
 
     // ---------------------------------------------------------------- 観察
-    dac_crc dcrc (.clk(sys), .beat(dac_beat), .q(dac_latch), .count(dac_n), .crc(dac_crc));
+    dac_crc dcrc (.clk(sys), .rst(!run), .beat(dac_beat), .q(dac_latch), .count(dac_n), .crc(dac_crc));
     reg asn_d = 1'b1, berrn_d = 1'b1;
     always @(posedge sys) begin
         asn_d <= asn; berrn_d <= berrn;

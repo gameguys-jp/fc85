@@ -2,8 +2,9 @@
 // HD63484 の描画（エミュレータ chips/src/hd63484.rs の step・schedule・draw_cycle に合わせる）。
 //
 // 実装したコマンド：ORG、WPR、WPTN、DWT、CLR、AMOVE、ALINE、AFRCT、CRCL（BIOS が使うもの）と、CPY、SCPY、
-// APLL（SAMPLE 6 が使うもの）、DRD・DMOD（DWT と合わせて、Data Fabric の port 1 の DMA。DR-247）。ほかのコードは
-// 未定義のコマンドと同じに CER を立てて止まる（ABT まで）[P]。
+// APLL（SAMPLE 6 が使うもの）、DRD・DMOD（DWT と合わせて、Data Fabric の port 1 の DMA。DR-247）、ARCT、ELPS、DOT と、
+// 相対の RMOVE・RLINE・RRCT・RPLL・RFRCT（舞台のカートリッジが使うもの。DR-263）。ほかのコード（RPR、RPTN、RD、WT、
+// MOD、SCLR、APLG・RPLG、弧、PAINT、PTN、AGCPY・RGCPY）は未定義のコマンドと同じに CER を立てて止まる（ABT まで）[P]。
 // DRD は語ごとの段階で、読出し FIFO に 1 語の場所を取り（rf_push）、その語の読出しを列に積む。エミュレータは段階の
 // 頭で読んだ値を FIFO に入れるので、メモリサイクルを待たずに、列の先頭の読出しの値が来たら FIFO に入れる
 // （rf_fill。メモリサイクルは値を使わない読出しとして、同じ時刻に置く）。DMOD は語を読んで MASK と MM で合わせて
@@ -28,6 +29,12 @@
 //     （r＝1〜8191、両方の向きで確かめた）ので、別の追跡で q を 1 周期に 1 点ずつ数え、分かるまでは D を
 //     ca·d＋cb の形で持つ（ca が 2 以上なら待ち、0 なら cb と 2d を比べる。数え終わる前に比べることはない
 //     見込み。あれば stalls に数える）。
+//   - ELPS も同じ形で、D の始めは 6d＋90。点の数 d は、同じになる値の扱い（進めない）のせいで 4 倍にならない
+//     ことがあるので、半周（(−dX,0) まで）を 1 周期に 1 点ずつ数えて 2 倍にする。(−dX,0) を通らないごく細い
+//     楕円だけは 1 周を数える。最初の比べ（始めから 4 tick め）に数えが数周期だけ間に合わないことがあるので、
+//     その tick の中で 4 周期まで待つ（ec_w）。描く点と数える点は、同じ追跡の回路（conic_tr）を 1 つずつ使う。
+//   - ARCT は 4 本の線を 1 つの段階で続けて引く（D は 4 本の点の数の合計で決まる）。
+//   - 相対のコマンドは、SQ_EXEC で今の位置を足して絶対の座標に直す（16 bit で回り込む。エミュレータの rel）。
 // 周期の割振り（48 MHz で 1 tick は 8〜9 周期。ov の周期を 0 として）：1 段階の頭（コマンドの語とパラメータを
 // FIFO から一度に取る）、2 幾何の差、3 幾何の残りと点の生成の始め、4 面積の掛け算、5〜6 cost と最初の点を
 // 待つ、7 その tick のメモリサイクル、8 次の ov を待つ。点の生成は 3 周期に 1 点の流れ作業（座標と円の
@@ -40,8 +47,8 @@
 `default_nettype none
 
 module acrtc_draw #(
-    // 1：CPY・SCPY・APLL を置く。0：置かずに、ほかの未実装のコードと同じに CER を立てる（Tang Nano 20K に
-    // 収めるため。約 1,000 LUT と 190 ALU）
+    // 1：CPY・SCPY・APLL と、ARCT・ELPS・DOT・相対のコマンドを置く。0：置かずに、ほかの未実装のコードと同じに
+    // CER を立てる（Tang Nano 20K に収めるため。CPY・SCPY・APLL だけで約 1,000 LUT と 190 ALU）
     parameter integer EXT = 1,
     // 1：DRD・DMOD を置く。0：置かずに CER を立てる（Data Fabric のない 20K の組立て。DR-248）
     parameter integer DMA = 1
@@ -115,15 +122,17 @@ module acrtc_draw #(
     wire [11:0] mw_rwp = (rwp_dn == 0) ? mw0 : (rwp_dn == 1) ? mw1 : (rwp_dn == 2) ? mw2 : mw3;
 
     // ---------------------------------------------------------------- コマンドの解読
-    localparam [3:0] C_ORG = 0, C_WPR = 1, C_WPTN = 2, C_DWT = 3, C_CLR = 4, C_AMOVE = 5, C_ALINE = 6,
+    // C_AMOVE・C_ALINE・C_ARCT・C_APLL・C_AFRCT は、コードの bit 10 が 1 なら相対（RMOVE・RLINE・RRCT・RPLL・RFRCT）
+    localparam [4:0] C_ORG = 0, C_WPR = 1, C_WPTN = 2, C_DWT = 3, C_CLR = 4, C_AMOVE = 5, C_ALINE = 6,
                      C_CRCL = 7, C_AFRCT = 8, C_CPY = 9, C_SCPY = 10, C_APLL = 11, C_DRD = 12, C_DMOD = 13,
-                     C_BAD = 15;
-    function [3:0] dec(input [15:0] w);
+                     C_ARCT = 14, C_ELPS = 15, C_DOT = 16, C_BAD = 31;
+    function [4:0] dec(input [15:0] w);
         begin
             if (w[15:12] == 4'h6) dec = (EXT != 0) ? C_CPY : C_BAD;
             else if (w[15:12] == 4'h7) dec = (EXT != 0) ? C_SCPY : C_BAD;
             else if (w[15:12] >= 4'hD) dec = C_BAD;
             else if (w[15:9] == 7'h54) dec = C_CRCL;
+            else if (w[15:9] == 7'h56) dec = (EXT != 0) ? C_ELPS : C_BAD;
             else case (w[15:10])
                 6'h01: dec = C_ORG;
                 6'h02: dec = C_WPR;
@@ -133,19 +142,24 @@ module acrtc_draw #(
                 6'h0B: dec = (DMA != 0) ? C_DMOD : C_BAD;
                 6'h16: dec = C_CLR;
                 6'h20: dec = C_AMOVE;
+                6'h21: dec = (EXT != 0) ? C_AMOVE : C_BAD;
                 6'h22: dec = C_ALINE;
-                6'h26: dec = (EXT != 0) ? C_APLL : C_BAD;
+                6'h23: dec = (EXT != 0) ? C_ALINE : C_BAD;
+                6'h24, 6'h25: dec = (EXT != 0) ? C_ARCT : C_BAD;
+                6'h26, 6'h27: dec = (EXT != 0) ? C_APLL : C_BAD;
                 6'h30: dec = C_AFRCT;
+                6'h31: dec = (EXT != 0) ? C_AFRCT : C_BAD;
+                6'h33: dec = (EXT != 0) ? C_DOT : C_BAD;
                 default: dec = C_BAD;
             endcase
         end
     endfunction
-    function [2:0] npar(input [3:0] c);
+    function [2:0] npar(input [4:0] c);
         case (c)
             C_WPR, C_WPTN, C_CRCL, C_APLL: npar = 3'd1;
-            C_CLR: npar = 3'd3;
+            C_CLR, C_ELPS: npar = 3'd3;
             C_CPY, C_SCPY: npar = 3'd4;
-            C_BAD: npar = 3'd0;
+            C_BAD, C_DOT: npar = 3'd0;
             default: npar = 3'd2;
         endcase
     endfunction
@@ -216,9 +230,11 @@ module acrtc_draw #(
     reg free_t = 1'b0;
     reg [3:0] avail = 0;
     reg [15:0] op = 0;
-    reg [3:0] cmd_r = 0;
-    // EXT＝0 なら CPY・SCPY・APLL の値を、DMA＝0 なら DRD・DMOD の値を取らない（その枝の回路を合成で消す）
-    wire [3:0] cmd = ((EXT == 0 && (cmd_r == C_CPY || cmd_r == C_SCPY || cmd_r == C_APLL)) ||
+    reg [4:0] cmd_r = 0;
+    // EXT＝0 なら CPY・SCPY・APLL・ARCT・ELPS・DOT の値を、DMA＝0 なら DRD・DMOD の値を取らない（その枝の回路を合成で
+    // 消す）
+    wire [4:0] cmd = ((EXT == 0 && (cmd_r == C_CPY || cmd_r == C_SCPY || cmd_r == C_APLL || cmd_r == C_ARCT ||
+                                    cmd_r == C_ELPS || cmd_r == C_DOT)) ||
                       (DMA == 0 && (cmd_r == C_DRD || cmd_r == C_DMOD))) ? C_BAD : cmd_r;
     reg [2:0] got = 0, need = 0;
     reg [15:0] p0 = 0, p1 = 0, p2 = 0, p3 = 0;
@@ -232,7 +248,7 @@ module acrtc_draw #(
 
     // FIFO から取る語：コマンドの語と、あるだけのパラメータ（足りない分は後の段階で）。先頭の 5 語を見るので、
     // パラメータが 4 語の CPY・SCPY も、そろっていれば 1 つの段階で取る（エミュレータの collect と同じ）
-    wire [3:0] q_cmd = dec(wf_q0);
+    wire [4:0] q_cmd = dec(wf_q0);
     wire [2:0] q_need = npar(q_cmd);
     wire [3:0] av1 = avail - 4'd1;
     wire [2:0] k_idle = (q_cmd == C_BAD) ? 3'd0 : (av1 >= {1'b0, q_need}) ? q_need : av1[2:0];
@@ -257,7 +273,7 @@ module acrtc_draw #(
     reg half = 1'b0;
     reg phase = 1'b0;                // 今の点の読出しを済ませ、書込みを待つ
     reg [39:0] dd = 0, n_tot = 0, spare = 0;
-    reg sym = 1'b0;                  // CRCL の d がまだ分からない：D＝ca·d＋cb
+    reg sym = 1'b0;                  // CRCL・ELPS の d がまだ分からない：D＝ca·d＋cb
     reg signed [3:0] ca = 0;
     reg [39:0] cb = 0;
     reg [7:0] sb = 0;
@@ -279,7 +295,7 @@ module acrtc_draw #(
     wire [19:0] cd_next_row = cd_row + cd_out;
 
     // ---------------------------------------------------------------- 点の生成
-    localparam [2:0] G_NONE = 0, G_CLR = 1, G_LINE = 2, G_RECT = 3, G_CIRC = 4, G_COPY = 5;
+    localparam [2:0] G_NONE = 0, G_CLR = 1, G_LINE = 2, G_RECT = 3, G_CIRC = 4, G_COPY = 5, G_ELPS = 6;
     reg [2:0] gm = G_NONE;
     reg gen_done = 1'b1;
     reg [1:0] gph = 0;               // 流れ作業の段（0、1、2）
@@ -290,6 +306,11 @@ module acrtc_draw #(
     reg [16:0] ladx = 0, lady = 0, lk = 0, ll = 0;
     reg [15:0] lsx = 0, lsy = 0;     // −1、0、＋1
     reg lxmaj = 1'b0;
+    // ARCT の 4 本の線：今の辺 rs（0 は X の向き、1 は Y、2 は X を戻る、3 は Y を戻る。向きの符号は rsxn・rsyn）。
+    // 長さ 0 の辺は飛ばす。辺は軸に平行なので、副の向きの差分 lsx・lsy を 0 にして線の回路をそのまま使う
+    reg [1:0] rs = 0;
+    wire rc_more = EXT != 0 && cmd == C_ARCT && !(rs == 2'd3 || (rs == 2'd2 && lady == 0));
+    wire [1:0] rs_n = rs + ((ladx == 0 || lady == 0) ? 2'd2 : 2'd1);
     // 矩形
     reg signed [15:0] rx0 = 0, rcx = 0, rcy = 0, ry1 = 0;
     reg rsxn = 1'b0, rsyn = 1'b0;
@@ -316,6 +337,39 @@ module acrtc_draw #(
     wire signed [19:0] q_fb = q_xmaj ? qf - qx2 + 20'sd1 : qf + qy2 + 20'sd1;
     wire q_both = q_xmaj ? q_fb < -$signed({4'd0, qy}) : q_fb >= $signed({4'd0, qx});
 
+    // ELPS：b·x²＋a·y²＝b·dX²。追跡 conic_tr を 2 つ、描く点（et）と数える点（ec）に使う
+    reg [15:0] e_kx = 0, e_ky = 0;
+    reg [31:0] e_kr = 0;             // b·dX
+    wire is_elps = EXT != 0 && cmd == C_ELPS;
+    wire e_init = sq == SQ_EXEC2 && is_elps;
+    wire [15:0] et_u, et_v, ec_u, ec_v;
+    wire [1:0] et_q, ec_q;
+    reg e_close = 1'b0;              // 次の点で 1 周が終わる
+    reg ec_run = 1'b0;
+    reg [2:0] ec_w = 0;              // 数え終わるのを SQ_CYCLE で待った周期
+    reg [17:0] ec_n = 0;             // 数えた点
+    reg [20:0] ec_2d = 0;            // 2d（数え終わってから）
+    reg [20:0] ec_lb = 0;            // 数え終わる前の 2d の下限
+    wire ec_u0 = ec_u == 0, et_u0 = et_u == 0;
+    wire ec_end = ec_v == 0 || ec_q == 2'd3 || (ec_q == 2'd1 && ec_v == p2);
+    generate if (EXT != 0) begin : g_elps
+        conic_tr et (.clk(clk), .init(e_init), .step(gm == G_ELPS && gph == 2'd0),
+                     .turn(gm == G_ELPS && gph == 2'd1 && et_u0),
+                     .r(p2), .kr(e_kr), .kx(e_kx), .ky(e_ky), .u(et_u), .v(et_v), .q(et_q));
+        conic_tr ec (.clk(clk), .init(e_init), .step(ec_run && !ec_u0), .turn(ec_run && ec_u0),
+                     .r(p2), .kr(e_kr), .kx(e_kx), .ky(e_ky), .u(ec_u), .v(ec_v), .q(ec_q));
+    end else begin : g_no_elps
+        assign et_u = 0; assign et_v = 0; assign et_q = 0;
+        assign ec_u = 0; assign ec_v = 0; assign ec_q = 0;
+    end endgenerate
+    // 象限 0〜3 で (x, y)＝(u, v)、(−v, u)、(−u, −v)、(v, −u)。時計回りは y の符号を逆に
+    wire [15:0] et_x = et_q[0] ? et_v : et_u;
+    wire [15:0] et_y = et_q[0] ? et_u : et_v;
+    wire et_xn = et_q[1] ^ et_q[0];
+    wire et_yn = et_q[1] ^ !ccw;
+    // 2d：CRCL は 4 分の 1 周の 8 倍
+    wire [20:0] q_2d = is_elps ? ec_2d : {2'd0, qc, 3'b000};
+
     // 段 0：今の点の座標
     reg signed [15:0] gx, gy;
     always @* begin
@@ -324,6 +378,10 @@ module acrtc_draw #(
             G_LINE: begin gx = lx; gy = ly; end
             G_RECT: begin gx = rcx; gy = rcy; end
             G_CIRC: begin gx = ccx + cqx; gy = ccy + cqy; end
+            G_ELPS: if (EXT != 0) begin
+                gx = ccx + (et_x ^ {16{et_xn}}) + {15'd0, et_xn};
+                gy = ccy + (et_y ^ {16{et_yn}}) + {15'd0, et_yn};
+            end
             default: ;
         endcase
     end
@@ -358,11 +416,12 @@ module acrtc_draw #(
     // 段 2：領域の判定（AREA＝op[7:5]）、番地、パターンの指の進め
     wire [2:0] amode = op[7:5];
     wire a_hit = amode[1:0] != 2'd0 && (amode[2] ? r_inwin : !r_inwin);
-    wire a_stop = a_hit && amode[1:0] == 2'd1;
-    wire a_skip = a_hit && amode[1:0] != 2'd1;
+    // DOT は 1 点だけなので、止まる判定でも描かない点と同じに過ごす（エミュレータの Cmd::Dot）
+    wire a_stop = a_hit && amode[1:0] == 2'd1 && cmd != C_DOT;
+    wire a_skip = a_hit && (amode[1:0] != 2'd1 || cmd == C_DOT);
     wire a_ard = a_hit && amode[0];
     wire [15:0] p_addr = org[15:0] + r_word - r_ymw;
-    wire g_last = (gm == G_CIRC) ? c_close : p_lastlr;
+    wire g_last = (gm == G_CIRC) ? c_close : (EXT != 0 && gm == G_ELPS) ? e_close : p_lastlr;
     wire [3:0] nx_ppx = (e_pzcx >= pzx) ? ((e_ppx == pex) ? psx : e_ppx + 4'd1) : e_ppx;
     wire [3:0] nx_pzcx = (e_pzcx >= pzx) ? 4'd0 : e_pzcx + 4'd1;
     wire [3:0] ny_ppy = (pzcy >= pzy) ? ((ppy == pey) ? psy : ppy + 4'd1) : ppy;
@@ -468,8 +527,15 @@ module acrtc_draw #(
 
     // ---------------------------------------------------------------- 実行の値
     // SQ_EXEC で差を取り、SQ_EXEC2 で絶対値と大きさを、SQ_EXEC3 で面積を出す（1 周期の道を短くする）
-    wire signed [16:0] ldx = $signed({p0[15], p0}) - $signed({cpx[15], cpx});
-    wire signed [16:0] ldy = $signed({p1[15], p1}) - $signed({cpy[15], cpy});
+    // 相対のコマンドの差は、パラメータそのもの（下位 16 bit）と、足して 16 bit で回り込んだかで決まる符号
+    wire is_rel = EXT != 0 && op[10] && (cmd == C_AMOVE || cmd == C_ALINE || cmd == C_ARCT || cmd == C_AFRCT ||
+                                         (cmd == C_APLL && pl_seg));
+    wire [15:0] rl_x = cpx + p0;
+    wire [15:0] rl_y = cpy + p1;
+    wire signed [16:0] ldx = is_rel ? {p0[15] ^ (cpx[15] == p0[15] && rl_x[15] != p0[15]), p0}
+                                    : $signed({p0[15], p0}) - $signed({cpx[15], cpx});
+    wire signed [16:0] ldy = is_rel ? {p1[15] ^ (cpy[15] == p1[15] && rl_y[15] != p1[15]), p1}
+                                    : $signed({p1[15], p1}) - $signed({cpy[15], cpy});
     reg signed [16:0] e_ldx = 0, e_ldy = 0;
     wire [16:0] adx = e_ldx[16] ? -e_ldx : e_ldx;
     wire [16:0] ady = e_ldy[16] ? -e_ldy : e_ldy;
@@ -492,6 +558,7 @@ module acrtc_draw #(
     wire [19:0] c_dx = op[9] ? 20'hFFFFF : 20'd1;
     wire [19:0] c_dy = op[8] ? c_mw : -c_mw;
     reg [33:0] prod = 0;                            // CLR の語の数、AFRCT の点の数
+    reg [17:0] rc_h = 0;                            // ARCT の点の数の半分
     wire pcost6 = op[2];                            // OPM≥4 なら点ごとに 6
     wire [39:0] cred = {39'd0, credit};
 
@@ -501,10 +568,10 @@ module acrtc_draw #(
         cmp_unknown = 1'b0;
         if (!sym) gap_now = dd >= n_tot;
         else if (ca >= 2) gap_now = 1'b1;
-        else if (q_done) gap_now = cb >= {21'd0, qc, 3'b000};       // ca＝0：cb ≥ 2d（d＝4q）
+        else if (q_done) gap_now = cb >= {19'd0, q_2d};             // ca＝0：cb ≥ 2d
         else begin
             gap_now = 1'b0;
-            cmp_unknown = cb >= {21'd0, qc, 3'b000};
+            cmp_unknown = cb >= {19'd0, is_elps ? ec_lb : {2'd0, qc, 3'b000}};
         end
     end
 
@@ -536,6 +603,25 @@ module acrtc_draw #(
                     qy <= qy + 16'd1;
                     if (q_both) begin qx <= qx - 16'd1; qf <= q_fb - qx2 + 20'sd1; end
                     else qf <= q_fb;
+                end
+            end
+        end
+
+        // ---- ELPS の点の数え：半周で (−dX,0) に来れば、残りの半周も同じ数（点対称）。来なければ 1 周を数える
+        if (EXT != 0) begin
+            e_kr <= p1 * p2;
+            e_kx <= p1; e_ky <= p0;
+            if (gph == 2'd1) e_close <= et_u0 && (et_q == 2'd3 || et_v == 0);
+            // 下限：半周の残りは、今の象限で u、手前の象限ならさらに dX 点より少なくない
+            ec_lb <= ec_q[1] ? {2'd0, ec_n, 1'b0} :
+                     {1'b0, ec_n + {2'd0, ec_u} + (ec_q[0] ? 18'd0 : {2'd0, p2}), 2'b00};
+            if (e_init) ec_n <= 0;
+            else if (ec_run) begin
+                if (!ec_u0) ec_n <= ec_n + 18'd1;
+                else if (ec_end) begin
+                    ec_run <= 1'b0;
+                    q_done <= 1'b1;
+                    ec_2d <= ec_q[1] || ec_v == 0 ? {2'd0, ec_n, 1'b0} : {1'b0, ec_n, 2'b00};
                 end
             end
         end
@@ -623,7 +709,7 @@ module acrtc_draw #(
                         // 次の点
                         case (gm)
                             G_LINE: begin
-                                if (g_last) begin
+                                if (g_last && !rc_more) begin
                                     gm <= G_NONE; gen_done <= 1'b1;
                                     cpx <= lx1; cpy <= ly1;
                                 end
@@ -640,6 +726,13 @@ module acrtc_draw #(
                                         lerr <= lerr - {2'b0, lady, 1'b0} + {2'b0, ladx, 1'b0};
                                     end else lerr <= lerr + {2'b0, ladx, 1'b0};
                                     ly <= ly + lsy;
+                                end
+                                if (g_last && rc_more) begin
+                                    // ARCT の次の辺：角（この点の 1 つ先）から
+                                    rs <= rs_n; lk <= 0; lxmaj <= !rs_n[0];
+                                    ll <= rs_n[0] ? lady : ladx;
+                                    lsx <= rs_n[0] ? 16'd0 : (rsxn ^ rs_n[1]) ? 16'hFFFF : 16'd1;
+                                    lsy <= !rs_n[0] ? 16'd0 : (rsyn ^ rs_n[1]) ? 16'hFFFF : 16'd1;
                                 end
                             end
                             G_RECT: begin
@@ -659,6 +752,9 @@ module acrtc_draw #(
                                 end
                                 cqx <= cn_r[51:36]; cqy <= cn_r[35:20]; cf <= cn_r[19:0];
                             end
+                            G_ELPS: if (EXT != 0 && g_last) begin
+                                gm <= G_NONE; gen_done <= 1'b1;
+                            end
                             default: ;
                         endcase
                     end
@@ -671,15 +767,16 @@ module acrtc_draw #(
         case (sq)
             SQ_WAIT: begin
                 if (sym && q_done) begin
-                    // d＝4q が分かった：D を数に直す
+                    // d が分かった：D を数に直す
                     sym <= 1'b0;
-                    n_tot <= {21'd0, qc, 3'b000};
-                    spare <= {20'd0, qc, 4'b0000} + {32'd0, sb};
+                    n_tot <= {19'd0, q_2d};
+                    spare <= {18'd0, q_2d, 1'b0} + (is_elps ? {19'd0, q_2d} : 40'd0) + {32'd0, sb};
                     case (ca)
-                        4'sd4: dd <= cb + {20'd0, qc, 4'b0000};
-                        4'sd2: dd <= cb + {21'd0, qc, 3'b000};
+                        4'sd6: dd <= cb + {18'd0, q_2d, 1'b0} + {19'd0, q_2d};
+                        4'sd4: dd <= cb + {18'd0, q_2d, 1'b0};
+                        4'sd2: dd <= cb + {19'd0, q_2d};
                         4'sd0: dd <= cb;
-                        default: dd <= cb - {21'd0, qc, 3'b000};
+                        default: dd <= cb - {19'd0, q_2d};
                     endcase
                 end
                 if (ov && run) begin
@@ -822,6 +919,7 @@ module acrtc_draw #(
                 ex <= EX_DONE;
                 e_ldx <= ldx;
                 e_ldy <= ldy;
+                if (is_rel) begin p0 <= rl_x; p1 <= rl_y; end
                 case (cmd)
                     C_ORG: begin
                         org_dn <= p0[15:14];
@@ -855,7 +953,7 @@ module acrtc_draw #(
                         busy <= 7'd8 - {6'd0, credit};
                     end
                     C_AMOVE: begin
-                        cpx <= p0; cpy <= p1;
+                        cpx <= is_rel ? rl_x : p0; cpy <= is_rel ? rl_y : p1;
                         busy <= 7'd56 - {6'd0, credit};
                     end
                     C_DWT, C_DMOD, C_DRD: begin
@@ -924,6 +1022,41 @@ module acrtc_draw #(
                         gm <= G_RECT; gen_done <= 1'b0; gph <= 2'd0;
                         ops_active <= 1'b1; sym <= 1'b0;
                     end
+                    C_ARCT: begin
+                        lx <= cpx; ly <= cpy; lx1 <= cpx; ly1 <= cpy;
+                        ladx <= adx; lady <= ady; lk <= 0; lerr <= 0;
+                        rsxn <= e_ldx[16]; rsyn <= e_ldy[16];
+                        rs <= {1'b0, adx == 0};
+                        lxmaj <= adx != 0;
+                        ll <= (adx != 0) ? adx : ady;
+                        lsx <= (adx == 0) ? 16'd0 : e_ldx[16] ? 16'hFFFF : 16'd1;
+                        lsy <= (adx != 0) ? 16'd0 : e_ldy[16] ? 16'hFFFF : 16'd1;
+                        if (lmax == 0) busy <= 7'd54 - {6'd0, credit};
+                        else begin
+                            gm <= G_LINE; gen_done <= 1'b0; gph <= 2'd0;
+                            ops_active <= 1'b1; sym <= 1'b0;
+                        end
+                    end
+                    C_DOT: begin
+                        // CP の 1 点。CP は動かない
+                        lx <= cpx; ly <= cpy; lx1 <= cpx; ly1 <= cpy;
+                        ll <= 17'd1; lk <= 0; lsx <= 0; lsy <= 0;
+                        gm <= G_LINE; gen_done <= 1'b0; gph <= 2'd0;
+                        ops_active <= 1'b1; sym <= 1'b0;
+                    end
+                    C_ELPS: begin
+                        if (p0 == 0 || p1 == 0 || p2 == 0) busy <= 7'd90 - {6'd0, credit};
+                        else begin
+                            ccx <= cpx; ccy <= cpy;
+                            ccw <= !op[8];
+                            ec_run <= 1'b1; q_done <= 1'b0;
+                            gm <= G_ELPS; gen_done <= 1'b0; gph <= 2'd0;
+                            ops_active <= 1'b1; sym <= 1'b1;
+                            ca <= 4'sd6;
+                            cb <= 40'd90 - cred;
+                            sb <= 8'd90 - {7'd0, credit};
+                        end
+                    end
                     C_CRCL: begin
                         if (p0[12:0] == 0) begin
                             busy <= 7'd66 - {6'd0, credit};
@@ -946,6 +1079,7 @@ module acrtc_draw #(
             SQ_EXEC3: begin
                 sq <= SQ_PRIME;
                 prod <= (cmd == C_CLR || is_cpy) ? rw_w * rw_h : rww * rhh;
+                rc_h <= {1'b0, ladx} + {1'b0, lady};
             end
             SQ_PRIME: begin
                 // cost を数に直し、最初の点が列に入るのを待つ
@@ -961,6 +1095,18 @@ module acrtc_draw #(
                             n_tot <= {22'd0, ll, 1'b0};
                             spare <= (pcost6 ? {22'd0, ll, 1'b0} : 40'd0) + ((cmd == C_APLL) ? 40'd16 : 40'd18) - cred;
                             dd <= (pcost6 ? {22'd0, ll, 1'b0} : 40'd0) + ((cmd == C_APLL) ? 40'd16 : 40'd18) - cred;
+                        end
+                        C_ARCT: begin
+                            // cost＝pcost·n＋54、n＝2(|dx|＋|dy|)
+                            n_tot <= {20'd0, rc_h, 2'b00};
+                            spare <= (pcost6 ? {20'd0, rc_h, 2'b00} : 40'd0) + 40'd54 - cred;
+                            dd <= (pcost6 ? {20'd0, rc_h, 2'b00} : 40'd0) + 40'd54 - cred;
+                        end
+                        C_DOT: begin
+                            // cost＝8（点ごとの 4・6 によらない）
+                            n_tot <= 40'd2;
+                            spare <= 40'd4 - cred;
+                            dd <= 40'd4 - cred;
                         end
                         C_CPY: begin
                             // cost＝(6x＋10)y＋12、メモリサイクルは語ごとに 2（読出し、書込み）
@@ -984,8 +1130,11 @@ module acrtc_draw #(
                 end
                 if (gm == G_NONE || oq_push || oq_v0 || gen_done) sq <= SQ_CYCLE;
             end
-            SQ_CYCLE: begin
+            SQ_CYCLE: if (EXT != 0 && ops_active && cmp_unknown && is_elps && ec_run && ec_w < 3'd4) begin
+                ec_w <= ec_w + 3'd1;
+            end else begin
                 sq <= SQ_WAIT;
+                ec_w <= 3'd0;
                 ops_after = ops_active;
                 busy_after = busy;
                 if (ops_active) begin
@@ -999,7 +1148,7 @@ module acrtc_draw #(
                             else begin
                                 half <= 1'b0;
                                 phase <= !phase;
-                                if (sym) begin ca <= ca + 4'sd4; cb <= cb + {32'd0, sb}; end
+                                if (sym) begin ca <= ca + (is_elps ? 4'sd6 : 4'sd4); cb <= cb + {32'd0, sb}; end
                                 else dd <= dd + spare;
                                 if (phase) begin
                                     oq_pop = 1'b1;
@@ -1021,7 +1170,7 @@ module acrtc_draw #(
                             // 読出しのサイクルの終わり
                             half <= 1'b0;
                             phase <= 1'b1;
-                            if (sym) begin ca <= ca + 4'sd4; cb <= cb + {32'd0, sb}; end
+                            if (sym) begin ca <= ca + (is_elps ? 4'sd6 : 4'sd4); cb <= cb + {32'd0, sb}; end
                             else dd <= dd + spare;
                         end else if (oq_ro0) begin
                             // 語の読出しのサイクルの終わり：値を sv に置く
@@ -1043,7 +1192,7 @@ module acrtc_draw #(
                             mq_push = 1'b1; mq_pwe = 1'b1; mq_pa = oq_a0; mq_pd = w_merge;
                             oq_pop = 1'b1;
                             vwrites <= vwrites + 16'd1;
-                            if (sym) begin ca <= ca + 4'sd4; cb <= cb + {32'd0, sb}; end
+                            if (sym) begin ca <= ca + (is_elps ? 4'sd6 : 4'sd4); cb <= cb + {32'd0, sb}; end
                             else dd <= dd + spare;
                             if (!oq_v1 && gen_done && !oq_push) ops_after = 1'b0;
                         end
@@ -1162,10 +1311,69 @@ module acrtc_draw #(
         if (rst) begin
             sq <= SQ_WAIT; ex <= EX_IDLE; busy <= 0;
             ops_active <= 1'b0; half <= 1'b0; phase <= 1'b0; sym <= 1'b0;
-            gm <= G_NONE; gen_done <= 1'b1; gph <= 2'd0; q_run <= 1'b0; pl_hx <= 1'b0; pl_seg <= 1'b0;
+            gm <= G_NONE; gen_done <= 1'b1; gph <= 2'd0; q_run <= 1'b0; ec_run <= 1'b0;
+            pl_hx <= 1'b0; pl_seg <= 1'b0;
             oq_v0 <= 1'b0; oq_v1 <= 1'b0; dr_filled <= 1'b0; rf_fill <= 1'b0;
             rd_valid <= 1'b0; rq_v <= 1'b0; rb_v <= 1'b0;
             epoch <= ~epoch;          // 頼んである読出しの答えは捨てる（書込みは済ませる）
+        end
+    end
+endmodule
+
+// 楕円 kx·x²＋ky·y²＝kx·r² の追跡（エミュレータの Conic::next）。(r,0) から 4 つの象限を順に回る。どの象限も、減る
+// 座標 u と増える座標 v の同じ形にする（象限 0 は u＝|x|・v＝|y|、1 は u＝|y|・v＝|x|、…）。u が 0 になったら turn で
+// 次の象限へ替える（u と v、その係数を入れ替える）。1 周期に 1 歩。
+// 1 歩：接線の大きい方の座標（主）を 1 進め、もう 1 つも進めた方が式の値 F が 0 に近ければ両方を進める（同じなら
+// 進めない）。両方が同じ大きさなら x が主。F の差は掛け算をせず、du＝2ku·u−ku（u を減らすと F が減る量）と
+// dv＝2kv·v＋kv（v を増やすと F が増える量）を足し引きして持つ。
+//   u が主：F(u−1, v＋1) が F(u−1, v) より 0 に近い ⇔ 2F − 2du ＋ dv ＜ 0（差の dv は正）
+//   v が主：F(u−1, v＋1) が F(u, v＋1) より 0 に近い ⇔ 2F ＋ 2dv − du ＞ 0（差の du は正）
+module conic_tr (
+    input  wire        clk,
+    input  wire        init,
+    input  wire        step,
+    input  wire        turn,
+    input  wire [15:0] r,
+    input  wire [31:0] kr,           // kx·r
+    input  wire [15:0] kx,
+    input  wire [15:0] ky,
+    output reg  [15:0] u = 0,
+    output reg  [15:0] v = 0,
+    output reg  [1:0]  q = 0
+);
+    reg [15:0] ku = 0, kv = 0;
+    reg [16:0] ks = 0;               // ku＋kv（象限 1・3 は＋1）
+    reg signed [36:0] f = 0;
+    reg [34:0] du = 0, dv = 0;
+    wire signed [38:0] fx = {{2{f[36]}}, f};
+    wire signed [38:0] ux = {4'd0, du};
+    wire signed [38:0] vx = {4'd0, dv};
+    // kv·v ≥ ku·u なら u が主。y が u の象限（1・3）では、同じ大きさなら x＝v が主なので ＞ にする
+    wire signed [38:0] mj = vx - ux - $signed({22'd0, ks});
+    wire signed [38:0] tu = (fx <<< 1) - (ux <<< 1) + vx;
+    wire signed [38:0] tv = ux - (fx <<< 1) - (vx <<< 1);
+    wire umaj = !mj[38];
+    wire both = umaj ? tu[38] : tv[38];
+    wire mu = umaj || both;
+    wire mv = !umaj || both;
+    wire signed [36:0] f_u = f - $signed({2'd0, du});
+    wire signed [36:0] f_v = f + $signed({2'd0, dv});
+    wire signed [36:0] f_b = f_u + $signed({2'd0, dv});
+    always @(posedge clk) begin
+        if (init) begin
+            u <= r; v <= 16'd0; q <= 2'd0; f <= 37'sd0;
+            ku <= kx; kv <= ky; ks <= {1'b0, kx} + {1'b0, ky};
+            du <= {2'd0, kr, 1'b0} - {19'd0, kx};
+            dv <= {19'd0, ky};
+        end else if (turn) begin
+            u <= v; v <= 16'd0; q <= q + 2'd1;
+            ku <= kv; kv <= ku; ks <= q[0] ? ks - 17'd1 : ks + 17'd1;
+            du <= dv - {18'd0, kv, 1'b0};
+            dv <= {19'd0, ku};
+        end else if (step) begin
+            f <= both ? f_b : umaj ? f_u : f_v;
+            if (mu) begin u <= u - 16'd1; du <= du - {18'd0, ku, 1'b0}; end
+            if (mv) begin v <= v + 16'd1; dv <= dv + {18'd0, kv, 1'b0}; end
         end
     end
 endmodule

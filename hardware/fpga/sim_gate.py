@@ -5,8 +5,7 @@
 
   py hardware/fpga/sim_gate.py [フレーム数] --vg <build のフォルダか .vg> [--emu --cart <像> --cart-b <像>]
 
-カートリッジは回路表のブロック RAM の中身に焼かれている。--cart・--cart-b には、組んだときと同じ像を渡す
-（エミュレータに差すためだけに使う）。--flip <n> は n 番目の LUT の真理値を 1 bit 変える（この模擬が誤りを
+カートリッジ（--cart・--cart-b）は、PC の側の模型が DDR3 に入れてから 2 台を放す（DR-263）。--flip <n> は n 番目の LUT の真理値を 1 bit 変える（この模擬が誤りを
 見つけられるかを確かめる）。--dir <名前> は作業のフォルダを build/gate-<名前> にする。
 
 回路表は bit ごとに平らにして、LUT・FF・桁上がりを Verilog の式に戻す。暗号化された IP（DDR3 と PCI Express）は、
@@ -289,6 +288,7 @@ module gate_pcie (
         host.base = 64'h00000000_40000000;
         host.wr32(20'h10, 32'h40000000, 1'b0);
         host.wr32(20'h08, 32'd1, 1'b0);
+        host.cart_start(100);
     end
     function [31:0] r(input [19:0] at, input integer k);
         r = host.mem[at[19:2] + k[17:0]];
@@ -324,7 +324,7 @@ module gate_pcie (
             end
         end
     endtask
-    always @(host.ev) if (!host.ev_off[19] && host.ev_off[15:0] == 16'hC000) frame_in(host.ev_off);
+    always @(host.ev) if (!host.ev_off[19] && host.ev_off[15:0] == 16'hC000 && host.started) frame_in(host.ev_off);
     final $display("  PCIE 書込み %0d、模型の誤り %0d", host.n_wr, host.errors);
 endmodule
 """
@@ -780,6 +780,9 @@ def main(argv=None):
         print("  部品：" + "、".join(f"{k} {v}" for k, v in sorted(count.items())))
         print(f"  式 {nl}、足し算と比べ {nc}、FF の組 {nr}")
         multalu(out)
+        for image, name in ((a.cart, "cart_a"), (a.cart_b or a.cart, "cart_b")):
+            if image:
+                sim.write_cart(image, os.path.join(out, name + ".hex"))
         names = build.stage(["hardware/fpga/sim/ddr3_model.v", "hardware/fpga/sim/pcie_host.sv"], out)
         obj = os.path.join(out, "obj")
         args = [build.tool("verilator_bin"), "--binary", "--timing", "-j", "0", "--top-module", "gate_top", "-Wno-fatal",
@@ -797,7 +800,7 @@ def main(argv=None):
         return 1
     exe = os.path.join(obj, "Vgate_top" + (".exe" if os.name == "nt" else ""))
     lines = []
-    p = subprocess.Popen([exe, f"+frames={a.frames}"], cwd=out, env=sim.verilator_env(), stdout=subprocess.PIPE,
+    p = subprocess.Popen([exe, f"+frames={a.frames}"] + (["+cart_a", "+cart_b"] if a.cart else []), cwd=out, env=sim.verilator_env(), stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
     for ln in p.stdout:
         ln = ln.rstrip("\n")

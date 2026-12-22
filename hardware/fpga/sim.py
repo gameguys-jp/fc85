@@ -45,7 +45,8 @@ SOURCES = ([s for s in build.DESIGNS["fc85_hdmi"]["sources"] if s not in REPLACE
 TWIN_SOURCES = SOURCES + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
                           "hardware/fpga/common/afifo.v", "hardware/fpga/tang138k/xm_ddr3.v",
                           "hardware/fpga/common/pcie_tap.v", "hardware/fpga/common/pcie_app.v",
-                          "hardware/fpga/common/pcie_twin.v", "hardware/fpga/sim/pcie_host.sv",
+                          "hardware/fpga/common/pcie_ctl.v", "hardware/fpga/common/pcie_twin.v",
+                          "hardware/fpga/sim/pcie_host.sv",
                           "hardware/fpga/sim/ddr3_model.v", "hardware/fpga/sim/fc85_twin_sim.sv"]
 
 
@@ -62,11 +63,17 @@ def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=
     """写して Verilator で組む。実行ファイルの道と、動かすフォルダを返す。t20k なら、口を 20K の組立てと同じにする
     （描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric を外し、VRAM を SDRAM に置く）。xm なら Main RAM と
     Staging RAM を外の記憶の模型に置く。twin なら 2 台（fc85_twin_sim）を組み、cart_b があれば 2 台目に差す。
-    midi なら 1 台の MIDI OUT を MIDI IN に戻す。pcie なら 2 台の画面と音を PCI Express の模型に送る。"""
+    midi なら 1 台の MIDI OUT を MIDI IN に戻す。pcie なら 2 台の画面と音を PCI Express の模型に送り、カートリッジは
+    PC の側の模型が DDR3 に入れる（DR-263）。"""
     src = os.path.join(SIM, "src")
     names = build.stage(TWIN_SOURCES if twin else SOURCES, src)
     build.stage(build.DESIGNS["fc85_hdmi"].get("data", []), src)
     build.make_gen("fc85_hdmi", src)
+    if pcie:                            # カートリッジは組み込まず、模型が読むファイルにする
+        for image, name in ((cart, "cart_a"), (cart_b or cart, "cart_b")):
+            if image:
+                write_cart(image, os.path.join(src, name + ".hex"))
+        cart = cart_b = None
     roms = build.roms("fc85_twin_138k", cart, cart_b) if twin else build.roms("fc85_hdmi", cart)
     params = [p for p in (build.make_rom(r, src) for r in roms) if p]
     if not cart:
@@ -98,8 +105,21 @@ def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=
     return exe, src
 
 
+def write_cart(image, path):
+    """カートリッジの像を FF で 1 MB にそろえ、PC から書く語（68000 の語 2k が下 16 bit）の並びにする。"""
+    with open(image, "rb") as f:
+        b = f.read()
+    if len(b) > 0x100000:
+        raise build.BuildError(f"カートリッジが 1 MB を超える：{image}")
+    b += b"\xff" * (0x100000 - len(b))
+    with open(path, "w", encoding="ascii", newline="\n") as f:
+        f.writelines("%02x%02x%02x%02x\n" % (b[i + 2], b[i + 3], b[i], b[i + 1]) for i in range(0, len(b), 4))
+
+
 def run_sim(frames, plus=(), cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False):
     exe, src = compile_sim(cart, t20k, xm, twin, midi, cart_b, pcie)
+    if pcie and cart:
+        plus = [*plus, "cart_a", "cart_b"]
     r = subprocess.run([exe, f"+frames={frames}"] + [f"+{p}" for p in plus], cwd=src, env=verilator_env(),
                        capture_output=True,
                        encoding="utf-8", errors="replace")
@@ -329,6 +349,8 @@ def main(argv=None):
     ap.add_argument("--cart-b", help="--twin の 2 台目に差すイメージ（なければ --cart と同じ）")
     ap.add_argument("--pcie", action="store_true",
                     help="--twin の画面と音を PCI Express で PC の側の模型に送り、着いた画面の CRC を数え直す（DR-262）")
+    ap.add_argument("--pcmidi", action="store_true", help="--pcie で、PC の側から 2 台目の MIDI IN に送る（DR-263）")
+    ap.add_argument("--boot", type=int, help="--pcie で、カートリッジを入れる前に動かす時間（µs。既定 3000）")
     ap.add_argument("--dir", help="作業のフォルダを build/sim-<名前> にする（並べて走らせるとき）")
     a = ap.parse_args(argv)
     if a.dir:
@@ -348,7 +370,8 @@ def main(argv=None):
     midi = a.midi or a.twin             # ACIA の線の記録を取り、エミュレータに渡す
     try:
         lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []) +
-                        (["midilog"] if midi else []) + (["dsplog"] if a.dsplog else []), a.cart, a.t20k, a.xm, a.twin, a.midi,
+                        (["midilog"] if midi else []) + (["dsplog"] if a.dsplog else []) +
+                        (["pcmidi"] if a.pcmidi else []) + ([f"boot={a.boot}"] if a.boot is not None else []), a.cart, a.t20k, a.xm, a.twin, a.midi,
                         a.cart_b, a.pcie)
     except build.BuildError as e:
         print(e, file=sys.stderr)
@@ -373,6 +396,14 @@ def main(argv=None):
             rx, tx = read_midi(os.path.join(SIM, "src", m + ".txt"))
             midi_in[m] = (os.path.join(SIM, m + "_in.txt"), tx)
             write_midi_in(rx, midi_in[m][0])
+    if a.pcie:
+        # 台の MIDI OUT が、1 byte も欠けずに PC に着いたか（終わりぎわの 1 byte は届く途中のことがある）
+        for m, name in (("midi_a", "1 台目"), ("midi_b", "2 台目")):
+            with open(os.path.join(SIM, "src", "pc" + m + ".txt"), encoding="ascii") as f:
+                pc = f.read().split()
+            sent = ["%02x" % b for _, b in midi_in[m][1]]
+            ok = pc == sent[:len(pc)] and len(sent) - len(pc) <= 1
+            print(f"{'  ' if ok else 'NG '}{name}：MIDI OUT が PC に着いた byte：{len(pc)}/{len(sent)}")
     if a.emu:
         def emulate(unit):
             _, _, m, cart = unit

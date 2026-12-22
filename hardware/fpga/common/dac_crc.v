@@ -8,6 +8,7 @@
 
 module dac_crc (
     input  wire        clk,
+    input  wire        rst,         // 時刻 0 の前（数えを 0 に戻す）
     input  wire        beat,        // この周期の縁で、DAC が拍の値を取り込む（adpcm_dac.v の dac_beat）
     input  wire [15:0] q,           // DAC のラッチ
     output reg  [15:0] count = 16'd0,
@@ -36,6 +37,12 @@ module dac_crc (
                 count <= count + 16'd1;
                 crc <= cn;
             end
+        end
+        if (rst) begin
+            taken <= 1'b0;
+            n <= 8'd0;
+            c <= 32'hFFFFFFFF;
+            count <= 16'd0;
         end
     end
 endmodule

@@ -233,21 +233,20 @@ DESIGNS = {
         "freq": 48,
         "freq_by": {"div5": 74.17, "clk400": 400, "sysclk": 100},
     },
-    # 2 台に、PCI Express で PC に画面と音を送る回路を足す（DR-262）。Gowin の Standard 版で組む
+    # 2 台に、PCI Express で PC に画面と音を送る回路を足す（DR-262）。Gowin の Standard 版で組む。カートリッジは PC が
+    # DDR3 に入れるので、組み込まない（DR-263）
     "fc85_twin_pcie_138k": {
         "board": "tang138k",
         "top": "fc85_twin_pcie_138k",
         "sources": FC85_138K_CORE + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
                                      "hardware/fpga/common/afifo.v", "hardware/fpga/tang138k/pll_ddr3.v",
                                      "hardware/fpga/tang138k/xm_ddr3.v", "hardware/fpga/common/pcie_tap.v",
-                                     "hardware/fpga/common/pcie_app.v", "hardware/fpga/common/pcie_twin.v",
-                                     "hardware/fpga/tang138k/pcie_138k.v",
+                                     "hardware/fpga/common/pcie_app.v", "hardware/fpga/common/pcie_ctl.v",
+                                     "hardware/fpga/common/pcie_twin.v", "hardware/fpga/tang138k/pcie_138k.v",
                                      "hardware/fpga/tang138k/fc85_twin_pcie_138k.v"],
         "data": FX68K_DATA,
         "gen": GEN_TEMPORAL,
         "roms": [ROM_BOOT, ROM_CHAR],
-        "cart": True,
-        "cart_b": True,
         "gowin_ip": [DDR3_IP, PCIE_IP],
         "cst": ["hardware/fpga/tang138k/hdmi.cst", "hardware/fpga/tang138k/ddr3.cst"],
         "sdc": ["hardware/fpga/tang138k/fc85_twin.sdc", "hardware/fpga/tang138k/pcie.sdc"],

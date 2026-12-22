@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // fc85 の 2 台（common/fc85_twin.v の tap_*）の画面と音を、PCI Express の TLP の口につなぐ（DR-262）。
-// 台ごとの画面（pcie_line）、2 台の音（pcie_audio）、TLP（pcie_app）を並べるだけ。IP に依らないので、
+// 台ごとの画面（pcie_line）、2 台の音（pcie_audio）、2 台への指図（pcie_ctl。DR-263）、TLP（pcie_app）を並べるだけ。IP に依らないので、
 // 模擬（sim/pcie_sim.sv、sim/fc85_twin_sim.sv）でもこのまま使う。
 `default_nettype none
 
@@ -20,6 +20,20 @@ module pcie_twin (
     input  wire         tap_a_tog,
     input  wire [31:0]  tap_a_l,
     input  wire [31:0]  tap_a_r,
+    // 2 台への指図（common/fc85_twin.v の ctl_*。pcie_ctl.v）と、DDR3 の口（tang138k/xm_ddr3.v の h*。時計は clk）
+    output wire [1:0]   ctl_hold,
+    output wire [1:0]   ctl_cart,
+    output wire [31:0]  ctl_pad,
+    output wire         ctl_link,
+    output wire [1:0]   ctl_rxd,
+    input  wire [1:0]   ctl_txd,
+    input  wire         ddr_ok,
+    output wire         hwe,
+    output wire [273:0] hwd,
+    input  wire         hfull,
+    input  wire         hrv,
+    output wire         hrr,
+    input  wire [255:0] hrd,
     // TLP の口（common/pcie_app.v）
     input  wire         clk,
     input  wire         rx_sop,
@@ -63,12 +77,23 @@ module pcie_twin (
         .clk(sysf), .tog(tap_a_tog), .a_l(tap_a_l), .a_r(tap_a_r),
         .rclk(clk), .d_re(a_re), .d_q(a_q), .g_re(at_re), .g_empty(at_empty)
     );
+    wire x_up, x_wv, m_take;
+    wire [5:0] x_wa;
+    wire [3:0] x_ra;
+    wire [31:0] x_wd, x_rd, m_w;
+    pcie_ctl ctl (
+        .clk(clk), .up(x_up), .w_v(x_wv), .w_a(x_wa), .w_d(x_wd), .r_a(x_ra), .r_d(x_rd), .m_take(m_take), .m_w(m_w),
+        .hold(ctl_hold), .cart(ctl_cart), .pad(ctl_pad), .link(ctl_link), .rxd(ctl_rxd), .txd(ctl_txd),
+        .ddr_ok(ddr_ok), .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd)
+    );
     pcie_app app (
         .clk(clk), .rx_sop(rx_sop), .rx_data(rx_data), .rx_valid(rx_valid), .rx_bardec(rx_bardec), .rx_err(rx_err),
         .rx_masknp(rx_masknp), .tx_sop(tx_sop), .tx_eop(tx_eop), .tx_data(tx_data), .tx_valid(tx_valid),
         .tx_wait(tx_wait), .ltssm(ltssm), .linkup(linkup), .busdev(busdev), .credp(credp), .crednp(crednp),
         .credcpl(credcpl), .d_re(d_re), .d_q(d_q), .g_re(g_re), .g_q(g_q), .g_empty(g_empty),
-        .a_re(a_re), .a_q(a_q), .at_re(at_re), .at_empty(at_empty), .dbg_h(dbg_h), .dbg_n(dbg_n)
+        .a_re(a_re), .a_q(a_q), .at_re(at_re), .at_empty(at_empty),
+        .x_up(x_up), .x_wv(x_wv), .x_wa(x_wa), .x_wd(x_wd), .x_ra(x_ra), .x_rd(x_rd), .m_take(m_take), .m_w(m_w),
+        .dbg_h(dbg_h), .dbg_n(dbg_n)
     );
 endmodule
 

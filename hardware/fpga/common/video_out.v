@@ -30,6 +30,7 @@
 module video_out (
     input  wire        clk,
     input  wire        prstn,
+    input  wire        rst,          // 1 台のリセットの間（フレームの数えを 0 に戻す）
     input  wire        en16,         // 16 MHz の縁（VPC の縁）
     input  wire        cpu_rise,     // CPU の立上り（en16 の偶数の縁）
     input  wire        q0,           // この CPU の立上りは q0（fc85_host）
@@ -187,7 +188,7 @@ module video_out (
     reg [7:0] py = 0, ln_y = 0;
     reg ln_area = 1'b0;
 
-    frame_crc fc (.clk(clk), .px(ov && str && in_area), .rgb(color),
+    frame_crc fc (.clk(clk), .rst(rst), .px(ov && str && in_area), .rgb(color),
         .frame(ov && str && dot == 0 && raster == 0), .crc(crc), .count(frames));
 
     always @(posedge clk) begin

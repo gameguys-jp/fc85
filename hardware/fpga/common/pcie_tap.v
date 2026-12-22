@@ -8,23 +8,28 @@
 //   種類 2  フレームの記録：12 語（下の rec）
 // 札は {種類 2, 置き場 2, ライン 8}。置き場は、描いている間のフレームの数の下 2 bit（PC の側に 4 枚ぶんある）。
 // 送る側が詰まったら、ラインの頭（とフレームの終わり）で見て、入らない組を丸ごと捨てて数える（1 台は待たせない）。
+// 1 台がラインの途中でリセットに入ると、書きかけの画素の語が残るので、次の組（ラインの頭かフレームの記録）の前に
+// 取り消す（DR-263）。
 `default_nettype none
 
 // 時計の違う 2 つの側の間の 32 bit の FIFO（ブロック RAM 1 個）。読む側は、札で語があると分かっているときだけ取る。
 // 語を書いて 3 周期より後なら、rq は先頭の語。room は、書く側から見て 64 語より多く空いている。
+// keep の周期より前に書いた語が残り、undo で、最後の keep より後に書いた語を取り消す（読む側はまだ見ていない）。
 module pcie_fifo #(
     parameter integer AW = 9
 ) (
     input  wire        wclk,
     input  wire        we,
     input  wire [31:0] wd,
+    input  wire        keep,
+    input  wire        undo,
     output reg         room = 1'b1,
     input  wire        rclk,
     input  wire        re,
     output reg  [31:0] rq = 0
 );
     reg [31:0] mem [0:(1<<AW)-1] /* synthesis syn_ramstyle = "block_ram" */;
-    reg [AW:0] wb = 0, rb = 0, rg = 0, rg1 = 0, rg2 = 0, rbw = 0, used = 0;
+    reg [AW:0] wb = 0, wk = 0, rb = 0, rg = 0, rg1 = 0, rg2 = 0, rbw = 0, used = 0;
     wire [AW:0] rbn = rb + {{AW{1'b0}}, re};
     integer k;
     always @(posedge wclk) begin
@@ -32,6 +37,8 @@ module pcie_fifo #(
             mem[wb[AW-1:0]] <= wd;
             wb <= wb + 1'b1;
         end
+        if (keep) wk <= wb;
+        if (undo) wb <= wk;
         rg1 <= rg;
         rg2 <= rg1;
         for (k = 0; k <= AW; k = k + 1) rbw[k] <= ^(rg2 >> k);      // Gray 符号を 2 進に
@@ -146,7 +153,8 @@ module pcie_line (
     end
 
     pcie_fifo fifo (
-        .wclk(clk), .we(pix_go || sp || sr), .wd(pix_go ? pix_d : seq_d), .room(room),
+        .wclk(clk), .we(pix_go || sp || sr), .wd(pix_go ? pix_d : seq_d), .keep(g_we),
+        .undo((px_we && px_x == 8'd0) || frame_end), .room(room),
         .rclk(rclk), .re(d_re), .rq(d_q)
     );
     // 入っている語は 440 までで、1 ライン 41 語に札が 2 つなので、札は 24 より多くたまらない

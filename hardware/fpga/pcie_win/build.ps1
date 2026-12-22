@@ -22,7 +22,7 @@ if ($LASTEXITCODE) { 'driver compile failed'; exit 1 }
 if ($LASTEXITCODE) { 'driver link failed'; exit 1 }
 & "$bin\cl.exe" /nologo /W4 /WX /O2 /MT /DUNICODE "/I$sdk\Include\$v\um" "/I$sdk\Include\$v\shared" "/I$sdk\Include\$v\ucrt" "/I$vc\include" "/Fo$o\test.obj" "/Fe$o\pkg\fc85pci_test.exe" fc85pci_test.c /link "/LIBPATH:$sdk\Lib\$v\um\x64" "/LIBPATH:$sdk\Lib\$v\ucrt\x64" "/LIBPATH:$vc\lib\x64" cfgmgr32.lib
 if ($LASTEXITCODE) { 'test program failed'; exit 1 }
-& "$bin\cl.exe" /nologo /W4 /WX /O2 /MT /DUNICODE "/I$sdk\Include\$v\um" "/I$sdk\Include\$v\shared" "/I$sdk\Include\$v\ucrt" "/I$vc\include" "/Fo$o\view.obj" "/Fe$o\pkg\fc85pci_view.exe" fc85pci_view.c /link "/LIBPATH:$sdk\Lib\$v\um\x64" "/LIBPATH:$sdk\Lib\$v\ucrt\x64" "/LIBPATH:$vc\lib\x64" cfgmgr32.lib user32.lib gdi32.lib
+& "$bin\cl.exe" /nologo /W4 /WX /O2 /MT /DUNICODE "/I$sdk\Include\$v\um" "/I$sdk\Include\$v\shared" "/I$sdk\Include\$v\ucrt" "/I$vc\include" "/Fo$o\\" "/Fe$o\pkg\fc85pci_view.exe" fc85pci_view.c fc85pci_unit.c /link "/LIBPATH:$sdk\Lib\$v\um\x64" "/LIBPATH:$sdk\Lib\$v\ucrt\x64" "/LIBPATH:$vc\lib\x64" cfgmgr32.lib user32.lib gdi32.lib winmm.lib
 if ($LASTEXITCODE) { 'view program failed'; exit 1 }
 Copy-Item fc85pci.inf "$o\pkg\" -Force
 "--- infverif"

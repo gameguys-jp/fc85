@@ -10,6 +10,7 @@
 // clk は止めない 48 MHz で、1 台の時計 uclk は clk を go で止めたもの（DCE）。1 台の側の口（語の RAM の口 A）は
 // uclk で動かし、入れる口（口 B）と札は clk で動かす（2 つの口を同じ時計で書くと、合成が 1 つの口にまとめて、
 // go が RAM の番地の選びに入る）。LRU は、1 台の縁で使った組を uclk で取り、次の clk の縁で書く。
+// inv（clk）が 1 の間、全部の行をない事にする（外の記憶の中身を外から書き換えた後。DR-263）。
 `default_nettype none
 
 module xcache #(
@@ -19,6 +20,7 @@ module xcache #(
     input  wire          clk,
     input  wire          uclk,
     input  wire          go,
+    input  wire          inv,
     // 1 台の側
     input  wire [AW-1:0] adr,
     input  wire          need,
@@ -75,6 +77,10 @@ module xcache #(
         if (f_tag_we) begin
             if (f_wway) tag1[fs] <= {1'b1, ft};
             else tag0[fs] <= {1'b1, ft};
+        end
+        if (inv) for (i = 0; i < NS; i = i + 1) begin
+            tag0[i][TW] <= 1'b0;
+            tag1[i][TW] <= 1'b0;
         end
     end
     // LRU：1 台の縁（uclk）で使った組を取り、その次の clk の縁で書く（go_d：直前の clk の縁が 1 台の縁だった）

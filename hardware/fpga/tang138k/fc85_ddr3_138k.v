@@ -37,7 +37,7 @@ module fc85_ddr3_138k #(
 );
     // ------------------------------------------------------------ 1 台
     wire sysf, xok, xcv, xcr, xcw, xrv, xrr;
-    wire [16:0] xca;
+    wire [19:0] xca;
     wire [15:0] xcd;
     wire [1:0] xcm;
     wire [255:0] xrd;
@@ -85,6 +85,7 @@ module fc85_ddr3_138k #(
     xm_ddr3 xm (
         .clk48(sysf), .ok(xok), .cv(xcv), .cr(xcr), .cw(xcw), .ca(xca), .cd(xcd), .cm(xcm),
         .rv(xrv), .rr(xrr), .rd(xrd), .st(xst),
+        .hclk(sysf), .hwe(1'b0), .hwd(274'd0), .hfull(), .hrv(), .hrr(1'b0), .hrd(),
         .clk_x1(clk_x1), .calib(calib), .cmd_ready(cmd_ready), .cmd(cmd), .cmd_en(cmd_en), .addr(addr),
         .wr_data_rdy(wr_data_rdy), .wr_data(wr_data), .wr_data_en(wr_go), .wr_data_mask(wr_mask),
         .rd_data(rd_data), .rd_data_valid(rd_data_valid)

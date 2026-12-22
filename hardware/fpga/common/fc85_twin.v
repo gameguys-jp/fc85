@@ -15,6 +15,8 @@
 //   f c l h b p x y m d  2 台目（そのときに終わっている最後のフレーム。y・m・d はその時点の値）
 //   Z                外の記憶の口の状態（xm_st）
 // 文字 p だけは切り替えに使わず、dbg_ask を返す（外の回路が自分の行を dbg_tx で送る。tang138k/pcie_138k.v）。
+// ctl_*：外（PC。common/pcie_ctl.v）からの指図：台を止める、カートリッジ（CART_EXT が 1 なら外の記憶に置く。
+// DR-263）、パッド、2 台の MIDI の線をつなぐか、PC から来る MIDI の線（2 台のケーブルと同じ線に重ねる。High が休み）。
 // tap_*：2 台の画面と音をそのまま外に出す（common/pcie_twin.v が PC に送る。DR-262）。使わない板では空ける。
 // ROM_AW・CART_AW・CART_B_AW は板の top を通して build.py が書き換える。カートリッジは台ごとに置く（1 台目は
 // cart_rom.hex、2 台目は cart_b.hex。--cart-b がなければ同じ像。DR-258）。
@@ -23,7 +25,8 @@
 module fc85_twin #(
     parameter integer ROM_AW = 13,
     parameter integer CART_AW = 0,
-    parameter integer CART_B_AW = 0
+    parameter integer CART_B_AW = 0,
+    parameter integer CART_EXT = 0
 ) (
     input  wire         clk,            // 板の水晶（138K は 50 MHz。pll48 と hdmi_fb が受ける）
     output wire         uart_tx,
@@ -38,13 +41,20 @@ module fc85_twin #(
     output wire [1:0]   xm_cv,
     input  wire [1:0]   xm_cr,
     output wire [1:0]   xm_cw,
-    output wire [33:0]  xm_ca,
+    output wire [39:0]  xm_ca,
     output wire [31:0]  xm_cd,
     output wire [3:0]   xm_cm,
     input  wire [1:0]   xm_rv,
     output wire [1:0]   xm_rr,
     input  wire [511:0] xm_rd,
     input  wire [3:0]   xm_st,
+    // 外からの指図（台 u は bit u など。使わなければ ctl_link と ctl_rxd は 1、ほかは 0）
+    input  wire [1:0]   ctl_hold,
+    input  wire [1:0]   ctl_cart,
+    input  wire [31:0]  ctl_pad,        // {2 台目の B、A、1 台目の B、A}
+    input  wire         ctl_link,       // 1：2 台の MIDI を互いにつなぐ
+    input  wire [1:0]   ctl_rxd,
+    output wire [1:0]   ctl_txd,        // 2 台の MIDI OUT の線
     // 画面と音の写し（台 u は bit u など。tap_clk は 1 台の時計、tap_a_* は sysf_o の側）
     output wire [1:0]   tap_clk,
     output wire [1:0]   tap_px_we,
@@ -83,20 +93,24 @@ module fc85_twin #(
     wire [31:0] rom_xq;
     wire [29:0] crom_xa;
     wire [15:0] crom_xq;
+    wire [1:0] midi_in = ({midi[0], midi[1]} | {2{!ctl_link}}) & ctl_rxd;
+    assign ctl_txd = midi;
     // 2 つは同じ形（u0 が 1 台目、u1 が 2 台目。時間の制約が名前で時計を指すので、生成の繰返しにしない）
     fc85_unit #(
         .ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(1), .DSP(1), .FABRIC(1), .VRAM_BRAM(1), .AUDIO(1),
-        .TEMPORAL(1), .MAIN_BRAM(1), .XT(1), .ROM_EXT(1)
+        .TEMPORAL(1), .MAIN_BRAM(1), .XT(1), .ROM_EXT(1), .CART_EXT(CART_EXT)
     ) u0 (
         .sysf(sysf), .lock(lock), .sys_o(sys[0]),
         .O_sdram_clk(), .O_sdram_cke(), .O_sdram_cs_n(), .O_sdram_cas_n(), .O_sdram_ras_n(),
         .O_sdram_wen_n(), .O_sdram_dqm(), .O_sdram_addr(), .O_sdram_ba(), .IO_sdram_dq(),
-        .xm_ok(xm_ok), .xm_cv(xm_cv[0]), .xm_cr(xm_cr[0]), .xm_cw(xm_cw[0]), .xm_ca(xm_ca[16:0]),
+        .xm_ok(xm_ok), .xm_cv(xm_cv[0]), .xm_cr(xm_cr[0]), .xm_cw(xm_cw[0]), .xm_ca(xm_ca[19:0]),
         .xm_cd(xm_cd[15:0]), .xm_cm(xm_cm[1:0]), .xm_rv(xm_rv[0]), .xm_rr(xm_rr[0]), .xm_rd(xm_rd[255:0]),
         .rom_xa(rom_xa[ROM_AW - 1:0]), .rom_xq(rom_xq[15:0]), .crom_xa(crom_xa[14:0]), .crom_xq(crom_xq[7:0]),
         .px_we(px_we[0]), .px_x(px_x[7:0]), .px_y(px_y[7:0]), .px_idx(px_idx[3:0]),
         .pal_we(pal_we[0]), .pal_line(pal_line[7:0]), .pal_idx(pal_idx[3:0]), .pal_rgb(pal_rgb[11:0]),
-        .a_tog(a_tog[0]), .a_l(a_l[15:0]), .a_r(a_r[15:0]), .midi_rxd(midi[1]), .midi_txd(midi[0]),
+        .a_tog(a_tog[0]), .a_l(a_l[15:0]), .a_r(a_r[15:0]),
+        .hold(ctl_hold[0]), .cart_in(ctl_cart[0]), .pad_a(ctl_pad[7:0]), .pad_b(ctl_pad[15:8]),
+        .midi_rxd(midi_in[0]), .midi_txd(midi[0]),
         .midi_cnt(midi_cnt[63:0]), .dac_n(dac_n[15:0]), .dac_crc(dac_crc[31:0]),
         .frame_end(frame_end[0]), .frames(frames[15:0]), .crc(crc[31:0]), .late(late[15:0]), .cmds(),
         .vwrites(), .stalls(), .dbg(), .mready(mready[0]), .str(str[0]), .haltedn(haltedn[0]), .por_o(),
@@ -104,18 +118,20 @@ module fc85_twin #(
     );
     fc85_unit #(
         .ROM_AW(ROM_AW), .CART_AW(CART_B_AW), .CART_HEX("cart_b.hex"), .DRAW_EXT(1), .DSP(1), .FABRIC(1),
-        .VRAM_BRAM(1), .AUDIO(1), .TEMPORAL(1), .MAIN_BRAM(1), .XT(1), .ROM_EXT(1)
+        .VRAM_BRAM(1), .AUDIO(1), .TEMPORAL(1), .MAIN_BRAM(1), .XT(1), .ROM_EXT(1), .CART_EXT(CART_EXT)
     ) u1 (
         .sysf(sysf), .lock(lock), .sys_o(sys[1]),
         .O_sdram_clk(), .O_sdram_cke(), .O_sdram_cs_n(), .O_sdram_cas_n(), .O_sdram_ras_n(),
         .O_sdram_wen_n(), .O_sdram_dqm(), .O_sdram_addr(), .O_sdram_ba(), .IO_sdram_dq(),
-        .xm_ok(xm_ok), .xm_cv(xm_cv[1]), .xm_cr(xm_cr[1]), .xm_cw(xm_cw[1]), .xm_ca(xm_ca[33:17]),
+        .xm_ok(xm_ok), .xm_cv(xm_cv[1]), .xm_cr(xm_cr[1]), .xm_cw(xm_cw[1]), .xm_ca(xm_ca[39:20]),
         .xm_cd(xm_cd[31:16]), .xm_cm(xm_cm[3:2]), .xm_rv(xm_rv[1]), .xm_rr(xm_rr[1]), .xm_rd(xm_rd[511:256]),
         .rom_xa(rom_xa[2 * ROM_AW - 1:ROM_AW]), .rom_xq(rom_xq[31:16]), .crom_xa(crom_xa[29:15]),
         .crom_xq(crom_xq[15:8]),
         .px_we(px_we[1]), .px_x(px_x[15:8]), .px_y(px_y[15:8]), .px_idx(px_idx[7:4]),
         .pal_we(pal_we[1]), .pal_line(pal_line[15:8]), .pal_idx(pal_idx[7:4]), .pal_rgb(pal_rgb[23:12]),
-        .a_tog(a_tog[1]), .a_l(a_l[31:16]), .a_r(a_r[31:16]), .midi_rxd(midi[0]), .midi_txd(midi[1]),
+        .a_tog(a_tog[1]), .a_l(a_l[31:16]), .a_r(a_r[31:16]),
+        .hold(ctl_hold[1]), .cart_in(ctl_cart[1]), .pad_a(ctl_pad[23:16]), .pad_b(ctl_pad[31:24]),
+        .midi_rxd(midi_in[1]), .midi_txd(midi[1]),
         .midi_cnt(midi_cnt[127:64]), .dac_n(dac_n[31:16]), .dac_crc(dac_crc[63:32]),
         .frame_end(frame_end[1]), .frames(frames[31:16]), .crc(crc[63:32]), .late(late[31:16]), .cmds(),
         .vwrites(), .stalls(), .dbg(), .mready(mready[1]), .str(str[1]), .haltedn(haltedn[1]), .por_o(),

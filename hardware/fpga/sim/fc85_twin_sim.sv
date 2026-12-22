@@ -6,6 +6,11 @@
 // PCIE＝1（sim.py --pcie）なら、画面と音を common/pcie_twin.v で PC の側の模型（pcie_host.sv）に送り、着いたフレームの
 // 画素とパレットから CRC を数え直して、フレームの記録の CRC と突き合わせる：
 //   P<台> F <フレーム> C <記録の CRC> <数え直した CRC>
+// このときカートリッジは DDR3 に置く（DR-263）。はじめはカートリッジなしで動かし（+boot=<µs>。既定 3,000）、PC の側から、
+// 1 台目を動かしたまま 2 台目を止めて像（cart_b.hex）を入れ、次に 1 台目も止めて像（cart_a.hex）を入れ、読み返した
+// 検査値を確かめてから、2 台を同時に放す。上の行と MIDI の記録は、放した後の分だけを出す。
+// +pcmidi で、PC の側から 2 台目の MIDI IN に byte を送る。台の MIDI OUT の byte（PC の記憶の 0xA0000 の輪）は、
+// 着いた順に pcmidi_a.txt・pcmidi_b.txt に出す。
 // 観察は台ごとの 1 台の時計の縁で取る。2 台とも +frames=<数> のフレームに着いたら終える。
 `timescale 1ns/1ps
 `default_nettype none
@@ -21,7 +26,7 @@ module fc85_twin_sim #(
 
     wire sysf, xok;
     wire [1:0] xcv, xcr, xcw, xrv, xrr;
-    wire [33:0] xca;
+    wire [39:0] xca;
     wire [31:0] xcd;
     wire [3:0] xcm, xst;
     wire [511:0] xrd;
@@ -34,11 +39,19 @@ module fc85_twin_sim #(
     wire [567:0] tap_snap;
     wire tap_a_tog;
     wire [31:0] tap_a_l, tap_a_r;
-    fc85_twin #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_B_AW(CART_B_AW)) dut (
+    wire [1:0] ctl_hold, ctl_cart, ctl_rxd, ctl_txd;
+    wire [31:0] ctl_pad;
+    wire ctl_link, tclk, hwe, hfull, hrv, hrr;
+    wire [273:0] hwd;
+    wire [255:0] hrd;
+    wire started;                       // 比べるフレームが始まった
+    fc85_twin #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_B_AW(CART_B_AW), .CART_EXT(PCIE)) dut (
         .clk(clk), .uart_tx(uart_tx), .uart_rx(1'b1),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .sysf_o(sysf), .xm_ok(xok), .xm_cv(xcv), .xm_cr(xcr), .xm_cw(xcw), .xm_ca(xca), .xm_cd(xcd), .xm_cm(xcm),
         .xm_rv(xrv), .xm_rr(xrr), .xm_rd(xrd), .xm_st(xst),
+        .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
+        .ctl_txd(ctl_txd),
         .tap_clk(tap_clk), .tap_px_we(tap_px_we), .tap_px_x(tap_px_x), .tap_px_y(tap_px_y), .tap_px_idx(tap_px_idx),
         .tap_pal_we(tap_pal_we), .tap_pal_idx(tap_pal_idx), .tap_pal_rgb(tap_pal_rgb), .tap_fe(tap_fe),
         .tap_snap(tap_snap), .tap_a_tog(tap_a_tog), .tap_a_l(tap_a_l), .tap_a_r(tap_a_r),
@@ -47,8 +60,9 @@ module fc85_twin_sim #(
 
     generate
         if (PCIE != 0) begin : g_pcie
-            reg tclk = 1'b0;
-            always #5 tclk = ~tclk;
+            reg tc = 1'b0;
+            always #5 tc = ~tc;
+            assign tclk = tc;
             wire rx_sop, masknp, tx_sop, tx_eop, tx_wait;
             wire [255:0] rx_data, tx_data;
             wire [7:0] rx_valid, tx_valid;
@@ -57,6 +71,9 @@ module fc85_twin_sim #(
                 .tap_clk(tap_clk), .tap_px_we(tap_px_we), .tap_px_x(tap_px_x), .tap_px_y(tap_px_y), .tap_px_idx(tap_px_idx),
                 .tap_pal_we(tap_pal_we), .tap_pal_idx(tap_pal_idx), .tap_pal_rgb(tap_pal_rgb), .tap_fe(tap_fe),
                 .tap_snap(tap_snap), .tap_a_tog(tap_a_tog), .tap_a_l(tap_a_l), .tap_a_r(tap_a_r), .sysf(sysf),
+                .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
+                .ctl_txd(ctl_txd), .ddr_ok(xok),
+                .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd),
                 .clk(tclk), .rx_sop(rx_sop), .rx_data(rx_data), .rx_valid(rx_valid), .rx_bardec(rx_bardec),
                 .rx_err(8'd0), .rx_masknp(masknp), .tx_sop(tx_sop), .tx_eop(tx_eop), .tx_data(tx_data),
                 .tx_valid(tx_valid), .tx_wait(tx_wait), .ltssm(5'h10), .linkup(1'b1), .busdev(13'h0060),
@@ -67,12 +84,37 @@ module fc85_twin_sim #(
                 .rx_masknp(masknp), .tx_sop(tx_sop), .tx_eop(tx_eop), .tx_data(tx_data), .tx_valid(tx_valid),
                 .tx_wait(tx_wait)
             );
+            reg [31:0] v;
+            integer boot, k;
+            assign started = host.started;
             initial begin
                 repeat (100) @(posedge tclk);
                 host.wait_pct = 30;
                 host.base = 64'h00000000_40000000;
                 host.wr32(20'h10, 32'h40000000, 1'b0);
                 host.wr32(20'h08, 32'd1, 1'b0);
+                if (!$value$plusargs("boot=%d", boot)) boot = 3000;
+                host.cart_start(boot);
+                if ($test$plusargs("pcmidi")) for (k = 0; k < 4000; k = k + 1) begin
+                    // 長さの違う間を置いて、鍵を押す・離す
+                    host.rd32(20'h48, v);
+                    if (!v[1]) host.wr32(20'h48, {23'd0, 1'b1,
+                                                  k % 3 == 0 ? 8'h90 : k % 3 == 1 ? 8'(48 + k / 6 % 24) : k % 6 == 2 ? 8'd100 : 8'd0}, 1'b0);
+                    #($urandom_range(600000, 100000));
+                    @(posedge tclk);
+                end
+            end
+            // 台の MIDI OUT
+            integer pa, pb;
+            initial begin
+                pa = $fopen("pcmidi_a.txt", "w");
+                pb = $fopen("pcmidi_b.txt", "w");
+            end
+            always @(host.ev) if (host.ev_off[19:13] == 7'h50 && started) begin : midi_out
+                reg [31:0] mw;
+                mw = host.mem[host.ev_off[19:2]];
+                if (mw[16]) $fdisplay(pa, "%02x", mw[7:0]);
+                if (mw[17]) $fdisplay(pb, "%02x", mw[15:8]);
             end
             task frame_in(input [19:0] at);
                 reg [31:0] c, w, p;
@@ -92,11 +134,17 @@ module fc85_twin_sim #(
                     $display("P%0d F %0d C %08x %08x", at[18], w[31:16], host.mem[at[19:2] + 18'd2], c);
                 end
             endtask
-            always @(host.ev) if (!host.ev_off[19] && host.ev_off[15:0] == 16'hC000) frame_in(host.ev_off);
+            always @(host.ev) if (!host.ev_off[19] && host.ev_off[15:0] == 16'hC000 && started) frame_in(host.ev_off);
             final begin
+                $fclose(pa);
+                $fclose(pb);
                 $display("  PCIE 書込み %0d、模型の誤り %0d", host.n_wr, host.errors);
                 $writememh("pcie_mem.hex", host.mem);
             end
+        end else begin : g_nopcie
+            assign {ctl_hold, ctl_cart, ctl_pad, ctl_link, ctl_rxd} = {2'b00, 2'b00, 32'd0, 1'b1, 2'b11};
+            assign {tclk, hwe, hwd, hrr} = 0;
+            assign started = 1'b1;
         end
     endgenerate
 
@@ -105,9 +153,10 @@ module fc85_twin_sim #(
     wire [28:0] addr;
     wire [255:0] wr_data, rd_data;
     wire [31:0] wr_mask;
-    xm_ddr3 #(.N(2)) xm (
+    xm_ddr3 #(.N(2), .HOST(PCIE)) xm (
         .clk48(sysf), .ok(xok), .cv(xcv), .cr(xcr), .cw(xcw), .ca(xca), .cd(xcd), .cm(xcm),
         .rv(xrv), .rr(xrr), .rd(xrd), .st(xst),
+        .hclk(tclk), .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd),
         .clk_x1(clk_x1), .calib(calib), .cmd_ready(cmd_ready), .cmd(cmd), .cmd_en(cmd_en), .addr(addr),
         .wr_data_rdy(wr_data_rdy), .wr_data(wr_data), .wr_data_en(wr_go), .wr_data_mask(wr_mask),
         .rd_data(rd_data), .rd_data_valid(rd_data_valid)
@@ -124,7 +173,7 @@ module fc85_twin_sim #(
     end
     reg done0 = 1'b0, done1 = 1'b0;
     always @(posedge dut.u0.sys_o) begin
-        if (dut.u0.frame_end && !done0) begin
+        if (dut.u0.frame_end && !done0 && started) begin
             $display("A F %0d C %08x L %0d B %0d P %06x X %0d Y %0d Z %0d D %0d %08x", dut.u0.frames, dut.u0.crc, dut.u0.late,
                      dut.u0.berr, dut.u0.pc, dut.u0.xm_fills, dut.u0.xm_stops, xst, dut.u0.dac_n,
                      dut.u0.dac_crc);
@@ -132,7 +181,7 @@ module fc85_twin_sim #(
         end
     end
     always @(posedge dut.u1.sys_o) begin
-        if (dut.u1.frame_end && !done1) begin
+        if (dut.u1.frame_end && !done1 && started) begin
             $display("B F %0d C %08x L %0d B %0d P %06x X %0d Y %0d Z %0d D %0d %08x", dut.u1.frames, dut.u1.crc, dut.u1.late,
                      dut.u1.berr, dut.u1.pc, dut.u1.xm_fills, dut.u1.xm_stops, xst, dut.u1.dac_n,
                      dut.u1.dac_crc);
@@ -140,6 +189,14 @@ module fc85_twin_sim #(
         end
     end
     always @(posedge clk) if (done0 && done1) $finish;
+    // 台が動き出さなければ、いつまでも終わらない：予定の時間を大きく過ぎたら打ち切る
+    initial begin
+        #1;
+        repeat (frames_max + 5) #17000000;
+        $display("NG 予定の時間に終わらない（A %0d、B %0d フレーム、止めている %b・%b、DDR3 %b）", dut.u0.frames, dut.u1.frames,
+                 dut.u0.por, dut.u1.por, xst);
+        $finish;
+    end
 
     // +midilog で、台ごとの ACIA の線の 1 文字を midi_a.txt・midi_b.txt に出す（形は fc85_sim.sv の midi.txt）
     integer ma = 0, mb = 0;
@@ -152,8 +209,8 @@ module fc85_twin_sim #(
         if (dut.u0.t0) ka = 0;
         else if (dut.u0.io.g_acia.acia.tick) begin
             if (dut.u0.io.g_acia.acia.rx_start) ja = ka;
-            if (ma != 0 && dut.u0.io.g_acia.acia.rx_done) $fdisplay(ma, "R %0d %02x", ja, dut.u0.io.g_acia.acia.rx_byte);
-            if (ma != 0 && dut.u0.io.g_acia.acia.tx_done) $fdisplay(ma, "T %0d %02x", ka, dut.u0.io.g_acia.acia.tx_byte);
+            if (ma != 0 && started && dut.u0.io.g_acia.acia.rx_done) $fdisplay(ma, "R %0d %02x", ja, dut.u0.io.g_acia.acia.rx_byte);
+            if (ma != 0 && started && dut.u0.io.g_acia.acia.tx_done) $fdisplay(ma, "T %0d %02x", ka, dut.u0.io.g_acia.acia.tx_byte);
             ka = ka + 1;
         end
     end
@@ -161,8 +218,8 @@ module fc85_twin_sim #(
         if (dut.u1.t0) kb = 0;
         else if (dut.u1.io.g_acia.acia.tick) begin
             if (dut.u1.io.g_acia.acia.rx_start) jb = kb;
-            if (mb != 0 && dut.u1.io.g_acia.acia.rx_done) $fdisplay(mb, "R %0d %02x", jb, dut.u1.io.g_acia.acia.rx_byte);
-            if (mb != 0 && dut.u1.io.g_acia.acia.tx_done) $fdisplay(mb, "T %0d %02x", kb, dut.u1.io.g_acia.acia.tx_byte);
+            if (mb != 0 && started && dut.u1.io.g_acia.acia.rx_done) $fdisplay(mb, "R %0d %02x", jb, dut.u1.io.g_acia.acia.rx_byte);
+            if (mb != 0 && started && dut.u1.io.g_acia.acia.tx_done) $fdisplay(mb, "T %0d %02x", kb, dut.u1.io.g_acia.acia.tx_byte);
             kb = kb + 1;
         end
     end

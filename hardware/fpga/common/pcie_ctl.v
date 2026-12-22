@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: CERN-OHL-P-2.0
+// PC から 2 台への指図（DR-263）：台を止める・放す、カートリッジを外の記憶（DDR3）に置く、パッド、MIDI。
+// common/pcie_app.v が BAR0 の 0x40〜0x7F の読み書きをここに渡す。時計は TLP の時計 1 つ（clk、100 MHz）で、
+// 2 台へ行く線（hold・cart・pad・link・rxd）は受ける側が 2 段で受ける。
+//
+//   40 台：bit 1-0 止める（台ごと。1 の間は電源投入のリセット）、bit 3-2 カートリッジが差してある、
+//      bit 4 2 台の MIDI を互いにつなぐ（はじめは 1）
+//   44 パッド：bit 7-0 1 台目の PORT_A、15-8 1 台目の B、23-16 2 台目の A、31-24 2 台目の B（押すと 1）。つながりが
+//      切れたら 0 に戻る
+//   48 MIDI IN：書くと bit 7-0 を bit 8 の台の列（64 byte）に入れ、31,250 bit/s で線に出す。読むと bit 1-0 満ちて
+//      いる、3-2 空、5-4 満ちていて捨てたことがある（台ごと。0x40 を書くと 0 に戻る）
+//   4C 行の番号（17 bit。{台, 行 16 bit}。1 行は 32 byte。置き方は common/xmem.v：カートリッジは台×0x10000＋0x8000
+//      から）。書くと、途中の語の数えも 0 に戻る
+//   50 行の値：8 語書くと 1 行を DDR3 に書き、番号を 1 進める。語 k は行の [32k+31:32k]（68000 の語 2k が下 16 bit）
+//   54 書くと、番号の行から bit 15-0 の数の行を読んで検査値を作る（番号は進む）。読むと bit 0 読んでいる途中、
+//      bit 1 行を捨てた（速すぎた。0x4C を書くと 0 に戻る）、bit 2 DDR3 が使える、31-16 受けた行の数
+//   60〜7C 検査値（256 bit）：0 から始め、1 行ごとに 1 bit 左へ回して行の値と排他的論理和をとる。1 行なら行の値そのもの
+//
+// カートリッジと RAM を書き換えるのは、台を止めて 100 µs たってから（common/fc85_unit.v）。
+// 台の MIDI OUT は、線を受けて 1 byte ずつ、音の 4 標本ごとの語（m_w。common/pcie_app.v が PC の記憶に置く）に入れる：
+// bit 7-0 と 15-8 が台ごとの byte、16・17 がその byte がある、19-18 MIDI IN の列が空、21-20 半分より多い、23-22 止めている。
+`default_nettype none
+
+module pcie_ctl (
+    input  wire         clk,
+    input  wire         up,             // つながっている
+    input  wire         w_v,            // BAR0 への書込み（番地は語）
+    input  wire [5:0]   w_a,
+    input  wire [31:0]  w_d,
+    input  wire [3:0]   r_a,            // 0x40 からの語の番地。r_d は次の周期
+    output reg  [31:0]  r_d = 0,
+    input  wire         m_take,         // m_w を取った
+    output wire [31:0]  m_w,
+    // 2 台
+    output reg  [1:0]   hold = 2'b00,
+    output reg  [1:0]   cart = 2'b00,
+    output reg  [31:0]  pad = 32'd0,
+    output reg          link = 1'b1,
+    output wire [1:0]   rxd,
+    input  wire [1:0]   txd,
+    // DDR3（tang138k/xm_ddr3.v の h*）
+    input  wire         ddr_ok,
+    output wire         hwe,
+    output wire [273:0] hwd,
+    input  wire         hfull,
+    input  wire         hrv,
+    output wire         hrr,
+    input  wire [255:0] hrd
+);
+    // ---------------------------------------------------------------- 台とパッド
+    wire w_ctl = w_v && w_a == 6'h10;
+    always @(posedge clk) begin
+        if (w_ctl) {link, cart, hold} <= w_d[4:0];
+        if (!up) pad <= 32'd0;
+        else if (w_v && w_a == 6'h11) pad <= w_d;
+    end
+
+    // ---------------------------------------------------------------- MIDI
+    wire [1:0] f_full, f_empty, f_half;
+    reg [1:0] f_drop = 2'b00;
+    wire w_midi = w_v && w_a == 6'h12;
+    reg [1:0] mo_v = 2'b00;
+    reg [15:0] mo_b = 16'd0;
+    genvar u;
+    generate
+        for (u = 0; u < 2; u = u + 1) begin : g_midi
+            reg [7:0] f [0:63] /* synthesis syn_ramstyle = "distributed_ram" */;
+            reg [6:0] wp = 7'd0, rp = 7'd0;
+            wire [6:0] n = wp - rp;
+            wire busy, got;
+            wire [7:0] gb;
+            wire go = !busy && n != 7'd0;
+            assign f_full[u] = n[6];
+            assign f_half[u] = n[6] || n[5];
+            assign f_empty[u] = n == 7'd0;
+            always @(posedge clk) begin
+                if (w_midi && w_d[8] == u && !f_full[u]) begin
+                    f[wp[5:0]] <= w_d[7:0];
+                    wp <= wp + 7'd1;
+                end
+                if (w_ctl) f_drop[u] <= 1'b0;
+                else if (w_midi && w_d[8] == u && f_full[u]) f_drop[u] <= 1'b1;
+                if (go) rp <= rp + 7'd1;
+                if (m_take) mo_v[u] <= 1'b0;
+                if (got) begin
+                    mo_v[u] <= 1'b1;
+                    mo_b[8 * u +: 8] <= gb;
+                end
+            end
+            uart_tx #(.DIV(3200)) tx (.clk(clk), .go(go), .data(f[rp[5:0]]), .busy(busy), .tx(rxd[u]));
+            uart_rx #(.DIV(3200)) rx (.clk(clk), .rx(txd[u]), .data(gb), .valid(got));
+        end
+    endgenerate
+    assign m_w = {8'd0, hold, f_half, f_empty, mo_v, mo_b};
+
+    // ---------------------------------------------------------------- DDR3 の行
+    reg [16:0] ma = 17'd0;
+    reg [255:0] sh = 256'd0, acc = 256'd0;
+    reg [2:0] wn = 3'd0;
+    reg go = 1'b0, ovf = 1'b0;
+    reg [15:0] n_ln = 16'd0, sc_n = 16'd0;
+    reg [2:0] sc_o = 3'd0;                      // 出したまま返っていない読み
+    wire put = go && !hfull;
+    wire get = !go && sc_n != 16'd0 && !sc_o[2] && !hfull;
+    assign hwe = put || get;
+    assign hwd = {!go, ma, sh};
+    assign hrr = hrv;
+    wire w_adr = w_v && w_a == 6'h13;
+    wire w_dat = w_v && w_a == 6'h14;
+    wire w_scn = w_v && w_a == 6'h15;
+    always @(posedge clk) begin
+        go <= w_dat && wn == 3'd7;
+        if (w_dat) begin
+            sh <= {w_d, sh[255:32]};
+            wn <= wn + 3'd1;
+        end
+        if (hwe || (go && hfull)) ma <= ma + 17'd1;
+        if (put) n_ln <= n_ln + 16'd1;
+        if (go && hfull) ovf <= 1'b1;
+        if (get) sc_n <= sc_n - 16'd1;
+        sc_o <= sc_o + {2'd0, get} - {2'd0, hrv};
+        if (hrv) acc <= {acc[254:0], acc[255]} ^ hrd;
+        if (w_adr) begin
+            ma <= w_d[16:0];
+            wn <= 3'd0;
+            ovf <= 1'b0;
+        end
+        if (w_scn) begin
+            sc_n <= w_d[15:0];
+            acc <= 256'd0;
+        end
+    end
+
+    // ---------------------------------------------------------------- 読出し
+    reg [1:0] ok_s = 2'b00;
+    always @(posedge clk) begin
+        ok_s <= {ok_s[0], ddr_ok};
+        case (r_a)
+            4'h0: r_d <= {27'd0, link, cart, hold};
+            4'h1: r_d <= pad;
+            4'h2: r_d <= {26'd0, f_drop, f_empty, f_full};
+            4'h3: r_d <= {15'd0, ma};
+            4'h5: r_d <= {n_ln, 13'd0, ok_s[1], ovf, sc_n != 16'd0 || sc_o != 3'd0};
+            default: r_d <= r_a[3] ? acc[32 * r_a[2:0] +: 32] : 32'd0;
+        endcase
+    end
+endmodule
+
+`default_nettype wire

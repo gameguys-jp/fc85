@@ -2,6 +2,7 @@
 // common/pcie_app.v の相手をする、PC の側の模型。Gowin の PCIe の IP の TLP の口（IPUG1020 の図 3-1〜3-6）の形で、
 // 送られた TLP の形を PCI Express の決まりに照らし、書込みを 1 MB の記憶に入れる。決まりに反したら errors を増やす。
 // 書込みを 1 つ受け終えるたびに ev を返す（ev_off・ev_len は置き場の中の番地と語の数）。
+// cart_start は、2 台のカートリッジを DDR3 に入れて、2 台を同時に放す手順（DR-263。2 台の模擬が使う）。
 `timescale 1ns/1ps
 `default_nettype none
 
@@ -169,6 +170,68 @@ module pcie_host #(
             for (t = 0; t < 100000 && rq_open[8'hFE]; t = t + 1) @(posedge clk);
             if (rq_open[8'hFE]) begin bad("読出しの答えが来ない"); rq_open[8'hFE] = 1'b0; end
             v = rq_data[8'hFE];
+        end
+    endtask
+
+    // ---------------------------------------------------------------- カートリッジ（common/pcie_ctl.v の 0x40〜）
+    // +cart_a・+cart_b があれば cart_a.hex・cart_b.hex（1 MB を 32 bit の語で。sim.py の write_cart）を入れる
+    reg [31:0] img [0:524287];
+    reg [1:0] have = 2'b00;
+    reg started = 1'b0;                 // 2 台を放した
+    // 1 台ぶんの 1 MB を行ごとに書き、読み返して検査値を比べる
+    task cart_load(input integer un);
+        integer i, j;
+        reg [255:0] acc, w;
+        reg [31:0] v;
+        begin
+            acc = 256'd0;
+            if (have[un]) begin
+                wr32(20'h4C, {15'd0, un[0], 16'h8000}, 1'b0);
+                for (i = 0; i < 32768; i = i + 1) begin
+                    for (j = 0; j < 8; j = j + 1) begin
+                        w[32 * j +: 32] = img[{un[0], i[14:0], j[2:0]}];
+                        wr32(20'h50, w[32 * j +: 32], 1'b0);
+                    end
+                    acc = {acc[254:0], acc[255]} ^ w;
+                end
+                rd32(20'h54, v);
+                if (v[1]) bad("カートリッジの行を捨てた");
+                wr32(20'h4C, {15'd0, un[0], 16'h8000}, 1'b0);
+                wr32(20'h54, 32'd32768, 1'b0);
+                do rd32(20'h54, v); while (v[0]);
+                for (j = 0; j < 8; j = j + 1) begin
+                    rd32(20'h60 + 4 * j, v);
+                    if (v != acc[32 * j +: 32]) bad("カートリッジの検査値");
+                end
+                $display("  %0d 台目のカートリッジを DDR3 に置いて読み返した（%0d µs）", un + 1, $time / 1000);
+            end
+        end
+    endtask
+    // boot µs だけカートリッジなしで動かし、1 台目を動かしたまま 2 台目に入れ、次に 1 台目にも入れて、同時に放す
+    // （# の待ちの後は時計の縁にそろえる。終わりが縁と同じ時刻だと、put の書込みが消える）
+    task cart_start(input integer boot);
+        integer i;
+        reg [31:0] v;
+        begin
+            have = {$test$plusargs("cart_b") != 0, $test$plusargs("cart_a") != 0};
+            if (have[0]) $readmemh("cart_a.hex", img, 0, 262143);
+            if (have[1]) $readmemh("cart_b.hex", img, 262144, 524287);
+            do rd32(20'h54, v); while (!v[2]);
+            for (i = 0; i < boot; i = i + 1) #1000;
+            @(posedge clk);
+            wr32(20'h40, 32'h12, 1'b0);
+            #100000;
+            @(posedge clk);
+            cart_load(1);
+            wr32(20'h40, 32'h13, 1'b0);
+            #100000;
+            @(posedge clk);
+            cart_load(0);
+            wr32(20'h40, {27'd0, 1'b1, have, 2'b11}, 1'b0);
+            #2000;
+            @(posedge clk);
+            started = 1'b1;
+            wr32(20'h40, {27'd0, 1'b1, have, 2'b00}, 1'b0);
         end
     endtask
 endmodule

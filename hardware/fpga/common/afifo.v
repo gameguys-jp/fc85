@@ -46,13 +46,15 @@ module afifo #(
 endmodule
 
 // 幅の広い語（DDR3 の 1 行）を渡す、4 段の FIFO。書く側は、段ごとの書込みの許可を register に置いてから、次の縁で
-// 書く（許可の解読を、W bit に広がる線の道から外す。DR-258）。満ちることは見ない（使う側が 4 つより重ねない）。
+// 書く（許可の解読を、W bit に広がる線の道から外す。DR-258）。満ちているときの we は無視しない（使う側が 4 つより
+// 重ねないか、full を見る。full は読む側の番地が届くまで遅れて下がるだけで、早く下がることはない）。
 module afifo_wide #(
     parameter integer W = 256
 ) (
     input  wire         wclk,
     input  wire         we,
     input  wire [W-1:0] wd,
+    output wire         full,
     input  wire         rclk,
     input  wire         re,
     output wire [W-1:0] rq,
@@ -66,7 +68,12 @@ module afifo_wide #(
     wire [2:0] wbn = wb + 3'd1;
     wire [2:0] rbn = rb + 3'd1;
     assign empty = rg == wg2;
+    reg [2:0] wa = 0, rg1 = 0, rg2 = 0;             // 受けた数と、読む側の Gray を書く側の時計で
+    assign full = (wa ^ (wa >> 1)) == {~rg2[2:1], rg2[0]};
     always @(posedge wclk) begin
+        rg1 <= rg;
+        rg2 <= rg1;
+        if (we) wa <= wa + 3'd1;
         en <= we ? (4'd1 << wn) : 4'd0;
         if (we) wn <= wn + 2'd1;
         d <= wd;

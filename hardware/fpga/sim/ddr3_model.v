@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // 模擬（sim.py --twin）の DDR3：Gowin の DDR3 の IP（1:4）の利用者の側の口だけを、tang138k/xm_ddr3.v が使う形で
-// 真似る。clk_x1 は約 100 MHz（48 MHz の約 2.08 倍）。1 バースト（256 bit）を 1 語とし、番地の bit 16–3 で
-// 16,384 バーストを持つ。中身は 0 でない値（DEAD）から始める（xm_ddr3.v が 0 にするのを確かめる）。
+// 真似る。clk_x1 は約 100 MHz（48 MHz の約 2.08 倍）。1 バースト（256 bit）を 1 語とし、番地の bit 19–3 で
+// 131,072 バースト（4 MB）を持つ。中身は 0 でない値（DEAD）から始める（xm_ddr3.v が 0 にするのを確かめる）。
 // wr_data_mask の 1 は書かない byte（138K の板と同じ。DR-254）。読んだ行は頼みの順に、乱数の待ち（LMIN〜LMAX
 // 周期。DDR3 の 1 回ずつの待ち 260〜580 ns。LOG-113）の後に返す。cmd_ready・wr_data_rdy もときどき下げる。
 `timescale 1ns/1ps
@@ -27,9 +27,9 @@ module ddr3_model #(
 );
     always #4.8 clk_x1 = ~clk_x1;
 
-    reg [255:0] m [0:16383];
+    reg [255:0] m [0:131071];
     integer i;
-    initial for (i = 0; i < 16384; i = i + 1) m[i] = {16{16'hDEAD}};
+    initial for (i = 0; i < 131072; i = i + 1) m[i] = {16{16'hDEAD}};
     reg [31:0] lfsr = 32'h0601_1985;
     reg [31:0] now = 0;
     reg [255:0] qd [0:15];
@@ -40,7 +40,7 @@ module ddr3_model #(
     assign wr_data_rdy = calib && lfsr[7:4] != 4'd0;
     assign rd_data_valid = qw != qr && now >= qt[qr[3:0]];
     assign rd_data = qd[qr[3:0]];
-    wire [13:0] b = addr[16:3];
+    wire [16:0] b = addr[19:3];
     reg [255:0] w;
     reg [31:0] due;
     integer k;

@@ -7,6 +7,7 @@
 
 module frame_crc (
     input  wire        clk,
+    input  wire        rst,         // 数えを 0 に戻す（1 台のリセットの間）
     input  wire        px,          // この周期の画素
     input  wire [11:0] rgb,
     input  wire        frame,       // フレームの終わり
@@ -31,6 +32,10 @@ module frame_crc (
             c <= 32'hFFFFFFFF;
         end else if (px) begin
             c <= step(c, {4'h0, rgb});
+        end
+        if (rst) begin
+            count <= 16'd0;
+            c <= 32'hFFFFFFFF;
         end
     end
 endmodule

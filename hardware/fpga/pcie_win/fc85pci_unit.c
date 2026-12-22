@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: MIT
+// See fc85pci_unit.h.
+#include <windows.h>
+#include <initguid.h>
+#include <winioctl.h>
+#include <cfgmgr32.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "fc85pci.h"
+#include "fc85pci_unit.h"
+
+#define SOUND_AT 0x80000u
+#define COUNT_AT 0x90000u
+#define MIDI_AT 0xA0000u
+#define MIDI_WORDS 2048u
+
+static HANDLE h = INVALID_HANDLE_VALUE;
+static BOOL flip;                               // registers read with their bytes reversed
+static ULONG block;                             // offset of the 1 MB block in the DMA buffer
+static UCHAR *saved;                            // UnitUseFile: the block
+static DWORD crc_table[256];
+static ULONG ctl;                               // what was written to register 40
+static ULONG pads;
+static char why[160];
+
+const char *UnitError(void)
+{
+    return why;
+}
+
+static BOOL Fail(const char *f, ...)
+{
+    va_list a;
+    va_start(a, f);
+    vsnprintf(why, sizeof(why), f, a);
+    va_end(a);
+    return FALSE;
+}
+
+static BOOL Get(ULONG off, void *to, ULONG n)
+{
+    DWORD got;
+    ULONG at = block + off;
+    if (saved) {
+        memcpy(to, saved + off, n);
+        return TRUE;
+    }
+    if (DeviceIoControl(h, IOCTL_FC85PCI_READ_DMA, &at, sizeof(at), to, n, &got, NULL) && got == n)
+        return TRUE;
+    return Fail("reading the picture memory failed: %lu", GetLastError());
+}
+
+ULONG UnitRead(ULONG off)
+{
+    FC85PCI_REG r = {0, off, 0};
+    DWORD n;
+    if (!DeviceIoControl(h, IOCTL_FC85PCI_READ32, &r, sizeof(r), &r, sizeof(r), &n, NULL))
+        return 0xFFFFFFFFu;
+    return flip ? _byteswap_ulong(r.Value) : r.Value;
+}
+
+BOOL UnitWrite(ULONG off, ULONG v)
+{
+    FC85PCI_REG r = {0, off, flip ? _byteswap_ulong(v) : v};
+    DWORD n;
+    if (DeviceIoControl(h, IOCTL_FC85PCI_WRITE32, &r, sizeof(r), NULL, 0, &n, NULL))
+        return TRUE;
+    return Fail("writing register %02lX failed: %lu", off, GetLastError());
+}
+
+static void MakeTable(void)
+{
+    for (ULONG i = 0; i < 256; i++) {
+        DWORD c = i << 24;
+        for (int k = 0; k < 8; k++)
+            c = (c << 1) ^ (c & 0x80000000u ? 0x04C11DB7u : 0);
+        crc_table[i] = c;
+    }
+}
+
+BOOL UnitOpen(void)
+{
+    WCHAR list[1024];
+    ULONG id;
+    MakeTable();
+    if (CM_Get_Device_Interface_ListW((LPGUID)&GUID_DEVINTERFACE_FC85PCI, NULL, list, 1024,
+                                      CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || !list[0])
+        return Fail("the board is not there (or the driver is not installed)");
+    h = CreateFileW(list, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return Fail("opening the board failed: %lu%s", GetLastError(),
+                    GetLastError() == ERROR_ACCESS_DENIED ? " (run as administrator)" : "");
+    flip = FALSE;
+    id = UnitRead(FC85_REG_ID);
+    if (id != FC85_ID && _byteswap_ulong(id) == FC85_ID)
+        flip = TRUE;
+    else if (id != FC85_ID) {
+        UnitClose();
+        return Fail("the board does not hold the fc85 design (register 0 reads %08lX)", id);
+    }
+    ctl = UnitRead(0x40) & 0x1F;
+    pads = UnitRead(0x44);
+    return TRUE;
+}
+
+BOOL UnitUseFile(const char *name)
+{
+    FILE *f = NULL;
+    MakeTable();
+    saved = malloc(FC85_BLOCK_BYTES);
+    if (!saved || fopen_s(&f, name, "rb") || !f)
+        return Fail("cannot read %s", name);
+    if (fread(saved, 1, FC85_BLOCK_BYTES, f) != FC85_BLOCK_BYTES) {
+        fclose(f);
+        return Fail("%s is shorter than 1 MB", name);
+    }
+    fclose(f);
+    return TRUE;
+}
+
+static BOOL Stream(ULONG mode)
+{
+    DWORD n;
+    if (DeviceIoControl(h, IOCTL_FC85PCI_STREAM, &mode, sizeof(mode), &block, sizeof(block), &n, NULL))
+        return TRUE;
+    return Fail("starting the pictures failed: %lu", GetLastError());
+}
+
+void UnitClose(void)
+{
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    Stream(FC85PCI_STREAM_OFF);
+    CloseHandle(h);
+    h = INVALID_HANDLE_VALUE;
+}
+
+// The byte order of the data on the FPGA's PCIe block is not in its manual: start, look at the first record, and turn it
+// round if the letters come out backwards. A record comes only from a unit that runs, so both are looked at.
+BOOL UnitStart(void)
+{
+    ULONG mode = FC85PCI_STREAM_ON;
+    for (int turn = 0; turn < 2; turn++) {
+        DWORD n;
+        ULONG zero = 0, w = 0;
+        DeviceIoControl(h, IOCTL_FC85PCI_CLEAR_DMA, &zero, sizeof(zero), NULL, 0, &n, NULL);
+        if (!Stream(mode))
+            return FALSE;
+        for (int t = 0; t < 100 && !w; t++) {
+            Sleep(5);
+            for (ULONG s = 0; s < 8 && !w; s++)
+                Get((s >> 2) * 0x40000u + (s & 3) * 0x10000u + 0xC000u, &w, 4);
+        }
+        if (w == FC85_ID)
+            return TRUE;
+        if (_byteswap_ulong(w) != FC85_ID)
+            return Fail("no picture arrives (first word %08lX, state %08lX, writes sent %lu)", w, UnitRead(FC85_REG_STATE),
+                        UnitRead(0x1C));
+        mode |= FC85PCI_STREAM_SWAP;
+    }
+    return Fail("the byte order of the pictures cannot be found");
+}
+
+// ---------------------------------------------------------------- pictures
+
+ULONG UnitRecord(const UNIT_FRAME *f, ULONG w)
+{
+    ULONG v;
+    memcpy(&v, f->raw + 0xC000 + w * 4, 4);
+    return v;
+}
+
+// Turns the raw slot into colours. The CRC is the one of common/frame_crc.v: polynomial 04C11DB7, top bit first.
+static void Decode(UNIT_FRAME *f)
+{
+    DWORD c = 0xFFFFFFFFu;
+    f->whole = TRUE;
+    for (int y = 0; y < 192; y++) {
+        const UCHAR *l = f->raw + y * 256;
+        const USHORT *pal = (const USHORT *)(l + 0x80);
+        ULONG mark;
+        memcpy(&mark, l + 0xA0, 4);
+        if (mark != ((((f->frame - 1) & 0xFFFF) << 16) | (ULONG)y))
+            f->whole = FALSE;
+        for (int x = 0; x < 256; x++) {
+            USHORT v = pal[(l[x >> 1] >> ((x & 1) * 4)) & 15] & 0xFFF;
+            f->rgb[y][x] = v;
+            c = (c << 8) ^ crc_table[(c >> 24) ^ (v >> 8)];
+            c = (c << 8) ^ crc_table[(c >> 24) ^ (v & 255)];
+        }
+    }
+    f->crc_ok = c == UnitRecord(f, 2);
+}
+
+int UnitNextFrame(int unit, ULONG last, UNIT_FRAME *f)
+{
+    ULONG best = 0, slot = 0, r[12];
+    BOOL found = FALSE;
+    for (ULONG s = 0; s < 4; s++) {
+        if (!Get(unit * 0x40000u + s * 0x10000u + 0xC000u, r, sizeof(r)))
+            return -1;
+        ULONG n = r[1] >> 16;
+        if (r[0] != FC85_ID || r[11] != ((n << 16) | (~n & 0xFFFF)) || ((n - 1) & 3) != s)
+            continue;
+        // Oldest unseen first; more than 3 behind means it was overwritten.
+        ULONG ahead = (n - last) & 0xFFFF;
+        if (last != 0xFFFFFFFFu && (ahead == 0 || ahead > 0x8000))
+            continue;
+        if (!found || (last == 0xFFFFFFFFu ? ((n - best) & 0xFFFF) < 0x8000 : ahead < ((best - last) & 0xFFFF))) {
+            best = n;
+            slot = s;
+            found = TRUE;
+        }
+    }
+    if (!found)
+        return 0;
+    if (!Get(unit * 0x40000u + slot * 0x10000u, f->raw, UNIT_SLOT_BYTES))
+        return -1;
+    f->frame = best;
+    if ((UnitRecord(f, 1) >> 16) != best)
+        return 0;                               // overwritten while it was copied; the next call finds a newer one
+    Decode(f);
+    return 1;
+}
+
+// ---------------------------------------------------------------- sound
+
+BOOL UnitSoundCount(ULONG *count)
+{
+    return Get(COUNT_AT, count, 4);
+}
+
+BOOL UnitSound(int unit, ULONG from, ULONG n, SHORT *lr)
+{
+    SHORT part[1024][4];
+    while (n) {
+        ULONG at = from % UNIT_SOUND_TICKS, k = UNIT_SOUND_TICKS - at;
+        if (k > n)
+            k = n;
+        if (k > 1024)
+            k = 1024;
+        if (!Get(SOUND_AT + at * 8, part, k * 8))
+            return FALSE;
+        for (ULONG i = 0; i < k; i++) {
+            *lr++ = part[i][unit * 2];
+            *lr++ = part[i][unit * 2 + 1];
+        }
+        from += k;
+        n -= k;
+    }
+    return TRUE;
+}
+
+// ---------------------------------------------------------------- the units
+
+static BOOL Ctl(ULONG v)
+{
+    ctl = v;
+    return UnitWrite(0x40, v);
+}
+
+BOOL UnitHold(ULONG units)
+{
+    return Ctl(ctl | (units & 3));
+}
+
+BOOL UnitRelease(ULONG units)
+{
+    return Ctl(ctl & ~(units & 3));
+}
+
+BOOL UnitLink(BOOL on)
+{
+    return Ctl(on ? ctl | 0x10 : ctl & ~0x10ul);
+}
+
+BOOL UnitPads(int unit, UCHAR a, UCHAR b)
+{
+    ULONG v = (pads & ~(0xFFFFul << (unit * 16))) | (((ULONG)b << 8 | a) << (unit * 16));
+    pads = v;
+    return UnitWrite(0x44, v);
+}
+
+// Writes the megabyte (FF after the image) as 32,768 lines of 32 bytes, lets the FPGA read them back, and compares the
+// check value: rotate left by one, XOR with the line. A word holds the 68000's words 2k (low half) and 2k + 1.
+BOOL UnitCart(int unit, const UCHAR *image, ULONG n)
+{
+    ULONG acc[8] = {0}, v;
+    if (!(ctl & (1ul << unit)))
+        return Fail("the unit must be held while its cartridge changes");
+    if (n > UNIT_CART_BYTES)
+        return Fail("the cartridge is larger than 1 MB");
+    if (!Ctl(ctl & ~(4ul << unit)))
+        return FALSE;
+    if (!n)
+        return TRUE;
+    Sleep(1);                                   // the unit's writes must have gone (100 us)
+    if (!UnitWrite(0x4C, (ULONG)unit << 16 | 0x8000))
+        return FALSE;
+    for (ULONG at = 0; at < UNIT_CART_BYTES; at += 32) {
+        ULONG top = acc[7] >> 31;
+        for (int k = 7; k > 0; k--)
+            acc[k] = acc[k] << 1 | acc[k - 1] >> 31;
+        acc[0] = acc[0] << 1 | top;
+        for (ULONG k = 0; k < 8; k++) {
+            ULONG w = 0;
+            for (ULONG b = 0; b < 4; b++) {
+                UCHAR c = at + k * 4 + b < n ? image[at + k * 4 + b] : 0xFF;
+                w |= (ULONG)c << (8 * (b ^ 1));
+            }
+            acc[k] ^= w;
+            if (!UnitWrite(0x50, w))
+                return FALSE;
+        }
+    }
+    v = UnitRead(0x54);
+    if (v & 2)
+        return Fail("the FPGA dropped lines of the cartridge (status %08lX)", v);
+    if (!UnitWrite(0x4C, (ULONG)unit << 16 | 0x8000) || !UnitWrite(0x54, UNIT_CART_BYTES / 32))
+        return FALSE;
+    for (int t = 0; (v = UnitRead(0x54)) & 1; t++) {
+        if (t > 1000)
+            return Fail("reading the cartridge back does not end (status %08lX)", v);
+        Sleep(1);
+    }
+    for (ULONG k = 0; k < 8; k++)
+        if (UnitRead(0x60 + k * 4) != acc[k])
+            return Fail("the cartridge reads back differently");
+    return Ctl(ctl | (4ul << unit));
+}
+
+int UnitMidiIn(int unit, const UCHAR *b, int n)
+{
+    int k = 0;
+    while (k < n) {
+        // Empty: room for 64 without looking again. Otherwise look before each byte.
+        ULONG s = UnitRead(0x48);
+        int room = s & (4ul << unit) ? 64 : s & (1ul << unit) ? 0 : 1;
+        if (!room)
+            break;
+        for (; room && k < n; room--, k++)
+            if (!UnitWrite(0x48, (ULONG)unit << 8 | b[k]))
+                return -1;
+    }
+    return k;
+}
+
+int UnitMidiOut(int unit, ULONG *pos, UNIT_MIDI *out, int cap)
+{
+    ULONG w[256], now, n;
+    int k = 0;
+    if (!UnitSoundCount(&now))
+        return -1;
+    now /= 4;
+    n = (now - *pos) & 0x3FFFFFFF;
+    if (n > 0x20000000)                         // the stream was started again
+        n = 0, *pos = now;
+    if (n > MIDI_WORDS - 64) {                  // too late: the oldest are gone
+        *pos = now - (MIDI_WORDS - 64);
+        n = MIDI_WORDS - 64;
+    }
+    while (n && k < cap) {
+        ULONG at = *pos % MIDI_WORDS, m = MIDI_WORDS - at;
+        if (m > n)
+            m = n;
+        if (m > 256)
+            m = 256;
+        if (m > (ULONG)(cap - k))
+            m = (ULONG)(cap - k);
+        if (!Get(MIDI_AT + at * 4, w, m * 4))
+            return -1;
+        for (ULONG i = 0; i < m; i++)
+            if (w[i] & (0x10000ul << unit)) {
+                out[k].byte = (UCHAR)(w[i] >> (8 * unit));
+                out[k++].tick = (*pos + i + 1) * 4;
+            }
+        *pos = (*pos + m) & 0x3FFFFFFF;
+        n -= m;
+    }
+    return k;
+}

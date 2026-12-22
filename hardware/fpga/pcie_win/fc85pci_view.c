@@ -1,126 +1,31 @@
 // SPDX-License-Identifier: MIT
-// fc85pci_view: receives the pictures and sound of two fc85 units from the FPGA (hardware/fpga/common/pcie_app.v).
+// fc85pci_view: pictures, sound, cartridges, pads and MIDI of two fc85 units on the FPGA (hardware/fpga/common/pcie_app.v).
 //   fc85pci_view check <seconds> [file.bmp]   count frames, recompute every frame's CRC, look for lost frames and sound
 //   fc85pci_view regs                         registers of the design
-//   fc85pci_view view [seconds]               show both pictures in a window (0 or nothing: until it is closed)
+//   fc85pci_view view [seconds]               both pictures in a window, with sound and keys (0 or nothing: until it is closed)
+//   fc85pci_view cart <1.bin> <2.bin>         put cartridges in (- : none, = : leave that unit alone) and start those units
+//                                             at the same moment
+//   fc85pci_view reset [1|2]                  power-on reset of one unit, or of both at the same moment
+//   fc85pci_view link <0|1>                   MIDI cable between the units off / on
+//   fc85pci_view midi <1|2> <hex bytes>       send bytes to a unit's MIDI IN, then print what both units send for one second
 //   fc85pci_view file <block.bin> <file.bmp>  no board: decode a saved 1 MB block (sim.py --twin --pcie writes one)
-// The layout of the 1 MB block is written at the top of pcie_app.v.
+// Keys of the window: arrows, Z X C and Enter are the pad (UP DOWN LEFT RIGHT A B C START) of unit 1; hold Shift for unit 2.
 #include <windows.h>
-#include <initguid.h>
-#include <winioctl.h>
-#include <cfgmgr32.h>
+#include <mmsystem.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "fc85pci.h"
+#include "fc85pci_unit.h"
 
-#define SLOT_BYTES 0xC030u                      // lines and record of one frame
-#define SOUND_AT 0x80000u
-#define SOUND_TICKS 8192u
-#define COUNT_AT 0x90000u
+static UNIT_FRAME fr[2];
 
-static HANDLE h;
-static ULONG block;                             // offset of the 1 MB block in the DMA buffer
-static DWORD crc_table[256];
-
-static UCHAR *saved;                            // "file": the block read from a file
-
-static BOOL Get(ULONG off, void *to, ULONG n)
+static int Bad(int code)
 {
-    DWORD got;
-    ULONG at = block + off;
-    if (saved) {
-        memcpy(to, saved + off, n);
-        return TRUE;
-    }
-    return DeviceIoControl(h, IOCTL_FC85PCI_READ_DMA, &at, sizeof(at), to, n, &got, NULL) && got == n;
+    printf("%s\n", UnitError());
+    return code;
 }
 
-static ULONG ReadReg(ULONG off)
-{
-    FC85PCI_REG r = {0, off, 0};
-    DWORD n;
-    if (!DeviceIoControl(h, IOCTL_FC85PCI_READ32, &r, sizeof(r), &r, sizeof(r), &n, NULL))
-        return 0xFFFFFFFFu;
-    return r.Value;
-}
-
-static BOOL Stream(ULONG mode)
-{
-    DWORD n;
-    return DeviceIoControl(h, IOCTL_FC85PCI_STREAM, &mode, sizeof(mode), &block, sizeof(block), &n, NULL);
-}
-
-typedef struct {
-    UCHAR raw[SLOT_BYTES];
-    ULONG frame;                                // 16-bit count of finished frames
-    USHORT rgb[192][256];                       // 0RGB
-    BOOL whole;                                 // every line belongs to this frame
-    BOOL crc_ok;
-} FRAME;
-
-static ULONG Rec(const FRAME *f, ULONG w)
-{
-    ULONG v;
-    memcpy(&v, f->raw + 0xC000 + w * 4, 4);
-    return v;
-}
-
-// Turns the raw slot into colours. The CRC is the one of common/frame_crc.v: polynomial 04C11DB7, top bit first.
-static void Decode(FRAME *f)
-{
-    DWORD c = 0xFFFFFFFFu;
-    f->whole = TRUE;
-    for (int y = 0; y < 192; y++) {
-        const UCHAR *l = f->raw + y * 256;
-        const USHORT *pal = (const USHORT *)(l + 0x80);
-        ULONG mark;
-        memcpy(&mark, l + 0xA0, 4);
-        if (mark != ((((f->frame - 1) & 0xFFFF) << 16) | (ULONG)y))
-            f->whole = FALSE;
-        for (int x = 0; x < 256; x++) {
-            USHORT v = pal[(l[x >> 1] >> ((x & 1) * 4)) & 15] & 0xFFF;
-            f->rgb[y][x] = v;
-            c = (c << 8) ^ crc_table[(c >> 24) ^ (v >> 8)];
-            c = (c << 8) ^ crc_table[(c >> 24) ^ (v & 255)];
-        }
-    }
-    f->crc_ok = c == Rec(f, 2);
-}
-
-// Looks for a frame newer than `last` of one unit. Returns 1 and fills f, 0 if there is none, -1 if a read failed.
-static int NextFrame(int unit, ULONG last, FRAME *f)
-{
-    ULONG best = 0, slot = 0, r[12];
-    BOOL found = FALSE;
-    for (ULONG s = 0; s < 4; s++) {
-        if (!Get(unit * 0x40000u + s * 0x10000u + 0xC000u, r, sizeof(r)))
-            return -1;
-        ULONG n = r[1] >> 16;
-        if (r[0] != FC85_ID || r[11] != ((n << 16) | (~n & 0xFFFF)) || ((n - 1) & 3) != s)
-            continue;
-        // Oldest unseen first; more than 3 behind means it was overwritten.
-        ULONG ahead = (n - last) & 0xFFFF;
-        if (last != 0xFFFFFFFFu && (ahead == 0 || ahead > 0x8000))
-            continue;
-        if (!found || (last == 0xFFFFFFFFu ? ((n - best) & 0xFFFF) < 0x8000 : ahead < ((best - last) & 0xFFFF))) {
-            best = n;
-            slot = s;
-            found = TRUE;
-        }
-    }
-    if (!found)
-        return 0;
-    if (!Get(unit * 0x40000u + slot * 0x10000u, f->raw, SLOT_BYTES))
-        return -1;
-    f->frame = best;
-    if ((Rec(f, 1) >> 16) != best)
-        return 0;                               // overwritten while it was copied; the next call finds a newer one
-    Decode(f);
-    return 1;
-}
-
-static void SaveBmp(const char *name, const FRAME *a, const FRAME *b)
+static void SaveBmp(const char *name, const UNIT_FRAME *a, const UNIT_FRAME *b)
 {
     enum { W = 512, H = 192 };
     static UCHAR px[W * H * 3];
@@ -146,24 +51,20 @@ static void SaveBmp(const char *name, const FRAME *a, const FRAME *b)
     fclose(f);
 }
 
-static FRAME fr[2];
-
 static int Check(double seconds, const char *bmp)
 {
     LARGE_INTEGER q, a, e;
     ULONG last[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}, n[2] = {0}, good[2] = {0}, part[2] = {0}, lost[2] = {0}, first[2] = {0};
-    ULONG t0 = 0, t1 = 0, peak = 0;
+    ULONG t0 = 0, t1 = 0, peak[2] = {0};
     BOOL sound = FALSE;
     double sec;
     QueryPerformanceFrequency(&q);
     QueryPerformanceCounter(&a);
     do {
         for (int u = 0; u < 2; u++) {
-            int r = NextFrame(u, last[u], &fr[u]);
-            if (r < 0) {
-                printf("read failed: %lu\n", GetLastError());
-                return 5;
-            }
+            int r = UnitNextFrame(u, last[u], &fr[u]);
+            if (r < 0)
+                return Bad(5);
             if (!r)
                 continue;
             if (last[u] == 0xFFFFFFFFu)
@@ -176,7 +77,7 @@ static int Check(double seconds, const char *bmp)
             part[u] += !fr[u].whole;
         }
         ULONG t = 0;
-        if (Get(COUNT_AT, &t, 4) && t) {
+        if (UnitSoundCount(&t) && t) {
             if (!sound) {
                 sound = TRUE;
                 t0 = t;
@@ -187,16 +88,18 @@ static int Check(double seconds, const char *bmp)
         QueryPerformanceCounter(&e);
         sec = (double)(e.QuadPart - a.QuadPart) / (double)q.QuadPart;
     } while (sec < seconds);
-    static SHORT ring[SOUND_TICKS][4];
-    if (Get(SOUND_AT, ring, sizeof(ring)))
-        for (ULONG k = 0; k < SOUND_TICKS; k++)
-            for (int c = 0; c < 4; c++)
-                if ((ULONG)abs(ring[k][c]) > peak)
-                    peak = (ULONG)abs(ring[k][c]);
+    static SHORT ring[UNIT_SOUND_TICKS][2];
+    for (int u = 0; u < 2; u++)
+        if (UnitSound(u, 0, UNIT_SOUND_TICKS, ring[0]))
+            for (ULONG k = 0; k < UNIT_SOUND_TICKS; k++)
+                for (int c = 0; c < 2; c++)
+                    if ((ULONG)abs(ring[k][c]) > peak[u])
+                        peak[u] = (ULONG)abs(ring[k][c]);
     for (int u = 0; u < 2; u++)
         printf("unit %d: %lu frames in %.1f s (%.2f per second), CRC right %lu, with old lines %lu, lost %lu, last frame %lu, "
-               "dropped by the FPGA %lu\n", u + 1, n[u], sec, n[u] / sec, good[u], part[u], lost[u], last[u], Rec(&fr[u], 1) & 0xFFFF);
-    printf("sound: %lu samples (%.1f per second), largest value in the last 170 ms %lu\n", t1 - t0, (t1 - t0) / sec, peak);
+               "dropped by the FPGA %lu, loudest sample in the last 170 ms %lu\n", u + 1, n[u], sec, n[u] / sec, good[u], part[u],
+               lost[u], last[u], UnitRecord(&fr[u], 1) & 0xFFFF, peak[u]);
+    printf("sound: %lu samples (%.1f per second)\n", t1 - t0, (t1 - t0) / sec);
     if (bmp && n[0] && n[1])
         SaveBmp(bmp, &fr[0], &fr[1]);
     return n[0] && n[1] && good[0] == n[0] && good[1] == n[1] && !lost[0] && !lost[1] ? 0 : 1;
@@ -204,17 +107,12 @@ static int Check(double seconds, const char *bmp)
 
 static int FromFile(const char *name, const char *bmp)
 {
-    FILE *f = NULL;
     int bad = 0;
-    saved = malloc(FC85_BLOCK_BYTES);
-    if (!saved || fopen_s(&f, name, "rb") || !f || fread(saved, 1, FC85_BLOCK_BYTES, f) != FC85_BLOCK_BYTES) {
-        printf("cannot read %s\n", name);
-        return 2;
-    }
-    fclose(f);
+    if (!UnitUseFile(name))
+        return Bad(2);
     for (int u = 0; u < 2; u++) {
         ULONG last = 0xFFFFFFFFu, k = 0, good = 0;
-        while (NextFrame(u, last, &fr[u]) == 1) {   // the newest first, then nothing older
+        while (UnitNextFrame(u, last, &fr[u]) == 1) {   // the newest first, then nothing older
             last = fr[u].frame;
             k++;
             good += fr[u].crc_ok && fr[u].whole;
@@ -225,6 +123,83 @@ static int FromFile(const char *name, const char *bmp)
     if (!bad)
         SaveBmp(bmp, &fr[0], &fr[1]);
     return bad;
+}
+
+// ---------------------------------------------------------------- the window
+
+// Sound: the sum of both units, in blocks of 10 ms, about 50 ms behind.
+enum { BLOCK = 480, BLOCKS = 16, AHEAD = 5 };
+static HWAVEOUT wo;
+static WAVEHDR wh[BLOCKS];
+static SHORT wb[BLOCKS][BLOCK][2];
+static ULONG snd_at;
+static int snd_next;
+
+static void SoundStart(void)
+{
+    WAVEFORMATEX f = {WAVE_FORMAT_PCM, 2, UNIT_RATE, UNIT_RATE * 4, 4, 16, 0};
+    if (waveOutOpen(&wo, WAVE_MAPPER, &f, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+        printf("no sound device\n");
+        wo = NULL;
+        return;
+    }
+    for (int k = 0; k < BLOCKS; k++) {
+        wh[k].lpData = (LPSTR)wb[k];
+        wh[k].dwBufferLength = sizeof(wb[k]);
+        waveOutPrepareHeader(wo, &wh[k], sizeof(wh[k]));
+        wh[k].dwFlags |= WHDR_DONE;
+    }
+    UnitSoundCount(&snd_at);
+}
+
+static void SoundMore(void)
+{
+    ULONG now;
+    if (!wo || !UnitSoundCount(&now))
+        return;
+    if (now - snd_at > UNIT_SOUND_TICKS - 1024)     // the window was held up for too long
+        snd_at = now;
+    for (;;) {
+        SHORT s[2][BLOCK][2];
+        WAVEHDR *w = &wh[snd_next];
+        int queued = 0;
+        for (int k = 0; k < BLOCKS; k++)
+            queued += !(wh[k].dwFlags & WHDR_DONE);
+        // Nothing queued: let some come together first. Long queue: the sound card is the slower clock, leave a block out.
+        if (now - snd_at < (queued ? 1u : (ULONG)AHEAD) * BLOCK || !(w->dwFlags & WHDR_DONE))
+            return;
+        if (queued > AHEAD + 3) {
+            snd_at += BLOCK;
+            continue;
+        }
+        if (!UnitSound(0, snd_at, BLOCK, s[0][0]) || !UnitSound(1, snd_at, BLOCK, s[1][0]))
+            return;
+        for (int k = 0; k < BLOCK; k++)
+            for (int c = 0; c < 2; c++) {
+                int v = s[0][k][c] + s[1][k][c];
+                wb[snd_next][k][c] = (SHORT)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+            }
+        waveOutWrite(wo, w, sizeof(*w));
+        snd_at += BLOCK;
+        snd_next = (snd_next + 1) % BLOCKS;
+    }
+}
+
+static void Keys(HWND w)
+{
+    static const int key[8] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'Z', 'X', 'C', VK_RETURN};
+    static UCHAR was[2];
+    UCHAR now[2] = {0, 0};
+    int u = GetAsyncKeyState(VK_SHIFT) < 0;
+    if (GetForegroundWindow() == w)
+        for (int k = 0; k < 8; k++)
+            if (GetAsyncKeyState(key[k]) < 0)
+                now[u] |= (UCHAR)(1 << k);
+    for (u = 0; u < 2; u++)
+        if (now[u] != was[u]) {
+            UnitPads(u, now[u], 0);
+            was[u] = now[u];
+        }
 }
 
 static LRESULT CALLBACK Proc(HWND w, UINT m, WPARAM a, LPARAM b)
@@ -255,6 +230,7 @@ static int View(double seconds)
                            r.right - r.left, r.bottom - r.top, NULL, NULL, c.hInstance, NULL);
     if (!w)
         return 6;
+    SoundStart();
     for (;;) {
         while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
             if (m.message == WM_QUIT)
@@ -263,11 +239,13 @@ static int View(double seconds)
         }
         if (seconds > 0 && (double)(GetTickCount64() - t) > seconds * 1000)
             return 0;
+        Keys(w);
+        SoundMore();
         BOOL drew = FALSE;
         for (int u = 0; u < 2; u++) {
-            int k = NextFrame(u, last[u], &fr[u]);
+            int k = UnitNextFrame(u, last[u], &fr[u]);
             if (k < 0)
-                return 5;
+                return Bad(5);
             if (!k)
                 continue;
             last[u] = fr[u].frame;
@@ -290,65 +268,111 @@ static int View(double seconds)
     }
 }
 
+// ---------------------------------------------------------------- cartridges and MIDI
+
+static int Cart(char **name)
+{
+    static UCHAR image[2][UNIT_CART_BYTES + 1];
+    ULONG units = 0;
+    size_t n[2] = {0, 0};
+    for (int u = 0; u < 2; u++) {
+        FILE *f = NULL;
+        if (!strcmp(name[u], "="))
+            continue;
+        units |= 1ul << u;
+        if (!strcmp(name[u], "-"))
+            continue;
+        if (fopen_s(&f, name[u], "rb") || !f) {
+            printf("cannot read %s\n", name[u]);
+            return 2;
+        }
+        n[u] = fread(image[u], 1, sizeof(image[u]), f);
+        fclose(f);
+        if (!n[u] || n[u] > UNIT_CART_BYTES) {
+            printf("%s: a cartridge is 1 byte to 1 MB\n", name[u]);
+            return 2;
+        }
+    }
+    if (!UnitHold(units))
+        return Bad(5);
+    for (int u = 0; u < 2; u++) {
+        ULONGLONG t = GetTickCount64();
+        if (!(units >> u & 1))
+            continue;
+        if (!UnitCart(u, image[u], (ULONG)n[u]))
+            return Bad(5);
+        if (n[u])
+            printf("unit %d: %zu bytes written and read back in %llu ms\n", u + 1, n[u], GetTickCount64() - t);
+        else
+            printf("unit %d: no cartridge\n", u + 1);
+    }
+    return UnitRelease(units) ? 0 : Bad(5);
+}
+
+static int Midi(int unit, int argc, char **argv)
+{
+    UCHAR b[256];
+    UNIT_MIDI got[256];
+    ULONG pos[2];
+    int n = 0, k = 0;
+    ULONGLONG t;
+    for (int i = 0; i < argc && n < 256; i++)
+        b[n++] = (UCHAR)strtoul(argv[i], NULL, 16);
+    if (!UnitStart() || !UnitSoundCount(&pos[0]))
+        return Bad(5);
+    pos[0] /= 4;
+    pos[1] = pos[0];
+    for (t = GetTickCount64(); GetTickCount64() - t < 1000; Sleep(5)) {
+        if (k < n) {
+            int r = UnitMidiIn(unit, b + k, n - k);
+            if (r < 0)
+                return Bad(5);
+            k += r;
+        }
+        for (int u = 0; u < 2; u++) {
+            int r = UnitMidiOut(u, &pos[u], got, 256);
+            if (r < 0)
+                return Bad(5);
+            for (int i = 0; i < r; i++)
+                printf("unit %d sent %02X at %.2f ms\n", u + 1, got[i].byte, got[i].tick * 1000.0 / UNIT_RATE);
+        }
+    }
+    printf("%d of %d bytes sent to unit %d\n", k, n, unit + 1);
+    return k != n;
+}
+
 int main(int argc, char **argv)
 {
-    WCHAR list[1024];
     const char *cmd = argc > 1 ? argv[1] : "check";
-    ULONG mode = FC85PCI_STREAM_ON;
     int rc;
-    for (ULONG i = 0; i < 256; i++) {
-        DWORD c = i << 24;
-        for (int k = 0; k < 8; k++)
-            c = (c << 1) ^ (c & 0x80000000u ? 0x04C11DB7u : 0);
-        crc_table[i] = c;
-    }
     if (!strcmp(cmd, "file"))
         return argc > 3 ? FromFile(argv[2], argv[3]) : 1;
-    if (CM_Get_Device_Interface_ListW((LPGUID)&GUID_DEVINTERFACE_FC85PCI, NULL, list, 1024,
-                                      CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || !list[0]) {
-        printf("no device\n");
-        return 2;
-    }
-    h = CreateFileW(list, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE) {
-        printf("open failed: %lu\n", GetLastError());
-        return 3;
-    }
-    ULONG id = ReadReg(FC85_REG_ID);
-    if (id != FC85_ID)
-        printf("id register reads %08lX%s\n", id, _byteswap_ulong(id) == FC85_ID ? " (bytes reversed)" : ": not the fc85 design");
+    if (!UnitOpen())
+        return Bad(3);
     if (!strcmp(cmd, "regs")) {
-        for (ULONG k = 0; k < 64; k += 4)
-            printf("%s%08lX%s", k % 32 ? " " : "", ReadReg(k), k % 32 == 28 ? "\n" : "");
-        return 0;
+        for (ULONG k = 0; k < 128; k += 4)
+            printf("%s%08lX%s", k % 32 ? " " : "", UnitRead(k), k % 32 == 28 ? "\n" : "");
+        rc = 0;
+    } else if (!strcmp(cmd, "cart") && argc > 3) {
+        rc = Cart(argv + 2);
+    } else if (!strcmp(cmd, "reset")) {
+        ULONG u = argc > 2 ? 1ul << (atoi(argv[2]) == 2) : 3;
+        rc = UnitHold(u) && (Sleep(2), UnitRelease(u)) ? 0 : Bad(5);
+    } else if (!strcmp(cmd, "link") && argc > 2) {
+        rc = UnitLink(atoi(argv[2]) != 0) ? 0 : Bad(5);
+    } else if (!strcmp(cmd, "midi") && argc > 3) {
+        rc = Midi(atoi(argv[2]) == 2, argc - 3, argv + 3);
+    } else if (!strcmp(cmd, "view") || !strcmp(cmd, "check")) {
+        if (!UnitStart())
+            rc = Bad(4);
+        else if (cmd[0] == 'v')
+            rc = View(argc > 2 ? atof(argv[2]) : 0);
+        else
+            rc = Check(argc > 2 ? atof(argv[2]) : 5, argc > 3 ? argv[3] : NULL);
+    } else {
+        printf("see the top of fc85pci_view.c\n");
+        rc = 1;
     }
-    // The byte order of the data on the FPGA's PCIe block is not in its manual: start, look at the first record, and turn it
-    // round if the letters come out backwards.
-    for (int turn = 0; turn < 2; turn++) {
-        DWORD n;
-        ULONG zero = 0, w = 0;
-        DeviceIoControl(h, IOCTL_FC85PCI_CLEAR_DMA, &zero, sizeof(zero), NULL, 0, &n, NULL);
-        if (!Stream(mode)) {
-            printf("start failed: %lu\n", GetLastError());
-            return 4;
-        }
-        for (int t = 0; t < 100 && !w; t++) {
-            Sleep(5);
-            for (ULONG s = 0; s < 4 && !w; s++)
-                Get(s * 0x10000u + 0xC000u, &w, 4);
-        }
-        if (w == FC85_ID)
-            break;
-        printf("first word of the record: %08lX\n", w);
-        if (_byteswap_ulong(w) != FC85_ID) {
-            printf("no picture arrives; state %08lX, writes sent %lu\n", ReadReg(FC85_REG_STATE), ReadReg(0x1C));
-            return 4;
-        }
-        mode |= FC85PCI_STREAM_SWAP;
-    }
-    rc = !strcmp(cmd, "view") ? View(argc > 2 ? atof(argv[2]) : 0) : Check(argc > 2 ? atof(argv[2]) : 5, argc > 3 ? argv[3] : NULL);
-    mode = FC85PCI_STREAM_OFF;
-    Stream(mode);
-    CloseHandle(h);
+    UnitClose();
     return rc;
 }

@@ -9,14 +9,17 @@
 //       ＋ 0xC000：フレームの記録 48 byte（common/pcie_tap.v の rec。そのフレームのほかの語より後に着く）
 //   0x80000 音の輪 64 KB（1 標本 8 byte：1 台目の L・R、2 台目の L・R の 16 bit。8,192 標本）
 //   0x90000 音の標本を書いた数（32 bit。輪の中の位置は下 13 bit）
+//   0xA0000 音の 4 標本ごとの語の輪 8 KB（1 語 4 byte、2,048 語。位置は標本の数の [12:2]。台の MIDI OUT の byte など。
+//           common/pcie_ctl.v の m_w）。4 標本、この語、標本の数の順に書く
 //
-// BAR0 の register（32 bit。1 語の読み書きだけ。0x100 から先は 0 が読める）：
+// BAR0 の register（32 bit。1 語の読み書きだけ。0x80 から先は 0 が読める）：
 //   00 ID "FC85"（0x46433835）      04 版（上 16 bit が版、下が台の数）
 //   08 CTRL：bit 0 送る、bit 1 書く語のバイトの順を逆にする
 //   0C 状態：bit 4-0 LTSSM、bit 5 つながった、bit 9・8 台ごとに送っている、bit 10 音を送っている
 //   10・14 BASE の下・上（下の 20 bit は 0）  18 書いて読める語
 //   1C 送った書込みの TLP の数   20 返した答えの数   24 受けた TLP の数   28 音の標本を書いた数
 //   2C・30・34 送れる量（書込み・読出し・答え。IP の値のまま）  38 バスと装置の番号  3C 受けた誤りの印の和
+//   40〜7C 2 台への指図（common/pcie_ctl.v）
 // 送り始めと終わりは、台ごとにフレームの境でそろう。つながりが切れたら CTRL は 0 に戻る。
 `default_nettype none
 
@@ -52,6 +55,15 @@ module pcie_app (
     input  wire [31:0]  a_q,
     output reg          at_re = 1'b0,
     input  wire         at_empty,
+    // 2 台への指図（common/pcie_ctl.v）
+    output wire         x_up,
+    output wire         x_wv,
+    output wire [5:0]   x_wa,
+    output wire [31:0]  x_wd,
+    output wire [3:0]   x_ra,
+    input  wire [31:0]  x_rd,
+    output reg          m_take = 1'b0,
+    input  wire [31:0]  m_w,
     // 観察（最後に受けた TLP の頭 4 語、受けた数、送った数）
     output reg  [127:0] dbg_h = 0,
     output wire [63:0]  dbg_n
@@ -127,10 +139,15 @@ module pcie_app (
     end
     reg [17:0] ra = 0;                  // 読む語の番地（[19:2]）
     reg [31:0] rd = 0;
+    assign x_up = lk[2];
+    assign x_wv = w_v;
+    assign x_wa = w_a;
+    assign x_wd = w_d;
+    assign x_ra = ra[3:0];              // x_rd は次の周期に出るので、rd には 2 周期で届く（CR と C1 の間に間に合う）
     always @(posedge clk) begin
         case (ra[3:0])
             4'h0: rd <= 32'h46433835;
-            4'h1: rd <= 32'h00010002;
+            4'h1: rd <= 32'h00020002;
             4'h2: rd <= {30'd0, swap, en};
             4'h3: rd <= {21'd0, a_act, act, 2'd0, lk[2], lt2};
             4'h4: rd <= {base, 20'd0};
@@ -146,7 +163,7 @@ module pcie_app (
             4'hE: rd <= {19'd0, bd};
             default: rd <= {24'd0, errs};
         endcase
-        if (ra[17:4] != 14'd0) rd <= 32'd0;
+        if (ra[17:4] != 14'd0) rd <= ra[17:4] == 14'd1 ? x_rd : 32'd0;
     end
 
     // ---------------------------------------------------------------- 送る：語を 8 つまで並べて 1 拍にする
@@ -194,6 +211,8 @@ module pcie_app (
     reg [19:0] off = 0;
     reg [11:0] g = 0;
     reg rr = 1'b0, a_pend = 1'b0;
+    reg m_pend = 1'b0, sm = 1'b0;       // MIDI の語を書く、いま書いている（src は 3）
+    reg [31:0] mw = 0;
     reg [71:0] c = 0;
     reg [11:0] bc = 0;
     reg [6:0] la = 0;
@@ -204,13 +223,14 @@ module pcie_app (
     wire [1:0] b_lo = fbe[0] ? 2'd0 : fbe[1] ? 2'd1 : fbe[2] ? 2'd2 : fbe[3] ? 2'd3 : 2'd0;
     wire [3:0] ebe = clen == 10'd1 ? fbe : lbe;
     wire [1:0] b_hi = ebe[3] ? 2'd0 : ebe[2] ? 2'd1 : ebe[1] ? 2'd2 : 2'd3;     // 終わりの使わない byte
-    wire [31:0] q = src[1] ? (src[0] ? a_tot : a_q) : (src[0] ? d_q[63:32] : d_q[31:0]);
+    wire [31:0] q = src[1] ? (src[0] ? (sm ? mw : a_tot) : a_q) : (src[0] ? d_q[63:32] : d_q[31:0]);
     wire take = (st == PD && go) || st == DR;
     assign d_re = {take && src == 2'd1, take && src == 2'd0};
     assign a_re = take && src == 2'd2;
     always @(posedge clk) begin
         g_re <= 2'd0;
         at_re <= 1'b0;
+        m_take <= 1'b0;
         if (pv && !full) pv <= 1'b0;
         case (st)
             IDLE: begin
@@ -221,8 +241,18 @@ module pcie_app (
                     c <= cq[cq_r[3:0]];
                     cq_r <= cq_r + 5'd1;
                     st <= C0;
+                end else if (m_pend) begin
+                    m_pend <= 1'b0;
+                    m_take <= 1'b1;
+                    mw <= m_w;
+                    src <= 2'd3;
+                    sm <= 1'b1;
+                    len <= 6'd1;
+                    off <= {4'hA, 3'd0, a_tot[12:2] - 11'd1, 2'd0};     // a_tot はもう進んでいる
+                    st <= PH;
                 end else if (a_pend) begin
                     a_pend <= 1'b0;
+                    sm <= 1'b0;
                     src <= 2'd3;
                     len <= 6'd1;
                     off <= 20'h90000;
@@ -324,6 +354,7 @@ module pcie_app (
             AEND: begin
                 a_tot <= a_tot + 32'd4;
                 a_pend <= 1'b1;
+                m_pend <= 1'b1;
                 st <= IDLE;
             end
             default: st <= IDLE;

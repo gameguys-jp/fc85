@@ -25,6 +25,7 @@ module acia #(
     parameter integer SH = 10
 ) (
     input  wire       clk,         // 1 台の時計（48 MHz）
+    input  wire       por,         // 電源投入のリセットの間（マスタリセットを待つ状態に戻す）
     input  wire       t0,          // 時刻 0 の周期（fc85_host）
     input  wire       cpu_rise,    // この周期の終わりが CPU の立上り
     input  wire       asn,
@@ -211,6 +212,10 @@ module acia #(
         te <= n_te; tf <= n_tf; re <= n_re; rf <= n_rf; tws <= n_tws;
         txd <= (!n_tb || n_te == 10'd0) ? 1'b1 :
                txbit(n_t64 ? (n_te - 10'd1) >> 6 : (n_te - 10'd1) >> 4, n_tsr, n_tws);
+        if (por) begin
+            cr <= 8'h00; mr <= 1'b1; rdrf <= 1'b0; ovrn <= 1'b0; tdf <= 1'b0; tb <= 1'b0; rb <= 1'b0;
+            txd <= 1'b1;
+        end
     end
 
     // ---------------------------------------------------------------- IRQ̅

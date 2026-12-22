@@ -23,6 +23,9 @@
 // - ROM_EXT が 1 なら、Boot ROM と文字 ROM の中身を外に置く（2 台で 1 つを分ける。common/rom_share.v）。番地
 //   （rom_xa・crom_xa）を出し、その縁で外の ROM が取った値（rom_xq・crom_xq）を次の周期に受ける。中に置くときと
 //   同じ時刻になる。
+// - CART_EXT が 1 なら、カートリッジを外の記憶（xmem.v の CART）に置き、cart_in が 1 の間だけ差してある（DR-263）。
+//   番地と許可は register に受けて出す（外れの判定の道を短くする。68000 が値を取り込むまで 48 MHz で 15 周期ある
+//   ので、1 周期遅くても間に合う）。
 `default_nettype none
 
 module fc85_host #(
@@ -32,7 +35,8 @@ module fc85_host #(
     parameter integer CART_AW = 0,
     parameter CART_HEX = "cart_rom.hex",
     parameter integer STG_EXT = 0,
-    parameter integer ROM_EXT = 0
+    parameter integer ROM_EXT = 0,
+    parameter integer CART_EXT = 0
 ) (
     input  wire        clk,        // 48 MHz
     input  wire        por,        // 電源投入のリセット（High の間）
@@ -88,6 +92,11 @@ module fc85_host #(
     input  wire [15:0]       rom_xq,
     output wire [14:0]       crom_xa,
     input  wire [7:0]        crom_xq,
+    // 外のカートリッジ（CART_EXT＝1 のとき）
+    input  wire              cart_in,
+    output wire [18:0]       cart_xa,
+    output wire              cart_xneed,
+    input  wire [15:0]       cart_xq,
     // 観察
     output wire        dtackn,
     output wire        berrn,
@@ -182,8 +191,9 @@ module fc85_host #(
         .A16(a[16]), .A15(a[15]), .A14(a[14]), .A13(a[13]), .ASN(asn), .FC1(fc[1]), .FC0(fc[0]),
         .ROMN(romn), .CROMN(cromn), .RAMN(ramn), .STGN(stgn), .CARTN(cartn), .IOAN(ioan), .PRGSN(prgsn),
         .IACKN(iackn));
+    wire cartp = CART_EXT != 0 ? cart_in : CART_AW != 0;
     hb_adec1 u4 (
-        .ROMN(romn), .CROMN(cromn), .CARTN(cartn), .CARTPN(CART_AW == 0), .ASN(asn), .RW(rw), .STGN(stgn),
+        .ROMN(romn), .CROMN(cromn), .CARTN(cartn), .CARTPN(!cartp), .ASN(asn), .RW(rw), .STGN(stgn),
         .W1N(w1n), .ROEN(roen), .CRDN(crdn), .SOEN(soen), .CROEN(croen));
     genvar k;
     generate
@@ -281,7 +291,17 @@ module fc85_host #(
     // カートリッジ（語）。2^CART_AW 語より先は FFFF
     wire [15:0] cart_q;
     generate
-        if (CART_AW > 0) begin : cart
+        if (CART_EXT != 0) begin : xcart
+            reg [18:0] xa = 0;
+            reg xn = 1'b0;
+            always @(posedge clk) begin
+                xa <= a[19:1];
+                xn <= !cartn && rw && cart_in;
+            end
+            assign cart_xa = xa;
+            assign cart_xneed = xn;
+            assign cart_q = cart_xq;
+        end else if (CART_AW > 0) begin : cart
             reg [15:0] m [0:(1 << CART_AW) - 1];
             initial $readmemh(CART_HEX, m);
             reg [15:0] raw = 16'hFFFF;
@@ -293,6 +313,10 @@ module fc85_host #(
             assign cart_q = hi ? 16'hFFFF : raw;
         end else begin : nocart
             assign cart_q = 16'hFFFF;
+        end
+        if (CART_EXT == 0) begin : g_noxcart
+            assign cart_xa = 19'd0;
+            assign cart_xneed = 1'b0;
         end
     endgenerate
 
@@ -345,7 +369,7 @@ module fc85_host #(
     always @(posedge clk)
         if (!romn) idata <= rom_q;
         else if (!cromn) idata <= {crom_cpu, 8'hFF};
-        else if (!cartn && CART_AW > 0) idata <= cart_q;
+        else if (!cartn && cartp) idata <= cart_q;
         else if (!stgn && STG_EXT != 0) idata <= stg_q;
         else if (mem_sel) idata <= (mem_ack && rd_wait) ? mem_rdata : mem_q;
         else if (!ioan || !prgsn) idata <= io_rdata;

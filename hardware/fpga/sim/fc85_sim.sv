@@ -34,7 +34,7 @@ module fc85_sim #(
     wire uart_tx, tmds_clk_p, tmds_clk_n;
     wire [2:0] tmds_d_p, tmds_d_n;
     wire xsys, xok, xcv, xcr, xcw, xrv, xrr;
-    wire [16:0] xca;
+    wire [19:0] xca;
     wire [15:0] xcd;
     wire [1:0] xcm;
     wire [255:0] xrd;

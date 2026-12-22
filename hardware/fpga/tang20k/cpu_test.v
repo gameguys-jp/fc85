@@ -71,6 +71,7 @@ module cpu_test #(
         .mem_wmask(mwmask), .mem_busy(mbusy), .mem_ack(mack), .mem_rdata(mrdata),
         .bct_clk8(), .bct_f1(), .bct_f0(), .bct_xwn(), .stg_q(16'hFFFF), .fab_rq0n(1'b1), .fab_rq9n(1'b1),
         .fab_opw(1'b1), .fab_pa(15'd0), .cra_fdoen(), .cra_rboen(), .crom_fq(),
+        .cart_in(1'b0), .cart_xa(), .cart_xneed(), .cart_xq(16'hFFFF),
         .dtackn(dtackn), .berrn(berrn), .vpan(vpan), .iackn(iackn), .haltedn(haltedn)
     );
 
@@ -80,9 +81,10 @@ module cpu_test #(
     wire [8:0] line;
     wire [11:0] pal_rgb;
     io_stub io (
-        .clk(sys), .prstn(prstn), .t0(1'b0), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn),
+        .clk(sys), .prstn(prstn), .por(por), .t0(1'b0), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn),
         .ldsn(ldsn), .rw(rw), .din(dout), .win_n(win_n), .rdata(io_rdata), .iodtkn(iodtkn), .iovpan(iovpan),
         .irqn(irqn), .hsync(hsync), .vblank(vblank), .line(line), .midi_stb(midi_stb), .midi_byte(midi_byte),
+        .cart_in(1'b0), .pad_a(8'd0), .pad_b(8'd0),
         .midi_rxd(1'b1), .midi_txd(), .midi_cnt(), .pal_writes(pal_writes), .pal_idx(4'd0), .pal_rgb(pal_rgb)
     );
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // acrtc.v の試験台：エミュレータの examples/acrtc_writes.rs と同じ手順でコマンドの列を流し、描画が VRAM に
 // 書いた tick・番地・値を同じ形の行で出す（突き合わせは test_build.py）。
-//   +cmds=<コマンドの列（$readmemh）> +out=<出力>
+//   +cmds=<コマンドの列（$readmemh）> +out=<出力> [+limit=<止めるまでの tick>]
 // 1 tick（2CLK）は実機の FPGA と同じ 8〜9 周期（48 MHz の NCO）。tick ごとに、その前に、書込み FIFO に空きが
 // あれば残りの語を 1 つ書く（エミュレータの WFR を見て書くのと同じ）。書込みはその tick を T1 とするアクセスで、
 // acrtc_cpu.v と同じ時点（tick の 1 周期前と 1 周期後）に渡す。VRAM は頼みから 4 周期で答える。
@@ -73,7 +73,7 @@ module acrtc_tb;
     endtask
 
     reg [15:0] words [0:4095];
-    integer nw, k, t, done_at, fd, cur_tick, nco, s, w_pend;
+    integer nw, k, t, done_at, fd, cur_tick, nco, s, w_pend, limit;
     reg [8*512-1:0] cmdfile, outfile;
 
     always @(posedge clk)
@@ -82,6 +82,7 @@ module acrtc_tb;
     initial begin
         if (!$value$plusargs("cmds=%s", cmdfile)) cmdfile = "acrtc_tb.hex";
         if (!$value$plusargs("out=%s", outfile)) outfile = "acrtc_tb.out";
+        if (!$value$plusargs("limit=%d", limit)) limit = 4000000;
         for (i = 0; i < 4096; i = i + 1) words[i] = 16'hxxxx;
         $readmemh(cmdfile, words);
         nw = 0;
@@ -105,7 +106,7 @@ module acrtc_tb;
         a1 = 1'b1;
         // ここから、各回の頭は前の tick の次の周期の中
         @(negedge clk);
-        for (t = 0; t < 4000000 && done_at < 0; t = t + 1) begin
+        for (t = 0; t < limit && done_at < 0; t = t + 1) begin
             // tick の間隔は実機の FPGA と同じ（48 MHz の中の NCO。8 か 9 周期）
             s = 0;
             while (nco < 2816) begin

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // Tang Mega 138K Dock：fc85 の 2 台（fc85_twin_138k.v と同じもの）に、PCI Express で PC に画面と音を送る回路を足す
 // （common/pcie_twin.v と pcie_138k.v。DR-262）。HDMI と音、状態の行は fc85_twin_138k と同じに出る。
-// ROM_AW・CART_AW・CART_B_AW は build.py が組むときに既定の値を書き換える。
+// カートリッジは DDR3 に置き、PC が入れる（common/pcie_ctl.v。DR-263）。PC が入れるまでは、カートリッジのない 2 台が
+// 動く。ROM_AW は build.py が組むときに既定の値を書き換える。
 `default_nettype none
 
 module fc85_twin_pcie_138k #(
-    parameter integer ROM_AW = 13,
-    parameter integer CART_AW = 0,
-    parameter integer CART_B_AW = 0
+    parameter integer ROM_AW = 13
 ) (
     input  wire        clk,             // 50 MHz
     output wire        uart_tx,
@@ -35,7 +34,7 @@ module fc85_twin_pcie_138k #(
     // ------------------------------------------------------------ 2 台
     wire sysf, xok;
     wire [1:0] xcv, xcr, xcw, xrv, xrr;
-    wire [33:0] xca;
+    wire [39:0] xca;
     wire [31:0] xcd;
     wire [3:0] xcm, xst;
     wire [511:0] xrd;
@@ -45,12 +44,19 @@ module fc85_twin_pcie_138k #(
     wire [23:0] tap_pal_rgb;
     wire [567:0] tap_snap;
     wire tap_a_tog, dbg_ask, dbg_tx;
+    wire [1:0] ctl_hold, ctl_cart, ctl_rxd, ctl_txd;
+    wire [31:0] ctl_pad;
+    wire ctl_link, tclk, hwe, hfull, hrv, hrr;
+    wire [273:0] hwd;
+    wire [255:0] hrd;
     wire [31:0] tap_a_l, tap_a_r;
-    fc85_twin #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_B_AW(CART_B_AW)) tw (
+    fc85_twin #(.ROM_AW(ROM_AW), .CART_EXT(1)) tw (
         .clk(clk), .uart_tx(uart_tx), .uart_rx(uart_rx),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .sysf_o(sysf), .xm_ok(xok), .xm_cv(xcv), .xm_cr(xcr), .xm_cw(xcw), .xm_ca(xca), .xm_cd(xcd), .xm_cm(xcm),
         .xm_rv(xrv), .xm_rr(xrr), .xm_rd(xrd), .xm_st(xst),
+        .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
+        .ctl_txd(ctl_txd),
         .tap_clk(tap_clk), .tap_px_we(tap_px_we), .tap_px_x(tap_px_x), .tap_px_y(tap_px_y), .tap_px_idx(tap_px_idx),
         .tap_pal_we(tap_pal_we), .tap_pal_idx(tap_pal_idx), .tap_pal_rgb(tap_pal_rgb), .tap_fe(tap_fe),
         .tap_snap(tap_snap), .tap_a_tog(tap_a_tog), .tap_a_l(tap_a_l), .tap_a_r(tap_a_r),
@@ -85,16 +91,17 @@ module fc85_twin_pcie_138k #(
     );
 
     // ------------------------------------------------------------ DDR3 の口（2 台）
-    xm_ddr3 #(.N(2)) xm (
+    xm_ddr3 #(.N(2), .HOST(1)) xm (
         .clk48(sysf), .ok(xok), .cv(xcv), .cr(xcr), .cw(xcw), .ca(xca), .cd(xcd), .cm(xcm),
         .rv(xrv), .rr(xrr), .rd(xrd), .st(xst),
+        .hclk(tclk), .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd),
         .clk_x1(clk_x1), .calib(calib), .cmd_ready(cmd_ready), .cmd(cmd), .cmd_en(cmd_en), .addr(addr),
         .wr_data_rdy(wr_data_rdy), .wr_data(wr_data), .wr_data_en(wr_go), .wr_data_mask(wr_mask),
         .rd_data(rd_data), .rd_data_valid(rd_data_valid)
     );
 
     // ------------------------------------------------------------ PCI Express
-    wire tclk, rx_sop, rx_masknp, tx_sop, tx_eop, tx_wait, linkup;
+    wire rx_sop, rx_masknp, tx_sop, tx_eop, tx_wait, linkup;
     wire [255:0] rx_data, tx_data;
     wire [7:0] rx_valid, rx_err, tx_valid;
     wire [5:0] rx_bardec;
@@ -107,6 +114,9 @@ module fc85_twin_pcie_138k #(
         .tap_clk(tap_clk), .tap_px_we(tap_px_we), .tap_px_x(tap_px_x), .tap_px_y(tap_px_y), .tap_px_idx(tap_px_idx),
         .tap_pal_we(tap_pal_we), .tap_pal_idx(tap_pal_idx), .tap_pal_rgb(tap_pal_rgb), .tap_fe(tap_fe),
         .tap_snap(tap_snap), .tap_a_tog(tap_a_tog), .tap_a_l(tap_a_l), .tap_a_r(tap_a_r), .sysf(sysf),
+        .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
+        .ctl_txd(ctl_txd), .ddr_ok(xok),
+        .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd),
         .clk(tclk), .rx_sop(rx_sop), .rx_data(rx_data), .rx_valid(rx_valid), .rx_bardec(rx_bardec), .rx_err(rx_err),
         .rx_masknp(rx_masknp), .tx_sop(tx_sop), .tx_eop(tx_eop), .tx_data(tx_data), .tx_valid(tx_valid),
         .tx_wait(tx_wait), .ltssm(ltssm), .linkup(linkup), .busdev(busdev), .credp(credp), .crednp(crednp),
