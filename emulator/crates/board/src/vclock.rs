@@ -27,7 +27,7 @@
 //! - どのセルが先に崩れるかは `DramEnv::decays`（DR-072）。チップの番号は Main RAM が `MAIN_RAM_CHIP0`、
 //!   VRAM が `VRAM_CHIP0` から（データの bit i がチップ CHIP0＋i）、セルの番号は語の番地。
 
-use fc85_chips::hd63484::Vram;
+use fc85_chips::hd63484::{DisplayOut, Vram};
 use fc85_core::time::{PERIOD_16M, PERIOD_21M, Time, UNITS_PER_SECOND};
 use serde::{Deserialize, Serialize};
 
@@ -372,8 +372,24 @@ impl MainRamRefresh {
         self.row = ((u64::from(self.row) + rows % GROUPS as u64) % GROUPS as u64) as u8;
     }
 
+    /// `advance` がリフレッシュするか（HSYNC が来たか、見張りのカウンタが満ちた）。しないときに呼んでも変わらない。
+    #[inline(always)]
+    pub fn due(&self, lines: u64, now: Time) -> bool {
+        lines != self.lines || now >= self.watchdog_at()
+    }
+
+    /// 追跡しているとき、HSYNC が来なければ見張りのカウンタが次に満ちる時刻（切っていれば来ない）。
+    #[inline(always)]
+    pub fn watchdog_at(&self) -> Time {
+        if self.watchdog {
+            self.next_watchdog
+        } else {
+            Time::MAX
+        }
+    }
+
     /// 時刻 `now` まで進める：見張りのカウンタが満ちた分と、HSYNC（`lines` 本目が `hs`）の分をリフレッシュ
-    /// する（DR-026、DR-081）。追跡しているときにスロットごとに呼ぶ。
+    /// する（DR-026、DR-081）。追跡しているときに、`due` のスロットで呼ぶ。
     pub fn advance(&mut self, ram: &mut [u8], lines: u64, hs: Time, now: Time) {
         let new = lines != self.lines;
         if self.watchdog {
@@ -396,10 +412,16 @@ impl MainRamRefresh {
     }
 
     /// 行のまとまり `g` を活性化し、崩れるセルがあれば崩す。
+    #[inline]
     fn activate(&mut self, ram: &mut [u8], g: usize, t: Time) {
-        let Some(p) = self.dram.activate(g, t) else {
-            return;
-        };
+        if let Some(p) = self.dram.activate(g, t) {
+            self.decay(ram, g, p);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn decay(&mut self, ram: &mut [u8], g: usize, p: f64) {
         for row in [g, g | 0x80] {
             let dis = discharged(row);
             for word in row << 8..(row + 1) << 8 {
@@ -429,10 +451,29 @@ impl MainRamRefresh {
 }
 
 /// VRAM の行のまとまり `g` を活性化し、崩れるセルがあれば崩す。
+#[inline]
 fn vram_activate(dram: &mut Dram, mem: &mut [u16], g: usize, t: Time) {
-    let Some(p) = dram.activate(g, t) else {
-        return;
-    };
+    if let Some(p) = dram.activate(g, t) {
+        vram_decay(dram, mem, g, p);
+    }
+}
+
+/// 表示の 2CLK（時刻 `t`）が VRAM の行を活性化する：リフレッシュ、表示の読出し（横のズームの繰り返しのサイクルも、
+/// VTM は RAS・CAS を出す。video.md §05）の順。
+#[inline]
+pub fn track_display(dram: &mut Dram, mem: &mut [u16], o: &DisplayOut, t: Time) {
+    if let Some(r) = o.refresh {
+        vram_activate(dram, mem, usize::from(r) & (GROUPS - 1), t);
+    }
+    if let Some(a) = o.fetch.or(o.repeat) {
+        let g = vram_row((a & 0xFFFF) as usize) & (GROUPS - 1);
+        vram_activate(dram, mem, g, t);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn vram_decay(dram: &Dram, mem: &mut [u16], g: usize, p: f64) {
     for row in [g, g | 0x80] {
         let dis = discharged(row);
         for col in 0..256 {
@@ -458,16 +499,6 @@ impl TrackedVram<'_> {
     pub fn activate_word(&mut self, addr: u32) {
         let g = vram_row((addr & 0xFFFF) as usize) & (GROUPS - 1);
         vram_activate(self.dram, self.mem, g, self.at);
-    }
-
-    /// リフレッシュの番地（MAD7–0）の行を活性化する。
-    pub fn refresh(&mut self, rfa: u8) {
-        vram_activate(
-            self.dram,
-            self.mem,
-            usize::from(rfa) & (GROUPS - 1),
-            self.at,
-        );
     }
 }
 

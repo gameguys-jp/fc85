@@ -163,6 +163,35 @@ pub struct AccessTime {
     count: u64,
     /// 擬似乱数の種（個体と道）。
     seed: u64,
+    /// どの bit も間に合う周期の覚え（`enough`）。保存と比較に入れない。
+    #[serde(skip)]
+    ok: Enough,
+}
+
+/// `AccessTime::set` の道・個体・温度と、そのときどの bit も（際の幅の外で）間に合う周期の下限。周期だけが
+/// 続けて変わるとき（`vco video`、DR-228）、足りる周期ではチップごとに計算しない。
+#[derive(Clone, Copy, Debug, Default)]
+struct Enough(Option<(Path, DramEnv, Time)>);
+
+impl PartialEq for Enough {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Enough {}
+
+/// どのチップの余りも際の幅を越える周期の下限（時刻の単位。`slack_ns` を周期について解き、1 つ足す）。
+fn enough(path: Path, env: DramEnv) -> Time {
+    let need = (0..path.chips())
+        .flat_map(|chip| {
+            let f = chip_factor(path, chip, env);
+            path.windows()
+                .iter()
+                .map(move |w| (MARGIN_NS + w.offset_ns + w.max_ns * f) / w.k)
+        })
+        .fold(0.0, f64::max);
+    (need * UNITS_PER_SECOND as f64 / 1e9).ceil() as Time + 1
 }
 
 impl AccessTime {
@@ -176,6 +205,17 @@ impl AccessTime {
             (u64::from(env.unit) << 8) ^ (path.memory() << 4) ^ (path == Path::VramWrite) as u64,
         );
         if period == 0 {
+            return;
+        }
+        let ok = match self.ok.0 {
+            Some((p, e, t)) if p == path && e == env => t,
+            _ => {
+                let t = enough(path, env);
+                self.ok = Enough(Some((path, env, t)));
+                t
+            }
+        };
+        if period >= ok {
             return;
         }
         for chip in 0..path.chips() {
@@ -350,5 +390,31 @@ mod tests {
         let mut b = AccessTime::default();
         b.set(Path::Prog, 0, DramEnv::default());
         assert_eq!(b.read(0x1234, || unreachable!()), 0x1234);
+    }
+
+    #[test]
+    fn the_enough_period_agrees_with_the_chips() {
+        // 覚えた下限の両側で、チップごとの余りから求めた bit と同じ：下限から上はどの bit も間に合い、すぐ下には
+        // 際か間に合わない bit がある
+        for path in [Path::Wave, Path::VramRead, Path::VramWrite, Path::Prog] {
+            for unit in 0..20 {
+                for temp_c in [0, 25, 70] {
+                    let env = DramEnv { unit, temp_c };
+                    let t = enough(path, env);
+                    let worst = |p: Time| {
+                        (0..path.chips())
+                            .map(|c| slack_ns(path, p, c, env))
+                            .fold(f64::INFINITY, f64::min)
+                    };
+                    assert!(worst(t) > MARGIN_NS, "{path:?} {unit} {temp_c}");
+                    assert!(worst(t - 2) <= MARGIN_NS, "{path:?} {unit} {temp_c}");
+                    let mut a = AccessTime::default();
+                    a.set(path, t, env);
+                    assert_eq!(a.bits(), 0);
+                    a.set(path, t - 2, env);
+                    assert_ne!(a.bits(), 0);
+                }
+            }
+        }
     }
 }

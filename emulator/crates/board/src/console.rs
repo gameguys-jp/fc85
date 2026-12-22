@@ -339,9 +339,7 @@ impl System {
     /// 1 スロット進める。
     pub fn step_slot(&mut self) {
         self.slot();
-        if self.main_dram.dram.tracking() {
-            self.refresh_main_ram();
-        }
+        self.track_main_ram();
     }
 
     /// 1 スロット（Main RAM のリフレッシュの模型を除く）。
@@ -387,9 +385,20 @@ impl System {
         }
     }
 
+    /// スロットの終わりの、Main RAM の保持の追跡（Bend モード）：リフレッシュが来たスロットだけ行を活性化する。
+    #[inline(always)]
+    fn track_main_ram(&mut self) {
+        if self.main_dram.dram.tracking()
+            && self
+                .main_dram
+                .due(self.ports.acrtc.video.lines, self.ports.now())
+        {
+            self.refresh_main_ram();
+        }
+    }
+
     /// Main RAM のリフレッシュ：HSYNC ごとに 5 行（DR-026）、HSYNC が 72 µs 来なければ見張りのカウンタで
     /// 5 行（DR-081）。保持を追跡している（Bend モード）ときだけ。
-    #[cold]
     #[inline(never)]
     fn refresh_main_ram(&mut self) {
         let now = self.ports.now();
@@ -398,34 +407,52 @@ impl System {
             .advance(&mut self.main_ram, v.lines, v.hsync_at, now);
     }
 
-    /// 時刻 `t` を含むスロットまで進める（`now ≤ t < now＋SLOT`）。Main RAM の保持を追跡していない（通常
-    /// モード）ときは、スロットごとに確かめない。
+    /// 時刻 `t` を含むスロットまで進める（`now ≤ t < now＋SLOT`）。Main RAM の保持を追跡している（Bend モード）
+    /// ときは、リフレッシュが来るスロットの手前までをまとめる（`tracked_span`）。
     pub fn sync_time(&mut self, t: Time) {
-        if self.main_dram.dram.tracking() {
-            while self.ports.now() + SLOT <= t {
-                self.step_slot();
-            }
-        } else {
-            // まとめられなければ、`RETRY` スロットは 1 スロットずつ進め、判断の手間を省く（途中でまとめられる
-            // ようになっても、1 スロットずつ進めたものと同じ）
-            let mut skip = 0;
-            while self.ports.now() + SLOT <= t {
-                if skip > 0 {
-                    skip -= 1;
-                } else {
-                    match self.idle_span(t) {
-                        None => skip = RETRY,
-                        Some(0) => {}
-                        Some(n) => {
-                            if self.idle_slots(n) {
-                                continue;
-                            }
+        let tracking = self.main_dram.dram.tracking();
+        // まとめられなければ、`RETRY` スロットは 1 スロットずつ進め、判断の手間を省く（途中でまとめられる
+        // ようになっても、1 スロットずつ進めたものと同じ）
+        let mut skip = 0;
+        while self.ports.now() + SLOT <= t {
+            if skip > 0 {
+                skip -= 1;
+            } else {
+                match self.idle_span(t) {
+                    None => skip = RETRY,
+                    Some(0) => {}
+                    Some(n) => {
+                        let n = if tracking {
+                            n.min(self.tracked_span())
+                        } else {
+                            n
+                        };
+                        if n > 0 && self.idle_slots(n) {
+                            continue;
                         }
                     }
                 }
-                self.slot();
+            }
+            self.slot();
+            if tracking {
+                self.track_main_ram();
             }
         }
+    }
+
+    /// Main RAM の保持を追跡している（Bend モード）ときに、まとめて進めてよいスロットの数：リフレッシュ（HSYNC と
+    /// 見張りのカウンタ）が来るスロットの手前まで。映像のクロックを LINE OUT で動かす（`vco video`、DR-228）なら、
+    /// 周期の変わる LINE OUT の刻みのスロットまで（ACRTC のつなぎは刻みより先に進めるので、刻みで区切る）。
+    fn tracked_span(&self) -> u64 {
+        let now = self.ports.now();
+        let hs = self.ports.acrtc.next_hsync_at().saturating_sub(now) / SLOT;
+        let wd = self.main_dram.watchdog_at().saturating_sub(now + 1) / SLOT;
+        let n = hs.min(wd);
+        if self.bends.vco.video == 0 {
+            return n;
+        }
+        let line = self.analog.due_after().unwrap_or(0);
+        n.min(line.saturating_sub(now) / SLOT + 1)
     }
 
     /// 今から `t` までに、まとめて進められるスロットの数（DR-136）。Fabric がアクセスを始めず（`Fabric::waiting`）、
@@ -593,7 +620,8 @@ impl System {
 
     /// Main RAM のアクセスの前：Main RAM は 68000 だけが使い、待ちはリフレッシュ（直前と次の HSYNC の始まりの
     /// 時刻と、見張りのカウンタ）と前のアクセスだけで決まる（DR-152）。`run_frame`・`run_until` の間は、次の HSYNC の始まりの
-    /// 前なら基板を追いつかせない（保持を追跡する Bend モードでは毎回追いつかせる。DR-138）。
+    /// 前なら基板を追いつかせない（DR-138）。保持を追跡する Bend モードでは、行の活性化の順を保つため、見張りの
+    /// カウンタのリフレッシュの前までにし、`vco video`（DR-228）なら、HSYNC の時刻が変わる LINE OUT の刻みの前まで。
     #[inline]
     fn sync_ram(&mut self, at: u64) {
         if at * PERIOD_8M < self.lazy.ram_until {
@@ -601,8 +629,15 @@ impl System {
             return;
         }
         self.catch_up(at);
-        if self.ports.deferring() && !self.main_dram.dram.tracking() {
-            self.lazy.ram_until = self.ports.acrtc.next_hsync_at();
+        if self.ports.deferring() {
+            let mut until = self.ports.acrtc.next_hsync_at();
+            if self.main_dram.dram.tracking() {
+                until = until.min(self.main_dram.watchdog_at());
+                if self.bends.vco.video != 0 {
+                    until = until.min(self.analog.due_after().unwrap_or(0));
+                }
+            }
+            self.lazy.ram_until = until;
         }
     }
 

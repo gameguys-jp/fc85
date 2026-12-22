@@ -100,7 +100,8 @@ fn a_snapshot_of_the_running_bios_resumes_identically() {
 }
 
 /// `Console::run_frame` と同じ区切りで 1 フレーム。ただし `run_until` を使わず、DOC 子基板を毎スロット
-/// 進める（DR-134 の近道も、STOP の問い合わせを飛ばしスロットをまとめる DR-136 の近道も使わない）。
+/// 進める（DR-134 の近道も、STOP の問い合わせを飛ばしスロットをまとめる DR-136 の近道も使わない）。Bend モードの
+/// DRAM の保持の追跡も、スロットごとに見る。
 fn run_frame_every_slot(c: &mut Console) {
     const FRAME: u64 = 8_000_000 / 60;
     let f = c.sys.ports.acrtc.video.frames;
@@ -131,7 +132,8 @@ fn deferring_the_doc_board_matches_running_it_every_slot() {
     // スロットをまとめて進める。毎スロット進めたものと、フレームごとに状態全体（音と LINE OUT の標本を
     // 含む）が同じ。フレームの途中で立つ DOC の割込み、DOC の割込みが立つ線のベンド（DR-073）、レジスタが
     // 崩れるほど遅い CLK（DR-074）、カートリッジ（ADPCM、DSP、Temporal RAM、MIDI、Audio IN の A/D、
-    // DSP が動き続けるもの、ラスタの効果）でも
+    // DSP が動き続けるもの、ラスタの効果）でも。Bend モードでは、Main RAM と VRAM の保持の追跡（リフレッシュ、
+    // HSYNC が来ないときの見張りのカウンタ）と、映像のクロックを音で動かす間（DR-228）でも同じ
     type Feed = fn(&mut Console, u32);
     let none: Feed = |_, _| {};
     let midi: Feed = |c, f| {
@@ -175,11 +177,42 @@ fn deferring_the_doc_board_matches_running_it_every_slot() {
         }
     };
     // 名前が nodoc で終わるものは子基板なし
-    let cases: [(&str, Option<&str>, &[&str], Feed); 15] = [
+    let cases: [(&str, Option<&str>, &[&str], Feed); 21] = [
         ("bios", None, &[], none),
         ("doc irq", None, &[], doc_irq),
         ("docbus", None, &["docbus A0=1", "mode bend"], none),
         ("slow doc", None, &["clock doc 10e3", "mode bend"], none),
+        ("bios bend", None, &["mode bend"], none),
+        (
+            "game stopped video",
+            Some("sdk/samples/game/build/game.bin"),
+            &["clock video 0", "mode bend"],
+            none,
+        ),
+        (
+            "game slow video",
+            Some("sdk/samples/game/build/game.bin"),
+            &["clock video 4e6", "mode bend"],
+            none,
+        ),
+        (
+            "game wave",
+            Some("sdk/samples/game/build/game.bin"),
+            &["vco video 1000000", "mode bend"],
+            none,
+        ),
+        (
+            "raster wave",
+            Some("sdk/samples/raster/build/raster.bin"),
+            &["vco video 100000", "clock doc 7.9e6", "mode bend"],
+            none,
+        ),
+        (
+            "echo bend",
+            Some("sdk/samples/echo/build/echo.bin"),
+            &["clock sc 3579545", "mode bend"],
+            none,
+        ),
         ("game", Some("sdk/samples/game/build/game.bin"), &[], none),
         ("dsp", Some("sdk/samples/dsp/build/dsp.bin"), &[], none),
         (

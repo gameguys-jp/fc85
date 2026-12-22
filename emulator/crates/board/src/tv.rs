@@ -205,16 +205,58 @@ impl<'a> RgbMix<'a> {
         })
     }
 
-    /// ラスタ r・ドット d の画素の R・G・B の足し分（0〜1 の単位）。まだ始まっていないラインは 0。
-    fn at(&self, r: usize, d: usize) -> [f64; 3] {
-        match self.line_t.get(r) {
-            Some(&lt) if lt > 0 => {
-                let v =
-                    self.log.at_time(lt + d as Time * self.dot) - self.log.at_time(lt + self.clamp);
-                self.gains.map(|g| g * v)
-            }
-            _ => [0.0; 3],
+    /// ラスタ r のラインの始まりの時刻と、クランプの時刻の電圧。まだ始まっていないラインは `None`。
+    fn line(&self, r: usize) -> Option<(Time, f64)> {
+        let lt = *self.line_t.get(r)?;
+        (lt > 0).then(|| (lt, self.log.at_time(lt + self.clamp)))
+    }
+
+    /// ライン（`line`）のドット d の画素の R・G・B の足し分（0〜1 の単位）。
+    fn at(&self, (lt, clamp): (Time, f64), d: usize) -> [f64; 3] {
+        let v = self.log.at_time(lt + d as Time * self.dot) - clamp;
+        self.gains.map(|g| g * v)
+    }
+}
+
+/// `$0RGB` の色ごとの答えの表：色相の回しが同じ間は、色が同じなら同じ答えになる（4096 通り）。
+struct TintLut {
+    /// 今の回しの番号（0 は表の空の印）と、その（cos、sin、色の強さ）。
+    turn: u32,
+    tint: Option<(f64, f64, f64)>,
+    /// 色ごとの、答えを出した回しの番号と、答え。
+    memo: Vec<(u32, u32)>,
+}
+
+impl TintLut {
+    fn new() -> Self {
+        Self {
+            turn: 1,
+            tint: None,
+            memo: vec![(0, 0); 0x1000],
         }
+    }
+
+    /// 回しを決める（`None` は回さない）。前と同じなら表を使い続ける。
+    fn set(&mut self, tint: Option<(f64, f64, f64)>) {
+        if tint != self.tint {
+            self.tint = tint;
+            self.turn += 1;
+        }
+    }
+
+    #[inline]
+    fn get(&mut self, c: u16) -> u32 {
+        let i = usize::from(c & 0x0FFF);
+        let (turn, v) = self.memo[i];
+        if turn == self.turn {
+            return v;
+        }
+        let v = match self.tint {
+            None => plain(c),
+            Some((cos, sin, gain)) => tint(c, cos, sin, gain),
+        };
+        self.memo[i] = (self.turn, v);
+        v
     }
 }
 
@@ -371,15 +413,58 @@ fn static_tint(chroma: Chroma, t: f64) -> Option<(f64, f64, f64)> {
     }
 }
 
-/// ラインの引込み `h`（DR-227）で、ドット `d` の画素 `c` の色相を回す。
-fn shade(c: [f64; 3], h: Hue, d: f64, burst_dot: f64) -> u32 {
-    if h.killed {
-        tint01(c, 1.0, 0.0, 0.0)
-    } else if h.phase == 0.0 && h.drift == 0.0 {
-        pack01(c)
-    } else {
-        let ph = h.phase + h.drift * (d - burst_dot);
-        tint01(c, ph.cos(), ph.sin(), 1.0)
+/// 続く画素の、色相の回し（`Hue`）の cos と sin。隣のドットへは角の和の式で進め、ラスタが替わったときとドットが
+/// 飛んだときは計算し直す（1 ラインで積もる誤差は 1e-13 ほどで、8 bit に丸めた色には出ない）。
+struct Spin {
+    burst_dot: f64,
+    r: usize,
+    d: usize,
+    /// 今の回しと、1 ドットの分の回し（cos、sin）。
+    turn: (f64, f64),
+    step: (f64, f64),
+}
+
+impl Spin {
+    fn new(burst_dot: f64) -> Self {
+        Self {
+            burst_dot,
+            r: usize::MAX,
+            d: 0,
+            turn: (1.0, 0.0),
+            step: (1.0, 0.0),
+        }
+    }
+
+    /// ラスタ `r`（引込み `h`）のドット `d` の回し。
+    #[inline]
+    fn at(&mut self, h: &Hue, r: usize, d: usize) -> (f64, f64) {
+        if r == self.r && d == self.d.wrapping_add(1) {
+            let ((c, s), (cd, sd)) = (self.turn, self.step);
+            self.turn = (c * cd - s * sd, s * cd + c * sd);
+        } else if r != self.r || d != self.d {
+            if r != self.r {
+                self.step = (h.drift.cos(), h.drift.sin());
+            }
+            let ph = h.phase + h.drift * (d as f64 - self.burst_dot);
+            self.turn = (ph.cos(), ph.sin());
+        }
+        (self.r, self.d) = (r, d);
+        self.turn
+    }
+
+    /// ラスタ `r` の引込み `h`（DR-227）で、ドット `d` の画素 `c` の色相を回す。黒は回しても黒。
+    #[inline]
+    fn shade(&mut self, c: [f64; 3], h: &Hue, r: usize, d: usize) -> u32 {
+        if c == [0.0; 3] {
+            0
+        } else if h.killed {
+            tint01(c, 1.0, 0.0, 0.0)
+        } else if h.phase == 0.0 && h.drift == 0.0 {
+            pack01(c)
+        } else {
+            let (cos, sin) = self.at(h, r, d);
+            tint01(c, cos, sin, 1.0)
+        }
     }
 }
 
@@ -457,11 +542,20 @@ impl HVco {
         })
     }
 
-    /// 時刻 `t` の機械の信号のラスタとドット（記録の 1 フレームに折り返す）。
-    fn at(&self, t: f64) -> (usize, usize) {
+    /// 時刻 `t` の機械の信号のラスタとドット（記録の 1 フレームに折り返す）。`near` は前に見たラインの番号（続けて
+    /// 引くとき、たいてい同じラインか次のライン。答えには効かない）。
+    fn at(&self, t: f64, near: &mut usize) -> (usize, usize) {
         let s0 = self.syncs[0].0;
         let t = s0 + (t - s0).rem_euclid(self.frame);
-        let i = self.syncs.partition_point(|s| s.0 <= t).max(1) - 1;
+        let after = |i: usize| self.syncs.get(i).is_none_or(|s| t < s.0);
+        let mut i = *near;
+        if !(self.syncs[i].0 <= t && after(i + 1)) {
+            i += 1;
+            if !(i < self.syncs.len() && self.syncs[i].0 <= t && after(i + 1)) {
+                i = self.syncs.partition_point(|s| s.0 <= t).max(1) - 1;
+            }
+            *near = i;
+        }
         let (s, r) = self.syncs[i];
         let next = self.syncs.get(i + 1).map_or(s0 + self.frame, |n| n.0);
         // 浮動小数の誤差（工場出荷の周期でドットの境に来る）で 1 つ前のドットにならないよう、ごく少し足す
@@ -557,8 +651,10 @@ fn add3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 }
 
 /// 0〜1 の RGB を 0RGB の u32 に（範囲の外は端に）。
+#[inline]
 fn pack01([r, g, b]: [f64; 3]) -> u32 {
-    let px = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    // 0 以上の数の `round`：0.5 のすぐ下の数を足して切り捨てるのと同じ（関数の呼出しにならない）
+    let px = |v: f64| (v.clamp(0.0, 1.0) * 255.0 + 0.499_999_999_999_999_94) as u32;
     (px(r) << 16) | (px(g) << 8) | px(b)
 }
 
@@ -679,21 +775,30 @@ impl Tv {
             }
         };
         let gray = |c: u16| tint(c, 1.0, 0.0, 0.0);
-        // 画素の色（0〜1 の RGB）。音を混ぜていれば、その画素の時刻の足し分を足す
+        // 画素の色（0〜1 の RGB）。音を混ぜていれば、その画素の時刻の足し分を足す（クランプの電圧はラスタごと）
+        let clamps: Vec<Option<(Time, f64)>> = mix
+            .as_ref()
+            .map(|m| (0..RASTER_H).map(|r| m.line(r)).collect())
+            .unwrap_or_default();
         let color = |r: usize, d: usize| -> [f64; 3] {
             let c = rgb01(pixel(r, d));
             match &mix {
-                Some(m) if r < RASTER_H && d < RASTER_W => add3(c, m.at(r, d)),
+                Some(m) if r < RASTER_H && d < RASTER_W => match clamps[r] {
+                    Some(l) => add3(c, m.at(l, d)),
+                    None => c,
+                },
                 _ => c,
             }
         };
+        // 音を混ぜず、色相の回しがラインの中で変わらなければ、色ごとの表で引く
+        let mut lut = TintLut::new();
+        let mut spin = Spin::new((Time::from(a.acrtc.frame().hsync) + BURST_DOTS) as f64);
         let p21 = a.video_period();
         let fr = a.acrtc.frame();
         let dots = usize::from(fr.line).max(1);
         let rasters = usize::from(fr.rasters).max(1);
         let now = sys.now() as f64 / UPS;
         let tf = v.frame_at as f64 / UPS;
-        let burst_dot = (Time::from(fr.hsync) + BURST_DOTS) as f64;
         // 映像のクロックを音で動かす（DR-228）：テレビの水平の引込みをラインごとに解く
         if st.h != Hsync::None
             && let Some(h) = HVco::new(sys, self, st.v_locked)
@@ -704,14 +809,23 @@ impl Tv {
                 let dot_tv = h.th0 / RASTER_W as f64;
                 for (y, &(tau, locked)) in rows.iter().enumerate() {
                     let fixed = static_tint(st.chroma, tau / UPS);
+                    let mut near = 0;
+                    if mix.is_none() && !locked {
+                        lut.set(Some((1.0, 0.0, 0.0)));
+                        for x in 0..RASTER_W {
+                            let (r, d) = h.at(tau + x as f64 * dot_tv, &mut near);
+                            out[y * RASTER_W + x] = lut.get(pixel(r, d));
+                        }
+                        continue;
+                    }
                     for x in 0..RASTER_W {
-                        let (r, d) = h.at(tau + x as f64 * dot_tv);
+                        let (r, d) = h.at(tau + x as f64 * dot_tv, &mut near);
                         let c = color(r, d);
                         out[y * RASTER_W + x] = if !locked {
                             tint01(c, 1.0, 0.0, 0.0)
                         } else {
-                            match hues.as_ref().and_then(|v| v.get(r).copied()) {
-                                Some(hue) => shade(c, hue, d as f64, burst_dot),
+                            match hues.as_ref().and_then(|v| v.get(r)) {
+                                Some(hue) => spin.shade(c, hue, r, d),
                                 None => {
                                     fixed.map_or(pack01(c), |(cos, sin, g)| tint01(c, cos, sin, g))
                                 }
@@ -747,8 +861,16 @@ impl Tv {
                 let hues = vco.as_ref().map(ScVco::hues);
                 for y in 0..RASTER_H {
                     let r = (y as i64 + vs).rem_euclid(rasters as i64) as usize;
-                    let hue = hues.as_ref().and_then(|h| h.get(r).copied());
+                    let hue = hues.as_ref().and_then(|h| h.get(r));
                     let fixed = static_tint(st.chroma, t0 + y as f64 * line);
+                    if mix.is_none() && hue.is_none() {
+                        lut.set(fixed);
+                        for (x, o) in out[y * RASTER_W..][..RASTER_W].iter_mut().enumerate() {
+                            let d = x as i64 - i64::from(shift);
+                            *o = lut.get(if d >= 0 { pixel(r, d as usize) } else { 0 });
+                        }
+                        continue;
+                    }
                     for x in 0..RASTER_W {
                         let d = x as i64 - i64::from(shift);
                         let c = if d >= 0 {
@@ -757,7 +879,8 @@ impl Tv {
                             [0.0; 3]
                         };
                         out[y * RASTER_W + x] = match (hue, fixed) {
-                            (Some(h), _) => shade(c, h, d as f64, burst_dot),
+                            // 絵が右にずれて信号のない画素（d＜0）は黒
+                            (Some(h), _) => spin.shade(c, h, r, d.max(0) as usize),
                             (None, None) => pack01(c),
                             (None, Some((cos, sin, gain))) => tint01(c, cos, sin, gain),
                         };
@@ -777,6 +900,7 @@ impl Tv {
                     ((now / tv0).floor() - 1.0) * tv0
                 };
                 let first = (t0 / th0).floor();
+                lut.set(Some((1.0, 0.0, 0.0)));
                 for y in 0..RASTER_H {
                     let row = (first + y as f64) * th0;
                     for x in 0..RASTER_W {
@@ -784,7 +908,11 @@ impl Tv {
                         let u = (t - tf).rem_euclid(frame);
                         let r = (u / line) as usize;
                         let d = ((u - r as f64 * line) / dot) as usize;
-                        out[y * RASTER_W + x] = tint01(color(r, d), 1.0, 0.0, 0.0);
+                        out[y * RASTER_W + x] = if mix.is_none() {
+                            lut.get(pixel(r, d))
+                        } else {
+                            tint01(color(r, d), 1.0, 0.0, 0.0)
+                        };
                     }
                 }
             }
@@ -857,6 +985,48 @@ mod tests {
     }
 
     #[test]
+    fn stepping_the_hue_gives_the_same_colours() {
+        // 隣のドットへ角の和の式で進めた色相の回しは、ドットごとに cos と sin を計算したものと同じ色になる
+        let h = Hue {
+            phase: 0.7,
+            drift: 0.013,
+            killed: false,
+        };
+        let mut spin = Spin::new(36.0);
+        for r in 0..8 {
+            for d in 0..RASTER_W {
+                let c = ((r * RASTER_W + d) * 2741) as u16 & 0x0FFF;
+                let ph = h.phase + h.drift * (d as f64 - 36.0);
+                assert_eq!(
+                    spin.shade(rgb01(c), &h, r, d),
+                    tint01(rgb01(c), ph.cos(), ph.sin(), 1.0)
+                );
+            }
+        }
+        // 色ごとの表も、計算したものと同じ
+        let mut lut = TintLut::new();
+        for t in [None, Some((0.6, 0.8, 1.0)), Some((1.0, 0.0, 0.0)), None] {
+            lut.set(t);
+            for c in 0..0x1000 {
+                let want = t.map_or(plain(c), |(cos, sin, g)| tint(c, cos, sin, g));
+                assert_eq!((lut.get(c), lut.get(c)), (want, want));
+            }
+        }
+    }
+
+    #[test]
+    fn packing_rounds_as_round_does() {
+        // 0〜1 の数を 0〜255 に丸める式は `f64::round` と同じ（.5 の上と、そのすぐ下も）
+        let px = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+        for i in 0..=2 * 255 {
+            let v = f64::from(i) / 2.0 / 255.0;
+            for v in [v.next_down(), v, v.next_up(), v + 0.001] {
+                assert_eq!(pack01([v; 3]), px(v) * 0x01_0101, "{v}");
+            }
+        }
+    }
+
+    #[test]
     fn a_steady_line_rate_settles_to_the_static_shift() {
         // ライン 0.6% 短い（約 +95 Hz）：どの行も引き込み、ずれは `Tv::status` の定常（左に約 4 ドット）と 0.5 ドット
         // の内で同じ。行 y はラスタ y を映す
@@ -873,7 +1043,7 @@ mod tests {
             assert!(locked, "{y}");
             let e = tau - h.nearest(tau);
             assert!((e / dot + shift).abs() < 0.5, "{y} {} {shift}", e / dot);
-            assert_eq!(h.at(tau).0, y);
+            assert_eq!(h.at(tau, &mut 0).0, y);
         }
         assert!(shift < -3.5, "{shift}");
     }
@@ -910,7 +1080,7 @@ mod tests {
         let rows = h.rows();
         let unlocked = rows.iter().filter(|r| !r.1).count();
         assert!(unlocked > 10 && unlocked < RASTER_H - 10, "{unlocked}");
-        let first: Vec<usize> = rows.iter().map(|&(tau, _)| h.at(tau).0).collect();
+        let first: Vec<usize> = rows.iter().map(|&(tau, _)| h.at(tau, &mut 0).0).collect();
         let tears = first.windows(2).filter(|w| w[1] != w[0] + 1).count();
         assert!(tears >= 2, "{tears}");
     }

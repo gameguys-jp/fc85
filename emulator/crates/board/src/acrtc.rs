@@ -635,14 +635,13 @@ impl AcrtcBridge {
         self.reply = None;
         self.reply_edge = 0;
         let p = self.clk.period();
-        if p > 0
-            && self.clk.next().saturating_add(32 * p) < end
-            && self.acrtc.display_only()
-            && !self.dram.tracking()
-            && self.vram_read.bits() | self.vram_write.bits() == 0
-        {
+        if p > 0 && self.clk.next().saturating_add(32 * p) < end && self.acrtc.display_only() {
             self.acrtc.set_dack(false, self.bus_write, self.bus_data);
-            self.run_display_to(end);
+            if self.dram.tracking() {
+                self.run_display_to::<true>(end);
+            } else {
+                self.run_display_to::<false>(end);
+            }
             self.rdy1 = self.dreq.level;
             self.now = end;
         } else {
@@ -652,9 +651,10 @@ impl AcrtcBridge {
 
     /// `run_quiet` の表示だけの道（`end` までに 2CLK が 33 以上あるとき。短いと区間を求める手間が勝つ）。
     /// 何も読まない 2CLK の区間（`Hd63484::plain_span`）は、出力段と合わせてまとめて進める（DR-137）。
-    /// 読む区間は 1 つずつ進め、その間は区間を求め直さない。
+    /// 読む区間は 1 つずつ進め、その間は区間を求め直さない。`TRACK` は VRAM の保持を追跡している（Bend モード）か：
+    /// 読む 2CLK で行を活性化する（読まない 2CLK はどの行も活性化しない）。
     #[inline(never)]
-    fn run_display_to(&mut self, end: Time) {
+    fn run_display_to<const TRACK: bool>(&mut self, end: Time) {
         let p = self.clk.period();
         while self.clk.next() < end {
             let next = self.clk.next();
@@ -673,19 +673,28 @@ impl AcrtcBridge {
                         let Some(e) = self.clk.take_before(end) else {
                             return;
                         };
-                        self.acrtc.tick_display_only();
-                        self.video
-                            .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
+                        self.display_edge::<TRACK>(e);
                     }
                     continue;
                 }
                 _ => {}
             }
             let e = self.clk.take_before(end).unwrap_or(next);
-            self.acrtc.tick_display_only();
-            self.video
-                .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
+            self.display_edge::<TRACK>(e);
         }
+    }
+
+    /// 表示だけの 2CLK（時刻 `e`）を 1 つ進める。`TRACK` なら、出力段が読む前に行を活性化する（`tick_tracked` と
+    /// 同じ順。表示だけなら描画の読み書きはない）。
+    #[inline(always)]
+    fn display_edge<const TRACK: bool>(&mut self, e: Time) {
+        self.acrtc.tick_display_only();
+        if TRACK {
+            let o = self.acrtc.display_out();
+            vclock::track_display(&mut self.dram, &mut self.vram.0, &o, e);
+        }
+        self.video
+            .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
     }
 
     /// 映像の割込み（`Video::irq` と ACRTC の IRQ）が立った 2CLK の時刻（立っているもののうち早い方。OI-146）。
@@ -753,15 +762,19 @@ impl AcrtcBridge {
         if self.clk.next() < end {
             self.acrtc.set_dack(false, self.bus_write, self.bus_data);
         }
-        if self.dram.tracking() || self.vram_read.bits() | self.vram_write.bits() != 0 {
+        if self.acrtc.display_only() {
+            if self.dram.tracking() {
+                while let Some(e) = self.clk.take_before(end) {
+                    self.display_edge::<true>(e);
+                }
+            } else {
+                while let Some(e) = self.clk.take_before(end) {
+                    self.display_edge::<false>(e);
+                }
+            }
+        } else if self.dram.tracking() || self.vram_read.bits() | self.vram_write.bits() != 0 {
             while let Some(e) = self.clk.take_before(end) {
                 self.tick_tracked(e);
-                self.video
-                    .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
-            }
-        } else if self.acrtc.display_only() {
-            while let Some(e) = self.clk.take_before(end) {
-                self.acrtc.tick_display_only();
                 self.video
                     .tick(&self.acrtc, &self.vram, &mut self.vram_read, e);
             }
@@ -1033,7 +1046,6 @@ impl AcrtcBridge {
 
     /// VRAM の保持を追跡しているか、アクセス時間が足りないときの 2CLK：描画の読み書き、リフレッシュ、表示の
     /// 読出しの順に行を活性化する（表示の語は出力段が読む前に）。描画の読み書きは間に合わない bit を崩す。
-    #[cold]
     #[inline(never)]
     fn tick_tracked(&mut self, e: Time) {
         let mut v = TrackedVram {
@@ -1045,12 +1057,6 @@ impl AcrtcBridge {
         };
         self.acrtc.tick(&mut v);
         let o = self.acrtc.display_out();
-        if let Some(r) = o.refresh {
-            v.refresh(r);
-        }
-        // 横のズームの繰り返しのサイクルも、VTM は RAS・CAS を出す（video.md §05）
-        if let Some(a) = o.fetch.or(o.repeat) {
-            v.activate_word(a);
-        }
+        vclock::track_display(&mut self.dram, &mut self.vram.0, &o, e);
     }
 }
