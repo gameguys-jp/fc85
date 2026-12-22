@@ -121,7 +121,7 @@ fn run_frame_every_slot(c: &mut Console) {
         while c.cpu.clock < to {
             c.step();
         }
-        c.sys.sync(to);
+        c.settle(to);
     }
 }
 
@@ -286,6 +286,45 @@ fn deferring_the_doc_board_matches_running_it_every_slot() {
             run_frame_every_slot(&mut b);
             assert!(a == b, "{name}：フレーム {f} で状態が違う");
         }
+    }
+}
+
+#[test]
+fn running_in_parts_matches_one_instruction_at_a_time() {
+    // DR-260：区切りで基板を 68000 が次に割込みを見る時点より先へ進めると、区切りの直前に立った要求が 1 回早く
+    // 見え、STOP から起きる時刻が変わった。細かく区切っても、1 命令ずつ進めたものと同じ時刻に同じ命令を行う
+    for (name, cart) in [
+        ("bios", None),
+        ("game", Some("sdk/samples/game/build/game.bin")),
+        ("midi", Some("sdk/samples/midi/build/midi.bin")),
+    ] {
+        let Some(mut a) = boot(false) else {
+            eprintln!("firmware/boot/build/boot.bin がないので飛ばす");
+            return;
+        };
+        if let Some(p) = cart {
+            let Some(rom) = rom(p) else {
+                eprintln!("{p} がないので飛ばす");
+                continue;
+            };
+            a.sys.cart = Some(rom);
+            a.power_on();
+        }
+        let mut b = a.clone();
+        let mut k = 0u64;
+        while b.cpu.clock < 6_000_000 {
+            k += 1;
+            b.run_until(b.cpu.clock + 1 + (k * 7_919) % 61);
+            while a.cpu.clock < b.cpu.clock {
+                a.step();
+            }
+            assert_eq!(
+                (a.cpu.clock, a.cpu.pc, a.cpu.state),
+                (b.cpu.clock, b.cpu.pc, b.cpu.state),
+                "{name}：区切り {k}"
+            );
+        }
+        assert!(a.sys.log.iacks > 20, "{name}：割込み {}", a.sys.log.iacks);
     }
 }
 

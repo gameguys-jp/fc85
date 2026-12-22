@@ -222,6 +222,34 @@ module fc85_sim #(
         if (vlog != 0 && dut.u.frame_end) $fdisplay(vlog, "frame %0d", dut.u.frames);
     end
 
+    // +dsplog で、DSP のポートの読み書きと本体 DAC の値を dsplog.txt に出す（エミュレータの DspTrace と比べる。DR-260）：
+    //   I <周期> <ポート> <語>  IN（ポート 2 は、語が前と違うときだけ）
+    //   O <周期> <ポート> <語>  OUT と、0〜7 番地への TBLW
+    //   A <拍> <語>             本体 DAC の拍でのラッチの値
+    // 周期は時刻 0 からの 48 MHz の周期の数（時刻 t の CLKOUT は t÷315＋1）
+    integer dlog = 0;
+    initial if ($test$plusargs("dsplog")) dlog = $fopen("dsplog.txt", "w");
+    generate
+        if (DSP != 0 && AUDIO != 0) begin : g_dlog
+            longint dc = 0, da = 0;
+            reg [15:0] in2 = 16'hFFFF;
+            always @(posedge usys) begin
+                dc = dut.u.t0 ? 0 : dc + 1;
+                if (dlog != 0 && dut.u.g_dsp.dsp.den &&
+                    (dut.u.g_dsp.dsp.port != 3'd2 || dut.u.g_dsp.dsp.dsp_din != in2)) begin
+                    if (dut.u.g_dsp.dsp.port == 3'd2) in2 = dut.u.g_dsp.dsp.dsp_din;
+                    $fdisplay(dlog, "I %0d %0d %04X", dc, dut.u.g_dsp.dsp.port, dut.u.g_dsp.dsp.dsp_din);
+                end
+                if (dlog != 0 && dut.u.g_dsp.dsp.o_en)
+                    $fdisplay(dlog, "O %0d %0d %04X", dc, dut.u.g_dsp.dsp.o_port, dut.u.g_dsp.dsp.o_data);
+                if (dut.u.dac_beat) begin
+                    da = da + 1;
+                    if (dlog != 0) $fdisplay(dlog, "A %0d %04X", da, dut.u.dac_latch);
+                end
+            end
+        end
+    endgenerate
+
     // +midilog で、ACIA の線の 1 文字ごとに midi.txt に出す（時刻はエミュレータの縁の番号 k＝68000 のクロック
     // ÷16。sim.py --midi がエミュレータに渡す）：
     //   R <スタートを見た縁> <byte>  受け終えた（エミュレータでは、その縁の 1 つ前の縁に線に来た）

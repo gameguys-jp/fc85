@@ -841,7 +841,7 @@ impl Machine {
                     return (Some("watch"), f);
                 }
             }
-            self.console.sys.sync(chunk);
+            self.console.settle(chunk);
             if o.voices {
                 self.watch_voices();
             }
@@ -859,8 +859,7 @@ impl Machine {
             }
         }
         self.resume_pc = None;
-        let t = self.console.cpu.clock;
-        self.console.sys.sync(t);
+        self.console.settle(self.console.cpu.clock);
         self.collect_audio(None);
         self.regs()
     }

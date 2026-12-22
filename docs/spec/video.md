@@ -1,6 +1,6 @@
 # A 基板の映像の部の回路（最終試作機）
 
-v0.5（2026-12-02）。DR-158、DR-159、DR-161、DR-162、DR-164、DR-167、DR-168。v0.5 で、ACRTC のブリッジ（04）も部品ごとの Verilog の模型にし、エミュレータのブリッジの記録と突き合わせた（10）。v0.4 で、VRAM の側と出力の段を部品ごとの Verilog の模型（`tests/video_hdl`）にし、エミュレータの記録と突き合わせた（10）。v0.3 で、映像の窓の書込みの DTACK（PAL_CTRL・VIDEO_IRQ・LINE・LINE_CMP）を VDC から入力の部の WQ（[input.md](input.md) §05）に移し、VDC の DTACK を読出しの IODTKN とパレットの書込みの PDTKN に分けた（08、09）。v0.1（2026-12-01）は ACRTC の 2 つのバス（VRAM の制御と、CPU・Fabric とのブリッジ）だけだった。v0.2 で、表示の読出しから先（表示のラッチ、画素、パレット、カーソル・点滅、ブランキング、RGB、同期、ラスタの番号と映像の割込み、パレットと割込みの CPU の窓）を足した（05〜08）。v0.1 の §05〜§08 は §09〜§12 になった。PAL の式は `tools/video/pal/video.pal`、確かめる道具は `tools/video/video_logic.py`（03・04）と `tools/video/output_logic.py`（05〜08）。
+v0.5（2026-12-02）。DR-158、DR-159、DR-161、DR-162、DR-164、DR-167、DR-168、DR-260。v0.5 で、ACRTC のブリッジ（04）も部品ごとの Verilog の模型にし、エミュレータのブリッジの記録と突き合わせた（10）。v0.4 で、VRAM の側と出力の段を部品ごとの Verilog の模型（`tests/video_hdl`）にし、エミュレータの記録と突き合わせた（10）。v0.3 で、映像の窓の書込みの DTACK（PAL_CTRL・VIDEO_IRQ・LINE・LINE_CMP）を VDC から入力の部の WQ（[input.md](input.md) §05）に移し、VDC の DTACK を読出しの IODTKN とパレットの書込みの PDTKN に分けた（08、09）。v0.1（2026-12-01）は ACRTC の 2 つのバス（VRAM の制御と、CPU・Fabric とのブリッジ）だけだった。v0.2 で、表示の読出しから先（表示のラッチ、画素、パレット、カーソル・点滅、ブランキング、RGB、同期、ラスタの番号と映像の割込み、パレットと割込みの CPU の窓）を足した（05〜08）。v0.1 の §05〜§08 は §09〜§12 になった。PAL の式は `tools/video/pal/video.pal`、確かめる道具は `tools/video/video_logic.py`（03・04）と `tools/video/output_logic.py`（05〜08）。
 
 ## 01　前提と範囲
 
@@ -307,6 +307,7 @@ IF (/RDN) /D8 = IRDN*/L8 + /IRDN*VBLPN
 - PSEL（PSELN）はパレットの番地で、幅にも R/W にもよらない（VPC が R/W と合わせて S4 の縁で見る）。DTACK は語のアクセスだけで、VIDEO_IRQ・LINE の読出しは IODTKN ですぐ（0 ウェイト）、パレットの書込みは PDTKN で DK の後。2 本は同じ線で、許可が重ならない（IODTKN は読出し、PDTKN はパレットの番地の書込みの間だけ出す）。開放コレクタの代わりに 3 ステートで L を出す（04 の ADC と同じ）。PAL_CTRL・VIDEO_IRQ・LINE・LINE_CMP の書込みの DTACK は、入力の部の DEC の WSN（VWINN の 0x20–0x26 の語の書込み）を IRQ が CPU の立上りで取った WQ を、74S03 で AS と合わせて出す（1 ウェイト。[input.md](input.md) §05、DR-164）。v0.2 では VDC が書込みの UDS・LDS から組合せで DTACK を出していたので、DS↓ と S4 の縁の後の立下りの間の時間で 0 か 1 ウェイトに揺れうる。また、VDC が許可の間に H を出す 3 ステートの線を、WQ の開放コレクタと分け合えない。
 - 書込み専用のレジスタ（パレット、PAL_CTRL、LINE_CMP）の読出しには答えず、バスエラーになる。DR-053 の「書込み専用のレジスタは読むと 0」には、0 を出す緩衝器と DTACK の項が要るので、映像の窓だけ例外にした [P]（DR-161。registers.toml の access `wo`）。
 - 読出し：LRDN（LINE）と IRDN（VIDEO_IRQ）は下の 8 bit の 74LS244×2 の許可（LINE は L7–L0、VIDEO_IRQ は 5 bit の GND と EN2–EN0）、RDN は VRD の許可で、VRD が上の 8 bit を出す（LINE は D8 に L8、VIDEO_IRQ は D15 に VB、D14 に HB、D9 に HBLP、D8 に VBLP、ほかは 0）。
+- 読む時点：LINE も VIDEO_IRQ も 74LS244 で素通しなので、68000 が S6 の終わり（S0＋437.5 ns）に取る値になる。LINE は、カウンタから CPU までの遅れを引いて、S0＋354 ns までに変わった値が見える。遅れの 83 ns は FPGA 版の境目に合わせた値で、部品の表からの計算はしていない [V]。エミュレータの VIDEO_IRQ の読出しは、S0 の時点の値を返す [V]（DR-260）。
 - 書込み：CMPCKN は LINE_CMP の 74LS377 の /G、RWSN は PAL_CTRL と VIDEO_IRQ の書込み（VPR が A1 で分ける）。データの保持は、DS↑ の後に VDC の出力が戻るのがデータの替わり（tSHDO）より先であることに頼る（09 の p_cmp）。
 
 ## 09　時間の予算

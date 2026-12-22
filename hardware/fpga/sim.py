@@ -309,6 +309,8 @@ def main(argv=None):
     ap.add_argument("--emu", action="store_true", help="エミュレータとも突き合わせる")
     ap.add_argument("--vlog", action="store_true", help="描画が VRAM に書いた語を build/sim/src/vlog.txt に出す")
     ap.add_argument("--btrace", action="store_true", help="68000 のバスサイクルを build/sim/src/btrace.txt に出す")
+    ap.add_argument("--dsplog", action="store_true",
+                    help="DSP のポートの読み書きと本体 DAC の値を build/sim/src/dsplog.txt に出す")
     ap.add_argument("--bus", action="store_true", help="バスサイクルをエミュレータの記録と突き合わせる（--btrace を含む）")
     ap.add_argument("--cart", help="カートリッジのイメージを差す（例 sdk/samples/video/build/video.bin）")
     ap.add_argument("--t20k", action="store_true",
@@ -338,7 +340,7 @@ def main(argv=None):
     midi = a.midi or a.twin             # ACIA の線の記録を取り、エミュレータに渡す
     try:
         lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []) +
-                        (["midilog"] if midi else []), a.cart, a.t20k, a.xm, a.twin, a.midi, a.cart_b)
+                        (["midilog"] if midi else []) + (["dsplog"] if a.dsplog else []), a.cart, a.t20k, a.xm, a.twin, a.midi, a.cart_b)
     except build.BuildError as e:
         print(e, file=sys.stderr)
         return 1

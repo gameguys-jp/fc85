@@ -543,6 +543,51 @@ fn vblank_raises_level_6_and_the_cpu_clears_it() {
 }
 
 #[test]
+fn line_reads_see_the_value_near_the_end_of_the_cycle() {
+    // video.md §08（DR-260）：LINE は 74LS244 で素通しなので、68000 が S6 の終わり（S0＋437.5 ns）に取る値になる。
+    // カウンタから CPU までの 83 ns を引いて、S0＋354 ns までに変わった値が見える。LINE はラスタの 2CLK 1（HSYNC の
+    // 始まりの 1 つ後）で変わる。3 ラスタ（1 ラスタは約 508 クロック）の間、1 クロックずつずらして読む
+    let mut c = Cpu::new();
+    c.acrtc_case_b();
+    c.idle(20_000);
+    let (mut old_seen, mut new_seen) = (0, 0);
+    for k in 0..1_600 {
+        let mut s = c.sys.clone();
+        let at = c.clock + k;
+        let r = s.read(at, 0x27_0024, fc::SUPERVISOR_DATA, Size::Word);
+        let BusReply::Ok { data, waits } = r else {
+            panic!("{r:?}")
+        };
+        assert_eq!(waits, 0);
+        // 読んだ後の基板は S4 まで進んでいる。その後の様子を、変わる 2CLK が必ず過ぎる所まで進めて見る
+        let seen_until = at * PERIOD_8M + 5355;
+        s.sync(at + 8);
+        let v = &s.ports.acrtc.video;
+        let changed = v.hsync_at + PERIOD_2CLK;
+        let want = if changed > s.now() || changed <= seen_until {
+            v.raster
+        } else {
+            v.raster - 1
+        };
+        assert_eq!(
+            data,
+            want,
+            "S0 から {} 単位",
+            changed as i64 - (at * PERIOD_8M) as i64
+        );
+        if changed > seen_until && changed <= s.now() {
+            old_seen += 1;
+        } else if changed > at * PERIOD_8M && changed <= seen_until {
+            new_seen += 1;
+        }
+    }
+    assert!(
+        old_seen >= 3 && new_seen >= 3,
+        "前 {old_seen}、後 {new_seen}"
+    );
+}
+
+#[test]
 fn palette_writes_wait_for_the_copy_in_hsync() {
     // video.md §08（DR-161、DR-162）：VPC は S4 の縁 g で受け、DTACK は g＋3 の縁（1 待ち）。HSYNC の写しの印
     // （縁 A）から写しの終わり（s＋64）までは受けず、s＋66 で受ける。続けて書くと、印の後の書込みは

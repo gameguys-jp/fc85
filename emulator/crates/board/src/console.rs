@@ -55,7 +55,12 @@ pub const BRIDGE_TIMEOUT_DATA: u16 = 0xFFFF;
 const ACRTC_DTACK: Time = 529;
 const ADC_DTACK: Time = 189;
 const CPU_DTACK_SETUP: Time = 302;
-
+/// VIDEO_LINE の読出し：S0 からこの時間（354 ns）までに変わった LINE が見える。68000 が値を取る S6 の終わり
+/// （437.5 ns）から、LINE のカウンタと 74LS244 の遅れ・CPU の用意の時間 83 ns を引いた（DR-260）。
+const LINE_READ: Time = 5355;
+/// 68000 が命令の境目の後に初めて見る割込みのレベルは、早くて、境目のこのクロック数だけ前のもの（STOP の間の
+/// 問い合わせ。`Bus::ipl` に渡す時刻の 4 と、`ipl` の中の 2）。
+const IPL_LOOK_BACK: u64 = 6;
 /// 音声の出力の既定の標本化周波数（ホストへ渡す）。
 pub const AUDIO_RATE: u32 = 48_000;
 
@@ -1439,6 +1444,14 @@ impl System {
         if size == Size::Byte {
             return None;
         }
+        if off == 0x24 && write.is_none() {
+            // LINE は 74LS244 で素通しなので、68000 が S6 の終わり（S0 から 3.5 クロック）に取る値になる。カウンタ
+            // から CPU までの遅れを引いた時刻（`LINE_READ`）までに変わった値を返す（DR-260）
+            let before = self.ports.acrtc.video.raster;
+            self.sync((at + 4) & !1);
+            let cut = at * PERIOD_8M + LINE_READ;
+            return ok(self.ports.acrtc.line_at(cut, before), 0);
+        }
         // 書込みの DTACK は入力の部の WQ（DEC の WSN を CPU の立上りで取る）なので 1 待ち（input.md §05）
         let v = &mut self.ports.acrtc.video;
         match (off, write) {
@@ -1451,7 +1464,6 @@ impl System {
                 ok(0, 1)
             }
             (0x22, None) => ok(v.read_irq(), 0),
-            (0x24, None) => ok(v.raster, 0),
             // LINE への書込みは DTACK だけ
             (0x24, Some(_)) => ok(0, 1),
             (0x26, Some(x)) => {
@@ -1788,7 +1800,7 @@ impl Console {
         n
     }
 
-    /// CPU クロック `clock` まで命令を実行し、基板もそこまで進める。
+    /// CPU クロック `clock` まで命令を実行し、基板もそこまで（68000 が次に割込みを見る時点まで。`settle`）進める。
     pub fn run_until(&mut self, clock: u64) {
         self.sys.ports.defer(true);
         self.run_to(clock);
@@ -1804,9 +1816,16 @@ impl Console {
                 self.skip_polls(clock);
             }
         }
-        self.sys.sync_behind(clock);
+        self.settle(clock);
     }
 
+    /// 命令の境目で、基板を CPU クロック `clock` まで進める。ただし 68000 が次に割込みを見る時点は越えない：
+    /// STOP の間は今の 6 クロック前、命令の実行中は 2 クロック前のレベルを見るので（`Bus::ipl`）、先へ進めると、
+    /// その後に立った要求が 1 回早く見え、区切り方で結果が変わる（DR-260）。残りは次のアクセスで進む。
+    pub fn settle(&mut self, clock: u64) {
+        let look = self.cpu.clock.saturating_sub(IPL_LOOK_BACK);
+        self.sys.sync_behind(clock.min(look));
+    }
     /// STOP で割込みを待つ間、割込みのレベルが変わりえない問い合わせを飛ばす（DR-136）。68000 は 4 クロック
     /// ごとに基板をその時刻まで進めてレベルを見るが、`System::ipl_stable_until` までのスロットしか進めない
     /// 問い合わせは、今のレベルを見る。それを見ても何もしない（受け付けず、NMI の縁を見る `ipl_seen` と同じ

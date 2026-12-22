@@ -969,8 +969,7 @@ fn trace(c: &mut Console, n: u64) {
         );
         c.step();
     }
-    let t = c.cpu.clock;
-    c.sys.sync(t);
+    c.settle(c.cpu.clock);
 }
 
 /// 出した警告の数（`report`）。

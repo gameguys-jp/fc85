@@ -753,6 +753,22 @@ impl AcrtcBridge {
         Some(self.clk.next().saturating_add(Time::from(k - 1) * p))
     }
 
+    /// 時刻 `cut` までに変わった LINE（74LS163。ラインの 2CLK 1 で変わる）。基板はスロットの切れ目まで
+    /// 進めてあり、`cut` の後の 2CLK は多くて 1 つなので、それが 2CLK 1 なら、変わる前の値 `before` を返す。
+    pub fn line_at(&self, cut: Time, before: u16) -> u16 {
+        let changed_at = |p| self.clk.next().saturating_sub(p);
+        match self.period_2clk() {
+            Some(p)
+                if self.acrtc.display_running()
+                    && self.acrtc.beam().0 == 1
+                    && changed_at(p) > cut =>
+            {
+                before
+            }
+            _ => self.video.raster,
+        }
+    }
+
     /// `quiet` のスロット：`run_slot` の手順と同じ状態にする。DACK の入力は、2CLK があれば最初の立上りで
     /// 入れる値（どの立上りでも同じ）。RDY1 は q2 で取る DREQ（変わらない）。表示だけの ACRTC は、スロットの
     /// 間に描画を始めない（コマンドはホストが書く）。2CLK の手順は `acrtc_edge` と同じものを選ぶ。
