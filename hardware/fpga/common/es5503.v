@@ -94,7 +94,7 @@ module es5503 (
 
     // ---------------------------------------------------------------- 全体のレジスタ
     localparam [4:0] IDLE_SCAN = 5'd21;
-    reg [4:0]  n1 = 5'd0;                   // 有効なオシレータの数 − 1
+    reg [4:0]  osc_last = 5'd0;             // 有効なオシレータの数 − 1（名前を n1 にすると、Gowin の合成が自動で付ける名前とぶつかって止まる）
     reg [4:0]  scan = IDLE_SCAN;
     reg [1:0]  idle = 2'd1;
     reg        off = 1'b1;                  // 0xE1 に書くまで走査しない
@@ -176,7 +176,7 @@ module es5503 (
             3'd5: h_x = r_ctl;
             3'd6: h_x = {1'b1, r_siz};
             default: h_x = h_reg[4:0] == 5'd0 ? {!ia, 1'b1, oir, 1'b1}
-                         : h_reg[4:0] == 5'd1 ? {2'b11, n1, 1'b1} : h_reg[4:0] == 5'd2 ? adc : 8'hFF;
+                         : h_reg[4:0] == 5'd1 ? {2'b11, osc_last, 1'b1} : h_reg[4:0] == 5'd2 ? adc : 8'hFF;
         endcase
     end
 
@@ -211,7 +211,7 @@ module es5503 (
                 3'd5: begin we_ctl <= 1'b1; we_pd <= 1'b1; end
                 3'd6: we_siz <= 1'b1;
                 default: if (h_reg[4:0] == 5'd1) begin
-                    n1 <= h_wd[5:1];
+                    osc_last <= h_wd[5:1];
                     idle <= 2'd0;
                     off <= 1'b0;
                 end
@@ -232,7 +232,7 @@ module es5503 (
                 end else if (idle == 2'd1) begin
                     idle <= 2'd2;
                     scan <= IDLE_SCAN + 5'd1;
-                end else if (idle == 2'd0 && scan == n1) begin
+                end else if (idle == 2'd0 && scan == osc_last) begin
                     idle <= 2'd1;
                     scan <= IDLE_SCAN;
                 end else begin
@@ -317,7 +317,7 @@ module es5503 (
         end
 
         if (!rstn || por) begin
-            n1 <= 5'd0;
+            osc_last <= 5'd0;
             scan <= IDLE_SCAN;
             idle <= 2'd1;
             off <= 1'b1;
