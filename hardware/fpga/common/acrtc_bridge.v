@@ -68,6 +68,12 @@ module acrtc_bridge (
     reg dq_l = 1'b0, dq_p = 1'b0, dt_l = 1'b0, dt_p = 1'b0, dn_l = 1'b0, dn_p = 1'b0, dk_l = 1'b0, dk_p = 1'b0;
     reg [31:0] dq_at = 0, dt_at = 0, dn_at = 0, dk_at = 0;
 
+    // 時刻は 32 bit で比べるので、線が変わってから半周（142 ms）たつと、x が at より前に見えて前の値に戻ってしまう。
+    // そうなる前（1〜4 ms 後）に、前の値を今の値にそろえる（DR-276）
+    wire [7:0] th = tq[31:24];
+    wire dq_old = th - dq_at[31:24] == 8'd2, dt_old = th - dt_at[31:24] == 8'd2;
+    wire dn_old = th - dn_at[31:24] == 8'd2, dk_old = th - dk_at[31:24] == 8'd2;
+
     // 時刻 x の値（x が at より前なら前の値）。ちょうど at なら擬似乱数（m が 1 なら前の値）
     function val(input l, input p, input [31:0] at, input [31:0] x, input m);
         reg [31:0] d;
@@ -174,6 +180,11 @@ module acrtc_bridge (
     reg [6:0] td = 0;                 // tick の後の周期
     always @(posedge clk) begin
         td <= {td[5:0], tick};
+        // 長く変わらない線（この周期に変われば、下の代入が後なので勝つ）
+        if (dq_old) dq_p <= dq_l;
+        if (dt_old) dt_p <= dt_l;
+        if (dn_old) dn_p <= dn_l;
+        if (dk_old) dk_p <= dk_l;
         if (tick) begin
             e_r <= te;
             fo_r <= fo_e;

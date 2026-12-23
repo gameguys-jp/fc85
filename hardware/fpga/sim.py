@@ -363,7 +363,8 @@ def emu_bus_trace(frames, cart=None, midi_in=None, doc=False, bends=None, bends_
     env.pop("FC85_HOSTBUS_BIOS_CART", None)
     env.pop("FC85_HOSTBUS_BIOS_MIDI", None)
     env.pop("FC85_HOSTBUS_BIOS_DOC", None)
-    for k, v in (("FC85_HOSTBUS_BIOS_BENDS", bends), ("FC85_HOSTBUS_BIOS_BENDS_OUT", bends_out)):
+    for k, v in (("FC85_HOSTBUS_BIOS_BENDS", bends), ("FC85_HOSTBUS_BIOS_BENDS_OUT", bends_out),
+                 ("FC85_HOSTBUS_BIOS_CHARS", CHARS)):
         env.pop(k, None)
         if v:
             env[k] = os.path.abspath(v)

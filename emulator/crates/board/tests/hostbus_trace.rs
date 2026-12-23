@@ -701,6 +701,12 @@ fn scenarios(quick: bool) -> Vec<Scenario> {
     let bios_cart = std::env::var("FC85_HOSTBUS_BIOS_CART").ok();
     if let Some(mut c) = boot(bios_cart.as_deref()) {
         c.sys.ports.doc = std::env::var_os("FC85_HOSTBUS_BIOS_DOC").is_some();
+        // FC85_HOSTBUS_BIOS_CHARS があれば、文字 ROM をそのファイルにする（sim.py --charrom）
+        if let Ok(p) = std::env::var("FC85_HOSTBUS_BIOS_CHARS") {
+            let ch = std::fs::read(&p).unwrap_or_else(|e| panic!("{p}：{e}"));
+            let n = ch.len().min(c.sys.ports.char_rom.len());
+            c.sys.ports.char_rom[..n].copy_from_slice(&ch[..n]);
+        }
         if c.sys.ports.doc {
             c.sys.ports.doc_board.doc.set_decay(false);
         }

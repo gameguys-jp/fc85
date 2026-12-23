@@ -477,6 +477,22 @@ class Benches(unittest.TestCase):
             else:
                 self.assertEqual(int(p[2]), bit(0xAC000003, at), p)
 
+    def test_acrtc_bridge_keeps_a_line_that_does_not_change(self):
+        """port 1 のブリッジ：線が 142 ms（32 bit の時刻の半周）より長く変わらなくても、取る側の見る値が前の値に
+        戻らない（DR-276）。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        e = build.env()
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "tb")
+            subprocess.run([t[0], "-g2012", "-o", out, "common/acrtc_bridge_hold_tb.v", "common/acrtc_bridge.v"],
+                           cwd=build.HERE, env=e, check=True)
+            r = subprocess.run([t[1], "-n", out], cwd=build.HERE, env=e, capture_output=True, text=True,
+                               check=True)
+        self.assertNotIn("BAD", r.stdout)
+        self.assertIn("OK 4200", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
