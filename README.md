@@ -13,6 +13,7 @@
 
 | 項目 | 内容 |
 |---|---|
+| 作中の製品名 | ホームスタジオ メディオトロン（HOME STUDIO MEDIOTRON）。いったんの確定（[DR-268](docs/decisions.md)）。fc85 はプロジェクトの記号 |
 | 基本情報 | ID：fc85。名称：未確定。1985年に完成した未発売の家庭用多目的コンピュータ。用途：ゲーム、日本語情報処理、教育、音楽、映像制作、通信。開発状況：仕様と資料の段階（段階0）。コードはまだない |
 | 設計境界 | F1／T2:1985（適合は未検証）／D5・D6・D7。1985年末までに入手できた実在の部品と技術に限る。家庭用としての採算は成立条件にしない。Given：実在の IC と1985年の製造技術。Designed：IC 間の接続回路（Data Fabric）、アドレスマップ、BIOS、A/V 経路 |
 | 機械仕様 | Scope：Machine／System。L2〜L7／E3（目標）。異なる用途の実在 IC を独自の転送回路でつなぎ、映像・音響・文字・数値・信号を相互に扱う。詳細は [仕様書](docs/spec/hardware.md) |
@@ -39,7 +40,7 @@
 | 仕様 | [docs/spec/hardware.md](docs/spec/hardware.md)、基板と外形の見積り [docs/spec/board.md](docs/spec/board.md)、Data Fabric の回路と部品表 [docs/spec/fabric.md](docs/spec/fabric.md) |
 | 物語 | [docs/story/](docs/story/)：[本筋](docs/story/main.md)、[メーカーの出自](docs/story/company-origin.md)、[音源の差し替え](docs/story/sound-redesign.md)、[設計方式の由来](docs/story/architecture.md) |
 | 部品 | [docs/parts/](docs/parts/)：IC ごとの台帳、1985年の供給調査、部品の見直し |
-| デザイン | [docs/design/](docs/design/)：[書体（文字 ROM の字形）](docs/design/main.md)、[筐体の外観の大枠](docs/design/enclosure.md)（[仮]）。製品名・ロゴ・UI・意匠の規則は未確定 |
+| デザイン | [docs/design/](docs/design/)：[書体（文字 ROM の字形）](docs/design/main.md)、[筐体の外観の大枠](docs/design/enclosure.md)（[仮]）。ロゴ・UI・意匠の規則は未確定 |
 | 実装 | [emulator/](emulator/)（Rust。段階 1 の MSM5205、TMS32010、ES5503 と、HD63484 の描画コマンドまで。段階 2 の Data Fabric のスロットの模型と、ACRTC の DMA（port 1）、音声クロック・本体 DAC・ADPCM・DSP のアダプタ、DOC 子基板の port 2。段階 3 の HD68000、本体のバス、68000 から DOC のレジスタへのブリッジ、ACRTC の表示と映像の出力段、ACIA。ホスト（窓・音声・キーボード）は `cargo run --release -p fc85-host`）。Boot ROM（BIOS 版 1 と内蔵のデモ）と文字 ROM は [firmware/](firmware/)、68000 と TMS32010 のアセンブラと BIOS の ABI は [sdk/](sdk/)（[sdk/docs/bios-abi.md](sdk/docs/bios-abi.md)）。段階 3 のサンプルのカートリッジ（ゲームと ADPCM の効果音）は [sdk/samples/game/](sdk/samples/game/)、DSP をソフトから動かすサンプル（低域通過とエコー）は [sdk/samples/dsp/](sdk/samples/dsp/)。設計と仕様との差は [docs/impl/emulator.md](docs/impl/emulator.md) |
 | 決定記録 | [docs/decisions.md](docs/decisions.md) |
 | 課題台帳 | [docs/open-issues.md](docs/open-issues.md) |
