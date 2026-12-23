@@ -98,32 +98,33 @@ module xmem #(
     wire m_rd = m_req && !m_we;
     wire m_wr = m_req && m_we;
     wire s_wr = s_weu || s_wel;
-    wire m_miss, m_have, m_way, s_miss, s_have, s_way;
+    wire m_miss, m_miss_h, m_have, m_way, s_miss, s_have, s_way;
     wire [9:0] m_tags, s_tags;
     xcache #(.AW(16), .SW(8)) cm (
         .clk(clk), .uclk(uclk), .go(go), .inv(inv), .adr(m_addr), .need(m_rd), .we_h(m_wr && m_wmask[1]), .we_l(m_wr && m_wmask[0]),
-        .wd(m_wdata), .q(m_rdata), .miss(m_miss),
+        .wd(m_wdata), .q(m_rdata), .miss(m_miss), .miss_h(m_miss_h),
         .f_sel(f_sel), .f_line(f_line[11:0]), .f_have(m_have), .f_way(m_way), .f_we(f_we && ec == MAIN), .f_wway(fway), .f_word(fk),
         .f_data(fbuf[15:0]), .f_tag_we(f_tag_we && ec == MAIN), .d_tags(m_tags)
     );
     xcache #(.AW(15), .SW(7)) cs (
         .clk(clk), .uclk(uclk), .go(go), .inv(inv), .adr(s_adr), .need(s_need), .we_h(s_weu), .we_l(s_wel), .wd(s_wd), .q(s_q),
-        .miss(s_miss),
+        .miss(s_miss), .miss_h(),
         .f_sel(f_sel), .f_line(f_line[10:0]), .f_have(s_have), .f_way(s_way), .f_we(f_we && ec == STG), .f_wway(fway),
         .f_word(fk), .f_data(fbuf[15:0]), .f_tag_we(f_tag_we && ec == STG), .d_tags(s_tags)
     );
-    wire c_miss, c_have, c_way;
+    wire c_miss, c_miss_h, c_have, c_way;
     generate
         if (CART != 0) begin : g_cart
             xcache #(.AW(19), .SW(7)) cc (
                 .clk(clk), .uclk(uclk), .go(go), .inv(inv), .adr(c_adr), .need(c_need), .we_h(1'b0), .we_l(1'b0),
-                .wd(16'd0), .q(c_q), .miss(c_miss),
+                .wd(16'd0), .q(c_q), .miss(c_miss), .miss_h(c_miss_h),
                 .f_sel(f_sel), .f_line(f_line), .f_have(c_have), .f_way(c_way), .f_we(f_we && ec == CRT), .f_wway(fway),
                 .f_word(fk), .f_data(fbuf[15:0]), .f_tag_we(f_tag_we && ec == CRT), .d_tags()
             );
         end else begin : g_nocart
             assign c_q = 16'hFFFF;
             assign c_miss = 1'b0;
+            assign c_miss_h = 1'b0;
             assign c_have = 1'b0;
             assign c_way = 1'b0;
         end
@@ -237,13 +238,14 @@ module xmem #(
     reg stop_d = 1'b0;
     // 外れは 1 段の register に受けてから手順を始める（1 台の番地から、札の比較を経て手順の状態に入る道が 48 MHz に
     // 届かなかった。DR-258）。外れた周期から 1 台の時計は止まっているので、番地は次の周期も同じ。入れ終わった
-    // 周期の値は使わない（札はその縁で変わる）
+    // 周期の値は使わない（札はその縁で変わる）。Main RAM とカートリッジは、need から 1 段で届くので、間の立下りで
+    // 受けた need を使う（xcache.v の miss_h）
     reg m_miss_d = 1'b0, s_miss_d = 1'b0, c_miss_d = 1'b0;
     always @(posedge clk) begin
         stop_d <= !go;
-        m_miss_d <= m_miss && st == E_IDLE;
+        m_miss_d <= m_miss_h && st == E_IDLE;
         s_miss_d <= s_miss && st == E_IDLE;
-        c_miss_d <= c_miss && st == E_IDLE;
+        c_miss_d <= c_miss_h && st == E_IDLE;
         if (stop_d) n_stop <= n_stop + 32'd1;
         if (st == E_RD1) pf_q <= pf_go;
         case (st)

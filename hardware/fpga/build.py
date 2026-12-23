@@ -758,6 +758,25 @@ def gowin_report(out):
     return use, fmax
 
 
+def gowin_hold(out):
+    """Gowin の時間の報告から、保持の足りない道を (出す側の時計, 受ける側の時計) ごとに {組: [余裕 ns, 出す所, 受ける所]} で
+    返す（余裕の小さい順。報告に出る本数は .sdc の report_timing -hold の数まで）。周波数の表には出ない。"""
+    p = os.path.join(os.path.dirname(out), "gowin", "impl", "pnr", os.path.basename(out) + "_tr_content.html")
+    if not os.path.isfile(p):
+        return {}
+    with open(p, encoding="utf-8", errors="replace") as f:
+        rows = [[re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", r, re.S)]
+                for r in re.findall(r"<tr[^>]*>(.*?)</tr>", f.read(), re.S)]
+    heads = [i for i, r in enumerate(rows) if r[:2] == ["Path Number", "Path Slack"]]
+    found = {}
+    for r in rows[heads[1] + 1:] if len(heads) > 1 else []:      # 表は setup、hold、recovery、removal の順
+        if len(r) != len(rows[heads[1]]) or not r[0].isdigit():
+            break
+        if float(r[1]) < 0:
+            found.setdefault((r[4].split(":")[0], r[5].split(":")[0]), []).append([float(r[1]), r[2], r[3]])
+    return found
+
+
 def report(out):
     """配置配線の報告から、使った量と、クロックごとの最高の周波数を返す。"""
     p = out + "-report.json"
@@ -802,6 +821,8 @@ def main(argv=None):
         print(fs)
         print("使った量：" + "、".join(f"{k} {v}" for k, v in use.items()))
         print("最高の周波数（MHz）：" + "、".join(f"{k} {v}" for k, v in fmax.items()))
+        for (ck, to), v in gowin_hold(out).items():
+            print(f"保持の足りない道：{ck} → {to} が {len(v)} 本（最悪 {v[0][0]} ns、{v[0][1]} → {v[0][2]}）")
         want = DESIGNS[a.design].get("freq")
         by = DESIGNS[a.design].get("freq_by", {})     # クロックの名前に含む文字列ごとの目標
 

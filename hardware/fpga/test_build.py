@@ -127,6 +127,21 @@ class Gowin(unittest.TestCase):
             self.assertIn('"ddr_dq[31]"', text)
             self.assertIsNone(build.join_files([None, None], dst))
 
+    def test_gowin_hold_lists_only_negative_hold_paths(self):
+        head = "<tr><th>Path Number</th><th>Path Slack</th><th>From Node</th><th>To Node</th><th>From Clock</th><th>To Clock</th></tr>"
+
+        def row(n, slack, a, b):
+            return f"<tr><td>{n}</td><td>{slack}</td><td>x/Q</td><td>y{n}/D</td><td>{a}:[R]</td><td>{b}:[R]</td></tr>"
+        with tempfile.TemporaryDirectory() as d:
+            pnr = os.path.join(d, "gowin", "impl", "pnr")
+            os.makedirs(pnr)
+            with open(os.path.join(pnr, "t_tr_content.html"), "w", encoding="utf-8") as f:
+                f.write(head + row(1, -0.5, "a", "b") + head + row(1, -0.2, "u", "s") + row(2, -0.1, "u", "s")
+                        + row(3, 0.1, "u", "s") + head + row(1, -9, "c", "d"))
+            self.assertEqual(build.gowin_hold(os.path.join(d, "t")),
+                             {("u", "s"): [[-0.2, "x/Q", "y1/D"], [-0.1, "x/Q", "y2/D"]]})
+            self.assertEqual(build.gowin_hold(os.path.join(d, "none")), {})
+
     def test_gowin_ip_copies_sources_and_stages_config(self):
         ip = dict(build.DDR3_IP)
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as src:

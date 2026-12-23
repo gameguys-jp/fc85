@@ -192,7 +192,9 @@ module fc85_twin #(
     // ------------------------------------------------------------ 状態の行
     reg send = 1'b0, fe_d = 1'b0, talk = 1'b0;
     reg [24:0] quiet = 0;            // フレームが来ないときも 0.5 秒ごとに送る
-    wire fe = frame_end[0] && !fe_d;
+    reg fe_h = 1'b0;                 // 間の立下りで受けたもの（xwave.v の h_* と同じ理由）
+    always @(negedge sysf) fe_h <= frame_end[0];
+    wire fe = fe_h && !fe_d;
     wire rxv, st_tx;
     wire [7:0] rxb;
     wire ask = rxv && rxb != "p";
@@ -200,7 +202,7 @@ module fc85_twin #(
     assign uart_tx = st_tx && dbg_tx;
     uart_rx #(.DIV(417)) urx (.clk(sysf), .rx(uart_rx), .data(rxb), .valid(rxv));
     always @(posedge sysf) begin
-        fe_d <= frame_end[0];
+        fe_d <= fe_h;
         if (ask) talk <= ~talk;
         send <= talk && (fe || quiet == 25'd24_000_000);
         quiet <= (fe || quiet == 25'd24_000_000) ? 25'd0 : quiet + 25'd1;

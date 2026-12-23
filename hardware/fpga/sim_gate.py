@@ -11,7 +11,7 @@
 
 回路表は bit ごとに平らにして、LUT・FF・桁上がりを Verilog の式に戻す。暗号化された IP（DDR3 と PCI Express）は、
 sim/ddr3_model.v と sim/pcie_host.sv に替える。HDMI の側（画素の時計で動く所）は止めておく。掛け算の部品
-（MULTALU27X18）は、環境変数 GOWIN_HOME の道具に付く模型（IDE/simlib）を使う。道具は sim.py と同じ。
+（MULTALU27X18・MULT12X12）は、環境変数 GOWIN_HOME の道具に付く模型（IDE/simlib）を使う。道具は sim.py と同じ。
 """
 import argparse
 import collections
@@ -29,6 +29,7 @@ TOP = "fc85_twin_pcie_138k"
 STUBS = {"DDR3_Memory_Interface_Top": "ddr", "SerDes_Top": "pcie"}
 TOKEN = re.compile(r"\\\S+|[A-Za-z_][\w$]*|\d+'[sS]?[bBhHdD][0-9a-fA-FxXzZ_]+|\d+|\"[^\"]*\"|[()\[\]{}.,;:=#]")
 C0, C1 = 0, 1       # 定数の線の番号
+MULTS = {"MULTALU27X18": 48, "MULT12X12": 24}     # 掛け算の部品と、出力の幅
 
 
 class Module:
@@ -544,8 +545,8 @@ def emit(flat, out, flip=None):
             pend.append((u, "RAM16", p, dp, wd))
         elif typ == "DCE":
             pend.append((u, typ, p))
-        elif typ == "MULTALU27X18":
-            bind(p["DOUT"], u + "_d", 48)
+        elif typ in MULTS:
+            bind(p["DOUT"], u + "_d", MULTS[typ])
             if "SOA" in p:
                 bind(p["SOA"], u + "_s", 27)
             pend.append((u, typ, p, q))
@@ -603,9 +604,12 @@ def emit(flat, out, flip=None):
                     outs(k, "ddr_pass")
                 else:
                     outs(k, w)
-            wide = ports["wr_data"][1][0] > 15
+            # 書く値：合成が選び（xm_ddr3.v の wr_data の式）を IP の中に移すと、口は h_h・hp_d・h_d になる
+            wide = "wr_data" in ports and ports["wr_data"][1][0] > 15
 
-            def words(full, wide=wide):
+            def words(full, wide=wide, split="wr_data" not in ports):
+                if split:
+                    return f"({full('h_h', 1)} ? {full('hp_d', 256)} : {{16{full('h_d', 16)}}})"
                 return full("wr_data", 256) if wide else "{16" + full("wr_data", 16) + "}"
 
             stub_text.append(lambda full=full, words=words: (
@@ -691,11 +695,12 @@ def emit(flat, out, flip=None):
             text.insert(3, f"wire n{g};")
             name[g] = f"n{g}"
             text.append(f"DCE {u} (.CLKIN({pin('CLKIN')}), .CE({pin('CE')}), .CLKOUT(n{g}));")
-        elif typ == "MULTALU27X18":
+        elif typ in MULTS:
             q = x[3]
             ps = ", ".join(f".{k}({v})" for k, v in q.items())
             io = ", ".join(f".{k}({cat(v)})" for k, v in p.items() if k not in ("DOUT", "SOA", "CASO"))
-            text.append(f"MULTALU27X18 #({ps}) {u} ({io}, .DOUT({u}_d), .CASO(), .SOA({u + '_s' if 'SOA' in p else ''}));")
+            more = f", .CASO(), .SOA({u + '_s' if 'SOA' in p else ''})" if typ == "MULTALU27X18" else ""
+            text.append(f"{typ} #({ps}) {u} ({io}, .DOUT({u}_d){more});")
         else:
             q, wd, depth, sh, f, wm = x[3:]
 
@@ -747,11 +752,12 @@ def multalu(out):
     """Gowin の道具に付く掛け算の部品の模型を写す（リポジトリには入れない）。"""
     lib = os.path.join(build.gowin_home(), "IDE", "simlib", "gw5a", "prim_sim.v")
     with open(lib, encoding="utf-8", errors="replace") as f:
-        m = re.search(r"^module MULTALU27X18\b.*?^endmodule", f.read(), re.S | re.M)
-    if not m:
-        raise build.BuildError(f"{lib} に MULTALU27X18 がない")
+        t = f.read()
+    found = [re.search(rf"^module {n}\b.*?^endmodule", t, re.S | re.M) for n in MULTS]
+    if not all(found):
+        raise build.BuildError(f"{lib} に {'・'.join(n for n, m in zip(MULTS, found) if not m)} がない")
     with open(os.path.join(out, "multalu.v"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("`timescale 1ns/1ps\n" + m.group(0).replace("GSR.GSRO", "1'b1") + "\n")
+        f.write("`timescale 1ns/1ps\n" + "\n".join(m.group(0).replace("GSR.GSRO", "1'b1") for m in found) + "\n")
 
 
 def main(argv=None):

@@ -40,6 +40,25 @@ module xwave (
     input  wire [255:0] r_d,
     output wire         r_r
 );
+    // ------------------------------------------------------------ 1 台の側の値を、間の立下りで受けたもの
+    // 1 台の時計（uclk）と clk は届く時刻が 0.4 ns ほど違い、間の論理が 1 段以下の道は保持が足りない（合成と配置の後の
+    // 報告で −0.12 ns）。短い道は、間の立下りで受けた値を使う（値と周期は同じで、保持の余裕が半周期。fc85_unit.v の
+    // DAC と同じ形）。論理の深い道（act_p・stop など）は元の値のまま
+    reg        h_v = 1'b0, h_act = 1'b0, h_pwe = 1'b0;
+    reg [4:0]  h_osc = 5'd0;
+    reg [10:0] h_line = 11'd0;
+    reg [3:0]  h_word = 4'd0;
+    reg [15:1] h_p = 15'd0;
+    always @(negedge clk) begin
+        h_v <= w_v;
+        h_act <= w_v || n_v;
+        h_osc <= w_osc;
+        h_line <= w_v ? w_adr[15:5] : n_adr[15:5];
+        h_word <= w_adr[4:1];
+        h_pwe <= p_we;
+        h_p <= p_adr[15:1];
+    end
+
     // ------------------------------------------------------------ 行の札（0〜31 オシレータ、32 P2A の読出し）
     reg [10:0] tag [0:32] /* synthesis syn_ramstyle = "registers" */;
     reg [32:0] val = 33'd0;             // 中身がある
@@ -99,7 +118,7 @@ module xwave (
     // ------------------------------------------------------------ 中身
     reg [15:0] mem [0:1023] /* synthesis syn_ramstyle = "block_ram" */;
     reg [15:0] mq = 16'd0;
-    wire [9:0] ra = w_v ? {1'b0, w_osc, w_adr[4:1]} : {6'd32, p_adr[4:1]};
+    wire [9:0] ra = h_v ? {1'b0, h_osc, h_word} : {6'd32, h_p[4:1]};
     wire       fill = r_v && f_act;
     always @(posedge clk) begin
         if (fill) mem[{f_e, k}] <= r_d[16 * k +: 16];
@@ -111,21 +130,21 @@ module xwave (
     wire       stale = f_stale || hit[f_e] || (act && {1'b0, r_e} == f_e) || (act_p && f_e == 6'd32);
 
     always @(posedge clk) begin
-        r_act <= w_v || n_v;
-        r_w <= w_v;
-        r_e <= w_osc;
-        r_tag <= tag[w_osc];
-        r_val <= val[w_osc];
-        r_busy <= want[w_osc] || (f_act && f_e == {1'b0, w_osc});
-        r_line <= w_v ? w_adr[15:5] : n_adr[15:5];
+        r_act <= h_act;
+        r_w <= h_v;
+        r_e <= h_osc;
+        r_tag <= tag[h_osc];
+        r_val <= val[h_osc];
+        r_busy <= want[h_osc] || (f_act && f_e == {1'b0, h_osc});
+        r_line <= h_line;
         acted <= act;
         ok <= r_act && r_w && r_val && same;
         p_ok <= p_rd && p_same && val[32];
-        s_v <= p_we;
-        s_line <= p_adr[15:5];
+        s_v <= h_pwe;
+        s_line <= h_p[15:5];
 
         pk_v <= want != 33'd0 && !f_act;
-        pk_e <= (w_v && want[w_osc]) ? {1'b0, w_osc} : want[32] ? 6'd32 : enc;
+        pk_e <= (h_v && want[h_osc]) ? {1'b0, h_osc} : want[32] ? 6'd32 : enc;
 
         if (c_r) c_v <= 1'b0;
         if (issue_w) begin
@@ -158,7 +177,7 @@ module xwave (
             want[r_e] <= 1'b1;
         end
         if (act_p) begin
-            tag[32] <= p_adr[15:5];
+            tag[32] <= h_p[15:5];
             val[32] <= 1'b0;
             want[32] <= 1'b1;
         end

@@ -32,6 +32,7 @@ module xcache #(
     input  wire [15:0]   wd,
     output wire [15:0]   q,
     output wire          miss,
+    output wire          miss_h,        // miss と同じ値。need を間の立下りで受けてあるので、clk の register で直に受けてよい
     // 入れる側（xmem.v）
     input  wire          f_sel,         // f_line を引く（miss は意味を持たない）
     input  wire [AW-5:0] f_line,        // 調べる・入れる行
@@ -68,6 +69,8 @@ module xcache #(
     wire h0 = t0[TW] && t0[TW-1:0] == tg;
     wire h1 = t1[TW] && t1[TW-1:0] == tg;
     assign miss = need && !(h0 || h1);
+    reg need_h = 1'b0;                      // 間の立下りで受けた need（値は同じ）
+    assign miss_h = need_h && !(h0 || h1);
     assign f_have = h0 || h1;
     assign f_way = !t0[TW] ? 1'b0 : !t1[TW] ? 1'b1 : !lru[set];
     assign d_tags = {t0, t1};
@@ -83,7 +86,8 @@ module xcache #(
         if (f_tag_we ? !f_wway : sweep) tag0[wa] <= {f_tag_we, ft};
         if (f_tag_we ? f_wway : sweep) tag1[wa] <= {f_tag_we, ft};
     end
-    // LRU：1 台の縁（uclk）で使った組を取り、その次の clk の縁で書く（go_d：直前の clk の縁が 1 台の縁だった）
+    // LRU：1 台の縁（uclk）で使った組を取り、その次の clk の縁で書く（go_d：直前の clk の縁が 1 台の縁だった）。
+    // 間の立下りで受けてから使う（uclk と clk の届く時刻の差で、短い道の保持が足りない。xwave.v の h_*）
     reg lu_v = 1'b0, lu_w = 1'b0, go_d = 1'b0;
     reg [SW-1:0] lu_s = 0;
     always @(posedge uclk) begin
@@ -91,9 +95,17 @@ module xcache #(
         lu_s <= adr[SW+3:4];
         lu_w <= h1;
     end
+    reg lh_v = 1'b0, lh_w = 1'b0;
+    reg [SW-1:0] lh_s = 0;
+    always @(negedge clk) begin
+        lh_v <= lu_v;
+        lh_s <= lu_s;
+        lh_w <= lu_w;
+        need_h <= need;
+    end
     always @(posedge clk) begin
         go_d <= go;
-        if (f_tag_we || (go_d && lu_v)) lru[f_tag_we ? fs : lu_s] <= f_tag_we ? f_wway : lu_w;
+        if (f_tag_we || (go_d && lh_v)) lru[f_tag_we ? fs : lh_s] <= f_tag_we ? f_wway : lh_w;
     end
 
     // 語：組ごと、byte ごとの RAM。口 A は 1 台（uclk の縁で読み書き）、口 B は入れる側（clk。書くだけ）。口 A は
