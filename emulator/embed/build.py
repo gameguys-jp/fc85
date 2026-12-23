@@ -186,24 +186,28 @@ def find_wasm_opt(path=None):
 
 
 def copy_samples(dst_dir=BUILD, samples=SAMPLES):
-    """組んであるサンプルのカートリッジ（samples/<名前>/build/<名前>.bin で、見出しのあるもの）を
-    dst_dir/carts/ に写し、頁が読む一覧 dst_dir/carts.json（名前・ファイル・見出しの題。題の順）を書く。
+    """組んであるサンプルのカートリッジ（samples/<名前>/build/<名前>.bin で、見出しのあるもの。それがなく、
+    2 つ以上で 1 組のサンプルなら <名前>-*.bin の全部）を dst_dir/carts/ に写し、頁が読む一覧
+    dst_dir/carts.json（名前・サンプルのフォルダ・ファイル・見出しの題。題の順）を書く。
     写した数を返す。組んでいないサンプルは載せない。"""
     carts = []
     out = os.path.join(dst_dir, "carts")
     names = sorted(os.listdir(samples)) if os.path.isdir(samples) else []
-    for name in names:
-        src = os.path.join(samples, name, "build", name + ".bin")
-        if not os.path.isfile(src):
-            continue
-        with open(src, "rb") as f:
-            head = f.read(32)
-        if len(head) < 32 or head[:4] != CART_MAGIC:
-            continue
-        os.makedirs(out, exist_ok=True)
-        shutil.copyfile(src, os.path.join(out, name + ".bin"))
-        title = head[16:32].decode("ascii", "replace").strip()
-        carts.append({"name": name, "file": f"carts/{name}.bin", "title": title})
+    for sample in names:
+        built = os.path.join(samples, sample, "build")
+        files = sorted(os.listdir(built)) if os.path.isdir(built) else []
+        found = [f for f in files if f == sample + ".bin"]
+        found = found or [f for f in files if f.startswith(sample + "-") and f.endswith(".bin")]
+        for file in found:
+            src = os.path.join(built, file)
+            with open(src, "rb") as f:
+                head = f.read(32)
+            if len(head) < 32 or head[:4] != CART_MAGIC:
+                continue
+            os.makedirs(out, exist_ok=True)
+            shutil.copyfile(src, os.path.join(out, file))
+            title = head[16:32].decode("ascii", "replace").strip()
+            carts.append({"name": file[:-4], "sample": sample, "file": f"carts/{file}", "title": title})
     carts.sort(key=lambda c: (c["title"], c["name"]))
     os.makedirs(dst_dir, exist_ok=True)
     with open(os.path.join(dst_dir, "carts.json"), "w", encoding="utf-8", newline="\n") as f:
@@ -319,7 +323,7 @@ def make_site(dst, build_dir=BUILD, samples=SAMPLES):
     with open(os.path.join(build_dir, "carts.json"), encoding="utf-8") as f:
         carts = json.load(f)
     want = sorted(n for n in os.listdir(samples) if os.path.isfile(os.path.join(samples, n, "build.py")))
-    absent = sorted(set(want) - {c["name"] for c in carts})
+    absent = sorted(set(want) - {c["sample"] for c in carts})
     if absent:
         raise BuildError("組んでいないサンプル：" + ", ".join(absent) + "（C のサンプルは 68000 の GCC が要る）")
     if os.path.exists(dst):

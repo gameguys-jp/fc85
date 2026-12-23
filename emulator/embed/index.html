@@ -310,7 +310,7 @@ async function listSamples() {
     const o = document.createElement("option");
     o.value = c.file;
     o.textContent = `${c.title}（${c.name}）`;
-    o.dataset.name = c.name;
+    o.dataset.sample = c.sample;
     if (params.get("sample") === c.name) o.selected = true;
     $("sample").append(o);
   }
@@ -318,7 +318,7 @@ async function listSamples() {
 }
 /** 選んだサンプルの README（GitHub）へのリンク。 */
 function showSampleDoc() {
-  const name = $("sample").selectedOptions[0]?.dataset.name;
+  const name = $("sample").selectedOptions[0]?.dataset.sample;
   $("sampleDoc").hidden = !name;
   if (name) $("sampleDoc").href = `${REPO}/blob/master/sdk/samples/${name}/README.md`;
 }

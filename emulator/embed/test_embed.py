@@ -315,14 +315,20 @@ class EmbedTest(unittest.TestCase):
         put("alpha", "alpha.bin", cart("SAMPLE 2"))
         put("data", "data.bin", b"\x00" * 64)            # 見出しがない
         put("other", "sfx.bin", cart("SAMPLE 3"))         # 名前と違うファイル
+        put("alpha", "alpha-x.bin", cart("SAMPLE 4"))     # <名前>.bin があれば、ほかは載せない
+        put("pair", "pair-a.bin", cart("SAMPLE 5"))       # 2 つで 1 組
+        put("pair", "pair-b.bin", cart("SAMPLE 5"))
         os.makedirs(os.path.join(samples, "unbuilt"))
-        self.assertEqual(build.copy_samples(out, samples), 2)
+        self.assertEqual(build.copy_samples(out, samples), 4)
         with open(os.path.join(out, "carts.json"), encoding="utf-8") as f:
             listed = json.load(f)
-        self.assertEqual(listed, [{"name": "zeta", "file": "carts/zeta.bin", "title": "SAMPLE 1"},
-                                  {"name": "alpha", "file": "carts/alpha.bin", "title": "SAMPLE 2"}])
+        self.assertEqual(listed, [
+            {"name": "zeta", "sample": "zeta", "file": "carts/zeta.bin", "title": "SAMPLE 1"},
+            {"name": "alpha", "sample": "alpha", "file": "carts/alpha.bin", "title": "SAMPLE 2"},
+            {"name": "pair-a", "sample": "pair", "file": "carts/pair-a.bin", "title": "SAMPLE 5"},
+            {"name": "pair-b", "sample": "pair", "file": "carts/pair-b.bin", "title": "SAMPLE 5"}])
         self.assertEqual(read(os.path.join(out, "carts", "alpha.bin")), cart("SAMPLE 2"))
-        self.assertEqual(sorted(os.listdir(os.path.join(out, "carts"))), ["alpha.bin", "zeta.bin"])
+        self.assertEqual(sorted(os.listdir(os.path.join(out, "carts"))), ["alpha.bin", "pair-a.bin", "pair-b.bin", "zeta.bin"])
         shutil.rmtree(samples)
         shutil.rmtree(out)
 
@@ -415,6 +421,14 @@ class SiteTest(unittest.TestCase):
         self.assertIn("\nserde ", lic)
         self.assertIn("Apache License", lic)
         self.assertNotIn("fc85-core", lic, "自分のクレートは載せない")
+
+    def test_every_sample_in_the_repository_can_be_listed(self):
+        """組んだ像の名前が、一覧に載る形（<名前>.bin か <名前>-*.bin）になっている。手元で組んだ分だけを見る。"""
+        for p in pathlib.Path(build.SAMPLES).glob("*/build.py"):
+            carts = [f for f in p.parent.glob("build/*.bin") if f.read_bytes()[:4] == build.CART_MAGIC]
+            if carts:
+                name = p.parent.name
+                self.assertTrue([f for f in carts if f.stem == name or f.stem.startswith(name + "-")], name)
 
     def test_an_unbuilt_sample_stops_the_site(self):
         out, samples = self.fake_build(["alpha"], unbuilt=["gamma"])
