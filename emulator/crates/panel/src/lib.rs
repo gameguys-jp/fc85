@@ -4,16 +4,16 @@
 //!
 //! - 板の中の回路で効くもの（DOC と MSM5205 のクロック、DOC のバス・チャネル・SIG の線、MSM5205 の線、文字 ROM の
 //!   線、`fifo dsp_in empty`）は、板の register の値（`Panel::regs`。hardware/fpga/common/bend_regs.v）にする。
-//! - 絵の線（`vdata`・`rgb`）と、テレビに行く信号（`clock video`・`clock sc`・`csync`）は、板から届いた画素に掛ける
+//! - 絵の線（`vdata`・`rgb`・`amix`）と、テレビに行く信号（`clock video`・`clock sc`・`csync`）は、板から届いた画素に掛ける
 //!   （`Panel::picture`。テレビの模型は `fc85_board::tv`）。`clock video` を変えても、板の中の ACRTC の速さは変わらない
 //!   （エミュレータでは、描画とフレームの速さも変わる）。
 //!
 //! どちらでもできないものは断る（`cannot`）。C から使う口は `ffi`（hardware/fpga/pcie_win の DLL に組み込む）。
 
-use fc85_board::analog::SigWiring;
+use fc85_board::analog::{LINE_FULL_SCALE, OUT_LOG_LEN, OutLog, SigWiring, TICK, TICKS_PER_SAMPLE};
 use fc85_board::bend::{Bends, Clocks, FifoPins, Mode, Pin, SyncStages, Wire};
 use fc85_board::dram::DramEnv;
-use fc85_board::tv::{Signal, Tv};
+use fc85_board::tv::{RgbMix, Signal, Tv};
 use fc85_board::video::{RASTER_H, RASTER_W, VideoBend};
 use fc85_core::time::{PERIOD_21M, Time, UNITS_PER_SECOND};
 use serde_json::{Value, json};
@@ -35,6 +35,8 @@ pub const LINE_BYTES: usize = 256;
 const DOC_HALF: (Time, Time) = (5040, (1 << 24) - 1);
 /// MSM5205 の発振の周期の範囲。
 const ADPCM: (Time, Time) = (5040, (1 << 20) - 1);
+/// `picture` が使う音の標本の数の上限（音の記録に入る分。2 フレームより長い）。
+pub const SOUND: usize = OUT_LOG_LEN / TICKS_PER_SAMPLE as usize - 2;
 /// DOC のクロックの上限（Hz）。
 const DOC_MAX_HZ: u32 = 12_000_000;
 
@@ -90,7 +92,6 @@ fn cannot(b: &Bends) -> Option<&'static str> {
         (!b.acrtc_db.is_normal(), "acrtcbus"),
         (!b.dac.is_normal(), "dac"),
         (b.fb.is_some(), "fb"),
-        (b.amix != [0; 3], "amix"),
         (b.vmix != 0, "vmix"),
         (b.vco.sc != 0 || b.vco.video != 0, "vco"),
     ]
@@ -205,12 +206,14 @@ impl Panel {
             || (self.lines.is_none()
                 && self.shown.clocks.video.is_none()
                 && self.shown.clocks.sc.is_none()
+                && self.shown.amix == [0; 3]
                 && self.shown.csync == Default::default())
     }
 
     /// 板の絵の記録 `raw`（`LINE_BYTES`×`PIC_H`）に、時刻 `t`（秒なら `rate`＝1）の設定を掛けた、テレビの絵
-    /// （`RASTER_W`×`RASTER_H`、0RGB）。
-    pub fn picture(&mut self, raw: &[u8], t: f64, rate: f64) -> &[u32] {
+    /// （`RASTER_W`×`RASTER_H`、0RGB）。`sound` は、板の音の L（48 kHz）で、最後が絵の下の端のライン（191）の
+    /// 終わりの時刻（`amix` だけが使う。`SOUND` より前は見ない）。
+    pub fn picture(&mut self, raw: &[u8], t: f64, rate: f64, sound: &[i16]) -> &[u32] {
         self.advance(t);
         self.frame.clear();
         self.frame.resize(RASTER_W * RASTER_H, 0);
@@ -256,6 +259,31 @@ impl Panel {
             }
             self.frame_at += ((now - self.frame_at) / len).floor() * len;
         }
+        let gains = b.amix.map(|g| f64::from(g) / 1000.0);
+        let mixed = on && gains != [0.0; 3] && !sound.is_empty();
+        let mut log = OutLog::new();
+        let mut line_t = Vec::new();
+        if mixed {
+            // 音を 192 kHz の刻みの記録にし（間は直線）、終わりから数えてラインの始まりを置く
+            let s = &sound[sound.len().saturating_sub(SOUND)..];
+            let n = Time::from(TICKS_PER_SAMPLE);
+            let volt = |v: i16| f64::from(v) * LINE_FULL_SCALE / 32768.0;
+            let mut v0 = volt(s[0]);
+            for (k, &v) in s.iter().enumerate() {
+                let v1 = volt(v);
+                for j in 1..=n {
+                    log.put(k as Time * n + j, v0 + (v1 - v0) * j as f64 / n as f64);
+                }
+                v0 = v1;
+            }
+            let end = s.len() as Time * n * TICK;
+            let line = RASTER_W as Time * 4 * p21;
+            line_t.extend(
+                (0..RASTER_H).map(|r| {
+                    (end + r as Time * line).saturating_sub((PIC_Y + PIC_H) as Time * line)
+                }),
+            );
+        }
         let sig = Signal {
             frame: &self.frame,
             running: true,
@@ -269,6 +297,7 @@ impl Panel {
             pins: if on { b.csync } else { Default::default() },
             now: now.max(0.0) as Time,
             frame_at: self.frame_at.max(0.0) as Time,
+            mix: mixed.then(|| RgbMix::from_log(gains, &line_t, &log, p21, HSYNC_DOTS)),
         };
         Tv::default().picture_of(&sig, &mut self.out);
         &self.out
@@ -299,5 +328,5 @@ impl Panel {
     }
 }
 
-/// HSYNC の幅（ドット。BIOS の設定。テレビの模型では、音で動かす色だけが使う）。
+/// HSYNC の幅（ドット。BIOS の設定。テレビの模型では、混ぜた音のクランプの時刻に使う）。
 const HSYNC_DOTS: u16 = 25;

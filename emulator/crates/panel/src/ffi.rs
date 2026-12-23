@@ -71,13 +71,16 @@ pub unsafe extern "C" fn panel_free_string(s: *mut c_char) {
 /// 時刻 t の絵（342×262、0RGB）を out に書く。板の絵のままでよければ何も書かず 0 を返す。
 ///
 /// # Safety
-/// p は生きている `panel_new` の答え。raw は 192 ラインの記録（256 byte ずつ）、out は 342×262 語。
+/// p は生きている `panel_new` の答え。raw は 192 ラインの記録（256 byte ずつ）、sound は n 個（n が 0 なら NULL でよい）、
+/// out は 342×262 語。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn panel_picture(
     p: *mut Panel,
     raw: *const u8,
     t: f64,
     rate: f64,
+    sound: *const i16,
+    n: usize,
     out: *mut u32,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
@@ -86,7 +89,13 @@ pub unsafe extern "C" fn panel_picture(
         if p.plain(t) {
             return 0;
         }
-        let pic = p.picture(raw, t, rate);
+        let sound = if n == 0 || sound.is_null() {
+            &[]
+        } else {
+            // SAFETY: 上の約束
+            unsafe { std::slice::from_raw_parts(sound, n) }
+        };
+        let pic = p.picture(raw, t, rate, sound);
         // SAFETY: 上の約束
         unsafe { std::ptr::copy_nonoverlapping(pic.as_ptr(), out, RASTER_W * RASTER_H) };
         1

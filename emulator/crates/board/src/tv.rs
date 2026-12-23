@@ -105,6 +105,8 @@ pub struct Signal<'a> {
     /// 今と、今のフレームの始まり。
     pub now: Time,
     pub frame_at: Time,
+    /// RGB の入力に混ぜる音（`amix`）。
+    pub mix: Option<RgbMix<'a>>,
 }
 
 impl<'a> Signal<'a> {
@@ -125,6 +127,7 @@ impl<'a> Signal<'a> {
             pins: sys.csync_pins(),
             now: sys.now(),
             frame_at: a.video.frame_at,
+            mix: RgbMix::new(sys),
         }
     }
 }
@@ -224,7 +227,7 @@ const PCP_DOTS: Time = 10;
 /// BA7230LS の AR・AG・AB に足す。BA7230LS は Y・R−Y・B−Y をラインごとに PCP でクランプするので（行列は
 /// 線形なので RGB で数えても同じ）、残るのはクランプの時刻からの変化だけになる：画素の時刻の電圧から、その
 /// ラインのクランプの時刻の電圧を引く [P]。
-struct RgbMix<'a> {
+pub struct RgbMix<'a> {
     /// R・G・B の利得を全振幅で割ったもの（1 V あたりの 0〜1 の単位）。
     gains: [f64; 3],
     line_t: &'a [Time],
@@ -239,15 +242,26 @@ impl<'a> RgbMix<'a> {
         let a = &sys.ports.acrtc;
         let line_t = a.video.line_t.as_deref()?;
         let log = sys.analog.out_log.as_deref()?;
-        let dot = 4 * a.video_period();
-        let clamp = (Time::from(a.acrtc.frame().hsync) + PCP_DOTS) * dot;
-        Some(Self {
+        let hsync = a.acrtc.frame().hsync;
+        Some(Self::from_log(gains, line_t, log, a.video_period(), hsync))
+    }
+
+    /// 利得（V/V）、ラスタごとのラインの始まりの時刻、LINE OUT の L の記録、映像系の周期、HSYNC の幅（ドット）から。
+    pub fn from_log(
+        gains: [f64; 3],
+        line_t: &'a [Time],
+        log: &'a OutLog,
+        p21: Time,
+        hsync: u16,
+    ) -> Self {
+        let dot = 4 * p21;
+        Self {
             gains: gains.map(|g| g / RGB_FULL_V),
             line_t,
             log,
             dot,
-            clamp,
-        })
+            clamp: (Time::from(hsync) + PCP_DOTS) * dot,
+        }
     }
 
     /// ラスタ r のラインの始まりの時刻と、クランプの時刻の電圧。まだ始まっていないラインは `None`。
@@ -804,18 +818,18 @@ impl Tv {
         self.draw(&Signal::new(sys), Some(sys), out);
     }
 
-    /// 信号だけから、テレビに映る絵を書く（音で動かすもの、`amix`・`vco` はない）。
+    /// 信号だけから、テレビに映る絵を書く（音で動かす発振器、`vco` はない）。
     pub fn picture_of(&self, sig: &Signal, out: &mut Vec<u32>) {
         self.draw(sig, None, out);
     }
 
-    /// `sys` があれば、音で動かすもの（`amix`・`vco`）も入れる。
+    /// `sys` があれば、音で動かす発振器（`vco`）も入れる。
     fn draw(&self, sig: &Signal, sys: Option<&System>, out: &mut Vec<u32>) {
         let st = self.status_of(sig);
         out.clear();
         out.resize(RASTER_W * RASTER_H, 0);
         let f = sig.frame;
-        let mix = sys.and_then(RgbMix::new);
+        let mix = &sig.mix;
         let vco = sys.and_then(|s| ScVco::new(s, self));
         if st.normal()
             && mix.is_none()
@@ -842,7 +856,7 @@ impl Tv {
             .unwrap_or_default();
         let color = |r: usize, d: usize| -> [f64; 3] {
             let c = rgb01(pixel(r, d));
-            match &mix {
+            match mix {
                 Some(m) if r < RASTER_H && d < RASTER_W => match clamps[r] {
                     Some(l) => add3(c, m.at(l, d)),
                     None => c,

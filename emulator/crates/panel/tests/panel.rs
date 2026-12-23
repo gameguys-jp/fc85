@@ -42,7 +42,6 @@ fn refused() {
         "dac D0=1",
         "fifo adpcm full=1",
         "fifo dsp_in full=1",
-        "amix r 0.5",
         "vmix 0.5",
         "fb doc 10000 1e-7",
         "nonsense",
@@ -110,13 +109,13 @@ fn picture_lines_wait_for_their_time() {
     p.command("factory", 3000.0).unwrap();
     assert!(p.plain(999.0));
     assert!(!p.plain(1000.0));
-    let pic = p.picture(&raw, 1000.0, RATE);
+    let pic = p.picture(&raw, 1000.0, RATE, &[]);
     assert_eq!(pic.len(), RASTER_W * RASTER_H);
     assert_eq!(pic[0], 0);
     // R3 が 1：赤の上の bit が立つ
     assert_eq!(pic[AT..AT + 4], [0x880000, 0x991111, 0xAA2222, 0xBB3333]);
     // 語の D0・D1 は左の画素の番号の下の 2 bit
-    let pic = p.picture(&raw, 2000.0, RATE);
+    let pic = p.picture(&raw, 2000.0, RATE, &[]);
     assert_eq!(pic[AT..AT + 4], [0x880000, 0x991111, 0xAA2222, 0xBB3333]);
     assert_eq!(
         pic[AT + 4..AT + 8],
@@ -126,7 +125,7 @@ fn picture_lines_wait_for_their_time() {
     for l in other.chunks_exact_mut(LINE_BYTES) {
         l[0] = 0x21; // 左の画素が 1 → 2
     }
-    assert_eq!(p.picture(&other, 2000.0, RATE)[AT], 0xAA2222);
+    assert_eq!(p.picture(&other, 2000.0, RATE, &[])[AT], 0xAA2222);
     assert!(p.plain(3000.0));
 }
 
@@ -137,15 +136,15 @@ fn television() {
     let mut p = Panel::new();
     p.command("mode bend", 0.0).unwrap();
     p.command("rgb R0=R1,R1=R0", 0.0).unwrap();
-    let still = p.picture(&raw, 1.0, RATE).to_vec();
+    let still = p.picture(&raw, 1.0, RATE, &[]).to_vec();
     p.command("rgb normal", 2.0).unwrap();
     p.command("clock video 21000000", 2.0).unwrap();
-    let moved = p.picture(&raw, 4800.0, RATE).to_vec();
+    let moved = p.picture(&raw, 4800.0, RATE, &[]).to_vec();
     assert_ne!(still[AT..AT + 256], moved[AT..AT + 256]);
     assert!(moved.iter().any(|v| *v != 0));
     p.command("clock video 30000000", 5000.0).unwrap();
-    let a = p.picture(&raw, 6000.0, RATE).to_vec();
-    let b = p.picture(&raw, 6400.0, RATE).to_vec();
+    let a = p.picture(&raw, 6000.0, RATE, &[]).to_vec();
+    let b = p.picture(&raw, 6400.0, RATE, &[]).to_vec();
     assert_ne!(a, b);
     p.command("clock video off", 7000.0).unwrap();
     p.command("csync vsync=1", 7000.0).unwrap();
@@ -167,4 +166,41 @@ fn nobody_looks() {
     p.command("rgb R3=1", 6000.0).unwrap();
     assert!(p.plain(5999.0));
     assert!(!p.plain(6000.0));
+}
+
+/// `amix`：音が、混ぜた色の、ラインごとの明るさの帯になる。音がなければ元の絵のまま。
+#[test]
+fn sound_in_the_picture() {
+    let raw = stripes();
+    let mut p = Panel::new();
+    p.command("mode bend", 0.0).unwrap();
+    p.command("amix r=0.5", 0.0).unwrap();
+    assert!(!p.plain(1.0));
+    let quiet = p.picture(&raw, 1.0, RATE, &[0; 1024]).to_vec();
+    let none = p.picture(&raw, 1.0, RATE, &[]).to_vec();
+    assert_eq!(quiet, none);
+    assert_eq!(quiet[AT..AT + 3], [0x000000, 0x111111, 0x222222]);
+    // 300 Hz、±0.5 V
+    let tone: Vec<i16> = (0..1024)
+        .map(|k| (8192.0 * (f64::from(k) * 300.0 * std::f64::consts::TAU / RATE).sin()) as i16)
+        .collect();
+    let loud = p.picture(&raw, 1.0, RATE, &tone).to_vec();
+    let at = |y: usize, x: usize| (43 + y) * RASTER_W + 64 + x;
+    let mut turns = 0;
+    let mut last = 0;
+    for y in 0..PIC_H {
+        // 中ほどの明るさの画素（番号 8）
+        let (q, l) = (quiet[at(y, 136)], loud[at(y, 136)]);
+        assert_eq!(q & 0xFFFF, l & 0xFFFF, "ライン {y} の緑と青");
+        let d = (l >> 16) as i32 - (q >> 16) as i32;
+        assert!(d.abs() < 100);
+        if d.signum() != 0 && d.signum() != last {
+            turns += 1;
+            last = d.signum();
+        }
+    }
+    // 192 ライン（12.2 ms）に 300 Hz の 3.7 周期：ラインの頭からの差の符号が 7〜8 回変わる
+    assert!((6..=9).contains(&turns), "{turns}");
+    // 音が短くても落ちない（記録のない所は端の値）
+    p.picture(&raw, 1.0, RATE, &tone[..5]);
 }

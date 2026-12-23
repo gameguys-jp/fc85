@@ -846,12 +846,18 @@ int32_t fc85_screen(fc85_t *m, int32_t area, uint32_t *out, size_t out_len)
     {
         static const int px = 64, py = 43;      // where the display is in the whole raster
         BOOL bent;
-        double t;
+        double t, end;
+        SHORT left[1024];
         AcquireSRWLockExclusive(&m->plock);
         EnterCriticalSection(&m->cs);
         t = m->h;
+        end = m->pic_at[m->cur];
         LeaveCriticalSection(&m->cs);
-        bent = panel_picture(m->panel, m->pic[m->cur]->raw, t, RATE, m->tv);
+        if (end > t || end < t - IN_LEN / 2)    // not the picture of this moment (nothing has arrived for a while)
+            end = t;
+        for (ULONG k = 0; k < 1024; k++)
+            left[k] = m->in[((ULONG)(ULONGLONG)end - 1024 + k) & (IN_LEN - 1)][0];
+        bent = panel_picture(m->panel, m->pic[m->cur]->raw, t, RATE, left, 1024, m->tv);
         for (int y = 0; bent && y < h; y++)
             memcpy(out + y * w, m->tv + (y + py - y0) * PANEL_W + px - x0, (size_t)w * 4);
         ReleaseSRWLockExclusive(&m->plock);
