@@ -350,6 +350,8 @@ def emit(flat, out, flip=None):
                 tt ^= 1
             seen += 1
             luts[p["F"][0]] = (tt, [p[f"I{j}"][0] for j in range(k)])
+        elif typ == "ROM16":                               # 4 bit の番地から 1 bit（AD は上の bit から並ぶ）
+            luts[p["DO"][0]] = (num(q.get("INIT_0")), list(reversed(p["AD"])))
         elif typ == "INV":
             luts[p["O"][0]] = (1, [p["I"][0]])
         elif typ.startswith("MUX2"):
