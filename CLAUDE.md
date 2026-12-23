@@ -55,7 +55,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `docs/open-issues.md` | 課題台帳（OI-xxx） |
 | `docs/design-log.md` | 設計の経緯（LOG-xx）。ハードウェアの試行錯誤を、DR をまたいだ流れとして残す。あとで開発史などに拾うための記録で、作中の事実ではない |
 | `docs/sources.md` | 部品以外の史実（JIS 改正、キャプテンシステム、Commodore など）の出典台帳 |
-| `docs/design/` | 製品デザイン。書体（`main.md`、字形データ `glyphs-v0.1.tsv`）、筐体の外観の大枠（`enclosure.md`。構成と外寸は確定、意匠は未定。DR-038、DR-047）。ロゴ・UI・意匠の規則は未確定 |
+| `docs/design/` | 製品デザイン。ロゴ・本体の書体・内蔵の画面・正面の絵（`look.md`。DR-269、DR-270。Boot ROM の絵のデータは `py tools/design/look.py` の生成物、画面との突き合わせは `py tools/design/check_screens.py`）、文字 ROM の字形（`main.md`、字形データ `glyphs-v0.1.tsv`）、筐体の外観の大枠（`enclosure.md`。構成と外寸は確定。DR-038、DR-047） |
 | `docs/impl/` | 実装ごとの文書。`emulator.md`：構成、仕様との差、テストと判定基準。`pcb.md`：実物の基板の構想（v1 は実チップ版で最終試作機の写し。物理の模型として、作れる形まで設計して確かめる。v2 は FPGA を組み合わせた版。DR-146、DR-147） |
 
 - **台帳の行は短く**：OI への追記は 1〜2 文にとどめ、測った値や経緯は DR に書いて番号で指す。表の 1 行が長いと、検索で当たるたびに全部読まれる。
@@ -86,7 +86,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **記述ステータス**：`[D]` 原典に根拠のあるIC仕様（§14の参照番号を付ける）、`[P]` 本機独自の暫定設計値、`[O]` 代替・拡張候補、`[V]` 要検証。追記・変更する記述にも必ず付ける。
 - **年代の整合性**：1985年以前の資料を年代の根拠とし、後年の資料（1986年のES5503資料、1994年のMSM5205データブック等）はIC復元にのみ使う。後年の機能を1985年機に持ち込まない。
 - 現代部品（ADV7180／ADV7391／AD9280／CH446Q／RP2350／FPGA）は実装側の候補。1985年機の搭載ICとして書かない。
-- 作中の製品名は「ホームスタジオ メディオトロン」（HOME STUDIO MEDIOTRON。ユーザーのいったんの確定、DR-268）。fc85 はプロジェクトの記号で、フォルダやプログラムの名前は変えない。氏名・社名・筐体の意匠・ロゴ・内蔵UIは意図的に未確定にしている。勝手に確定させない。筐体は構成と最終試作機の外寸（430×310×95 mm、DR-047）を [確定] にし、ほかの寸法は見積り（[仮]）として扱う（DR-038、DR-039）。外寸は見積りが外れても変えず、基板の側で吸収する（spec/board.md §09）。色・仕上げ・ロゴなどの意匠は未確定。
+- 作中の製品名は「ホームスタジオ メディオトロン」（HOME STUDIO MEDIOTRON。ユーザーのいったんの確定、DR-268）。fc85 はプロジェクトの記号で、フォルダやプログラムの名前は変えない。社名は設定しない（出すときは文字化け。DR-269）。ロゴ・書体・内蔵の画面は `docs/design/look.md` に従い、変えるときはユーザーに確かめる。氏名と、筐体の残りの意匠は意図的に未確定にしている。勝手に確定させない。筐体は構成と最終試作機の外寸（430×310×95 mm、DR-047）を [確定] にし、ほかの寸法は見積り（[仮]）として扱う（DR-038、DR-039）。外寸は見積りが外れても変えず、基板の側で吸収する（spec/board.md §09）。仕上げと、正面のほかの面の意匠は未確定。
 - 物語では実在の人物の名前を出さず、役割で書く。物語の中の事実には `[史実]`（台帳へリンク）か `[架空]` を付け、実在の記録と矛盾させない。メーカーを Mirage の輸入元・製造元にしない。
 
 ## アーキテクチャの要点
@@ -114,7 +114,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - ファームウェアと SDK は Python 3 の標準ライブラリだけ。`py firmware/charrom/build.py`（文字 ROM）、`py firmware/boot/build.py`（Boot ROM と、BIOS の約束を試すカートリッジ `build/abitest.bin`。DR-094）。ROM のイメージ（`build/`）はリポジトリに入れない。起動の試験（`console_boot.rs`）はこれを読み、なければ飛ばす。68000 と TMS32010 のアセンブラは `sdk/m68kasm`・`sdk/dspasm`（DR-062）。
 - サンプル（`sdk/samples/`）：SAMPLE 1 `game`、2 `dsp`、3 `patches`、4 `video`、5 `bend`、6 `showcase`、7 `raster`、8 `echo`、9 `midi`、10 `sampler`、11 `dspwave`、12 `feedback`（`--video-in loop`）、13 `duet`（2 台を MIDI でつなぐ 2 つの像）。7〜11 と 13 は C で、GCC がなければ組まずに 2 を返す。組み方と動かし方は `README.md` の「動かし方」。
 - 新しい ROM は `py sdk/tools/new_rom.py <フォルダ> [--title 題] [--lang c|asm]`（ひな形 `sdk/template/`）。C の ROM（既定）は外の GCC で組む（Ubuntu・WSL なら `gcc-m68k-linux-gnu`。DR-103）。C の手引きと周辺の見出し（`acrtc.h` など）は `sdk/docs/c.md`、ROM が守ること・頼ってよいことは `sdk/docs/guarantees.md`（出典の要約で、出典が正）、BIOS の約束は `sdk/docs/bios-abi.md`（DR-057。版 2 は DR-094・DR-095。保証しないことは §11）。Python から窓口を使う道具は `sdk/tools/fc85emu.py`（DR-102）。
-- Python の試験は `py -m unittest discover -s <dir>` を、`sdk/m68kasm`・`sdk/dspasm`・`sdk/c`・`sdk/tools`・`sdk/template`・`sdk/samples/` の各サンプル・`firmware`・`tools/fabric`・`tools/hostbus`・`tools/staging`・`tools/video`・`tools/input`・`tools/bports`・`tools/dspboard`・`tools/docboard`・`tools/schematic`（KiCad のライブラリと Yosys がなければ飛ばす）・`tools/regmap`・`emulator/embed`・`tests/fabric_hdl`・`tests/hostbus_hdl`・`tests/video_hdl`・`tests/bports_hdl`・`tests/dspboard_hdl`・`tests/docboard_hdl`（シミュレータがなければ飛ばす）で（`emulator/embed` は cargo で release を組み、Node と wasm32 の target があれば WebAssembly も突き合わせる）。
+- Python の試験は `py -m unittest discover -s <dir>` を、`sdk/m68kasm`・`sdk/dspasm`・`sdk/c`・`sdk/tools`・`sdk/template`・`sdk/samples/` の各サンプル・`firmware`・`tools/fabric`・`tools/hostbus`・`tools/staging`・`tools/video`・`tools/input`・`tools/bports`・`tools/dspboard`・`tools/docboard`・`tools/schematic`（KiCad のライブラリと Yosys がなければ飛ばす）・`tools/regmap`・`tools/design`・`emulator/embed`・`tests/fabric_hdl`・`tests/hostbus_hdl`・`tests/video_hdl`・`tests/bports_hdl`・`tests/dspboard_hdl`・`tests/docboard_hdl`（シミュレータがなければ飛ばす）で（`emulator/embed` は cargo で release を組み、Node と wasm32 の target があれば WebAssembly も突き合わせる）。
 - 仮想機が停止するのは許容するが、PCアプリは停止させない。ホスト側の安全層（音声リミッタ、DC除去、表示保持）は仮想機の挙動を変えない別層にする。
 - 開発段階：0 仕様・資料 → 1 Chip sandbox → 2 Data Fabric → 3 Console → 4 AV/HCI → 5 PCB/拡張。各段階の合格条件は仕様書§12の表を参照。
 - 検証目標：正常系はビット列一致（V2）と独立実装との比較（V3）。

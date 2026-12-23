@@ -146,11 +146,17 @@ class CharRom(unittest.TestCase):
 
     def test_slot_kinds(self):
         self.assertEqual(self.rom[0x20 * 8:0x21 * 8], bytes(8))                  # 空白
-        self.assertEqual(self.rom[0x61 * 8:0x62 * 8], charrom.PLACEHOLDER)       # 'a' は未作成
+        off = charrom.kuten_offset(16, 1)                                       # 亜は未作成
+        self.assertEqual(self.rom[off:off + 8], charrom.PLACEHOLDER)
         self.assertEqual(self.rom[0x80 * 8:0x81 * 8], bytes(8))                  # 0x80 は空き枠
         off = charrom.kuten_offset(8, 1)                                        # JIS78 では空き
         self.assertEqual(self.rom[off:off + 8], bytes(8))
         self.assertEqual(self.status[off][0], "empty")
+
+    def test_all_of_jis_x_0201_is_drawn(self):
+        # 英数字・記号・半角カナの枠に、描いていない字は残っていない（DR-269）
+        for code in [*range(0x21, 0x7F), *range(0xA1, 0xE0)]:
+            self.assertEqual(self.status[code * 8][0], "glyph", hex(code))
 
     def test_placeholder_keeps_margins(self):
         p = charrom.PLACEHOLDER

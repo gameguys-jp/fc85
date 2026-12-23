@@ -37,7 +37,10 @@ fn check(doc: bool) {
         c.run_frame();
         audio.append(&mut c.sys.audio_out);
     }
-    assert_eq!(c.cpu.state, RunState::Running, "PC {:06X}", c.cpu.pc);
+    // VBlank を STOP で待っている瞬間のこともあるので、二重バスフォルトと、致命的な例外の記録
+    // （bios_exc_vector、$10065C）で見る
+    assert_ne!(c.cpu.state, RunState::Halted, "PC {:06X}", c.cpu.pc);
+    assert_eq!(c.sys.main_ram[0x65C..0x65E], [0, 0], "PC {:06X}", c.cpu.pc);
     // バスエラーはない。カートリッジの有無は INPUT_IRQ_STATUS の bit 4 で見て、差していなければ窓を
     // 読まない（DR-095。それまでは $400000 を読んでバスエラーが 1 回出ていた）
     assert_eq!(c.sys.log.bus_errors, 0, "{:?}", c.sys.log.last_bus_error);

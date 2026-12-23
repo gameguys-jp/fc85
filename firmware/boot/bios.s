@@ -9,7 +9,7 @@
 ;   6. VBlank の割込み（レベル 6）を許す
 ;   7. 割込みのマスクを 0 にする
 ;   8. カートリッジが差してあり（INPUT_IRQ_STATUS の bit 4、DR-095）、$400000 に見出しがあれば、その入口へ飛ぶ
-;   9. なければ内蔵のデモ
+;   9. なければ内蔵の画面（menu.s）
 
         INCLUDE "fc85.inc"
         INCLUDE "bios.inc"
@@ -78,8 +78,8 @@ reset:
         MOVE.W  #$2000,SR
         ; 8. カートリッジ
         BSR     cart_probe
-        ; 9. デモ
-        BRA     demo
+        ; 9. 内蔵の画面
+        BRA     menu
 
 ; ------------------------------------------------------------------ ジャンプ表
 
@@ -323,64 +323,14 @@ exc_fatal:
         CLR.L   bios_exc_addr
 .show   LEA     INITIAL_SSP,SP
         BSR     acrtc_init
-        LEA     default_palette(PC),A0
-        BSR     bios_set_pal
-        MOVE.W  #$600,PALETTE           ; 色 0 を暗い赤に
-        MOVEQ   #0,D0
-        BSR     bios_cls
-        MOVEQ   #15,D2
-        MOVEQ   #0,D3
-        LEA     str_exception(PC),A0
-        MOVEQ   #16,D0
-        MOVEQ   #16,D1
-        BSR     bios_puts
-        MOVEQ   #0,D4
-        MOVE.W  bios_exc_vector,D4
-        MOVEQ   #2,D5
-        MOVE.W  #104,D0
-        BSR     bios_put_hex
-        LEA     str_pc(PC),A0
-        MOVEQ   #16,D0
-        MOVEQ   #32,D1
-        BSR     bios_puts
-        MOVE.L  bios_exc_pc,D4
-        MOVEQ   #8,D5
-        MOVEQ   #56,D0
-        BSR     bios_put_hex
-        LEA     str_sr(PC),A0
-        MOVEQ   #16,D0
-        MOVEQ   #44,D1
-        BSR     bios_puts
-        MOVEQ   #0,D4
-        MOVE.W  bios_exc_sr,D4
-        MOVEQ   #4,D5
-        MOVEQ   #56,D0
-        BSR     bios_put_hex
-        LEA     str_addr(PC),A0
-        MOVEQ   #16,D0
-        MOVEQ   #56,D1
-        BSR     bios_puts
-        MOVE.L  bios_exc_addr,D4
-        MOVEQ   #8,D5
-        MOVEQ   #56,D0
-        BSR     bios_put_hex
-        LEA     str_halted(PC),A0
-        MOVEQ   #16,D0
-        MOVEQ   #80,D1
-        BSR     bios_puts
+        BSR     look_fault_screen
 halt:   STOP    #$2700
         BRA.S   halt
 
-str_exception:  DC.B    "EXCEPTION",0
-str_pc:         DC.B    "PC",0
-str_sr:         DC.B    "SR",0
-str_addr:       DC.B    "ADDR",0
-str_halted:     DC.B    "SYSTEM HALTED",0
-        EVEN
-
         INCLUDE "video.s"
         INCLUDE "sound.s"
-        INCLUDE "demo.s"
+        INCLUDE "look.s"
+        INCLUDE "menu.s"
 
 ; ------------------------------------------------------------------ ジャンプ表の既定の入口
 
@@ -395,3 +345,5 @@ V       SET     V+1
         ENDR
 exc_stubs_end:
         ASSERT  exc_stubs_end-exc_stubs=254*8
+
+        INCLUDE "look_data.s"
