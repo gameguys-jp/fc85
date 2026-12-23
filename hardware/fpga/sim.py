@@ -20,6 +20,13 @@
   MIDI IN の線に置き（--bus も）、送り終えた byte と時刻もエミュレータと比べる（--twin ではいつも）。
   --cart-b <イメージ> は --twin の 2 台目に差すカートリッジ（なければ --cart と同じ。DR-258）。
   --emu は、本体 DAC が出した値の列も比べる（256 拍のブロックごとの検査値。common/dac_crc.v）。
+  --script <ファイル> は、決めた時刻に MIDI IN とベンド点の命令を入れる（1 台だけ。DR-271）。行は「<ms> midi <16 進>…」
+  「<ms> clock <BPM> <数>」（MIDI のクロックを等間隔に）「<ms> bend <命令>」。エミュレータを先に回し、命令が効いた時刻を
+  模擬に渡す（--emu を含む）。DOC の出力段は、模擬の記録から数え直した値とも比べる（--doclog を含む）。
+  --bus も付けると、画面と音の代わりに、バスサイクルをベンドを入れたエミュレータの記録と比べる。
+  --charrom <ファイル> は文字 ROM を替える（上演用の文字 ROM など）。
+  --bendtest（--twin --pcie と）は、文字 ROM の書き換え（--charrom の中身。組み込むのは元のまま）、2 台へのベンドの設定の書込み、
+  2 台目の OUT → 1 台目の IN を切ることを、PC の側から試す（DR-271）。
   --dir <名前> は作業のフォルダを build/sim-<名前> にする（いくつかの模擬を並べて走らせるとき）。
 
 ソースは build.py の fc85_hdmi と同じものを同じ直しで写し、Gowin の部品と HDMI の側は sim/sim_stubs.v に、
@@ -35,15 +42,17 @@ import re
 import subprocess
 import sys
 
+import bendregs
 import build
 
 SIM = os.path.join(build.BUILD, "sim")
+CHARS = None                            # --charrom
 REPLACED = {"hardware/fpga/tang20k/pll48.v", "hardware/fpga/tang20k/hdmi_fb.v"}
 SOURCES = ([s for s in build.DESIGNS["fc85_hdmi"]["sources"] if s not in REPLACED] +
            ["hardware/fpga/sim/sim_stubs.v", "hardware/fpga/sim/sdram_chip.v", "hardware/fpga/sim/xm_model.v",
             "hardware/fpga/sim/fc85_sim.sv"])
 TWIN_SOURCES = SOURCES + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
-                          "hardware/fpga/common/afifo.v", "hardware/fpga/tang138k/xm_ddr3.v",
+                          "hardware/fpga/tang138k/xm_ddr3.v",
                           "hardware/fpga/common/pcie_tap.v", "hardware/fpga/common/pcie_app.v",
                           "hardware/fpga/common/pcie_ctl.v", "hardware/fpga/common/pcie_twin.v",
                           "hardware/fpga/sim/pcie_host.sv",
@@ -59,7 +68,7 @@ def verilator_env():
     return e
 
 
-def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False, doc=False):
+def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False, doc=False, bend=False):
     """写して Verilator で組む。実行ファイルの道と、動かすフォルダを返す。t20k なら、口を 20K の組立てと同じにする
     （描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric を外し、VRAM を SDRAM に置く）。xm なら Main RAM と
     Staging RAM を外の記憶の模型に置く。twin なら 2 台（fc85_twin_sim）を組み、cart_b があれば 2 台目に差す。
@@ -88,6 +97,8 @@ def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=
         params.append(("PCIE", 1))
     if doc:
         params.append(("DOC", 1))
+    if bend:
+        params.append(("BEND", 1))
     top = "fc85_twin_sim" if twin else "fc85_sim"
     obj = os.path.join(SIM, "obj_twin" if twin else "obj_dir")
     args = [build.tool("verilator_bin"), "--binary", "--timing", "-j", "0", "--top-module", top,
@@ -119,8 +130,11 @@ def write_cart(image, path):
 
 
 def run_sim(frames, plus=(), cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False,
-            doc=False):
-    exe, src = compile_sim(cart, t20k, xm, twin, midi, cart_b, pcie, doc)
+            doc=False, files=None, extra=None):
+    exe, src = compile_sim(cart, t20k, xm, twin, midi, cart_b, pcie, doc, files is not None)
+    for fname, text in {**(files or {}), **(extra or {})}.items():
+        with open(os.path.join(src, fname), "w", encoding="ascii", newline="\n") as f:
+            f.write(text)
     if pcie and cart:
         plus = [*plus, "cart_a", "cart_b"]
     r = subprocess.run([exe, f"+frames={frames}"] + [f"+{p}" for p in plus], cwd=src, env=verilator_env(),
@@ -128,13 +142,14 @@ def run_sim(frames, plus=(), cart=None, t20k=False, xm=False, twin=False, midi=F
                        encoding="utf-8", errors="replace")
     # フレームの行（2 台は A・B）と、部品の知らせ（acrtc_bridge.v の同期化の判定点の一致など）
     lines = [ln for ln in r.stdout.splitlines()
-             if ln.startswith(("F ", "A F ", "B F ", "P0 F ", "P1 F ", "NG ", "  ", "acrtc_bridge:", "staging_fpga:", "ddr3_model:"))]
+             if ln.startswith(("F ", "BEND ", "A F ", "B F ", "P0 F ", "P1 F ", "NG ", "  ", "acrtc_bridge:", "staging_fpga:", "ddr3_model:"))]
     if r.returncode != 0 and not lines:
         raise build.BuildError(f"模擬が失敗した：\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
     return lines
 
 
-def emu_crcs(frames, cart=None, midi_in=None, midi_out=None, dac_out=None, doc=False, doc_log=None):
+def emu_crcs(frames, cart=None, midi_in=None, midi_out=None, dac_out=None, doc=False, doc_log=None, bends=None,
+             bends_out=None, adpcm_log=None):
     """エミュレータの例 frame_crc のフレームごとの CRC。midi_in（「68000 のクロック byte」の行のファイル）があれば
     MIDI IN の線に置き、midi_out があれば ACIA が送り終えた byte を同じ形で、dac_out があれば本体 DAC の値の列
     （doc で DOC 子基板を挿したときは DOC の出力の列）のブロックごとの検査値を書かせる。"""
@@ -144,6 +159,10 @@ def emu_crcs(frames, cart=None, midi_in=None, midi_out=None, dac_out=None, doc=F
     env.pop("FC85_DAC_OUT", None)
     env.pop("FC85_DOC", None)
     env.pop("FC85_DOC_LOG", None)
+    for k, v in (("FC85_BENDS", bends), ("FC85_BENDS_OUT", bends_out), ("FC85_CHARS", CHARS), ("FC85_ADPCM_LOG", adpcm_log)):
+        env.pop(k, None)
+        if v:
+            env[k] = os.path.abspath(v)
     if doc:
         env["FC85_DOC"] = "1"
     if doc_log:
@@ -214,15 +233,113 @@ def compare_doclog(emu_path, hdl_path):
     with open(emu_path, encoding="ascii") as f:
         a = f.read().splitlines()
     with open(hdl_path, encoding="ascii") as f:
-        b = f.read().splitlines()
+        b = [" ".join(ln.split()[:3]) for ln in f]
     n = min(len(a), len(b))
     k = next((i for i in range(n) if a[i] != b[i]), None)
     print(f"比べた DOC のサイクル {n}（エミュレータ {len(a)}、模擬 {len(b)}）" +
           ("、すべて同じ" if k is None else f"、最初に違うのは {k} 番目\n  エミュレータ {a[max(0, k - 2):k + 6]}\n"
            f"  模擬 {b[max(0, k - 2):k + 6]}"))
+    if k is not None:
+        bad = [i for i in range(n) if a[i] != b[i]]
+        print(f"  違うサイクル {len(bad)}（{100 * len(bad) / n:.3f} %）、最後は {bad[-1]} 番目")
 
 
-def emu_bus_trace(frames, cart=None, midi_in=None, doc=False):
+def compare_adplog(emu_path, hdl_path):
+    """MSM5205 の値の列（変わるたびに 1 行）を比べる。模擬の側が短いので、その長さまで。"""
+    with open(emu_path, encoding="ascii") as f:
+        a = f.read().split()
+    with open(hdl_path, encoding="ascii") as f:
+        b = f.read().split()
+    n = min(len(a), len(b))
+    k = next((i for i in range(n) if a[i] != b[i]), None)
+    print(f"比べた MSM5205 の値 {n}（エミュレータ {len(a)}、模擬 {len(b)}）、" +
+          ("すべて同じ" if k is None else f"最初に違うのは {k} 番目：エミュレータ {a[k:k + 6]}、模擬 {b[k:k + 6]}"))
+
+
+def read_script(path):
+    """--script のファイル：（MIDI IN の線に置く 68000 のクロックと byte、ベンドの 68000 のクロックと命令）。"""
+    midi, bends = [], []
+    with open(path, encoding="utf-8") as f:
+        for ln in f:
+            p = ln.split("#")[0].split(None, 2)
+            if not p:
+                continue
+            at = float(p[0]) * 8000
+            if p[1] == "midi":
+                midi += [(at + 2560 * k, int(b, 16)) for k, b in enumerate(p[2].split())]
+            elif p[1] == "clock":
+                bpm, count = p[2].split()
+                midi += [(at + k * 8e6 * 60 / 24 / float(bpm), 0xF8) for k in range(int(count))]
+            elif p[1] == "bend":
+                bends.append((int(at), p[2].strip()))
+            else:
+                raise build.BuildError(f"--script の行が読めない：{ln}")
+    # 線は 1 byte に 2,560 クロック（31,250 bit/s）かかる。重なったら後ろへずらす。縁（16 クロック）にそろえる
+    out, free = [], 0
+    for at, b in sorted(midi, key=lambda x: x[0]):
+        t = max(16 * round(at / 16), free)
+        out.append((t, b))
+        free = t + 2560
+    return out, sorted(bends, key=lambda x: x[0])
+
+
+def bend_writes(path):
+    """エミュレータが書いた「時刻 命令」の行から、模擬の bends.txt（時刻、番地、値）と、時刻ごとの設定を作る。"""
+    b, was, rows, states = bendregs.Bends(), bendregs.Bends().regs(), [], []
+    with open(path, encoding="utf-8") as f:
+        for ln in f:
+            at, cmd = ln.rstrip("\n").split(" ", 1)
+            if cmd.split()[0] != "dram":        # 記憶の崩れの温度と個体は、板にない（--script では dram temp -20 で止める）
+                b.command(cmd)
+            now = b.regs()
+            rows += [f"{at} {k:x} {v:x}\n" for k, v in now.items() if was[k] != v]
+            was = now
+            states.append((int(at), dict(now)))
+    return "".join(rows), states
+
+
+def check_mix(path, bends):
+    """模擬の doclog.txt の、S/H の L・R の和を、SIG・CA・音量と、線の設定から数え直して比べる。替えたチャネルと
+    片側の配線は記録のものを使い、bends のどれかの設定と合うことを見る（浮かせた CA は、どちらの値でもよい）。"""
+    maps = {(r[3], r[2] & 1) for _, r in bends} | {(0x3210, 0)}
+
+    def routes(m, ca):
+        outs = [0]
+        for k in range(4):
+            s = m >> (4 * k) & 15
+            bits = (0, 1) if s == bendregs.OPEN else ((ca >> s) & 1,) if s < 8 else (s - 8,)
+            outs = [o | x << k for o in outs for x in bits]
+        return outs
+
+    ch, n, bad, used = [0] * 16, 0, 0, collections.Counter()
+    with open(path, encoding="ascii") as f:
+        for ln in f:
+            p = ln.split()
+            sig, stb, ca, vol, sl, sr = int(p[0]), p[1] == "1", int(p[2], 16), int(p[3]), int(p[4]), int(p[5])
+            to, one = int(p[6], 16), int(p[7])
+            n += 1
+            if not stb:
+                ok = sum(ch[0::2]) == sl and sum(ch[1::2]) == sr
+            else:
+                ok = False
+                ch[to] = (sig + 128 * vol) >> 1 if one else sig
+                if sum(ch[0::2]) == sl and sum(ch[1::2]) == sr:
+                    for m in sorted(maps, key=lambda x: -used[x]):
+                        if m[1] == one and to in routes(m[0], ca):
+                            ok = True
+                            used[m] += 1
+                            break
+            if not ok:
+                bad += 1
+                if bad <= 5:
+                    print(f"  S/H の和が合わない：{n} 番目 {ln.strip()}")
+                if bad > 100:
+                    break
+    print(f"S/H の和を数え直した DOC のサイクル {n}、食い違い {bad}（使った設定："
+          + "、".join(f"docca {m:04x} {'one' if o else 'both'} × {c}" for (m, o), c in used.most_common()) + "）")
+
+
+def emu_bus_trace(frames, cart=None, midi_in=None, doc=False, bends=None, bends_out=None):
     """エミュレータの試験 hostbus_trace を回し、筋書き bios の記録の道を返す（数秒）。bios は模擬より 1 フレーム
     長く記録する（FPGA のフレーム n はエミュレータのフレーム n−1）。cart があれば、bios でカートリッジを差す。
     midi_in があれば、その byte を MIDI IN の線に置く。doc なら DOC 子基板を挿す。"""
@@ -233,6 +350,10 @@ def emu_bus_trace(frames, cart=None, midi_in=None, doc=False):
     env.pop("FC85_HOSTBUS_BIOS_CART", None)
     env.pop("FC85_HOSTBUS_BIOS_MIDI", None)
     env.pop("FC85_HOSTBUS_BIOS_DOC", None)
+    for k, v in (("FC85_HOSTBUS_BIOS_BENDS", bends), ("FC85_HOSTBUS_BIOS_BENDS_OUT", bends_out)):
+        env.pop(k, None)
+        if v:
+            env[k] = os.path.abspath(v)
     if doc:
         env["FC85_HOSTBUS_BIOS_DOC"] = "1"
     if cart:
@@ -272,7 +393,7 @@ def compare_bus(emu_path, hdl_path, show=20):
     a, b = read_cycles(emu_path, False), read_cycles(hdl_path, True)
 
     def key(c):
-        return (c["addr"] & ~1, c["ds"], c["rw"], c["kind"])
+        return (c["addr"] & ~1, c["ds"], c["rw"], c["kind"].replace("T", "D"))      # T はブリッジの時間切れの DTACK
 
     a0, b0 = a[0]["at"], b[0]["at"]
     drift, shown, swaps, waits = 0, 0, [], collections.Counter()
@@ -351,8 +472,88 @@ def build_test_cart(name):
     return out
 
 
+BENDTEST = {
+    "A": {"clock": "clock doc 5000000", "adp": "clock adpcm 200000", "sig": "sig one", "bus": "docbus A3=A4,A4=A3,D7=Z"},
+    "B": {"clock": "clock doc 9000000", "ca": "docca CA0=1,CA2=CA1", "adp": "adpcm D3=0,RESET=D0", "f": "fifo dsp_in empty=1",
+          "ch": "char A14=1,A1=A2,A2=A1,D0=Z"},
+}
+
+
+def bendtest_bends(tag):
+    b = bendregs.Bends()
+    b.command("mode bend")
+    for c in BENDTEST[tag].values():
+        b.command(c)
+    return b.regs()
+
+
+def bendtest_files():
+    """--bendtest の入力：書き換える文字 ROM と、2 台のベンドの設定（BAR0 の番地と値）。"""
+    with open(CHARS, "rb") as f:
+        rom = f.read()
+    return {"rom_new.hex": "".join(f"{b:02x}\n" for b in rom),
+            "pbends.txt": "".join(f"{base + 4 * k:x} {v:x}\n" for tag, base in (("A", 0x80), ("B", 0xC0))
+                                  for k, v in bendtest_bends(tag).items()),
+            "pfactory.txt": "".join(f"{base + 4 * k:x} {v:x}\n" for base in (0x80, 0xC0)
+                                    for k, v in bendregs.Bends().regs().items())}
+
+
+def bendtest_want():
+    """BEND の行の値の並びにする。"""
+    return {tag: bendtest_row(bendtest_bends(tag)) for tag in "AB"}
+
+
+def bendtest_row(r):
+    return [r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7] | r[8] << 30 | r[9] << 60, r[10]]
+
+
+def run_script(a):
+    """--script：エミュレータを先に回し、ベンドが効いた時刻に、模擬の回路の設定を替える。"""
+    os.makedirs(SIM, exist_ok=True)
+    at = {k: os.path.join(SIM, "script_" + k + ".txt") for k in ("midi", "bends", "applied", "sent", "dac", "doclog", "adplog")}
+    midi, bends = read_script(a.script)
+    write_midi_in(midi, at["midi"])
+    with open(at["bends"], "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(f"{t} {c}\n" for t, c in [(0, "mode bend")] + bends)
+    if a.bus:
+        trace = emu_bus_trace(a.frames, a.cart, at["midi"], a.doc, at["bends"], at["applied"])
+    else:
+        emu = emu_crcs(a.frames + 60, a.cart, at["midi"], at["sent"], at["dac"], a.doc,
+                       at["doclog"] if a.doc else None, at["bends"], at["applied"], at["adplog"])
+    rows, states = bend_writes(at["applied"])
+    files = {"bends.txt": rows, "midi_rx.txt": "".join(f"{t // 16} {b:02x}\n" for t, b in midi)}
+    try:
+        lines = run_sim(a.frames, ["midilog", "midirx", "bends", "adplog"] + (["btrace"] if a.bus else []) + (["doclog"] if a.doc else []) +
+                        (["dsplog"] if a.dsplog else []), a.cart, xm=a.xm, doc=a.doc, files=files)
+    except build.BuildError as e:
+        print(e, file=sys.stderr)
+        return 1
+    for ln in lines[-6:]:
+        print(ln)
+    if a.bus:
+        hdl = os.path.join(SIM, "src", "btrace.txt")
+        compare_bus(trace, hdl)
+        compare_fab(os.path.splitext(trace)[0] + ".fab", hdl)
+        return 0
+    hdl = [ln.split()[3] for ln in lines if ln.startswith("F ")]
+    bad = [i + 1 for i, c in enumerate(hdl) if emu[i] != c]
+    print(f"エミュレータの CRC と一致したフレーム：{len(hdl) - len(bad)}/{len(hdl)}" +
+          (f"（違うのは {bad[:12]}{' …' if len(bad) > 12 else ''}）" if bad else ""))
+    compare_dac([ln for ln in lines if ln.startswith("F ")], at["dac"], "", "DOC" if a.doc else "本体 DAC")
+    if a.doc:
+        compare_doclog(at["doclog"], os.path.join(SIM, "src", "doclog.txt"))
+        check_mix(os.path.join(SIM, "src", "doclog.txt"), states)
+    compare_adplog(at["adplog"], os.path.join(SIM, "src", "adplog.txt"))
+    rx, tx = read_midi(os.path.join(SIM, "src", "midi.txt"))
+    late = [k for k, (x, y) in enumerate(zip(rx, midi)) if x != y]
+    print(f"MIDI IN の byte {len(rx)}/{len(midi)}、時刻か値の違うもの {len(late)}" +
+          (f"（最初は {late[0]} 番目：{midi[late[0]]} → {rx[late[0]]}）" if late else ""))
+    compare_midi(tx, at["sent"])
+    return 0
+
+
 def main(argv=None):
-    global SIM
+    global SIM, CHARS
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("frames", nargs="?", type=int, default=10)
     ap.add_argument("--emu", action="store_true", help="エミュレータとも突き合わせる")
@@ -382,6 +583,12 @@ def main(argv=None):
                     help="--twin の画面と音を PCI Express で PC の側の模型に送り、着いた画面の CRC を数え直す（DR-262）")
     ap.add_argument("--pcmidi", action="store_true", help="--pcie で、PC の側から 2 台目の MIDI IN に送る（DR-263）")
     ap.add_argument("--boot", type=int, help="--pcie で、カートリッジを入れる前に動かす時間（µs。既定 3000）")
+    ap.add_argument("--adptest", action="store_true",
+                    help="試験のカートリッジ sim/adptest.s（MSM5205 と文字 ROM。DR-271）を差す")
+    ap.add_argument("--script", help="決めた時刻に MIDI IN とベンド点の命令を入れる（1 台だけ。DR-271）")
+    ap.add_argument("--bendtest", action="store_true", help="--pcie で、文字 ROM・ベンドの設定・MIDI の切離しを試す")
+    ap.add_argument("--pcin", help="--pcie で、PC の側から 1 台目の MIDI IN に送る byte（行は「放してからの µs byte」）")
+    ap.add_argument("--charrom", help="文字 ROM のイメージを替える")
     ap.add_argument("--dir", help="作業のフォルダを build/sim-<名前> にする（並べて走らせるとき）")
     a = ap.parse_args(argv)
     if a.dir:
@@ -394,19 +601,36 @@ def main(argv=None):
         ap.error("--twin は --bus・--btrace・--vlog・--t20k・--xm と使えない")
     if a.fabtest and a.midi:
         ap.error("--fabtest と --midi は一緒に使えない")
+    if a.charrom:
+        CHARS = os.path.abspath(a.charrom)
+        if not a.bendtest:
+            build.ROM_CHAR["src"] = CHARS
+    if a.bendtest and not (a.pcie and a.charrom):
+        ap.error("--bendtest は --pcie と --charrom が要る")
+    if a.script and (a.twin or a.midi or a.t20k):
+        ap.error("--script は 1 台だけで、--midi・--t20k と使えない")
     if a.fabtest:
         a.cart = build_test_cart("fabtest")
     if a.midi:
         a.cart = build_test_cart("miditest")
+    if a.adptest:
+        a.cart = build_test_cart("adptest")
     if a.doctest:
         a.cart = build_test_cart("doctest")
         a.doc = True
+    if a.script:
+        return run_script(a)
     midi = a.midi or a.twin             # ACIA の線の記録を取り、エミュレータに渡す
+    files = bendtest_files() if a.bendtest else {}
+    if a.pcin:
+        with open(a.pcin, encoding="utf-8") as f:
+            files["pcin.txt"] = f.read()
     try:
         lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []) +
                         (["midilog"] if midi else []) + (["dsplog"] if a.dsplog else []) + (["doclog"] if a.doclog else []) +
-                        (["pcmidi"] if a.pcmidi else []) + ([f"boot={a.boot}"] if a.boot is not None else []), a.cart, a.t20k, a.xm, a.twin, a.midi,
-                        a.cart_b, a.pcie, a.doc)
+                        (["pcmidi"] if a.pcmidi else []) + ([f"boot={a.boot}"] if a.boot is not None else []) +
+                        (["romload", "cut", "pbends"] if a.bendtest else []) + (["pcin"] if a.pcin else []), a.cart, a.t20k, a.xm, a.twin, a.midi,
+                        a.cart_b, a.pcie, a.doc, extra=files)
     except build.BuildError as e:
         print(e, file=sys.stderr)
         return 1
@@ -430,6 +654,18 @@ def main(argv=None):
             rx, tx = read_midi(os.path.join(SIM, "src", m + ".txt"))
             midi_in[m] = (os.path.join(SIM, m + "_in.txt"), tx)
             write_midi_in(rx, midi_in[m][0])
+    if a.bendtest:
+        want = bendtest_want()
+        for tag in "AB":
+            got = [[int(x, 2 if i == 2 else 16) for i, x in enumerate(ln.split()[2:])]
+                   for ln in lines if ln.startswith(f"BEND {tag} ")]
+            ok = got == [want[tag], bendtest_row(bendregs.Bends().regs())]
+            print(f"{'  ' if ok else 'NG '}ベンドの設定が {tag} の台に着き、工場出荷に戻った：{ok}")
+        rx, tx = read_midi(os.path.join(SIM, "src", "midi_a.txt")), read_midi(os.path.join(SIM, "src", "midi_b.txt"))
+        ab = [b for _, b in rx[1]][:len(tx[0])] == [b for _, b in tx[0]] and len(rx[1]) - len(tx[0]) <= 1
+        sent = len(files.get("pcin.txt", "").splitlines())
+        print(f"{'  ' if ab else 'NG '}A の OUT {len(rx[1])} byte → B の IN {len(tx[0])} byte：{ab}")
+        print(f"{'  ' if len(rx[0]) <= sent else 'NG '}A の IN {len(rx[0])} byte（PC から {sent}）、B の OUT {len(tx[1])} byte は A に戻らない")
     if a.pcie:
         # 台の MIDI OUT が、1 byte も欠けずに PC に着いたか（終わりぎわの 1 byte は届く途中のことがある）
         for m, name in (("midi_a", "1 台目"), ("midi_b", "2 台目")):

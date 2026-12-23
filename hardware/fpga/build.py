@@ -92,6 +92,7 @@ FC85_SOURCES = FX68K + [
     "tests/hostbus_hdl/hostbus_pal.v", "tests/hostbus_hdl/staging_pal.v",
     "hardware/fpga/common/uart_tx.v", "hardware/fpga/common/uart_rx.v", "hardware/fpga/common/status_uart.v",
     "hardware/fpga/common/sdram.v", "hardware/fpga/common/mem_arb.v", "hardware/fpga/common/mainram_bram.v",
+    "hardware/fpga/common/afifo.v", "hardware/fpga/common/bend_regs.v",
     "hardware/fpga/common/fc85_host.v", "hardware/fpga/common/io_stub.v", "hardware/fpga/common/acia.v",
     "hardware/fpga/common/acrtc_disp.v", "hardware/fpga/common/acrtc_draw.v",
     "hardware/fpga/common/acrtc.v", "hardware/fpga/common/acrtc_cpu.v",
@@ -204,7 +205,7 @@ DESIGNS = {
     "fc85_ddr3_138k": {
         "board": "tang138k",
         "top": "fc85_ddr3_138k",
-        "sources": FC85_138K_CORE + ["hardware/fpga/common/afifo.v", "hardware/fpga/tang138k/pll_ddr3.v",
+        "sources": FC85_138K_CORE + ["hardware/fpga/tang138k/pll_ddr3.v",
                                      "hardware/fpga/tang138k/xm_ddr3.v", "hardware/fpga/tang138k/fc85_ddr3_138k.v"],
         "data": FX68K_DATA,
         "gen": GEN_TEMPORAL,
@@ -222,7 +223,7 @@ DESIGNS = {
         "board": "tang138k",
         "top": "fc85_twin_138k",
         "sources": FC85_138K_CORE + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
-                                     "hardware/fpga/common/afifo.v", "hardware/fpga/tang138k/pll_ddr3.v",
+                                     "hardware/fpga/tang138k/pll_ddr3.v",
                                      "hardware/fpga/tang138k/xm_ddr3.v", "hardware/fpga/tang138k/fc85_twin_138k.v"],
         "data": FX68K_DATA,
         "gen": GEN_TEMPORAL,
@@ -241,7 +242,7 @@ DESIGNS = {
         "board": "tang138k",
         "top": "fc85_twin_pcie_138k",
         "sources": FC85_138K_CORE + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
-                                     "hardware/fpga/common/afifo.v", "hardware/fpga/tang138k/pll_ddr3.v",
+                                     "hardware/fpga/tang138k/pll_ddr3.v",
                                      "hardware/fpga/tang138k/xm_ddr3.v", "hardware/fpga/common/pcie_tap.v",
                                      "hardware/fpga/common/pcie_app.v", "hardware/fpga/common/pcie_ctl.v",
                                      "hardware/fpga/common/pcie_twin.v", "hardware/fpga/tang138k/pcie_138k.v",
@@ -301,8 +302,8 @@ DESIGNS = {
     "adpcm_dac": {
         "board": "tang20k",
         "top": "adpcm_dac",
-        "sources": ["hardware/fpga/common/fifo64.v", "hardware/fpga/common/msm5205.v",
-                    "hardware/fpga/common/adpcm_dac.v"],
+        "sources": ["hardware/fpga/common/fifo64.v", "hardware/fpga/common/msm5205.v", "hardware/fpga/common/afifo.v",
+                    "hardware/fpga/common/bend_regs.v", "hardware/fpga/common/adpcm_dac.v"],
     },
     # Temporal 子基板（Temporal RAM、窓）だけを合成して大きさを見る（--synth。DR-244）
     "temporal_fpga": {
@@ -613,8 +614,8 @@ def dpb_inits(bits):
 
 
 def rom_share_dpb(boot, char):
-    """2 台で分ける ROM（common/rom_share.v と同じ口）を、Gowin の 2 口のブロック RAM（DPB。読むだけ、bypass で
-    番地を取った縁の次に値）を直に置く形で書く。boot は Boot ROM の語（2^n 語、1,024 語以上）、char は文字 ROM の
+    """2 台で分ける ROM（common/rom_share.v と同じ口）を、Gowin の 2 口のブロック RAM（DPB。bypass で番地を取った縁の
+    次に値。A の口からは外が書ける）を直に置く形で書く。boot は Boot ROM の語（2^n 語、1,024 語以上）、char は文字 ROM の
     byte（32,768）。DPB は 1 つ 16 Kbit で、Boot ROM は 16 bit 幅で 1,024 語、文字 ROM は 8 bit 幅で 2,048 byte ずつ。
     出口は、番地を取った縁で覚えた DPB の番号で選ぶ。"""
     aw = (len(boot) - 1).bit_length()
@@ -627,12 +628,15 @@ def rom_share_dpb(boot, char):
            "`default_nettype none", "",
            "module rom_share #(", f"    parameter integer ROM_AW = {aw},",
            '    parameter ROM_HEX = "boot_rom.hex",', '    parameter CROM_HEX = "char_rom.hex"', ") (",
-           "    input  wire              clka,", "    input  wire [ROM_AW-1:0] ra,", "    output wire [15:0]       rqa,",
+           "    input  wire              clka,", "    input  wire              we,", "    input  wire [31:0]       wd,",
+           "    input  wire [ROM_AW-1:0] ra,", "    output wire [15:0]       rqa,",
            "    input  wire [14:0]       ca,", "    output wire [7:0]        cqa,",
            "    input  wire              clkb,", "    input  wire [ROM_AW-1:0] rb,", "    output wire [15:0]       rqb,",
            "    input  wire [14:0]       cb,", "    output wire [7:0]        cqb", ");",
            f"    wire [{16 * nb - 1}:0] boa, bob;", "    wire [127:0] coa, cob;",
-           "    reg [3:0] ta = 0, tb = 0;"]
+           "    reg [3:0] ta = 0, tb = 0;",
+           "    // 書く間（1 台目は止めてある）は、A の口の番地を書く番地に替える",
+           f"    wire [{aw - 1}:0] xa = we ? wd[{aw + 15}:16] : ra;", "    wire [14:0] ya = we ? wd[30:16] : ca;"]
     if sw:
         out += [f"    reg [{sw - 1}:0] sa = 0, sb = 0;",
                 f"    always @(posedge clka) begin sa <= ra[{aw - 1}:10]; ta <= ca[14:11]; end",
@@ -642,25 +646,26 @@ def rom_share_dpb(boot, char):
         out += ["    always @(posedge clka) ta <= ca[14:11];", "    always @(posedge clkb) tb <= cb[14:11];",
                 "    assign rqa = boa;", "    assign rqb = bob;"]
     out += ["    assign cqa = coa[8 * ta +: 8];", "    assign cqb = cob[8 * tb +: 8];"]
-    common = (".BLKSELA(3'b000), .BLKSELB(3'b000), .WREA(1'b0), .WREB(1'b0), .CLKA(clka), .CLKB(clkb), "
+    common = (".BLKSELA(3'b000), .BLKSELB(3'b000), .WREB(1'b0), .CLKA(clka), .CLKB(clkb), "
               ".CEA(1'b1), .CEB(1'b1), .OCEA(1'b1), .OCEB(1'b1), .RESETA(1'b0), .RESETB(1'b0)")
 
-    def dpb(name, width, bits, doa, dob, ada, adb, di):
+    def dpb(name, width, bits, doa, dob, ada, adb, di, we):
         return [f"    DPB #(.READ_MODE0(1'b0), .READ_MODE1(1'b0), .WRITE_MODE0(2'b00), .WRITE_MODE1(2'b00), "
                 f".BIT_WIDTH_0({width}), .BIT_WIDTH_1({width}), .BLK_SEL_0(3'b000), .BLK_SEL_1(3'b000), "
                 f'.RESET_MODE("SYNC"), {dpb_inits(bits)}) {name} (',
-                f"        .DOA({doa}), .DOB({dob}), .DIA({di}), .DIB({di}), .ADA({ada}), .ADB({adb}), {common});"]
+                f"        .DOA({doa}), .DOB({dob}), .DIA({di}), .DIB(16'd0), .WREA({we}), .ADA({ada}), .ADB({adb}), {common});"]
 
     for i in range(nb):
         bits = sum(w << (16 * j) for j, w in enumerate(boot[1024 * i:1024 * (i + 1)]))
         out += dpb(f"b{i}", 16, bits, f"boa[{16 * i + 15}:{16 * i}]", f"bob[{16 * i + 15}:{16 * i}]",
-                   "{ra[9:0], 4'b0000}", "{rb[9:0], 4'b0000}", "16'd0")
+                   "{xa[9:0], 4'b0011}", "{rb[9:0], 4'b0000}", "wd[15:0]",
+                   "we && !wd[31]" + (f" && xa[{aw - 1}:10] == {sw}'d{i}" if sw else ""))
     for i in range(16):
         bits = sum(b << (8 * j) for j, b in enumerate(char[2048 * i:2048 * (i + 1)]))
         # 8 bit 幅の DIA・DOA は下位の 8 bit を使う
         out += [f"    wire [7:0] coa{i}_h, cob{i}_h;"]
         out += dpb(f"c{i}", 8, bits, f"{{coa{i}_h, coa[{8 * i + 7}:{8 * i}]}}", f"{{cob{i}_h, cob[{8 * i + 7}:{8 * i}]}}",
-                   "{ca[10:0], 3'b000}", "{cb[10:0], 3'b000}", "16'd0")
+                   "{ya[10:0], 3'b000}", "{cb[10:0], 3'b000}", "{8'd0, wd[7:0]}", f"we && wd[31] && ya[14:11] == 4'd{i}")
     out += ["endmodule", "", "`default_nettype wire", ""]
     return "\n".join(out)
 

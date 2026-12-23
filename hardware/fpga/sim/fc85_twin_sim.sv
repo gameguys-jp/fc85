@@ -11,6 +11,9 @@
 // 検査値を確かめてから、2 台を同時に放す。上の行と MIDI の記録は、放した後の分だけを出す。
 // +pcmidi で、PC の側から 2 台目の MIDI IN に byte を送る。台の MIDI OUT の byte（PC の記憶の 0xA0000 の輪）は、
 // 着いた順に pcmidi_a.txt・pcmidi_b.txt に出す。
+// +romload で、2 台を放す前に文字 ROM を書き換える。+cut で、2 台目の OUT → 1 台目の IN を切る。+pbends で、2 台を放す前に
+// pbends.txt の行「番地 値」（16 進。BAR0 の 80〜FC）を書き、10 µs 後の 2 台の設定を BEND の行に出し、pfactory.txt で戻す（DR-271）。
+// +pcin で、放した後に pcin.txt の行「µs byte」を 1 台目の MIDI IN に送る。
 // 観察は台ごとの 1 台の時計の縁で取る。2 台とも +frames=<数> のフレームに着いたら終える。
 `timescale 1ns/1ps
 `default_nettype none
@@ -42,17 +45,20 @@ module fc85_twin_sim #(
     wire [31:0] tap_a_l, tap_a_r;
     wire [1:0] ctl_hold, ctl_cart, ctl_doc, ctl_rxd, ctl_txd;
     wire [31:0] ctl_pad;
-    wire ctl_link, tclk, hwe, hfull, hrv, hrr;
+    wire [1:0] bw_we;
+    wire [35:0] bw_d;
+    wire ctl_link, ctl_cut, tclk, hwe, hfull, hrv, hrr;
     wire [273:0] hwd;
     wire [255:0] hrd;
     wire started;                       // 比べるフレームが始まった
     fc85_twin #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_B_AW(CART_B_AW), .CART_EXT(PCIE),
-                .DOC(DOC)) dut (
+                .DOC(DOC), .BEND(PCIE)) dut (
         .clk(clk), .uart_tx(uart_tx), .uart_rx(1'b1),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .sysf_o(sysf), .xm_ok(xok), .xm_cv(xcv), .xm_cr(xcr), .xm_cw(xcw), .xm_ca(xca), .xm_cd(xcd), .xm_cm(xcm),
         .xm_rv(xrv), .xm_rr(xrr), .xm_rd(xrd), .xm_st(xst),
-        .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_doc(ctl_doc), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
+        .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_doc(ctl_doc), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_cut(ctl_cut), .ctl_rxd(ctl_rxd),
+        .bw_clk(tclk), .bw_we(bw_we), .bw_d(bw_d),
         .ctl_txd(ctl_txd),
         .tap_clk(tap_clk), .tap_px_we(tap_px_we), .tap_px_x(tap_px_x), .tap_px_y(tap_px_y), .tap_px_idx(tap_px_idx),
         .tap_pal_we(tap_pal_we), .tap_pal_idx(tap_pal_idx), .tap_pal_rgb(tap_pal_rgb), .tap_fe(tap_fe),
@@ -69,11 +75,12 @@ module fc85_twin_sim #(
             wire [255:0] rx_data, tx_data;
             wire [7:0] rx_valid, tx_valid;
             wire [5:0] rx_bardec;
-            pcie_twin px (
+            pcie_twin #(.ROM_AW(ROM_AW), .BEND(1)) px (
                 .tap_clk(tap_clk), .tap_px_we(tap_px_we), .tap_px_x(tap_px_x), .tap_px_y(tap_px_y), .tap_px_idx(tap_px_idx),
                 .tap_pal_we(tap_pal_we), .tap_pal_idx(tap_pal_idx), .tap_pal_rgb(tap_pal_rgb), .tap_fe(tap_fe),
                 .tap_snap(tap_snap), .tap_a_tog(tap_a_tog), .tap_a_l(tap_a_l), .tap_a_r(tap_a_r), .sysf(sysf),
-                .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_doc(ctl_doc), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
+                .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_doc(ctl_doc), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_cut(ctl_cut), .ctl_rxd(ctl_rxd),
+                .bw_we(bw_we), .bw_d(bw_d),
                 .ctl_txd(ctl_txd), .ddr_ok(xok),
                 .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd),
                 .clk(tclk), .rx_sop(rx_sop), .rx_data(rx_data), .rx_valid(rx_valid), .rx_bardec(rx_bardec),
@@ -97,6 +104,19 @@ module fc85_twin_sim #(
                 host.wr32(20'h08, 32'd1, 1'b0);
                 if (!$value$plusargs("boot=%d", boot)) boot = 3000;
                 host.cart_start(boot, DOC != 0);
+                if ($test$plusargs("pcin")) begin : pcin
+                    // pcin.txt の行「放してからの µs byte」（10 進と 16 進）を、1 台目の MIDI IN に送る
+                    integer f, at, b;
+                    realtime t0;
+                    t0 = $realtime;
+                    f = $fopen("pcin.txt", "r");
+                    while ($fscanf(f, "%d %h", at, b) == 2) begin
+                        while (($realtime - t0) < at * 1000.0) #1000;
+                        @(posedge tclk);
+                        host.wr32(20'h48, {24'd0, b[7:0]}, 1'b0);
+                    end
+                    $fclose(f);
+                end
                 if ($test$plusargs("pcmidi")) for (k = 0; k < 4000; k = k + 1) begin
                     // 長さの違う間を置いて、鍵を押す・離す
                     host.rd32(20'h48, v);
@@ -105,6 +125,33 @@ module fc85_twin_sim #(
                     #($urandom_range(600000, 100000));
                     @(posedge tclk);
                 end
+            end
+            initial if ($test$plusargs("pbends")) begin : pbends
+                // 2 台を放す前に、ベンドの設定を書いて BEND の行に出し、工場出荷の値に戻す
+                integer f, a, n, k;
+                reg [31:0] v;
+                host.go = 1'b0;
+                wait (host.ready);
+                for (n = 0; n < 2; n = n + 1) begin
+                    f = $fopen(n == 0 ? "pbends.txt" : "pfactory.txt", "r");
+                    k = 0;
+                    while ($fscanf(f, "%h %h", a, v) == 2) begin
+                        @(posedge tclk);
+                        host.wr32(a[19:0], v, 1'b0);
+                        k = k + 1;
+                        if (k % 8 == 0) host.rd32(20'h54, v);
+                    end
+                    $fclose(f);
+                    #10000;
+                    @(posedge tclk);
+                    $display("BEND A %h %h %b %h %h %h %h %h %h", dut.u0.doc_half, dut.u0.adp_per,
+                             {dut.u0.fifo_or0, dut.u0.fifo_or1, dut.u0.sig_one}, dut.u0.ca_map, dut.u0.adp_map, dut.u0.a_map,
+                             dut.u0.ad_map, dut.u0.ch_map, dut.u0.cd_map);
+                    $display("BEND B %h %h %b %h %h %h %h %h %h", dut.u1.doc_half, dut.u1.adp_per,
+                             {dut.u1.fifo_or0, dut.u1.fifo_or1, dut.u1.sig_one}, dut.u1.ca_map, dut.u1.adp_map, dut.u1.a_map,
+                             dut.u1.ad_map, dut.u1.ch_map, dut.u1.cd_map);
+                end
+                host.go = 1'b1;
             end
             // 台の MIDI OUT
             integer pa, pb;
@@ -145,7 +192,7 @@ module fc85_twin_sim #(
             end
         end else begin : g_nopcie
             assign {ctl_hold, ctl_cart, ctl_doc, ctl_pad, ctl_link, ctl_rxd} = {2'b00, 2'b00, 2'b11, 32'd0, 1'b1, 2'b11};
-            assign {tclk, hwe, hwd, hrr} = 0;
+            assign {tclk, hwe, hwd, hrr, ctl_cut, bw_we, bw_d} = 0;
             assign started = 1'b1;
         end
     endgenerate

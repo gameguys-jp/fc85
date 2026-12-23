@@ -9,7 +9,8 @@
 //   スロット K＋2 の頭の縁 E）で書き、DTACK を出す。読む値は、E の Fabric のアクセスの後の値（E＋1 の縁で取る）。
 // - スロットの頭の取込み（本体 DAC と ADPCM の APS の q0 の縁）は E＋2 の縁：E の Fabric のアクセスと窓の読み
 //   書きの後で、エミュレータの run_slot の順と同じ。
-// - 384 kHz の発振の立上りは n≡0 (mod 125)（時刻 0 が立上り）。その縁で MSM5205 を進める。エミュレータは
+// - 384 kHz の発振の立上りは n≡0 (mod 125)（時刻 0 が立上り。周期はベンドで変えられ、立上りは、その時刻を含む周期の
+//   終わりの縁で効く。次の立上りまでの時刻 ta は 1/15.12 GHz の単位）。その縁で MSM5205 を進める。エミュレータは
 //   スロットの終わりより前の立上りまで進めてからトリガを見る。Fabric（fabric_fpga.v）はトリガをスロットの最後の
 //   周期の終わり（縁 E−1）で取るので、トリガ 5（vck_trig）にはその周期の縁の後の V̄C̄K̄ を渡す。
 // - 本体 DAC：スロット h の頭で、q2(h−1) と q0(h) の拍の数が奇数なら FIFO から 1 語を取り込む（σ の窓。
@@ -17,6 +18,8 @@
 // - ADPCM：V̄C̄K̄ の立上りがスロットの縁 m（n mod 12）にあれば、m≦9 なら次のスロットの頭、m≧10 なら 2 つ後の
 //   スロットの頭で次のニブルを置く（rise_head。τ3＝q3＋15 ns）。STATUS の V̄C̄K̄ は、スロット K＋1 の m＝10 の
 //   縁の前の値（VS2）。
+// - MSM5205 の D3〜D0 と RESET の線のベンド（adp_map。bend_regs.v）：この回路の中の値はそのままで、MSM5205 だけが
+//   線を通った値を受ける。浮かせた線の値は、ニブルを置くか CTRL を書くたびに決める（adpcm.rs の drive_pins）。
 // - FIFO の外の語数のカウンタ（74S169）：Shift In で 1 上げ、Shift Out で 1 下げ、MR で 0。下位 7 bit。
 `default_nettype none
 
@@ -48,6 +51,10 @@ module adpcm_dac (
     output wire        ir5,
     // 音声クロックの拍（beat はその縁で終わる周期に High。audio_clk.v）
     input  wire        beat,
+    // ベンドの設定（bend_regs.v）
+    input  wire [19:0] adp_per,     // 発振の周期（1/15.12 GHz。384 kHz で 39,375）
+    input  wire [19:0] adp_map,
+    input  wire [4:0]  lf,
     // トリガ 5 と出力
     output wire        vck,
     output wire        vck_trig,    // トリガ 5：この周期の縁の後の V̄C̄K̄
@@ -57,13 +64,14 @@ module adpcm_dac (
 );
     // ---------------------------------------------------------------- 時刻
     reg [3:0] n12 = 4'd0;           // この周期の終わりの縁の番号 mod 12
-    reg [6:0] n125 = 7'd0;
+    reg [20:0] ta = 21'd0;
+    wire tick = t0 || (run && ta <= 21'd315);
     always @(posedge clk) begin
         if (t0) begin
-            n12 <= 4'd1; n125 <= 7'd1;
+            n12 <= 4'd1; ta <= {1'b0, adp_per};
         end else if (run) begin
             n12 <= (n12 == 4'd11) ? 4'd0 : n12 + 4'd1;
-            n125 <= (n125 == 7'd124) ? 7'd0 : n125 + 7'd1;
+            ta <= ta - 21'd315 + (tick ? {1'b0, adp_per} : 21'd0);
         end
     end
     wire live = run || t0;
@@ -71,7 +79,7 @@ module adpcm_dac (
     wire e_act = live && n12 == 4'd2;
     wire e_q2 = live && n12 == 4'd6;
     wire e_vs2 = live && n12 == 4'd10;
-    wire e_384 = live && n125 == 7'd0;
+    wire e_384 = tick;
 
     // ---------------------------------------------------------------- FIFO
     wire so2, so5;
@@ -110,9 +118,12 @@ module adpcm_dac (
 
     // ---------------------------------------------------------------- MSM5205
     reg [3:0] nib = 4'd0;
-    wire m_rise;
+    wire m_rise, m_rst;
+    wire [3:0] m_nib;
+    reg [4:0] zh = 5'd0;
+    pin_map #(.N(5)) mpin (.m(adp_map), .v({n_reset, nib}), .z(zh), .q({m_rst, m_nib}));
     msm5205 msm (
-        .clk(clk), .ce(e_384), .set_rate(set_ctrl), .s1(n_s1), .s2(n_s2), .reset(n_reset), .data(nib),
+        .clk(clk), .ce(e_384), .set_rate(set_ctrl), .s1(n_s1), .s2(n_s2), .reset(m_rst), .data(m_nib),
         .vck(vck), .vck_next(vck_trig), .rise(m_rise), .fall(), .signal(adpcm_signal), .step()
     );
 
@@ -172,7 +183,8 @@ module adpcm_dac (
         if (e_q2) b_q2 <= beat;
         if (e_head) b_q0 <= beat;
         // V̄C̄K̄ の立上り（rise_head）と、置くスロットの頭
-        if (e_384 && m_rise) ap <= (n12 <= 4'd9) ? 2'd1 : 2'd2;
+        if (e_384 && m_rise) ap <= (n12 <= 4'd9 || (n12 == 4'd10 && ta <= 21'd227)) ? 2'd1 : 2'd2;
+        if (set_ctrl || (e_act && a_go)) zh <= lf;
         else if (e_head && ap != 2'd0) ap <= ap - 2'd1;
         if (e_head) a_go <= ap == 2'd1;
         else if (e_act) a_go <= 1'b0;

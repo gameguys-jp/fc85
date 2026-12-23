@@ -178,6 +178,7 @@ module pcie_host #(
     reg [31:0] img [0:524287];
     reg [1:0] have = 2'b00;
     reg started = 1'b0;                 // 2 台を放した
+    reg ready = 1'b0, go = 1'b1;        // 放す前に ready を立て、go が 1 になるのを待つ
     // 1 台ぶんの 1 MB を行ごとに書き、読み返して検査値を比べる
     task cart_load(input integer un);
         integer i, j;
@@ -207,6 +208,21 @@ module pcie_host #(
             end
         end
     endtask
+    // +romload で、2 台を止めたまま、共有の ROM の文字 ROM を rom_new.hex（32 KB。1 行に 1 byte）に書き換える（DR-271）。8 語ごとに
+    // 1 つ読んで、列が空くのを待つ
+    reg [7:0] rimg [0:32767];
+    task rom_load;
+        integer i;
+        reg [31:0] v;
+        begin
+            $readmemh("rom_new.hex", rimg);
+            for (i = 0; i < 32768; i = i + 1) begin
+                wr32(20'hBC, {1'b1, i[14:0], 8'd0, rimg[i]}, 1'b0);
+                if (i % 8 == 7) rd32(20'h54, v);
+            end
+            $display("  文字 ROM を書き換えた（%0d µs）", $time / 1000);
+        end
+    endtask
     // boot µs だけカートリッジなしで動かし、1 台目を動かしたまま 2 台目に入れ、次に 1 台目にも入れて、同時に放す
     // （# の待ちの後は時計の縁にそろえる。終わりが縁と同じ時刻だと、put の書込みが消える）
     // doc なら、放すときに 2 台とも DOC 子基板を挿す（DR-264）
@@ -228,11 +244,14 @@ module pcie_host #(
             #100000;
             @(posedge clk);
             cart_load(0);
+            if ($test$plusargs("romload")) rom_load;
+            ready = 1'b1;
+            while (!go) @(posedge clk);
             wr32(20'h40, {25'd0, {2{doc}}, 1'b1, have, 2'b11}, 1'b0);
             #2000;
             @(posedge clk);
             started = 1'b1;
-            wr32(20'h40, {25'd0, {2{doc}}, 1'b1, have, 2'b00}, 1'b0);
+            wr32(20'h40, {24'd0, $test$plusargs("cut") != 0, {2{doc}}, 1'b1, have, 2'b00}, 1'b0);
         end
     endtask
 endmodule

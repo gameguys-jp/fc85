@@ -23,6 +23,8 @@ static UCHAR *saved;                            // UnitUseFile: the block
 static DWORD crc_table[256];
 static SRWLOCK regs = SRWLOCK_INIT;             // guards ctl and pads
 static ULONG ctl;                               // what was written to register 40
+static ULONG can;                               // the upper bits of register 40: bit 8 bends, 15-12 address bits of the Boot ROM
+static ULONG bend_n[2];                         // bend registers written
 static ULONG pads;
 static __declspec(thread) char why[160];
 static ULONG old_rec[2][4];                     // word 1 of the records a unit had left when it was held
@@ -103,7 +105,9 @@ BOOL UnitOpen(void)
         UnitClose();
         return Fail("the board does not hold the fc85 design (register 0 reads %08lX)", id);
     }
-    ctl = UnitRead(0x40) & 0x7F;
+    ctl = UnitRead(0x40);
+    can = ctl & 0xF100;
+    ctl &= can ? 0xFF : 0x7F;
     pads = UnitRead(0x44);
     return TRUE;
 }
@@ -285,9 +289,48 @@ BOOL UnitRelease(ULONG units)
     return Ctl(units & 3, 0);
 }
 
-BOOL UnitLink(BOOL on)
+BOOL UnitLink(int how)
 {
-    return Ctl(0x10, on ? 0x10 : 0);
+    if (how == UNIT_LINK_DOWN && !UnitBends())
+        return Fail("this FPGA image cannot link MIDI in one direction only");
+    return Ctl(can ? 0x90 : 0x10, how == UNIT_LINK_DOWN ? 0x90 : how ? 0x10 : 0);
+}
+
+// ---------------------------------------------------------------- bends and ROMs (common/bend_regs.v)
+
+BOOL UnitBends(void)
+{
+    return (can & 0x100) != 0;
+}
+
+// The words go through a queue of 16 in the FPGA. A read waits until the writes before it have arrived.
+BOOL UnitBend(int unit, ULONG reg, ULONG v)
+{
+    if (!UnitBends())
+        return Fail("this FPGA image has no bends");
+    if (++bend_n[unit] % 8 == 0)
+        UnitRead(0x40);
+    return UnitWrite(0x80 + unit * 0x40 + reg * 4, v);
+}
+
+BOOL UnitRom(BOOL chars, const UCHAR *image, ULONG n)
+{
+    ULONG room = chars ? 0x8000u : 2ul << (can >> 12);
+    if (!UnitBends())
+        return Fail("the ROMs of this FPGA image cannot be written");
+    if ((ctl & 3) != 3)
+        return Fail("both units must be held while a ROM is written");
+    for (ULONG k = room; k < n; k++)
+        if (image[k] != 0xFF)
+            return Fail("the FPGA has %lu bytes for this ROM", room);
+    for (ULONG k = 0; k < room; k += chars ? 1 : 2) {
+        ULONG v = k < n ? image[k] : 0xFF;
+        v = chars ? 0x80000000u | k << 16 | v : k << 15 | v << 8 | (k + 1 < n ? image[k + 1] : 0xFF);
+        if (!UnitBend(0, 15, v))
+            return FALSE;
+    }
+    UnitRead(0x40);
+    return TRUE;
 }
 
 BOOL UnitPads(int unit, UCHAR a, UCHAR b)

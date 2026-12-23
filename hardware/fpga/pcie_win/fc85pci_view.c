@@ -7,7 +7,7 @@
 //                                             at the same moment
 //   fc85pci_view reset [1|2]                  power-on reset of one unit, or of both at the same moment
 //   fc85pci_view doc <0|1>                    DOC sub-board out of / in both units, then a power-on reset
-//   fc85pci_view link <0|1>                   MIDI cable between the units off / on
+//   fc85pci_view link <0|1|2>                 MIDI cables between the units off / both / unit 1 to 2
 //   fc85pci_view midi <1|2> <hex bytes>       send bytes to a unit's MIDI IN, then print what both units send for one second
 //   fc85pci_view file <block.bin> <file.bmp>  no board: decode a saved 1 MB block (sim.py --twin --pcie writes one)
 // Keys of the window: arrows, Z X C and Enter are the pad (UP DOWN LEFT RIGHT A B C START) of unit 1; hold Shift for unit 2.
@@ -362,7 +362,7 @@ int main(int argc, char **argv)
     } else if (!strcmp(cmd, "doc") && argc > 2) {
         rc = UnitHold(3) && UnitDoc(3, atoi(argv[2]) != 0) && UnitRelease(3) ? 0 : Bad(5);
     } else if (!strcmp(cmd, "link") && argc > 2) {
-        rc = UnitLink(atoi(argv[2]) != 0) ? 0 : Bad(5);
+        rc = UnitLink(atoi(argv[2])) ? 0 : Bad(5);
     } else if (!strcmp(cmd, "midi") && argc > 3) {
         rc = Midi(atoi(argv[2]) == 2, argc - 3, argv + 3);
     } else if (!strcmp(cmd, "view") || !strcmp(cmd, "check")) {

@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
+import bendregs
 import build
 
 
@@ -212,6 +213,25 @@ class Roms(unittest.TestCase):
             self.assertIsNone(build.make_rom(rom, d))
             with open(os.path.join(d, rom["hex"]), encoding="ascii") as f:
                 self.assertEqual(f.read().split(), ["5a"] * 32768)
+
+
+class BendRegs(unittest.TestCase):
+    def test_cases(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sim", "bend_cases.txt"), encoding="utf-8") as f:
+            cases = [ln.split("|") for ln in f if ln.strip() and not ln.startswith("#")]
+        self.assertGreater(len(cases), 20)
+        for commands, want in cases:
+            b = bendregs.Bends()
+            for c in commands.split(";"):
+                b.command(c)
+            r = b.regs()
+            self.assertEqual([r[k] for k in range(11)], [int(v, 16) for v in want.split()], commands)
+
+    def test_unknown_commands_are_refused(self):
+        b = bendregs.Bends()
+        for c in ("clock dsp 1", "rgb R0=1", "docca CA9=1", "fifo adpcm full=1", "nonsense"):
+            with self.assertRaises(bendregs.BendError):
+                b.command(c)
 
 
 class Benches(unittest.TestCase):

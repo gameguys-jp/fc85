@@ -17,6 +17,11 @@
 //! chk_q と同じ（DR-264）。FC85_DOC_LOG があれば、サイクルごとに「SIG CSTRB CA」の行を書く（sim.py --doclog）。FPGA には
 //! DOC のレジスタの崩れ（訪れないオシレータの保持時間。DR-074）を入れていないので、ここでも崩さない。FC85_DOC_DECAY が
 //! あれば崩す。
+//!
+//! ベンド（`sim.py --script`。DR-271）：環境変数 FC85_BENDS のファイルの行「68000 のクロック 命令」を、その時刻の後の最初の
+//! 命令の境で入れ、FC85_BENDS_OUT に「効いた時刻（1/15.12 GHz。基板の次のスロットの頭） 命令」を書く。FC85_DAC_OUT と使う。
+//! FC85_CHARS があれば、文字 ROM をそのファイルにする。FC85_ADPCM_LOG があれば、MSM5205 の 12 bit の値が変わるたびに
+//! 1 行を書く（sim.py --adplog）。
 use std::io::Write;
 
 use fc85_api::{Area, Config, Machine};
@@ -49,8 +54,8 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(120);
     let boot = std::fs::read("firmware/boot/build/boot.bin").expect("firmware/boot/build/boot.bin");
-    let chars =
-        std::fs::read("firmware/charrom/build/char.bin").expect("firmware/charrom/build/char.bin");
+    let chars = std::env::var("FC85_CHARS").unwrap_or("firmware/charrom/build/char.bin".into());
+    let chars = std::fs::read(&chars).unwrap_or_else(|e| panic!("{chars}：{e}"));
     let cart = std::env::args()
         .nth(2)
         .map(|p| std::fs::read(&p).unwrap_or_else(|e| panic!("{p}：{e}")));
@@ -91,12 +96,42 @@ fn main() {
     if doc && dac_out.is_some() {
         m.console.sys.ports.doc_board.trace = Some(DocTrace::default());
     }
+    let mut bends: std::collections::VecDeque<(u64, String)> = std::env::var("FC85_BENDS")
+        .map(|p| std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}：{e}")))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| {
+            let (t, c) = l.split_once(' ').expect("FC85_BENDS の行");
+            (t.parse().expect("FC85_BENDS の時刻"), c.to_string())
+        })
+        .collect();
+    let mut bends_out = std::env::var("FC85_BENDS_OUT").ok().map(|p| {
+        std::io::BufWriter::new(std::fs::File::create(&p).unwrap_or_else(|e| panic!("{p}：{e}")))
+    });
+    let mut adpcm_log = std::env::var("FC85_ADPCM_LOG").ok().map(|p| {
+        std::io::BufWriter::new(std::fs::File::create(&p).unwrap_or_else(|e| panic!("{p}：{e}")))
+    });
+    let mut signal = 0i16;
     let mut pic = Vec::new();
     for f in 0..frames {
         if let Some(w) = dac_out.as_mut() {
             // フレームの終わりを DAC_STEP_US まで過ぎるが、次の表示はまだ始まっていない
             loop {
+                while let Some((_, c)) = bends.pop_front_if(|(t, _)| *t <= m.console.cpu.clock) {
+                    let at = m.console.sys.ports.now();
+                    m.bend(&c).unwrap_or_else(|e| panic!("{c}：{e}"));
+                    if let Some(o) = bends_out.as_mut() {
+                        writeln!(o, "{at} {c}").expect("FC85_BENDS_OUT");
+                    }
+                }
                 let done = m.run_us(DAC_STEP_US);
+                if let Some(o) = adpcm_log.as_mut() {
+                    let v = m.console.sys.ports.adpcm_port.msm.signal();
+                    if v != signal {
+                        writeln!(o, "{v}").expect("FC85_ADPCM_LOG");
+                        signal = v;
+                    }
+                }
                 if let Some(t) = m.console.sys.ports.doc_board.trace.as_mut() {
                     t.host.clear();
                     let mut cycles: Vec<DocCycle> = t.cycles.drain(..).collect();

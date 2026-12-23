@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "fc85emu.h"
+#include "fc85panel.h"
 #include "fc85pci_unit.h"
 
 #define PI 3.14159265358979
@@ -61,9 +62,36 @@ BOOL UnitStart(void)
     return TRUE;
 }
 
-BOOL UnitLink(BOOL on)
+static int linked = -1, rom_n[2], rom_bad;
+static struct { double at; int unit; ULONG reg, v; } turn[4096];
+static volatile LONG turn_n;
+
+BOOL UnitLink(int how)
 {
-    return !on;
+    linked = how;
+    return TRUE;
+}
+
+BOOL UnitBends(void)
+{
+    return TRUE;
+}
+
+BOOL UnitBend(int unit, ULONG reg, ULONG v)
+{
+    LONG k = InterlockedIncrement(&turn_n) - 1;
+    turn[k & 4095].at = Units();
+    turn[k & 4095].unit = unit;
+    turn[k & 4095].reg = reg;
+    turn[k & 4095].v = v;
+    return TRUE;
+}
+
+BOOL UnitRom(BOOL chars, const UCHAR *image, ULONG n)
+{
+    rom_n[chars != 0]++;
+    rom_bad += !held[0] || !held[1] || n != 4 || image[0] != (chars ? 7 : 5);
+    return TRUE;
 }
 
 BOOL UnitHold(ULONG u)
@@ -139,6 +167,12 @@ int UnitNextFrame(int unit, ULONG last, UNIT_FRAME *f)
     f->whole = f->crc_ok = TRUE;
     for (int k = 0; k < 192 * 256; k++)
         f->rgb[0][k] = (USHORT)(f->frame & 0xFFF);
+    memset(f->raw, 0, sizeof(f->raw));
+    for (int y = 0; y < 192; y++)               // colour 0 is 123, the others 456
+        for (int k = 0; k < 16; k++) {
+            f->raw[y * 256 + 128 + k * 2] = k ? 0x56 : 0x23;
+            f->raw[y * 256 + 129 + k * 2] = k ? 4 : 1;
+        }
     return 1;
 }
 
@@ -240,6 +274,128 @@ static int Step(SEAT *s, double seconds)        // one slice of 1 ms, as the hos
     return 0;
 }
 
+static BOOL Says(struct Fc85 *m, const char *cmd, const char *want)
+{
+    char r[256], *a;
+    BOOL ok;
+    sprintf_s(r, sizeof(r), "{\"id\":7,\"method\":\"bend\",\"params\":{\"cmd\":\"%s\"}}", cmd);
+    a = fc85_call(m, r);
+    ok = a && strstr(a, want) && strstr(a, "\"id\":7");
+    if (!ok)
+        printf("  bend %s: %s\n", cmd, a ? a : "(nothing)");
+    fc85_free_string(a);
+    return ok;
+}
+
+static void RunFor(struct Fc85 *m, int ms)
+{
+    static SHORT a[48000][2];
+    UCHAR b[64];
+    for (int k = 0; k < ms; k++)
+        fc85_run_us(m, 1000);
+    fc85_audio(m, a[0], 48000);
+    while (fc85_midi_out(m, b, NULL, sizeof(b)) > 0)
+        ;
+}
+
+static int BendTest(struct Fc85 *m)
+{
+    static uint32_t px[320 * 240];
+    static const ULONG first[PANEL_REGS] = {7560, 39375, 0, 0x3210, 0x43210, 0x76543210, 0x76543210, 0x0A418820, 0x16A4A0E6, 0x39AC, 0x76543210};
+    double lo = 1e9, hi = -1e9;
+    int bad = 0;
+    LONG n0;
+    char *c;
+    for (int k = 0; k < PANEL_REGS; k++)        // the settings of the factory were sent when the machine was made
+        bad += turn[k].unit != 0 || turn[k].reg != (ULONG)k || turn[k].v != first[k];
+    if (bad)
+        printf("  the first settings are wrong (%d)\n", bad);
+    RunFor(m, 100);
+    bad += !Says(m, "mode bend", "\"mode\":\"bend\"");
+    RunFor(m, 50);
+    n0 = turn_n;
+    // a bend and a MIDI byte asked for together arrive together
+    for (int k = 0; k < 50; k++) {
+        char cmd[64];
+        UCHAR b = 0xFE;
+        LONG w = wire_n[0], t = turn_n;
+        double d;
+        sprintf_s(cmd, sizeof(cmd), "clock doc %d", 4000000 + k * 3000);
+        bad += !Says(m, cmd, "\"summary\"");
+        fc85_midi_in(m, &b, 1, 0);
+        d = Units();
+        RunFor(m, 30);
+        if (turn_n != t + 1 || wire_n[0] != w + 1 || turn[t & 4095].reg != 0 ||
+            turn[t & 4095].v != (ULONG)(4 * (ULONG)(15.12e9 / (4000000 + k * 3000) + 0.5))) {
+            printf("  bend %d: %ld registers, %ld bytes\n", k, turn_n - t, wire_n[0] - w);
+            bad++;
+            continue;
+        }
+        d = (wire[0][w & 65535].at - 2 * 15.36 - turn[t & 4095].at) / 48;
+        lo = d < lo ? d : lo;
+        hi = d > hi ? d : hi;
+    }
+    bad += lo < -1.0 || hi > 1.0 || turn_n != n0 + 50;
+    printf("bends: 50 of the DOC's clock, the MIDI byte asked for at the same time came %.2f to %.2f ms after them\n", lo, hi);
+    // what the board cannot do is refused, and changes nothing
+    n0 = turn_n;
+    bad += !Says(m, "dram temp 60", "\"error\"") || !Says(m, "clock dsp 10000000", "\"error\"") || !Says(m, "nonsense", "\"error\"");
+    // the picture: colour 0 (123) with R3 at 1 is 923. The picture of the board has the number of the frame in rgb
+    bad += !Says(m, "rgb R3=1", "\"summary\"");
+    RunFor(m, 60);
+    fc85_screen(m, FC85_AREA_VIEW, px, 320 * 240);
+    if (px[24 * 320 + 42] != 0x992233 || px[0]) {
+        printf("  the bent picture is %06X\n", px[24 * 320 + 42]);
+        bad++;
+    }
+    fc85_screen(m, FC85_AREA_ACTIVE, px, 320 * 240);
+    bad += px[0] != 0x992233 || px[256 * 192 - 1] != 0x992233;
+    bad += !Says(m, "vdata D0=1", "\"summary\"");
+    RunFor(m, 60);
+    fc85_screen(m, FC85_AREA_ACTIVE, px, 320 * 240);
+    if (px[0] != 0xCC5566 || px[1] != 0x992233) {
+        printf("  the picture with D0 at 1 is %06X %06X\n", px[0], px[1]);
+        bad++;
+    }
+    bad += turn_n != n0;                        // none of these is on the board
+    bad += !Says(m, "factory", "\"summary\"") || !Says(m, "mode normal", "\"mode\":\"normal\"");
+    RunFor(m, 60);
+    bad += turn_n != n0 + 1 || turn[n0 & 4095].v != 7560;
+    fc85_screen(m, FC85_AREA_ACTIVE, px, 320 * 240);
+    bad += px[0] == 0x992233 || px[0] == 0xCC5566;
+    c = fc85_call(m, "{\"id\":1,\"method\":\"fpga\",\"params\":{\"link\":\"down\",\"midi_delay_ms\":20}}");
+    bad += !c || !strstr(c, "\"midi_delay_ms\":20.00") || !strstr(c, "\"link\":\"down\"") || linked != UNIT_LINK_DOWN;
+    fc85_free_string(c);
+    c = fc85_call(m, "{\"id\":1,\"method\":\"fpga\",\"params\":{\"link\":\"up\"}}");
+    bad += !c || !strstr(c, "\"error\"") || linked != UNIT_LINK_DOWN;
+    fc85_free_string(c);
+    c = fc85_call(m, "{\"id\":1,\"method\":\"fpga\",\"params\":{\"link\":\"off\",\"midi_delay_ms\":15}}");
+    bad += !c || !strstr(c, "\"link\":\"off\"") || linked != UNIT_LINK_OFF;
+    printf("  %s\n", c);
+    fc85_free_string(c);
+    {   // how long a bend with its answer, and a bent picture, take
+        double t = Sec();
+        for (int k = 0; k < 1000; k++) {
+            char cmd[64];
+            sprintf_s(cmd, sizeof(cmd), "clock doc %d", 5000000 + k);
+            Says(m, cmd, "summary");
+        }
+        t = Sec() - t;
+        printf("  a bend takes %.0f us", t * 1000);
+        bad += t > 0.2;
+        Says(m, "mode bend", "summary");
+        Says(m, "clock video 21000000", "summary");
+        RunFor(m, 60);
+        t = Sec();
+        for (int k = 0; k < 100; k++)
+            fc85_screen(m, FC85_AREA_VIEW, px, 320 * 240);
+        printf(", a picture through the television %.1f ms\n", (Sec() - t) * 10);
+        Says(m, "factory", "summary");
+        Says(m, "mode normal", "summary");
+    }
+    return bad;
+}
+
 static DWORD WINAPI Reload(void *m)             // changes the cartridge three times
 {
     static const UCHAR cart[16] = {2};
@@ -256,12 +412,12 @@ int main(int argc, char **argv)
     double seconds = argc > 1 ? atof(argv[1]) : 10, t0, held_low = 1e9;
     LONGLONG taken = 0;
     int short_n = 0, bad = 0;
-    UCHAR cart[16] = {1};
+    UCHAR cart[16] = {1}, boot[4] = {5}, chars[4] = {7}, other[4] = {8};
     QueryPerformanceFrequency(&freq);
     timeBeginPeriod(1);
     ppm = argc > 2 ? atof(argv[2]) : 120;
     for (int u = 0; u < 2; u++) {
-        s[u].m = fc85_new(NULL, 0, NULL, 0, 0);
+        s[u].m = fc85_new(boot, sizeof(boot), chars, sizeof(chars), 0);
         s[u].jit_lo = 1;
         s[u].jit_hi = -1;
         if (!s[u].m || fc85_load_cart(s[u].m, cart, sizeof(cart)) < 0) {
@@ -273,6 +429,21 @@ int main(int argc, char **argv)
         printf("a third machine was made\n");
         bad++;
     }
+    {   // the ROMs were written once; a machine with another one is refused
+        struct Fc85 *m;
+        fc85_free(s[1].m);
+        m = fc85_new(boot, sizeof(boot), other, sizeof(other), 0);
+        if (m || !strstr(fc85_last_error(), "character") || rom_n[0] != 1 || rom_n[1] != 1 || rom_bad) {
+            printf("the ROMs: %s, written %d %d times, wrong %d\n", fc85_last_error(), rom_n[0], rom_n[1], rom_bad);
+            bad++;
+        }
+        s[1].m = fc85_new(NULL, 0, NULL, 0, 0);
+        if (!s[1].m || fc85_load_cart(s[1].m, cart, sizeof(cart)) < 0)
+            return 1;
+    }
+    bad += BendTest(s[0].m);
+    fc85_reset(s[0].m);                         // both at time 0 again
+    fc85_reset(s[1].m);
     // The card: 480 samples every 10 ms by the PC's clock. The host keeps 480 + 192 samples (4 ms spare) in hand.
     t0 = Sec();
     while (taken < seconds * 48000) {

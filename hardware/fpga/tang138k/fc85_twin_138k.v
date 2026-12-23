@@ -45,7 +45,8 @@ module fc85_twin_138k #(
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .sysf_o(sysf), .xm_ok(xok), .xm_cv(xcv), .xm_cr(xcr), .xm_cw(xcw), .xm_ca(xca), .xm_cd(xcd), .xm_cm(xcm),
         .xm_rv(xrv), .xm_rr(xrr), .xm_rd(xrd), .xm_st(xst),
-        .ctl_hold(2'b00), .ctl_cart(2'b00), .ctl_doc(2'b00), .ctl_pad(32'd0), .ctl_link(1'b1), .ctl_rxd(2'b11), .ctl_txd(),
+        .ctl_hold(2'b00), .ctl_cart(2'b00), .ctl_doc(2'b00), .ctl_pad(32'd0), .ctl_link(1'b1), .ctl_cut(1'b0), .bw_clk(1'b0), .bw_we(2'b00), .bw_d(36'd0),
+        .ctl_rxd(2'b11), .ctl_txd(),
         .tap_clk(), .tap_px_we(), .tap_px_x(), .tap_px_y(), .tap_px_idx(), .tap_pal_we(), .tap_pal_idx(),
         .tap_pal_rgb(), .tap_fe(), .tap_snap(), .tap_a_tog(), .tap_a_l(), .tap_a_r(), .dbg_ask(), .dbg_tx(1'b1)
     );

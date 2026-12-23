@@ -1,5 +1,4 @@
-; every function of emulator/crates/capi/include/fc85emu.h
-LIBRARY fc85emu
+; every function of emulator/crates/capi/include/fc85emu.h. The name of the library comes from /OUT
 EXPORTS
     fc85_abi_version
     fc85_version

@@ -88,6 +88,10 @@ module fc85_host #(
     output wire        cra_fdoen,
     output wire        cra_rboen,  // 文字 ROM の値を FD の上位の線に出す（74LS245。port 9）
     output wire [7:0]  crom_fq,    // 文字 ROM の出力（MS の間は Fabric の番地）
+    // 文字 ROM のソケットの線のベンド（char。bend_regs.v。番地は A14〜A0、値は D7〜D0）
+    input  wire [74:0]       ch_map,
+    input  wire [31:0]       cd_map,
+    input  wire [15:0]       lf,
     // 外の ROM（ROM_EXT＝1 のとき）
     output wire [ROM_AW-1:0] rom_xa,
     input  wire [15:0]       rom_xq,
@@ -261,14 +265,18 @@ module fc85_host #(
     // （staging.md §04）
     wire [7:0] crom_q;
     reg [7:0] crom_l = 8'hFF;
-    wire [14:0] crom_a = (STG_EXT != 0 && cra_ms) ? fab_pa : a[15:1];
+    wire [14:0] crom_a0 = (STG_EXT != 0 && cra_ms) ? fab_pa : a[15:1];
+    wire [14:0] crom_a;
+    wire [7:0] crom_r;
+    pin_map15 mca (.m(ch_map), .v(crom_a0), .z(lf[14:0]), .q(crom_a));
+    pin_map mcd (.m(cd_map), .v(crom_r), .z(lf[7:0]), .q(crom_q));
     always @(posedge clk) if (cra_cle) crom_l <= crom_q;
     generate
         if (ROM_EXT != 0) begin : g_xrom
             assign rom_xa = a[ROM_AW:1];
             assign rom_raw = rom_xq;
             assign crom_xa = crom_a;
-            assign crom_q = crom_xq;
+            assign crom_r = crom_xq;
         end else begin : g_rom
             reg [15:0] rom [0:(1 << ROM_AW) - 1];
             initial $readmemh(ROM_HEX, rom);
@@ -281,7 +289,7 @@ module fc85_host #(
                 cq <= crom[crom_a];
             end
             assign rom_raw = raw;
-            assign crom_q = cq;
+            assign crom_r = cq;
             assign rom_xa = {ROM_AW{1'b0}};
             assign crom_xa = 15'd0;
         end

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
-// PC から 2 台への指図（DR-263）：台を止める・放す、カートリッジを外の記憶（DDR3）に置く、パッド、MIDI。
-// common/pcie_app.v が BAR0 の 0x40〜0x7F の読み書きをここに渡す。時計は TLP の時計 1 つ（clk、100 MHz）で、
+// PC から 2 台への指図（DR-263）：台を止める・放す、カートリッジを外の記憶（DDR3）に置く、パッド、MIDI、ベンド。
+// common/pcie_app.v が BAR0 の 0x40〜0x7F の読み書きと 0x80〜0xFF の書込みをここに渡す。時計は TLP の時計 1 つ（clk、100 MHz）で、
 // 2 台へ行く線（hold・cart・doc・pad・link・rxd）は受ける側が 2 段で受ける。
 //
 //   40 台：bit 1-0 止める（台ごと。1 の間は電源投入のリセット）、bit 3-2 カートリッジが差してある、
-//      bit 4 2 台の MIDI を互いにつなぐ（はじめは 1）、bit 6-5 DOC 子基板が挿してある（台ごと。DR-264）
+//      bit 4 2 台の MIDI を互いにつなぐ（はじめは 1）、bit 6-5 DOC 子基板が挿してある（台ごと。DR-264）、
+//      bit 7 そのうち 2 台目の OUT → 1 台目の IN はつながない（DR-271）。読むと、ほかに bit 8 ベンドの設定と ROM の
+//      書込みがある、bit 15-12 共有の Boot ROM の番地の bit 数（語。DR-271 より前の像では 0）
 //   44 パッド：bit 7-0 1 台目の PORT_A、15-8 1 台目の B、23-16 2 台目の A、31-24 2 台目の B（押すと 1）。つながりが
 //      切れたら 0 に戻る
 //   48 MIDI IN：書くと bit 7-0 を bit 8 の台の列（64 byte）に入れ、31,250 bit/s で線に出す。読むと bit 1-0 満ちて
@@ -14,6 +16,8 @@
 //   50 行の値：8 語書くと 1 行を DDR3 に書き、番号を 1 進める。語 k は行の [32k+31:32k]（68000 の語 2k が下 16 bit）
 //   54 書くと、番号の行から bit 15-0 の数の行を読んで検査値を作る（番号は進む）。読むと bit 0 読んでいる途中、
 //      bit 1 行を捨てた（速すぎた。0x4C を書くと 0 に戻る）、bit 2 DDR3 が使える、31-16 受けた行の数
+//   80〜BC 1 台目、C0〜FC 2 台目の、ベンドの設定（common/bend_regs.v の番地 0〜15。書くだけ。80＋4×15 は共有の ROM に
+//      書く）。台ごとの 16 語の列に入る。PC は 8 語ごとに何かを読み、列が空くのを待つ（DR-271）
 //   60〜7C 検査値（256 bit）：0 から始め、1 行ごとに 1 bit 左へ回して行の値と排他的論理和をとる。1 行なら行の値そのもの
 //
 // カートリッジと RAM を書き換えるのと、カートリッジと DOC 子基板の bit を変えるのは、台を止めて 100 µs たってから
@@ -22,7 +26,10 @@
 // bit 7-0 と 15-8 が台ごとの byte、16・17 がその byte がある、19-18 MIDI IN の列が空、21-20 半分より多い、23-22 止めている。
 `default_nettype none
 
-module pcie_ctl (
+module pcie_ctl #(
+    parameter integer ROM_AW = 0,
+    parameter integer BEND = 0
+) (
     input  wire         clk,
     input  wire         up,             // つながっている
     input  wire         w_v,            // BAR0 への書込み（番地は語）
@@ -38,6 +45,9 @@ module pcie_ctl (
     output reg  [1:0]   doc = 2'b00,
     output reg  [31:0]  pad = 32'd0,
     output reg          link = 1'b1,
+    output reg          cut = 1'b0,
+    output reg  [1:0]   bw_we = 2'b00,
+    output reg  [35:0]  bw_d = 36'd0,
     output wire [1:0]   rxd,
     input  wire [1:0]   txd,
     // DDR3（tang138k/xm_ddr3.v の h*）
@@ -52,7 +62,9 @@ module pcie_ctl (
     // ---------------------------------------------------------------- 台とパッド
     wire w_ctl = w_v && w_a == 6'h10;
     always @(posedge clk) begin
-        if (w_ctl) {doc, link, cart, hold} <= w_d[6:0];
+        if (w_ctl) {cut, doc, link, cart, hold} <= w_d[7:0];
+        bw_we <= {w_v && w_a[5:4] == 2'b11, w_v && w_a[5:4] == 2'b10};
+        bw_d <= {w_a[3:0], w_d};
         if (!up) pad <= 32'd0;
         else if (w_v && w_a == 6'h11) pad <= w_d;
     end
@@ -146,7 +158,7 @@ module pcie_ctl (
         ra <= r_a;
         ok_s <= {ok_s[0], ddr_ok};
         case (ra)
-            4'h0: r_d <= {25'd0, doc, link, cart, hold};
+            4'h0: r_d <= {16'd0, ROM_AW[3:0], 3'd0, BEND != 0, cut, doc, link, cart, hold};
             4'h1: r_d <= pad;
             4'h2: r_d <= {26'd0, f_drop, f_empty, f_full};
             4'h3: r_d <= {15'd0, ma};

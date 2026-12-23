@@ -21,7 +21,8 @@ module fc85_sim #(
     parameter integer TEMPORAL = 1,
     parameter integer XM = 0,
     parameter integer MIDI_LOOP = 0,   // MIDI OUT を MIDI IN に戻す（sim.py --midi）
-    parameter integer DOC = 0          // DOC 子基板を挿す（sim.py --doc）
+    parameter integer DOC = 0,         // DOC 子基板を挿す（sim.py --doc）
+    parameter integer BEND = 0         // ベンドの回路を置く（sim.py --script）
 );
     reg clk = 1'b0;
     always #10 clk = ~clk;
@@ -42,7 +43,7 @@ module fc85_sim #(
 
     fc85_core #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(DRAW_EXT), .DSP(DSP), .FABRIC(FABRIC),
                 .VRAM_BRAM(VRAM_BRAM), .AUDIO(AUDIO), .TEMPORAL(TEMPORAL), .XT(XM), .MIDI_LOOP(MIDI_LOOP),
-                .DOC(DOC)) dut (
+                .DOC(DOC), .BEND(BEND)) dut (
         .clk(clk), .led(led), .uart_tx(uart_tx), .uart_rx(1'b1),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .O_sdram_clk(sclk), .O_sdram_cke(cke), .O_sdram_cs_n(cs_n), .O_sdram_cas_n(cas_n),
@@ -252,15 +253,18 @@ module fc85_sim #(
         end
     endgenerate
 
-    // +doclog で、DOC のサイクルごとに「SIG CSTRB CA」を doclog.txt に出す（sim.py --doclog。DR-264）
+    // +doclog で、DOC のサイクルごとに「SIG CSTRB CA 音量 L の和 R の和 替えたチャネル 片側の配線」を doclog.txt に出す（sim.py --doclog。DR-264、DR-271）。
+    // L・R の和は、そのサイクルの値を S/H に入れた後
     integer clog = 0;
     initial if ($test$plusargs("doclog")) clog = $fopen("doclog.txt", "w");
     generate
         if (DOC != 0) begin : g_clog
             always @(posedge usys)
                 if (clog != 0 && dut.u.run && dut.u.g_fab.g_doc.doc.n == 6'd4)
-                    $fdisplay(clog, "%0d %0d %x", dut.u.g_fab.g_doc.doc.sig, dut.u.g_fab.g_doc.doc.stb,
-                              dut.u.g_fab.g_doc.doc.ca);
+                    $fdisplay(clog, "%0d %0d %x %0d %0d %0d %x %0d", dut.u.g_fab.g_doc.doc.sig, dut.u.g_fab.g_doc.doc.stb,
+                              dut.u.g_fab.g_doc.doc.ca, dut.u.g_fab.g_doc.doc.vol, dut.u.g_fab.g_doc.doc.sum_l,
+                              dut.u.g_fab.g_doc.doc.sum_r, dut.u.g_fab.g_doc.doc.cr,
+                              dut.u.g_fab.g_doc.doc.one_q);
         end
     endgenerate
 
@@ -270,16 +274,70 @@ module fc85_sim #(
     //   T <送り終えた縁> <byte>      送り終えた（エミュレータの MIDI OUT の時刻）
     integer mlog = 0;
     initial if ($test$plusargs("midilog")) mlog = $fopen("midi.txt", "w");
+    // +adplog で、MSM5205 の 12 bit の値が変わるたびに 1 行を adplog.txt に出す（sim.py --adplog。DR-271）
+    integer plog = 0;
+    initial if ($test$plusargs("adplog")) plog = $fopen("adplog.txt", "w");
+    reg signed [11:0] adp_was = 12'sd0;
+    always @(posedge usys) if (plog != 0 && dut.u.adpcm_signal != adp_was) begin
+        $fdisplay(plog, "%0d", dut.u.adpcm_signal);
+        adp_was = dut.u.adpcm_signal;
+    end
+
+    // +midirx で、midi_rx.txt の行「縁の番号 byte」を MIDI IN の線に置く（縁 k の後にスタートを出し、縁 k＋1 で見える）
+    integer rf = 0, rn;
+    longint rt = 0;
+    reg [7:0] rb = 8'd0;
+    reg [9:0] rs = 10'h3FF;
+    reg rv = 1'b0;
+    integer rc = -1;
+    initial if ($test$plusargs("midirx")) begin
+        rf = $fopen("midi_rx.txt", "r");
+        rn = $fscanf(rf, "%d %h", rt, rb);
+        rv = rn == 2;
+    end
     longint mk = 0, mj = 0;
     always @(posedge usys) begin
         if (dut.u.t0) mk = 0;
         else if (dut.u.io.g_acia.acia.tick) begin
+            if (rc < 0 && rv && mk >= rt) begin
+                rs = {1'b1, rb, 1'b0};
+                rc = 0;
+                rn = $fscanf(rf, "%d %h", rt, rb);
+                rv = rn == 2;
+            end
+            if (rc >= 0) begin
+                dut.sim_rx <= rs[rc / 16];
+                rc = rc == 159 ? -1 : rc + 1;
+            end
             if (dut.u.io.g_acia.acia.rx_start) mj = mk;
             if (mlog != 0 && dut.u.io.g_acia.acia.rx_done)
                 $fdisplay(mlog, "R %0d %02x", mj, dut.u.io.g_acia.acia.rx_byte);
             if (mlog != 0 && dut.u.io.g_acia.acia.tx_done)
                 $fdisplay(mlog, "T %0d %02x", mk, dut.u.io.g_acia.acia.tx_byte);
             mk = mk + 1;
+        end
+    end
+
+    // +bends で、bends.txt の行「時刻 番地 値」（時刻は 1/15.12 GHz、番地と値は 16 進。bendregs.py）をベンドの設定に
+    // 書く。値が見えるのは、終わりの縁がその時刻になる周期から（列と register を通る 5 周期だけ早く入れる）
+    integer bf = 0, bn;
+    longint bt = 0, bc = -1;
+    reg [3:0] br = 4'd0;
+    reg [31:0] bd = 32'd0;
+    reg bv = 1'b0;
+    initial if ($test$plusargs("bends")) begin
+        bf = $fopen("bends.txt", "r");
+        bn = $fscanf(bf, "%d %h %h", bt, br, bd);
+        bv = bn == 3;
+    end
+    always @(posedge usys) begin
+        bc = dut.u.t0 ? 0 : bc < 0 ? bc : bc + 1;
+        dut.sim_we <= 1'b0;
+        if (bv && bc >= 0 && (bc + 6) * 315 >= bt) begin
+            dut.sim_we <= 1'b1;
+            dut.sim_d <= {br, bd};
+            bn = $fscanf(bf, "%d %h %h", bt, br, bd);
+            bv = bn == 3;
         end
     end
 

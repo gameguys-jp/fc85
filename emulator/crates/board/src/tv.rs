@@ -42,7 +42,7 @@
 use fc85_core::time::{PERIOD_2CLK, PERIOD_21M, Time, UNITS_PER_SECOND};
 
 use crate::analog::OutLog;
-use crate::bend::Pin;
+use crate::bend::{CsyncPins, Pin};
 use crate::console::System;
 use crate::video::{RASTER_H, RASTER_W, rgb888};
 
@@ -80,6 +80,51 @@ impl Default for Tv {
             sc_center: UPS / (6 * PERIOD_21M) as f64,
             sc_range: 500.0,
             sc_kill: 300.0,
+        }
+    }
+}
+
+/// テレビに入る信号：機械の出す画素と、その周波数。機械の全体（`System`）がなくても絵を作れるように分ける
+/// （FPGA の板から来た絵に同じ模型を掛ける `crates/panel`。DR-272）。
+pub struct Signal<'a> {
+    /// 画素（`$0RGB`。`RASTER_W`×`RASTER_H`、並びは `Video::frame`）。
+    pub frame: &'a [u16],
+    /// 映像の側が動いているか（ACRTC の STR）と、今のドットとラスタ。
+    pub running: bool,
+    pub beam: (u16, u16),
+    /// 1 ラインのドット、1 フレームのラスタ、HSYNC の幅（ドット）。
+    pub dots: u16,
+    pub rasters: u16,
+    pub hsync: u16,
+    /// 映像系の 21.47727 MHz の周期と、丸める前の周波数（Hz。0 は止まっている）。
+    pub p21: Time,
+    pub f21: f64,
+    /// 色副搬送波（Hz）。
+    pub sc_hz: f64,
+    pub pins: CsyncPins,
+    /// 今と、今のフレームの始まり。
+    pub now: Time,
+    pub frame_at: Time,
+}
+
+impl<'a> Signal<'a> {
+    /// 機械の今の信号。
+    pub fn new(sys: &'a System) -> Self {
+        let a = &sys.ports.acrtc;
+        let fr = a.acrtc.frame();
+        Self {
+            frame: &a.video.frame,
+            running: a.acrtc.display_running(),
+            beam: a.acrtc.beam(),
+            dots: fr.line,
+            rasters: fr.rasters,
+            hsync: fr.hsync,
+            p21: a.video_period(),
+            f21: sys.video_clock_hz(),
+            sc_hz: sys.subcarrier_hz(),
+            pins: sys.csync_pins(),
+            now: sys.now(),
+            frame_at: a.video.frame_at,
         }
     }
 }
@@ -674,11 +719,14 @@ fn tint01([r, g, b]: [f64; 3], cos: f64, sin: f64, gain: f64) -> u32 {
 impl Tv {
     /// 機械の今の信号から、引込みの状態を求める。
     pub fn status(&self, sys: &System) -> Status {
-        let a = &sys.ports.acrtc;
-        let f21 = sys.video_clock_hz();
-        let fr = a.acrtc.frame();
-        let dots = u64::from(fr.line).max(1);
-        let rasters = u64::from(fr.rasters).max(1);
+        self.status_of(&Signal::new(sys))
+    }
+
+    /// 信号から、引込みの状態を求める。
+    pub fn status_of(&self, sig: &Signal) -> Status {
+        let f21 = sig.f21;
+        let dots = u64::from(sig.dots).max(1);
+        let rasters = u64::from(sig.rasters).max(1);
         let none = Status {
             h: Hsync::None,
             v_locked: false,
@@ -687,17 +735,17 @@ impl Tv {
             field_hz: 0.0,
             sc_hz: 0.0,
         };
-        if f21 == 0.0 || !a.acrtc.display_running() {
+        if f21 == 0.0 || !sig.running {
             return none;
         }
         let line = (dots * 4) as f64 / f21;
         let line_hz = 1.0 / line;
         let field_hz = line_hz / rasters as f64;
-        let sc_hz = sys.subcarrier_hz();
+        let sc_hz = sig.sc_hz;
         // VSY の入力（DR-224）：GND に固定すると CSYNC はもう一方の反転か L のままで、同期として分けられない
         // [P][V]。HSYNC を H に固定すると CSYNC は VSYNC だけになり、K が数え終わったまま BFP も出ない
         // （水平は自走し、色を消す）。VSYNC を H に固定すると CSYNC は HSYNC だけで、BFP は毎ライン（垂直だけが自走）
-        let pins = sys.csync_pins();
+        let pins = sig.pins;
         if line > self.h_sync_max / self.h_center
             || pins.hsync == Pin::Low
             || pins.vsync == Pin::Low
@@ -753,15 +801,27 @@ impl Tv {
     /// テレビに映る絵（`RASTER_W`×`RASTER_H`、0RGB の u32）を `out` に書く。並びは `Video::frame` と同じ
     /// （ラインの頭からのドット、VSYNC の始まりからのライン）。
     pub fn picture(&self, sys: &System, out: &mut Vec<u32>) {
-        let st = self.status(sys);
+        self.draw(&Signal::new(sys), Some(sys), out);
+    }
+
+    /// 信号だけから、テレビに映る絵を書く（音で動かすもの、`amix`・`vco` はない）。
+    pub fn picture_of(&self, sig: &Signal, out: &mut Vec<u32>) {
+        self.draw(sig, None, out);
+    }
+
+    /// `sys` があれば、音で動かすもの（`amix`・`vco`）も入れる。
+    fn draw(&self, sig: &Signal, sys: Option<&System>, out: &mut Vec<u32>) {
+        let st = self.status_of(sig);
         out.clear();
         out.resize(RASTER_W * RASTER_H, 0);
-        let a = &sys.ports.acrtc;
-        let v = &a.video;
-        let f = &v.frame;
-        let mix = RgbMix::new(sys);
-        let vco = ScVco::new(sys, self);
-        if st.normal() && mix.is_none() && vco.is_none() && sys.video_vco().is_none() {
+        let f = sig.frame;
+        let mix = sys.and_then(RgbMix::new);
+        let vco = sys.and_then(|s| ScVco::new(s, self));
+        if st.normal()
+            && mix.is_none()
+            && vco.is_none()
+            && sys.is_none_or(|s| s.video_vco().is_none())
+        {
             for (o, &c) in out.iter_mut().zip(f.iter()) {
                 *o = plain(c);
             }
@@ -792,16 +852,15 @@ impl Tv {
         };
         // 音を混ぜず、色相の回しがラインの中で変わらなければ、色ごとの表で引く
         let mut lut = TintLut::new();
-        let mut spin = Spin::new((Time::from(a.acrtc.frame().hsync) + BURST_DOTS) as f64);
-        let p21 = a.video_period();
-        let fr = a.acrtc.frame();
-        let dots = usize::from(fr.line).max(1);
-        let rasters = usize::from(fr.rasters).max(1);
-        let now = sys.now() as f64 / UPS;
-        let tf = v.frame_at as f64 / UPS;
+        let mut spin = Spin::new((Time::from(sig.hsync) + BURST_DOTS) as f64);
+        let p21 = sig.p21;
+        let dots = usize::from(sig.dots).max(1);
+        let rasters = usize::from(sig.rasters).max(1);
+        let now = sig.now as f64 / UPS;
+        let tf = sig.frame_at as f64 / UPS;
         // 映像のクロックを音で動かす（DR-228）：テレビの水平の引込みをラインごとに解く
         if st.h != Hsync::None
-            && let Some(h) = HVco::new(sys, self, st.v_locked)
+            && let Some(h) = sys.and_then(|s| HVco::new(s, self, st.v_locked))
         {
             let rows = h.rows();
             if !rows.is_empty() {
@@ -839,8 +898,8 @@ impl Tv {
         match st.h {
             Hsync::None => {
                 // 入力の今の値（出力段が保つ画素）の輝度
-                let held = if a.acrtc.display_running() {
-                    let (d, r) = a.acrtc.beam();
+                let held = if sig.running {
+                    let (d, r) = sig.beam;
                     pixel(usize::from(r), usize::from(d))
                 } else {
                     0

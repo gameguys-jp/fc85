@@ -190,14 +190,22 @@ module pcie_sim;
     reg linkup = 1'b0;
     wire [1:0] hold, cart, doc, rxd;
     wire [31:0] pad;
-    wire link, xok, hwe, hfull, hrv, hrr;
+    wire [1:0] bw_we;
+    wire [35:0] bw_d;
+    wire link, dcut, xok, hwe, hfull, hrv, hrr;
     wire [273:0] hwd;
     wire [255:0] hrd;
-    pcie_twin dut (
+    integer n_bw = 0;
+    reg [37:0] l_bw = 38'd0;
+    always @(posedge clk) if (bw_we != 2'b00) begin
+        n_bw = n_bw + 1;
+        l_bw = {bw_we, bw_d};
+    end
+    pcie_twin #(.ROM_AW(13), .BEND(1)) dut (
         .tap_clk(uc), .tap_px_we(px_we), .tap_px_x(px_x), .tap_px_y(px_y), .tap_px_idx(px_idx), .tap_pal_we(pal_we),
         .tap_pal_idx(pal_idx), .tap_pal_rgb(pal_rgb), .tap_fe(fe), .tap_snap(snap),
         .sysf(clk48), .tap_a_tog(tog), .tap_a_l(a_l), .tap_a_r(a_r),
-        .ctl_hold(hold), .ctl_cart(cart), .ctl_doc(doc), .ctl_pad(pad), .ctl_link(link), .ctl_rxd(rxd), .ctl_txd({rxd[0], rxd[1]}),
+        .ctl_hold(hold), .ctl_cart(cart), .ctl_doc(doc), .ctl_pad(pad), .ctl_link(link), .ctl_cut(dcut), .bw_we(bw_we), .bw_d(bw_d), .ctl_rxd(rxd), .ctl_txd({rxd[0], rxd[1]}),
         .ddr_ok(xok), .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd),
         .clk(clk), .rx_sop(rx_sop), .rx_data(rx_data), .rx_valid(rx_valid), .rx_bardec(rx_bardec), .rx_err(8'd0),
         .rx_masknp(masknp), .tx_sop(tx_sop), .tx_eop(tx_eop), .tx_data(tx_data), .tx_valid(tx_valid), .tx_wait(tx_wait),
@@ -390,18 +398,26 @@ module pcie_sim;
         integer i, j, k0, k1;
         reg [255:0] got;
         begin
-            expect32(20'h40, 32'h10);
+            expect32(20'h40, 32'hD110);
             expect32(20'h44, 32'h0);
             do host.rd32(20'h54, v); while (!v[2]);
             mrun = 1'b1;
             // 台とパッド
-            for (i = 0; i < 128; i = i + 1) begin
+            for (i = 0; i < 256; i = i + 1) begin
                 host.wr32(20'h40, i, 1'b0);
                 j = $urandom;
                 host.wr32(20'h44, j, 1'b0);
-                expect32(20'h40, i);
+                expect32(20'h40, 32'hD100 | i);
                 expect32(20'h44, j);
-                if ({doc, link, cart, hold} != i[6:0] || pad != j) bad("台とパッドの線");
+                if ({dcut, doc, link, cart, hold} != i[7:0] || pad != j) bad("台とパッドの線");
+            end
+            // ベンドの設定：80〜BC は 1 台目、C0〜FC は 2 台目の線に、番地と値が 1 回ずつ出る
+            for (i = 0; i < 32; i = i + 1) begin
+                j = $urandom;
+                n_bw = 0;
+                host.wr32(20'h80 + 4 * i, j, 1'b0);
+                expect32(20'h40, 32'hD1FF);
+                if (n_bw != 1 || l_bw != {i[4] ? 2'b10 : 2'b01, i[3:0], j}) bad("ベンドの設定の線");
             end
             host.wr32(20'h40, 32'h10, 1'b0);
             // 台が使っている間に、カートリッジの置き場に書いて読む

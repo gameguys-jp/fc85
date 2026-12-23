@@ -44,10 +44,18 @@ BOOL UnitSound(int unit, ULONG from, ULONG n, SHORT *lr);
 // The units: bit 0 is unit 1, bit 1 is unit 2
 BOOL UnitHold(ULONG units);                     // stop them (power-on reset). Their pictures stop
 BOOL UnitRelease(ULONG units);                  // start them, all at the same clock
-BOOL UnitLink(BOOL on);                         // MIDI OUT of each unit to MIDI IN of the other
+#define UNIT_LINK_OFF 0
+#define UNIT_LINK_BOTH 1                        // MIDI OUT of each unit to MIDI IN of the other
+#define UNIT_LINK_DOWN 2                        // only unit 1 to unit 2
+BOOL UnitLink(int how);
 BOOL UnitDoc(ULONG units, BOOL on);             // DOC sub-board in or out. The units must be held
 BOOL UnitCart(int unit, const UCHAR *image, ULONG n);   // the unit must be held. n = 0: no cartridge
 BOOL UnitPads(int unit, UCHAR a, UCHAR b);      // 1 = pressed
+// Bends (common/bend_regs.v). An FPGA image made before them has none: UnitBends is FALSE
+BOOL UnitBends(void);
+BOOL UnitBend(int unit, ULONG reg, ULONG v);
+// The Boot ROM and the character ROM, one copy for both units. Both must be held. Bytes that the FPGA has no room for must be FF
+BOOL UnitRom(BOOL chars, const UCHAR *image, ULONG n);
 int UnitMidiIn(int unit, const UCHAR *b, int n);        // bytes taken (the FPGA queues 64)
 // Bytes sent by the unit since *pos (in units of 4 samples; start with UnitSoundCount / 4). Returns how many, -1 error
 int UnitMidiOut(int unit, ULONG *pos, UNIT_MIDI *out, int cap);

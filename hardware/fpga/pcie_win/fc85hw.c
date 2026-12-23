@@ -8,11 +8,14 @@
 //   - fc85_run_us and fc85_run_frames wait until the FPGA has made that much.
 //   - The clocks of the FPGA and of the sound card differ a little. The sound is resampled by up to 0.2 % so that the
 //     distance stays small and the host never waits for long.
-//   - fc85_midi_in is sent when the FPGA reaches that time plus a fixed distance, so a host that asks in bursts does not
-//     bend the rhythm.
+//   - fc85_midi_in and bends (fc85_call) take effect when the FPGA reaches that time plus a fixed distance (LEAD), so a host
+//     that asks in bursts does not bend the rhythm.
 // If the board stops answering, time goes on with silence and the last picture, and the run functions return -1.
-// Not possible on the FPGA (an error is returned): fc85_call (bends), states, reading and writing memory, Audio IN. The Boot ROM and
-// the character ROM are the ones in the FPGA image; the images given to fc85_new are not used.
+// Bends: fc85_call {"method":"bend","params":{"cmd":"..."}} as in the emulator (fc85panel.h). Those of the picture and of the
+// television are done here. The answer to one that is not possible is an error.
+// The two units share one Boot ROM and one character ROM: the first fc85_new writes them into the FPGA, and the images given to
+// the second must be the same.
+// Not possible on the FPGA (an error is returned): states, reading and writing memory, Audio IN.
 #include <windows.h>
 #include <math.h>
 #include <stdarg.h>
@@ -20,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "fc85emu.h"
+#include "fc85panel.h"
 #include "fc85pci_unit.h"
 
 #define RATE 48000.0
@@ -35,11 +39,19 @@
 #define FRAME_SAMPLES 801u
 #define PICS 6
 #define MIDI_LEN 4096u
+#define BEND_LEN 4096u
+#define LEAD 720.0                              // MIDI IN and bends: from the host's time to the FPGA (15 ms)
+#define LATE 96.0                               // sent later than this after their time: counted
 
 typedef struct {
     double at;
     UCHAR b;
 } NOTE;
+
+typedef struct {
+    double at;
+    ULONG reg, v;
+} TURN;
 
 struct Fc85 {
     int unit;
@@ -49,7 +61,8 @@ struct Fc85 {
     ULONGLONG d;
     double want, h, r;
     double low;                                 // least distance left after a run
-    double ahead;                               // about the greatest before one, moving slowly: when MIDI IN is sent
+    double lead;                                // when MIDI IN and bends are sent
+    double far_max;                             // greatest distance before a run, in the last seconds
     ULONGLONG low_at;
     ULONGLONG frames, frame_d;
     // sound
@@ -65,8 +78,16 @@ struct Fc85 {
     // MIDI
     NOTE mi[MIDI_LEN], mo[MIDI_LEN];
     ULONG mi_r, mi_n, mo_r, mo_n, mo_pos;
+    // bends: tn waits to be sent, regs is what was queued last
+    TURN tn[BEND_LEN];
+    ULONG tn_r, tn_n;
+    uint32_t regs[PANEL_REGS];
+    PANEL *panel;
+    SRWLOCK plock;                              // panel, tv
+    uint32_t *tv;
     // counters
-    ULONG waits, skips;
+    ULONG waits, skips, late;
+    double late_max;
     ULONGLONG waited;
     BOOL live;                                  // the service thread may look at it
 };
@@ -78,6 +99,9 @@ static struct Fc85 *vm[2];
 static HANDLE service;
 static volatile LONG stop_service;
 static float taps[PHASES + 1][TAPS];
+static ULONGLONG rom_is[2];                     // what the FPGA's ROMs hold (0: what came with the image)
+static const char *const links[3] = {"off", "both", "down"};
+static int link_now;
 
 static int Err(const char *f, ...)
 {
@@ -271,6 +295,32 @@ static void Pictures(struct Fc85 *m, ULONGLONG now)
     LeaveCriticalSection(&m->cs);
 }
 
+static void Late(struct Fc85 *m, double by)
+{
+    if (by > LATE)
+        m->late++;
+    if (by > m->late_max)
+        m->late_max = by;
+}
+
+static void Bends(struct Fc85 *m, ULONGLONG now)
+{
+    for (;;) {
+        TURN t;
+        EnterCriticalSection(&m->cs);
+        if (!m->tn_n || m->tn[m->tn_r].at > (double)now) {
+            LeaveCriticalSection(&m->cs);
+            return;
+        }
+        t = m->tn[m->tn_r];
+        m->tn_r = (m->tn_r + 1) % BEND_LEN;
+        m->tn_n--;
+        Late(m, (double)now - t.at);
+        LeaveCriticalSection(&m->cs);
+        UnitBend(m->unit, t.reg, t.v);
+    }
+}
+
 static void Midi(struct Fc85 *m, ULONGLONG now)
 {
     UCHAR b[64];
@@ -281,6 +331,8 @@ static void Midi(struct Fc85 *m, ULONGLONG now)
         b[n] = m->mi[(m->mi_r + n) % MIDI_LEN].b;
         n++;
     }
+    if (n)
+        Late(m, (double)now - m->mi[m->mi_r].at);
     LeaveCriticalSection(&m->cs);
     if (n && (k = UnitMidiIn(m->unit, b, n)) > 0) {
         EnterCriticalSection(&m->cs);
@@ -312,6 +364,7 @@ static DWORD WINAPI Service(void *unused)
         for (int u = 0; u < 2 && !is_dead; u++) {
             AcquireSRWLockShared(&made);
             if (vm[u] && vm[u]->live) {
+                Bends(vm[u], now);
                 Midi(vm[u], now);
                 Pictures(vm[u], now);
             }
@@ -350,7 +403,7 @@ static int Advance(struct Fc85 *m, ULONGLONG to, BOOL one)
                 LeaveCriticalSection(&m->cs);
             }
             EnterCriticalSection(&m->cs);
-            m->ahead += left > m->ahead ? (left - m->ahead) * 0.1 : -0.02;
+            m->far_max = left > m->far_max ? left : m->far_max - 0.02;
             LeaveCriticalSection(&m->cs);
         }
         EnterCriticalSection(&m->cs);
@@ -488,6 +541,8 @@ static void Delete(struct Fc85 *m)
 {
     for (int k = 0; k < PICS; k++)
         free(m->pic[k]);
+    free(m->tv);
+    panel_free(m->panel);
     DeleteCriticalSection(&m->cs);
     free(m);
 }
@@ -504,7 +559,9 @@ static void Begin(struct Fc85 *m)
     m->r = 1;
     m->low = 1e9;
     m->low_at = 0;
-    m->ahead = START + SPARE;
+    m->far_max = 0;
+    m->late = 0;
+    m->late_max = 0;
     m->frames = m->frame_d = 0;
     m->in_to = 0;
     m->out_n = m->mi_n = m->mo_n = 0;
@@ -512,10 +569,27 @@ static void Begin(struct Fc85 *m)
     m->last = 0xFFFFFFFFu;
     m->mo_pos = Own(now) / 4;
     memset(m->pic[m->cur]->rgb, 0, sizeof(m->pic[m->cur]->rgb));
+    memset(m->pic[m->cur]->raw, 0, sizeof(m->pic[m->cur]->raw));
     LeaveCriticalSection(&m->cs);
 }
 
-// Power off, cartridge (n = 0: none), power on. Another unit goes on meanwhile.
+// While the service thread does not look at the machine: what waits is dropped, and the board gets the present setting.
+static BOOL AllBends(struct Fc85 *m)
+{
+    BOOL ok = TRUE;
+    if (!UnitBends())
+        return TRUE;
+    AcquireSRWLockExclusive(&m->plock);
+    EnterCriticalSection(&m->cs);
+    m->tn_n = 0;
+    LeaveCriticalSection(&m->cs);
+    for (ULONG k = 0; k < PANEL_REGS && ok; k++)
+        ok = UnitBend(m->unit, k, m->regs[k]);
+    ReleaseSRWLockExclusive(&m->plock);
+    return ok;
+}
+
+// Power off, cartridge (n = 0: none), power on. Another unit goes on meanwhile. The bends stay as they are.
 static int Power(struct Fc85 *m, const uint8_t *cart, size_t n, BOOL change)
 {
     ULONG u = 1ul << m->unit;
@@ -525,7 +599,7 @@ static int Power(struct Fc85 *m, const uint8_t *cart, size_t n, BOOL change)
     ReleaseSRWLockExclusive(&made);
     static SRWLOCK loading = SRWLOCK_INIT;      // one cartridge at a time: the FPGA has one line register
     AcquireSRWLockExclusive(&loading);
-    if (!UnitHold(u) || (Sleep(2), FALSE) || (change && !UnitCart(m->unit, cart, (ULONG)n)) ||
+    if (!UnitHold(u) || (Sleep(2), FALSE) || !AllBends(m) || (change && !UnitCart(m->unit, cart, (ULONG)n)) ||
         (change && !UnitDoc(u, !(m->flags & FC85_NO_DOC))) || !UnitRelease(u))
         rc = Err("%s", UnitError());
     ReleaseSRWLockExclusive(&loading);
@@ -536,14 +610,36 @@ static int Power(struct Fc85 *m, const uint8_t *cart, size_t n, BOOL change)
     return rc;
 }
 
+// The first machine writes the ROMs; the second must bring the same (or none).
+static BOOL Roms(BOOL first, const uint8_t *boot, size_t boot_len, const uint8_t *chars, size_t chars_len)
+{
+    for (int k = 0; k < 2; k++) {
+        const uint8_t *p = k ? chars : boot;
+        size_t n = k ? chars_len : boot_len;
+        ULONGLONG is = 14695981039346656037ull;     // FNV-1a
+        if (!p || !n || !UnitBends())
+            continue;                           // the one in the FPGA image stays
+        if (n > 0x10000)
+            return Err("a ROM is at most 64 KB"), FALSE;
+        for (size_t i = 0; i < n; i++)
+            is = (is ^ p[i]) * 1099511628211ull;
+        if (is == rom_is[k])
+            continue;
+        if (!first)
+            return Err("both units of the FPGA share one %s ROM: give both machines the same", k ? "character" : "Boot"), FALSE;
+        rom_is[k] = 0;
+        if (!UnitRom(k, p, (ULONG)n))
+            return Err("%s", UnitError()), FALSE;
+        rom_is[k] = is;
+    }
+    return TRUE;
+}
+
 fc85_t *fc85_new(const uint8_t *boot, size_t boot_len, const uint8_t *chars, size_t chars_len, uint32_t flags)
 {
     struct Fc85 *m;
     int u;
-    (void)boot;
-    (void)boot_len;
-    (void)chars;
-    (void)chars_len;
+    BOOL first;
     AcquireSRWLockExclusive(&made);
     u = !vm[0] ? 0 : !vm[1] ? 1 : 2;
     if (u == 2) {
@@ -551,10 +647,13 @@ fc85_t *fc85_new(const uint8_t *boot, size_t boot_len, const uint8_t *chars, siz
         Err("both units of the FPGA are in use");
         return NULL;
     }
-    if (!vm[0] && !vm[1]) {
+    first = !vm[0] && !vm[1];
+    if (first) {
         MakeTaps();
-        // The host carries the MIDI between the machines, so the cable inside the FPGA is taken out
-        if (!UnitOpen() || !UnitStart() || !UnitLink(FALSE)) {
+        memset(rom_is, 0, sizeof(rom_is));      // another program may have written them
+        link_now = UNIT_LINK_OFF;
+        // The host carries the MIDI between the machines, so the cable inside the FPGA is taken out (fc85_call "fpga" puts it in)
+        if (!UnitOpen() || !UnitStart() || !UnitLink(UNIT_LINK_OFF)) {
             Err("%s", UnitError());
             UnitClose();
             ReleaseSRWLockExclusive(&made);
@@ -563,17 +662,36 @@ fc85_t *fc85_new(const uint8_t *boot, size_t boot_len, const uint8_t *chars, siz
         moved = Seconds();
         dead = FALSE;
         count = skew = 0;
+        if (!UnitHold(3) || (Sleep(2), FALSE)) {
+            Err("%s", UnitError());
+            UnitClose();
+            ReleaseSRWLockExclusive(&made);
+            return NULL;
+        }
+    }
+    if (!Roms(first, boot, boot_len, chars, chars_len)) {
+        if (first)
+            UnitClose();
+        ReleaseSRWLockExclusive(&made);
+        return NULL;
+    }
+    if (first) {
         stop_service = 0;
         service = CreateThread(NULL, 0, Service, NULL, 0, NULL);
     }
     m = calloc(1, sizeof(*m));
     if (m) {
         InitializeCriticalSection(&m->cs);
+        InitializeSRWLock(&m->plock);
+        m->lead = LEAD;
+        m->tv = calloc(PANEL_W * PANEL_H, sizeof(uint32_t));
+        m->panel = panel_new();
+        panel_regs(m->panel, m->regs);
         m->unit = u;
         m->flags = flags;
         m->r = 1;
         for (int k = 0; k < PICS; k++)
-            if ((m->pic[k] = calloc(1, sizeof(UNIT_FRAME))) == NULL) {
+            if (!m->tv || (m->pic[k] = calloc(1, sizeof(UNIT_FRAME))) == NULL) {
                 Delete(m);
                 m = NULL;
                 break;
@@ -678,7 +796,7 @@ int32_t fc85_midi_in(fc85_t *m, const uint8_t *data, size_t len, uint32_t delay_
     if (len && !data)
         return Err("data is NULL");
     EnterCriticalSection(&m->cs);
-    at = m->h + delay_us * (RATE / 1e6) * m->r + m->ahead + TAPS / 2 + 48;
+    at = m->h + delay_us * (RATE / 1e6) * m->r + m->lead;
     if (m->mi_n) {
         double was = m->mi[(m->mi_r + m->mi_n - 1) % MIDI_LEN].at;
         if (at < was)
@@ -725,6 +843,21 @@ int32_t fc85_screen(fc85_t *m, int32_t area, uint32_t *out, size_t out_len)
         return -1;
     if (!out || out_len < (size_t)w * h)
         return Err("the picture needs %d pixels", w * h);
+    {
+        static const int px = 64, py = 43;      // where the display is in the whole raster
+        BOOL bent;
+        double t;
+        AcquireSRWLockExclusive(&m->plock);
+        EnterCriticalSection(&m->cs);
+        t = m->h;
+        LeaveCriticalSection(&m->cs);
+        bent = panel_picture(m->panel, m->pic[m->cur]->raw, t, RATE, m->tv);
+        for (int y = 0; bent && y < h; y++)
+            memcpy(out + y * w, m->tv + (y + py - y0) * PANEL_W + px - x0, (size_t)w * 4);
+        ReleaseSRWLockExclusive(&m->plock);
+        if (bent)
+            return w * h;
+    }
     memset(out, 0, (size_t)w * h * 4);          // outside the display: black
     for (int y = 0; y < 192; y++)
         for (int x = 0; x < 256; x++) {
@@ -809,19 +942,82 @@ int32_t fc85_poke(fc85_t *m, int32_t space, uint32_t addr, const uint8_t *data, 
     return No("writing memory");
 }
 
-// One request is known: {"method":"fpga"} answers with the counters of this file.
+// {"method":"bend","params":{"cmd":"..."}}: the answer of the emulator. NULL: some other request.
+static char *Bend(struct Fc85 *m, const char *request)
+{
+    uint32_t regs[PANEL_REGS];
+    double at;
+    char *a, *s;
+    AcquireSRWLockExclusive(&m->plock);
+    EnterCriticalSection(&m->cs);
+    at = m->h + m->lead;
+    if (m->tn_n && m->tn[(m->tn_r + m->tn_n - 1) % BEND_LEN].at > at)
+        at = m->tn[(m->tn_r + m->tn_n - 1) % BEND_LEN].at;
+    LeaveCriticalSection(&m->cs);
+    a = panel_call(m->panel, request, at, regs);
+    if (a) {
+        EnterCriticalSection(&m->cs);
+        for (ULONG k = 0; k < PANEL_REGS; k++)
+            if (regs[k] != m->regs[k] && m->tn_n < BEND_LEN) {
+                TURN *t = &m->tn[(m->tn_r + m->tn_n++) % BEND_LEN];
+                t->at = at;
+                t->reg = k;
+                t->v = m->regs[k] = regs[k];
+            }
+        LeaveCriticalSection(&m->cs);
+    }
+    ReleaseSRWLockExclusive(&m->plock);
+    s = a ? _strdup(a) : NULL;
+    panel_free_string(a);
+    return s;
+}
+
+// {"method":"fpga"}: the counters of this file. With "params" it can set "midi_delay_ms" (how long after the host's time MIDI IN and
+// bends take effect; it stays as set) and "link" (MIDI inside the FPGA: "off", "down" unit 1 to unit 2, "both"; for both machines).
+static BOOL Fpga(struct Fc85 *m, const char *request)
+{
+    const char *p = strstr(request, "\"midi_delay_ms\"");
+    if (p && (p = strchr(p, ':')) != NULL) {
+        double ms = atof(p + 1);
+        if (!(ms >= 1 && ms <= 200))
+            return Err("midi_delay_ms is 1 to 200"), FALSE;
+        EnterCriticalSection(&m->cs);
+        m->lead = ms * RATE / 1000;
+        LeaveCriticalSection(&m->cs);
+    }
+    p = strstr(request, "\"link\"");
+    if (p && (p = strchr(p, ':')) != NULL && (p = strchr(p, '"')) != NULL) {
+        int k = 0;
+        while (k < 3 && (strncmp(p + 1, links[k], strlen(links[k])) || p[1 + strlen(links[k])] != '"'))
+            k++;
+        if (k == 3)
+            return Err("link is off, down or both"), FALSE;
+        if (!UnitLink(k))
+            return Err("%s", UnitError()), FALSE;
+        link_now = k;
+    }
+    return TRUE;
+}
+
 char *fc85_call(fc85_t *m, const char *request)
 {
-    char *s = malloc(320);
+    char *s;
+    if (m && request && UnitBends() && (s = Bend(m, request)) != NULL)
+        return s;
+    s = malloc(640);
     if (!s)
         return NULL;
-    if (m && request && strstr(request, "\"fpga\""))
-        sprintf_s(s, 320, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"unit\":%d,\"ratio\":%.6f,\"distance_ms\":%.2f,\"waits\":%lu,"
-                  "\"waited_ms\":%.1f,\"skips\":%lu,\"frames\":%llu}}", m->unit + 1, m->r,
-                  m->ahead * 1000 / RATE, m->waits, (double)m->waited * 1000 / RATE,
-                  m->skips, m->frames);
+    if (!m || !request || !strstr(request, "\"fpga\""))
+        strcpy_s(s, 640, "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\"not possible on the FPGA\"}}");
+    else if (!Fpga(m, request))
+        sprintf_s(s, 640, "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\"%s\"}}", err);
     else
-        strcpy_s(s, 320, "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\"not possible on the FPGA\"}}");
+        sprintf_s(s, 640, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"unit\":%d,\"ratio\":%.6f,\"distance_ms\":%.2f,\"waits\":%lu,"
+                  "\"waited_ms\":%.1f,\"skips\":%lu,\"frames\":%llu,\"midi_delay_ms\":%.2f,\"late\":%lu,\"late_ms\":%.2f,"
+                  "\"link\":\"%s\",\"bends\":%s}}", m->unit + 1, m->r,
+                  m->far_max * 1000 / RATE, m->waits, (double)m->waited * 1000 / RATE,
+                  m->skips, m->frames, m->lead * 1000 / RATE, m->late, m->late_max * 1000 / RATE,
+                  links[link_now], UnitBends() ? "true" : "false");
     return s;
 }
 

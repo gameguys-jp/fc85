@@ -33,6 +33,8 @@ module dsp_port (
     input  wire        sel_br,      // DSP bridge の窓（$220000〜）
     input  wire        sel_pg,      // プログラムの窓（$280000〜$281FFF）
     input  wire        beat,        // 音声クロックの拍（この周期の終わりの縁。audio_clk.v）
+    input  wire        in_or1,      // ベンド：入力の FIFO の OR を 1・0 に固定（fifo dsp_in empty=0・1。bend_regs.v）
+    input  wire        in_or0,
     output wire [15:0] rdata,
     output wire        dtackn,
     output wire        irq2n,
@@ -75,11 +77,12 @@ module dsp_port (
     reg [15:0] mailbox = 16'd0, response = 16'd0;
 
     // FIFO
-    wire in_ready, out_space, in_space, out_ready;
+    wire in_or, out_space, in_space, out_ready;
+    wire in_ready = !in_or0 && (in_or1 || in_or);
     wire [15:0] in_q;
     wire in_so, out_si;
     wire [15:0] out_d;
-    fifo64 f3 (.clk(clk), .mr(p3_mr), .si(p3_si), .d(p3_d), .so(in_so), .q(in_q), .ir(in_space), .or_(in_ready));
+    fifo64 f3 (.clk(clk), .mr(p3_mr), .si(p3_si), .d(p3_d), .so(in_so), .q(in_q), .ir(in_space), .or_(in_or));
     fifo64 f4 (.clk(clk), .mr(p4_mr), .si(out_si), .d(out_d), .so(p4_so), .q(p4_q), .ir(out_space), .or_(out_ready));
     assign p3_ir = in_space;
     assign p4_or = out_ready;

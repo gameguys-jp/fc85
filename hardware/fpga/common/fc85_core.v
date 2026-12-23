@@ -41,7 +41,9 @@ module fc85_core #(
                                        // FABRIC と VRAM_BRAM も 1 にする）
     parameter integer MIDI_LOOP = 0,   // 1 なら MIDI OUT の線を MIDI IN に戻す（模擬の試験。sim.py --midi）。0 なら
                                        // MIDI IN は休み
-    parameter integer DOC = 0          // 1 なら DOC 子基板を挿す（doc_fpga.v。DR-264。FABRIC と AUDIO も 1 にする）
+    parameter integer DOC = 0,         // 1 なら DOC 子基板を挿す（doc_fpga.v。DR-264。FABRIC と AUDIO も 1 にする）
+    parameter integer BEND = 0         // 1 ならベンドの回路を置く（bend_regs.v。DR-271）。この 1 台の組立てには外からの
+                                       // 口がなく、模擬（sim/fc85_sim.sv の +bends）が sim_* を動かして確かめる
 ) (
     input  wire        clk,             // 板の水晶（20K は 27 MHz、138K は 50 MHz。pll48 と hdmi_fb が受ける）
     output wire [5:0]  led,
@@ -91,10 +93,12 @@ module fc85_core #(
     wire [95:0] xm_dbg;
     wire signed [15:0] a_l, a_r;
     wire midi_txd;
+    reg sim_we = 1'b0, sim_rx = 1'b1;               // 模擬だけが動かす（板では変わらない）
+    reg [35:0] sim_d = 36'd0;
     fc85_unit #(
         .ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(DRAW_EXT), .DSP(DSP), .FABRIC(FABRIC), .VRAM_BRAM(VRAM_BRAM),
         .AUDIO(AUDIO), .TEMPORAL(TEMPORAL), .MAIN_BRAM(MAIN_BRAM), .XT(XT), .ROM_EXT(0),
-        .DOC(DOC)
+        .DOC(DOC), .BEND(BEND)
     ) u (
         .sysf(sysf), .lock(lock), .sys_o(sys),
         .O_sdram_clk(O_sdram_clk), .O_sdram_cke(O_sdram_cke), .O_sdram_cs_n(O_sdram_cs_n),
@@ -107,7 +111,8 @@ module fc85_core #(
         .pal_we(pal_we), .pal_line(pal_line), .pal_idx(pal_idx), .pal_rgb(pal_rgb),
         .a_tog(a_tog), .a_l(a_l), .a_r(a_r),
         .hold(1'b0), .cart_in(1'b0), .doc_in(1'b1), .pad_a(8'd0), .pad_b(8'd0),
-        .midi_rxd(MIDI_LOOP != 0 ? midi_txd : 1'b1), .midi_txd(midi_txd), .midi_cnt(),
+        .bw_clk(sys), .bw_we(sim_we), .bw_d(sim_d), .rom_we(), .rom_wd(),
+        .midi_rxd(MIDI_LOOP != 0 ? midi_txd : sim_rx), .midi_txd(midi_txd), .midi_cnt(),
         .frame_end(frame_end), .frames(frames), .crc(crc), .late(late), .cmds(cmds), .vwrites(vwrites),
         .stalls(stalls), .dbg(dbg), .mready(mready), .str(str), .haltedn(haltedn), .por_o(por), .berr(berr),
         .pc(pc), .xm_fills(xm_fills), .xm_stops(xm_stops), .xm_dbg(xm_dbg)

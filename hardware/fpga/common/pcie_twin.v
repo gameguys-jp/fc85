@@ -4,7 +4,10 @@
 // 模擬（sim/pcie_sim.sv、sim/fc85_twin_sim.sv）でもこのまま使う。
 `default_nettype none
 
-module pcie_twin (
+module pcie_twin #(
+    parameter integer ROM_AW = 0,       // pcie_ctl.v の 0x40 で PC に知らせる
+    parameter integer BEND = 0
+) (
     // 2 台（台 u は bit u など）
     input  wire [1:0]   tap_clk,
     input  wire [1:0]   tap_px_we,
@@ -26,8 +29,11 @@ module pcie_twin (
     output wire [1:0]   ctl_doc,
     output wire [31:0]  ctl_pad,
     output wire         ctl_link,
+    output wire         ctl_cut,
     output wire [1:0]   ctl_rxd,
     input  wire [1:0]   ctl_txd,
+    output wire [1:0]   bw_we,          // ベンドの設定（時計は clk）
+    output wire [35:0]  bw_d,
     input  wire         ddr_ok,
     output wire         hwe,
     output wire [273:0] hwd,
@@ -82,9 +88,10 @@ module pcie_twin (
     wire [5:0] x_wa;
     wire [3:0] x_ra;
     wire [31:0] x_wd, x_rd, m_w;
-    pcie_ctl ctl (
+    pcie_ctl #(.ROM_AW(ROM_AW), .BEND(BEND)) ctl (
         .clk(clk), .up(x_up), .w_v(x_wv), .w_a(x_wa), .w_d(x_wd), .r_a(x_ra), .r_d(x_rd), .m_take(m_take), .m_w(m_w),
-        .hold(ctl_hold), .cart(ctl_cart), .doc(ctl_doc), .pad(ctl_pad), .link(ctl_link), .rxd(ctl_rxd), .txd(ctl_txd),
+        .hold(ctl_hold), .cart(ctl_cart), .doc(ctl_doc), .pad(ctl_pad), .link(ctl_link), .cut(ctl_cut), .bw_we(bw_we), .bw_d(bw_d),
+        .rxd(ctl_rxd), .txd(ctl_txd),
         .ddr_ok(ddr_ok), .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd)
     );
     pcie_app app (

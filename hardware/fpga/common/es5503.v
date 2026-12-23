@@ -10,6 +10,10 @@
 //   1 ホストのアクセス（h_*）    2 走査（どのオシレータか）    3 組の相手の制御    4 次の番号の停止ビット
 //   5 訪れるオシレータの全部    6〜8 波形の番地    9 アキュムレータの和    12 波形の値を取る（w_need）
 //   13 掛け算    14 次の値    16 書き戻し    17 相手への書込み    16〜18 次の訪問で読む番地の見込み（n_*）
+// fall は 16 より前に来ない（E High は 48 MHz で 16 周期まで縮められる。CLK で 12 MHz。クロックのベンド）。17・18 は
+// E Low に掛かってもよい。
+// 番地のピンの値は a_pin に出し、その先の線を通った番地を a_bus に受けて w_adr・n_adr に置く（線のベンド。素通しなら
+// 同じ値をつなぐ）。a_nx が 1 の周期の値は見込みの番地、0 なら訪れたオシレータ a_osc の番地。
 //
 // オシレータのレジスタは LUT の RAM に置く（読む口 1 つ、書く口 1 つ）。電源投入（por）の間に全部を 1 にする。
 // 違うところ：レジスタの崩れ（訪れない間に 1 になる）は入れていない [V]。リフレッシュの行も出さない（波形 RAM は
@@ -38,17 +42,23 @@ module es5503 (
     // 見込み：オシレータ w_osc が次に訪れるときに読む番地（n_v の周期）
     output reg                n_v = 1'b0,
     output reg  [15:0]        n_adr = 16'd0,
+    output wire [15:0]        a_pin,
+    output wire [4:0]         a_osc,
+    output wire               a_nx,
+    input  wire [15:0]        a_bus,
     // ピン
     output reg  [3:0]         ca = 4'hF,
     output reg                stb = 1'b0,   // CSTRB̄ が Low
     output reg  signed [15:0] sig = 16'sd0,
     output reg                irq = 1'b0,   // IRQ̄ が Low
+    output wire               irq_n,        // 次の fall で irq が取る値（fall の周期には決まっている）
+    output reg  [7:0]         o_vol = 8'd0, // sig を出したオシレータの音量のレジスタ
     input  wire [7:0]         ad_in
 );
     // ---------------------------------------------------------------- 順序
     reg [4:0] s = 5'd0;                     // 0 は何もしない
     always @(posedge clk)
-        if (!rstn || fall) s <= 5'd0;
+        if (!rstn) s <= 5'd0;
         else if (rise) s <= 5'd1;
         else if (s != 5'd0 && s != 5'd31) s <= s + 5'd1;
 
@@ -137,6 +147,11 @@ module es5503 (
     wire       carry = ov[rr];
     wire       wz = wv == 8'd0;
     wire [23:0] sumw = {sum[23:17] & amask, sum[16:0]};
+    // 番地のピン（8 と 17 の周期に使う）
+    assign a_pin = {(ptr & ~tmask) | (ofs[15:8] & tmask), ofs[7:0]};
+    assign a_osc = n;
+    assign a_nx = s == 5'd17;
+    assign irq_n = ia;
     // 次の値（14 の周期）
     reg [7:0]  ctl_x;
     reg [23:0] acc_x;
@@ -257,7 +272,7 @@ module es5503 (
             5'd7: ofs <= acc >> sh;
             5'd8: if (vis) begin
                 w_osc <= n;
-                w_adr <= {(ptr & ~tmask) | (ofs[15:8] & tmask), ofs[7:0]};
+                w_adr <= a_bus;
                 w_v <= 1'b1;
             end
             5'd9: sum <= {1'b0, acc[23:17] & amask, acc[16:0]} + {9'd0, fr};
@@ -303,7 +318,7 @@ module es5503 (
             end
             5'd16: ofs <= acc >> sh;
             5'd17: if (vis) begin
-                n_adr <= {(ptr & ~tmask) | (ofs[15:8] & tmask), ofs[7:0]};
+                n_adr <= a_bus;
                 n_v <= 1'b1;
             end
             default: ;
@@ -314,6 +329,7 @@ module es5503 (
             stb <= vis;
             sig <= sig_n;
             irq <= ia;
+            o_vol <= vol;
         end
 
         if (!rstn || por) begin

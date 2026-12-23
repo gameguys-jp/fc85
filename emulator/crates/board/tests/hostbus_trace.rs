@@ -695,7 +695,9 @@ fn scenarios(quick: bool) -> Vec<Scenario> {
     // FPGA の模擬と突き合わせるときは、長さを FC85_HOSTBUS_BIOS_FRAMES で変え、FC85_HOSTBUS_BIOS_CART で
     // カートリッジ（絶対の道）を差す（hardware/fpga/sim.py）。FC85_HOSTBUS_BIOS_MIDI のファイルの行「68000 の
     // クロック byte（16 進）」は、始めに MIDI IN の線に置く（sim.py --midi）。FC85_HOSTBUS_BIOS_DOC があれば DOC
-    // 子基板を挿す（sim.py --doc。DR-264）。FPGA に入れていないレジスタの崩れは止める
+    // 子基板を挿す（sim.py --doc。DR-264）。FPGA に入れていないレジスタの崩れは止める。FC85_HOSTBUS_BIOS_BENDS の行
+    // 「68000 のクロック 命令」はベンド点の命令で、効いた時刻を FC85_HOSTBUS_BIOS_BENDS_OUT に書く（sim.py --script
+    // --bus。DR-271）
     let bios_cart = std::env::var("FC85_HOSTBUS_BIOS_CART").ok();
     if let Some(mut c) = boot(bios_cart.as_deref()) {
         c.sys.ports.doc = std::env::var_os("FC85_HOSTBUS_BIOS_DOC").is_some();
@@ -719,6 +721,22 @@ fn scenarios(quick: bool) -> Vec<Scenario> {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(4);
+        if let Ok(p) = std::env::var("FC85_HOSTBUS_BIOS_BENDS") {
+            let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}：{e}"));
+            let mut applied = String::new();
+            for line in text.lines() {
+                let (t, cmd) = line.split_once(' ').expect("ベンドの行");
+                let t: u64 = t.parse().expect("ベンドの時刻");
+                if t > 0 {
+                    run_cpu(&mut c, &mut log, t);
+                }
+                applied += &format!("{} {cmd}\n", c.sys.now());
+                c.sys.bend(cmd).unwrap_or_else(|e| panic!("{cmd}：{e}"));
+            }
+            if let Ok(o) = std::env::var("FC85_HOSTBUS_BIOS_BENDS_OUT") {
+                std::fs::write(&o, applied).unwrap_or_else(|e| panic!("{o}：{e}"));
+            }
+        }
         run_cpu(&mut c, &mut log, f(n));
         out.push(Scenario::new("bios", log, bios_cart.is_some(), &mut c.sys));
     } else {

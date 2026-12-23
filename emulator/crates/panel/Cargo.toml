@@ -1,0 +1,15 @@
+[package]
+name = "fc85-panel"
+description = "FPGA の板の fc85 のベンド点（DR-271、DR-272）：エミュレータと同じ命令を、板の中の register の値と、届いた絵に掛けるものに分ける"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "fc85panel"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+serde_json.workspace = true
+fc85-core = { path = "../core" }
+fc85-board = { path = "../board" }

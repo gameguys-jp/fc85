@@ -71,6 +71,8 @@ module cpu_test #(
         .mem_wmask(mwmask), .mem_busy(mbusy), .mem_ack(mack), .mem_rdata(mrdata),
         .bct_clk8(), .bct_f1(), .bct_f0(), .bct_xwn(), .stg_q(16'hFFFF), .fab_rq0n(1'b1), .fab_rq9n(1'b1),
         .fab_opw(1'b1), .fab_pa(15'd0), .cra_fdoen(), .cra_rboen(), .crom_fq(),
+        .ch_map({5'd14, 5'd13, 5'd12, 5'd11, 5'd10, 5'd9, 5'd8, 5'd7, 5'd6, 5'd5, 5'd4, 5'd3, 5'd2, 5'd1, 5'd0}),
+        .cd_map(32'h76543210), .lf(16'd0),
         .cart_in(1'b0), .cart_xa(), .cart_xneed(), .cart_xq(16'hFFFF),
         .dtackn(dtackn), .berrn(berrn), .vpan(vpan), .iackn(iackn), .haltedn(haltedn), .brgn(1'b1)
     );

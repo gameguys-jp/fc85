@@ -104,7 +104,7 @@ impl VideoBend {
     /// 表示のラッチが受ける語。ベンドの道は熱い関数（`tick`・`shift_out`・`run_plain`）に入れない。
     #[cold]
     #[inline(never)]
-    fn word(&mut self, w: u16) -> u16 {
+    pub fn word(&mut self, w: u16) -> u16 {
         match &mut self.vdata {
             Some(l) => l.route(u32::from(w)) as u16,
             None => w,
@@ -114,7 +114,7 @@ impl VideoBend {
     /// DAC が受ける色。
     #[cold]
     #[inline(never)]
-    fn color(&mut self, c: u16) -> u16 {
+    pub fn color(&mut self, c: u16) -> u16 {
         let Some(l) = &mut self.rgb else {
             return c;
         };

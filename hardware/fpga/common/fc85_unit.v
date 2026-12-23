@@ -9,6 +9,7 @@
 // するので、外の記憶の中身（カートリッジと RAM）は、止めている間に外から書き換えてよい。
 // DOC が 1 なら DOC 子基板（doc_fpga.v。FABRIC と AUDIO も 1 にする）を置き、doc_in が 1 の間だけ挿してある（DR-264）。
 // 波形 RAM は、XT なら外の記憶、ほかはブロック RAM。
+// BEND が 1 なら、ベンドの設定（bend_regs.v。DR-271）を外の時計（bw_clk）から受ける。0 なら工場出荷のまま。
 // 画面は video_out の書く側（px_*・pal_*。1 台の時計）を出し、音は止めない 48 MHz で 48 kHz の標本（a_*）にして出す。
 `default_nettype none
 
@@ -26,7 +27,8 @@ module fc85_unit #(
     parameter integer XT = 0,
     parameter integer ROM_EXT = 0,
     parameter integer CART_EXT = 0,
-    parameter integer DOC = 0
+    parameter integer DOC = 0,
+    parameter integer BEND = 0
 ) (
     input  wire         sysf,           // 止めない 48 MHz
     input  wire         lock,           // その PLL が引き込んだ
@@ -76,6 +78,12 @@ module fc85_unit #(
     input  wire         doc_in,         // DOC 子基板が挿してある（DOC。変えるのは hold の間）
     input  wire [7:0]   pad_a,          // パッド（押すと 1。io_stub.v）
     input  wire [7:0]   pad_b,
+    // ベンドの設定（bend_regs.v。BEND が 0 なら使わない）と、共有の ROM への書込み（rom_share.v。1 台の時計）
+    input  wire         bw_clk,
+    input  wire         bw_we,
+    input  wire [35:0]  bw_d,
+    output wire         rom_we,
+    output wire [31:0]  rom_wd,
     // MIDI の線（ACIA。common/acia.v。1 台の時計で読み書きする。High が休み）
     input  wire         midi_rxd,
     output wire         midi_txd,
@@ -296,6 +304,36 @@ module fc85_unit #(
     wire [15:0] stg_q, fab_pa;
     wire [7:0] crom_fq;
     wire doc_brgn;
+    // ---------------------------------------------------------------- ベンドの設定
+    wire [23:0] doc_half;
+    wire [19:0] adp_per, adp_map;
+    wire sig_one, fifo_or1, fifo_or0;
+    wire [15:0] ca_map, lf;
+    wire [31:0] a_map, ad_map, cd_map;
+    wire [74:0] ch_map;
+    generate
+        if (BEND != 0) begin : g_bend
+            bend_regs bend (
+                .wclk(bw_clk), .we(bw_we), .wd(bw_d), .clk(sys), .doc_half(doc_half), .adp_per(adp_per), .sig_one(sig_one),
+                .fifo_or1(fifo_or1), .fifo_or0(fifo_or0), .ca_map(ca_map), .adp_map(adp_map), .a_map(a_map),
+                .ad_map(ad_map), .ch_map(ch_map), .cd_map(cd_map), .rom_we(rom_we), .rom_wd(rom_wd), .lf(lf)
+            );
+        end else begin : g_nobend
+            assign doc_half = 24'd7560;
+            assign adp_per = 20'd39375;
+            assign adp_map = 20'h43210;
+            assign {sig_one, fifo_or1, fifo_or0} = 3'b000;
+            assign ca_map = 16'h3210;
+            assign a_map = 32'h76543210;
+            assign ad_map = 32'h76543210;
+            assign cd_map = 32'h76543210;
+            assign ch_map = {5'd14, 5'd13, 5'd12, 5'd11, 5'd10, 5'd9, 5'd8, 5'd7, 5'd6, 5'd5, 5'd4, 5'd3, 5'd2, 5'd1, 5'd0};
+            assign lf = 16'd0;
+            assign rom_we = 1'b0;
+            assign rom_wd = 32'd0;
+        end
+    endgenerate
+
     fc85_host #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_HEX(CART_HEX), .STG_EXT(FABRIC != 0), .ROM_EXT(ROM_EXT),
               .CART_EXT(CART_EXT)) host (
         .clk(sys), .por(por), .en16(en16), .hsync(hsync_la),
@@ -309,6 +347,7 @@ module fc85_unit #(
         .fab_rq0n(fab_rq0n), .fab_rq9n(fab_rq9n), .fab_opw(fab_opw), .fab_pa(fab_pa[14:0]), .cra_fdoen(cra_fdoen),
         .cra_rboen(cra_rboen), .crom_fq(crom_fq),
         .rom_xa(rom_xa), .rom_xq(rom_xq), .crom_xa(crom_xa), .crom_xq(crom_xq),
+        .ch_map(ch_map), .cd_map(cd_map), .lf(lf),
         .cart_in(cart_on), .cart_xa(cart_xa), .cart_xneed(cart_xneed), .cart_xq(cart_xq),
         .dtackn(dtackn), .berrn(berrn), .vpan(vpan), .iackn(iackn), .haltedn(haltedn)
     );
@@ -398,6 +437,7 @@ module fc85_unit #(
             dsp_port dsp (
                 .clk(sys), .t0(t0), .prstn(prstn), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn),
                 .ldsn(ldsn), .rw(rw), .din(dout), .sel_br(~win_n[2]), .sel_pg(~prgsn), .beat(beat),
+                .in_or1(fifo_or1), .in_or0(fifo_or0),
                 .rdata(dsp_rdata), .dtackn(dsp_dtkn), .irq2n(dsp_irqn2),
                 .p3_mr(fab_prst[3]), .p3_si(fab_slot_end & fab_si3), .p3_d(fab_fd), .p3_ir(p3_ir),
                 .p4_mr(fab_prst[4]), .p4_so(fab_slot_end & fab_so4), .p4_q(p4_q), .p4_or(p4_or)
@@ -495,6 +535,7 @@ module fc85_unit #(
                     .q2e(en16 & ~ph1 & ph0), .wphn(wphn), .l2n(p1_l2n), .opldn(opldn), .nxw(nxw), .abqn(abqn),
                     .pa(pa), .fd(fab_fd[7:0]), .p2rn(p2_rn), .u58(p2_q), .syn1(syn1), .syn2n(syn2n), .bwn(h_bwn),
                     .bcn(h_bcn), .rw(rw), .a(a[8:1]), .d(dout[15:8]), .rdata(doc_rdata), .irq(doc_irq),
+                    .doc_half(doc_half), .sig_one(sig_one), .ca_map(ca_map), .a_map(a_map), .ad_map(ad_map), .lf(lf),
                     .w_v(dw_v), .w_need(dw_need), .w_osc(dw_osc), .w_adr(dw_adr), .n_v(dn_v), .n_adr(dn_adr),
                     .p_rd(dp_rd), .p_need(dp_need), .p_we(dp_we), .p_adr(dp_adr), .p_wd(dp_wd), .q(dw_q),
                     .sum_l(doc_l), .sum_r(doc_r), .chk_beat(doc_beat), .chk_q(doc_chk)
@@ -562,6 +603,7 @@ module fc85_unit #(
                 .udsn(udsn), .ldsn(ldsn), .rw(rw), .din(dout), .sel(~win_n[3]), .doc(doc_on), .rdata(adp_rdata),
                 .dtackn(adp_dtkn), .irq(adp_irq), .si2(fab_slot_end & fab_sid), .si5(fab_slot_end & fab_si5),
                 .fd(fab_fd), .mr2(fab_prst[2]), .mr5(fab_prst[5]), .ir2(adp_ir2), .ir5(adp_ir5), .beat(beat),
+                .adp_per(adp_per), .adp_map(adp_map), .lf(lf[12:8]),
                 .vck(), .vck_trig(adp_vck), .adpcm_signal(adpcm_signal), .dac_latch(dac_latch),
                 .dac_beat(dac_beat)
             );
@@ -629,7 +671,9 @@ module fc85_unit #(
     wire signed [15:0] a_adp = {{4{adp_h[11]}}, adp_h[11:2], 2'b00};   // (signal≫2)≪3 の半分
     wire signed [15:0] a_dl = $signed({1'b0, dac_h[15:8], 7'd0}) - 16'sd16384;
     wire signed [15:0] a_dr = $signed({1'b0, dac_h[7:0], 7'd0}) - 16'sd16384;
-    // DOC の平均（標本の周期の終わりに和を取り、次の標本の周期の頭で掛けておく：1 標本遅れる）
+    // DOC の平均（標本の周期の終わりに和を取り、次の標本の周期の頭で掛けておく：1 標本遅れる）。SIG+ だけの配線（sig one）では、
+    // どの声にも片寄り（64×音量）が付いて端に当たるので、16 bit にする前に直流を抜く（1 次、512 標本≒15 Hz。LINE OUT の結合
+    // コンデンサの代わり [P]）。ふつうの配線では通さない（エミュレータの mix と同じ値のまま）
     wire signed [17:0] a_wl, a_wr;
     generate
         if (DOC != 0) begin : g_mix
@@ -654,8 +698,22 @@ module fc85_unit #(
                 mr2 <= (tr <<< 4) + (tr <<< 3);
                 mr <= mr1 + mr2;
             end
-            assign a_wl = ml[39:22];
-            assign a_wr = mr[39:22];
+            reg [1:0] one_s = 2'b00;
+            reg signed [27:0] el = 28'sd0, er = 28'sd0;
+            wire signed [18:0] xl = $signed(ml[39:22]) - $signed(el[27:9]);
+            wire signed [18:0] xr = $signed(mr[39:22]) - $signed(er[27:9]);
+            reg signed [17:0] yl = 18'sd0, yr = 18'sd0;
+            always @(posedge sysf) begin
+                one_s <= {one_s[0], sig_one};
+                if (a_cnt == 10'd998) begin
+                    el <= one_s[1] ? el + xl : 28'sd0;
+                    er <= one_s[1] ? er + xr : 28'sd0;
+                end
+                yl <= one_s[1] ? (xl > 19'sd131071 ? 18'sd131071 : xl < -19'sd131072 ? -18'sd131072 : xl[17:0]) : ml[39:22];
+                yr <= one_s[1] ? (xr > 19'sd131071 ? 18'sd131071 : xr < -19'sd131072 ? -18'sd131072 : xr[17:0]) : mr[39:22];
+            end
+            assign a_wl = yl;
+            assign a_wr = yr;
         end else begin : g_nomix
             assign a_wl = 18'sd0;
             assign a_wr = 18'sd0;
