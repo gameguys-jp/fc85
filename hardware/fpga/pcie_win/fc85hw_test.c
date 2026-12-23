@@ -301,7 +301,7 @@ static void RunFor(struct Fc85 *m, int ms)
 static int BendTest(struct Fc85 *m)
 {
     static uint32_t px[320 * 240];
-    static const ULONG first[PANEL_REGS] = {7560, 39375, 0, 0x3210, 0x43210, 0x76543210, 0x76543210, 0x0A418820, 0x16A4A0E6, 0x39AC, 0x76543210};
+    static const ULONG first[PANEL_REGS] = {7560, 39375, 8, 0x3210, 0x43210, 0x76543210, 0x76543210, 0x0A418820, 0x16A4A0E6, 0x39AC, 0x76543210};
     double lo = 1e9, hi = -1e9;
     int bad = 0;
     LONG n0;

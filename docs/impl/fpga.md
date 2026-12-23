@@ -75,11 +75,12 @@ GW2AR-18：LUT4 20,736、FF 15,552、ブロック RAM 46 個（828 Kbit、デー
 - DOC を入れた `fc85_twin_pcie_138k` の組立て（2026-12-23、Standard 版 1.9.12.04）：Logic 77,029/138,240、Register 32,809、ブロック RAM 340/340、DSP 13、PLL 4/12。48 MHz の側 58.3 MHz、1 台の時計 51.1・51.0 MHz、TLP の側 101.2 MHz、DDR3 の側 120.6 MHz で、setup の不足はない。ブロック RAM は使い切っているので、記憶を足すときは分散 RAM か DDR3 に置く。合成後の回路の模擬（`sim_gate.py`）は、上演の 2 本と DOC で画面も DOC の出力も 9/9 フレーム一致。板ではまだ確かめていない [V]。
 - 板に載せる像は、同じ入力で 2 回組んで、`.fs` が作成日時の行のほかは同じことを確かめてから使う [P]。Gowin の結果は同じ入力なら変わらないので、違えば組み立てた PC の側の誤りを疑う（LOG-130）。
 - PC のソフトからは、エミュレータと同じ C の口の DLL（`pcie_win/fc85hw.c`）で 2 台を使える（DR-267）[P]。できないこと（状態、記憶の読み書き）と時刻合わせは `pcie_win/README.md`。板ではまだ確かめていない [V]。
-- ベンド点は、板の中の回路（`common/bend_regs.v`。DR-271）と、PC の DLL（`emulator/crates/panel`。DR-272、DR-273）に分かれる [P]。板の中：`clock doc`・`clock adpcm`・`docbus`・`docca`・`sig`・`adpcm`・`char`・`fifo dsp_in empty`。DLL：`rgb`・`vdata`・`amix`・`clock video`・`clock sc`・`csync`。ほかは誤りを返す。エミュレータとの違い：
+- ベンド点は、板の中の回路（`common/bend_regs.v`。DR-271）と、PC の DLL（`emulator/crates/panel`。DR-272〜274）に分かれる [P]。板の中：`clock doc`・`clock adpcm`・`docbus`・`docca`・`sig`・`adpcm`・`char`・`fifo dsp_in empty`。DLL：`rgb`・`vdata`・`amix`・`fb`・`clock video`・`clock sc`・`csync`。ほかは誤りを返す。エミュレータとの違い：
   - DOC の CLK は 12 MHz で頭打ち。11.5 MHz あたりから波形 RAM が間に合わなくなること（DR-083）と、下げたときに波形 RAM・DOC のレジスタが崩れること（DR-072、DR-074）は起きない。
   - CLK が 2 MHz 以下で 68000 のアクセスが時間切れになった後は、エミュレータと分かれる（OI-104。FPGA の方が回路の式に近い）。
-  - 浮かせた線の値は乱数で、エミュレータと同じ列にはならない。`clock video` を変えても、描画とフレームの速さは変わらない。`sig one` の直流は、DLL の音では抜かない。
-- ベンドの模擬は `sim.py --script <ファイル>`（行は「ms bend 命令」「ms midi 16 進…」「ms clock BPM 数」。1 台だけ。`--bus` でバスサイクルも比べる）。`0 bend dram temp -20` を入れて、エミュレータの側の記憶の崩れを止める。ADPCM と文字 ROM は `--adptest`、PC からの ROM の書込み・ベンドの設定・片方向の MIDI は `--twin --pcie --bendtest --charrom <像>` [P]。
+  - 浮かせた線の値は乱数で、エミュレータと同じ列にはならない。`clock video` を変えても、描画とフレームの速さは変わらない。音は、DLL が LINE OUT の段に通す（DR-274。旗 `FC85_DIGITAL_AUDIO` で切れる）。
+- 48 MHz に届きにくい道筋には 1 段入れてある（MSM5205 の計算、表示の先読みの番地、文字 ROM の値、PCI Express の読出しの選択）。値は変わらず、効く時刻が 1 周期（約 21 ns）遅れるだけ。模擬でエミュレータと画面・DOC・MIDI が一致する [P]。
+- ベンドの模擬は `sim.py --script <ファイル>`（行は「ms bend 命令」「ms midi 16 進…」「ms clock BPM 数」。1 台だけ。`--bus` でバスサイクルも比べる）。`0 bend dram temp -20` を入れて、エミュレータの側の記憶の崩れを止める。音量の特性は `--level`、ADPCM と文字 ROM は `--adptest`、PC からの ROM の書込み・ベンドの設定・片方向の MIDI は `--twin --pcie --bendtest --charrom <像>` [P]。
 - FPGA 版の描画（`common/acrtc_draw.v`）が持つコマンド：制御は ORG・WPR・WPTN・DWT・DMOD・DRD・CLR・SCPY・CPY、描画は AMOVE・RMOVE・ALINE・RLINE・ARCT・RRCT・APLL・RPLL・CRCL・ELPS・AFRCT・RFRCT・DOT。ほか（RPR、RPTN、RD・WT・MOD、SCLR、APLG・RPLG、円弧、PAINT、PTN、AGCPY・RGCPY）は、コマンドの誤り（CER）になる [O]。20K では 138K だけのもの（SCPY・CPY・APLL、DMA、長方形・楕円・点・相対）も外す。
 - ブロック RAM の数は、合成の報告ではなく配置の後の数で見る。Standard 版は 32・36 bit 幅のものを 2 個に割る。小さな記憶には `syn_ramstyle` を付けて、置き場を道具に任せない（LOG-125）。
 - Standard 版は、初めの値が 0 でなく、自分の値を書き戻すだけの register を消し、そこへ関係のない論理を警告なしにつないだことがある。変わらない値は register に持たせない。Standard 版で組んだ像は、板に書く前に、合成後の回路表の模擬 `py hardware/fpga/sim_gate.py <フレーム> --vg <作業のフォルダ> --emu --cart <像> --cart-b <像>` で確かめる（1 フレームに 1 分ほど。LOG-125）。

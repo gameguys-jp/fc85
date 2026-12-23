@@ -263,14 +263,18 @@ module fc85_host #(
     // 文字 ROM（バイト。上位レーン。下位レーンは 74LS244 が FF を出す）。番地は 74S157 で、MS が High なら Fabric の
     // PA14–PA0、Low なら CPU の A15–A1。CPU の側は 74LS373（CLE が High の間は通し、Low で閉じる）を通す
     // （staging.md §04）
-    wire [7:0] crom_q;
+    wire [7:0] crom_d;
+    reg [7:0] crom_q = 8'hFF;       // 1 段受ける（ROM の選択から Staging RAM までが 1 周期では 48 MHz に届きにくい）
     reg [7:0] crom_l = 8'hFF;
     wire [14:0] crom_a0 = (STG_EXT != 0 && cra_ms) ? fab_pa : a[15:1];
     wire [14:0] crom_a;
     wire [7:0] crom_r;
     pin_map15 mca (.m(ch_map), .v(crom_a0), .z(lf[14:0]), .q(crom_a));
-    pin_map mcd (.m(cd_map), .v(crom_r), .z(lf[7:0]), .q(crom_q));
-    always @(posedge clk) if (cra_cle) crom_l <= crom_q;
+    pin_map mcd (.m(cd_map), .v(crom_r), .z(lf[7:0]), .q(crom_d));
+    always @(posedge clk) begin
+        crom_q <= crom_d;
+        if (cra_cle) crom_l <= crom_q;
+    end
     generate
         if (ROM_EXT != 0) begin : g_xrom
             assign rom_xa = a[ROM_AW:1];

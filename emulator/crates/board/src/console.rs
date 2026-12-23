@@ -195,6 +195,8 @@ struct Lazy {
     /// Main RAM のアクセスで基板を追いつかせなくてよい時刻（次の HSYNC の始まり。この前は直前と次の HSYNC の
     /// 時刻が変わらず、待ちが同じ。0 は分からない）。
     ram_until: Time,
+    /// ACIA の割込みが立った CPU クロック（DR-275。立っている間だけ意味がある）。
+    acia_irq_at: u64,
 }
 
 impl PartialEq for Lazy {
@@ -658,8 +660,17 @@ impl System {
         loop {
             let left = u64::from(self.acia.tx_left());
             let k = if left > 0 && left < n { left } else { n };
-            self.acia.clock(k as u32);
-            self.acia_clock += k * 16;
+            // 最後の 1 周期を分ける：割込みがそこで立ったなら、その時刻が正確に分かる（DR-275）
+            for part in [k - 1, 1] {
+                if part > 0 {
+                    let was = self.acia.irq();
+                    self.acia.clock(part as u32);
+                    self.acia_clock += part * 16;
+                    if !was && self.acia.irq() {
+                        self.lazy.acia_irq_at = self.acia_clock;
+                    }
+                }
+            }
             n -= k;
             if left > 0 && left <= k {
                 self.collect_sent();
@@ -1745,6 +1756,16 @@ impl Bus for System {
         if doc_later {
             l ^= 1 << 4;
         }
+        // 映像の割込みと ACIA の割込みも同じ（DR-275）。t 以後に立った映像の割込みと、t より後の周期で立った ACIA の
+        // 割込みは、まだ見えない
+        let video_later = l & (1 << 6) != 0 && self.ports.acrtc.irq_rise_at() >= t;
+        if video_later {
+            l ^= 1 << 6;
+        }
+        let acia_later = l & (1 << 5) != 0 && self.lazy.acia_irq_at * PERIOD_8M > t;
+        if acia_later {
+            l ^= 1 << 5;
+        }
         // 基板はスロットの単位で進む。t がスロットの途中なら、そのスロットも進め（終わりは次のバスサイクルの S0
         // を越えない）、映像の割込み（ACRTC の IRQ を含む）は立った 2CLK が t より前かを見る。ほかの要求は、
         // スロットの終わりで変わるとする
@@ -1757,7 +1778,7 @@ impl Bus for System {
                 l |= 1 << 6;
             }
         }
-        if self.ports.deferring() && !doc_later {
+        if self.ports.deferring() && !doc_later && !video_later && !acia_later {
             self.lazy.until = self.ipl_stable_until();
             self.lazy.ipl = encode_ipl(last);
         }

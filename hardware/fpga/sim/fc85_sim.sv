@@ -253,7 +253,7 @@ module fc85_sim #(
         end
     endgenerate
 
-    // +doclog で、DOC のサイクルごとに「SIG CSTRB CA 音量 L の和 R の和 替えたチャネル 片側の配線」を doclog.txt に出す（sim.py --doclog。DR-264、DR-271）。
+    // +doclog で、DOC のサイクルごとに「SIG CSTRB CA 音量 L の和 R の和 替えたチャネル 片側の配線 音量の特性 波形」を doclog.txt に出す（sim.py --doclog。DR-264、DR-271）。
     // L・R の和は、そのサイクルの値を S/H に入れた後
     integer clog = 0;
     initial if ($test$plusargs("doclog")) clog = $fopen("doclog.txt", "w");
@@ -261,10 +261,10 @@ module fc85_sim #(
         if (DOC != 0) begin : g_clog
             always @(posedge usys)
                 if (clog != 0 && dut.u.run && dut.u.g_fab.g_doc.doc.n == 6'd4)
-                    $fdisplay(clog, "%0d %0d %x %0d %0d %0d %x %0d", dut.u.g_fab.g_doc.doc.sig, dut.u.g_fab.g_doc.doc.stb,
+                    $fdisplay(clog, "%0d %0d %x %0d %0d %0d %x %0d %0d %0d", dut.u.g_fab.g_doc.doc.sig, dut.u.g_fab.g_doc.doc.stb,
                               dut.u.g_fab.g_doc.doc.ca, dut.u.g_fab.g_doc.doc.vol, dut.u.g_fab.g_doc.doc.sum_l,
                               dut.u.g_fab.g_doc.doc.sum_r, dut.u.g_fab.g_doc.doc.cr,
-                              dut.u.g_fab.g_doc.doc.one_q);
+                              dut.u.g_fab.g_doc.doc.one_q, dut.u.g_fab.g_doc.doc.lev_q, dut.u.g_fab.g_doc.doc.wav);
         end
     endgenerate
 

@@ -5,7 +5,8 @@
 //
 //   0 DOC の E の半周期（時刻の単位 1/15.12 GHz。CLK 4 つ。8 MHz で 7,560。24 bit。5,040＝12 MHz より短くしない）
 //   1 MSM5205 の発振の周期（同じ単位。384 kHz で 39,375。20 bit）
-//   2 bit 0 DOC の SIG+ だけの配線（sig one）、bit 1・2 DSP の入力の FIFO の OR を 1・0 に固定（fifo dsp_in empty=…）
+//   2 bit 0 DOC の SIG+ だけの配線（sig one）、bit 1・2 DSP の入力の FIFO の OR を 1・0 に固定（fifo dsp_in empty=…）、
+//     bit 3 音量を ES5503 の特性で数える（doc_level.v。LINE OUT の音にするとき。DR-274）
 //   3 bit 15-0 DOC の CA3〜CA0 の線（docca）   4 bit 19-0 MSM5205 の RESET・D3〜D0 の線（adpcm）
 //   5 DOC の A7〜A0 の線（docbus）   6 DOC の A15/D7〜A8/D0 の線（docbus）
 //   7・8・9 文字 ROM の A5〜A0・A11〜A6・A14〜A12 の線（char。1 本 5 bit）   10 文字 ROM の D7〜D0 の線
@@ -29,6 +30,7 @@ module bend_regs #(
     output reg  [23:0]  doc_half = 24'd7560,
     output reg  [19:0]  adp_per = 20'd39375,
     output reg          sig_one = 1'b0,
+    output reg          sig_level = 1'b0,
     output reg          fifo_or1 = 1'b0,
     output reg          fifo_or0 = 1'b0,
     output reg  [15:0]  ca_map = 16'h3210,
@@ -57,7 +59,7 @@ module bend_regs #(
         if (v) case (a)
             4'd0: doc_half <= d[23:0];
             4'd1: adp_per <= d[19:0];
-            4'd2: {fifo_or0, fifo_or1, sig_one} <= d[2:0];
+            4'd2: {sig_level, fifo_or0, fifo_or1, sig_one} <= d[3:0];
             4'd3: ca_map <= d[15:0];
             4'd4: adp_map <= d[19:0];
             4'd5: a_map <= d;

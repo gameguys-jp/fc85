@@ -3,6 +3,7 @@
 // - ce の 1 回が発振（384 kHz）の 1 クロック（tick の 1 回）。
 // - V̄C̄K̄ はデューティ 50%。立下りから 6 クロック後に D3〜D0 を取り込む（§3.2）。
 // - 予測値は 12 bit で、あふれたら回り込む（本機の標準。§4.4）。RESET は取込みの時点で見る。
+// - 取込みの次の周期に予測値とステップを計算する（ce の間隔は 1 周期よりずっと長い。1 周期では 48 MHz に届きにくい）。
 // - S1＝S2＝H（V̄C̄K̄ が入力になる Bend のモード）では内部の分周が止まり、V̄C̄K̄ は動かない（外の入力は持たない）。
 // - 4B ピンは H（4-bit）に固定。
 // rate の変更（S1・S2）は ce と同じ周期に来てもよい：その tick は新しい rate で数える（エミュレータは set_rate_pins
@@ -57,12 +58,14 @@ module msm5205 (
             default: st = 11'd1552;
         endcase
     end
+    reg take = 1'b0, d_rst = 1'b0;  // 前の周期に取り込んだ RESET と D3〜D0
+    reg [3:0] d = 4'd0;
     // 差分 Δ = ±(s×B2 + ⌊s/2⌋×B1 + ⌊s/4⌋×B0 + ⌊s/8⌋)
-    wire [12:0] mag = {2'd0, st[10:3]} + (data[2] ? {2'd0, st} : 13'd0) + (data[1] ? {3'd0, st[10:1]} : 13'd0) +
-                      (data[0] ? {4'd0, st[10:2]} : 13'd0);
-    wire signed [13:0] x = $signed({{2{signal[11]}}, signal}) + (data[3] ? -$signed({1'b0, mag}) : $signed({1'b0, mag}));
+    wire [12:0] mag = {2'd0, st[10:3]} + (d[2] ? {2'd0, st} : 13'd0) + (d[1] ? {3'd0, st[10:1]} : 13'd0) +
+                      (d[0] ? {4'd0, st[10:2]} : 13'd0);
+    wire signed [13:0] x = $signed({{2{signal[11]}}, signal}) + (d[3] ? -$signed({1'b0, mag}) : $signed({1'b0, mag}));
     // ステップ番号の増減：大きさ 0〜3 は −1、4〜7 は +2・4・6・8
-    wire signed [7:0] sh = data[2] ? $signed({4'd0, data[1:0], 1'b0} + 8'sd2) : -8'sd1;
+    wire signed [7:0] sh = d[2] ? $signed({4'd0, d[1:0], 1'b0} + 8'sd2) : -8'sd1;
     wire signed [7:0] s2n = $signed({2'd0, step}) + sh;
     wire [5:0] step_n = s2n < 0 ? 6'd0 : s2n > 48 ? 6'd48 : s2n[5:0];
 
@@ -71,16 +74,16 @@ module msm5205 (
             r_s1 <= s1; r_s2 <= s2;
         end
         if (set_rate || ce) phase <= (ce && div != 0) ? ph1 : ph0;
+        take <= ce && cap == 3'd1;
         if (ce) begin
-            if (cap == 3'd1) begin
-                if (reset) begin
-                    signal <= 12'sd0;
-                    step <= 6'd0;
-                end else begin
-                    signal <= x[11:0];
-                    step <= step_n;
-                end
-            end
+            d <= data;
+            d_rst <= reset;
+        end
+        if (take) begin
+            signal <= d_rst ? 12'sd0 : x[11:0];
+            step <= d_rst ? 6'd0 : step_n;
+        end
+        if (ce) begin
             if (rise) vck <= 1'b1;
             else if (fall) vck <= 1'b0;
             cap <= fall ? 3'd6 : (cap != 3'd0) ? cap - 3'd1 : 3'd0;

@@ -43,6 +43,7 @@ import subprocess
 import sys
 
 import bendregs
+from doc_level import levels
 import build
 
 SIM = os.path.join(build.BUILD, "sim")
@@ -57,6 +58,7 @@ TWIN_SOURCES = SOURCES + ["hardware/fpga/common/rom_share.v", "hardware/fpga/com
                           "hardware/fpga/common/pcie_ctl.v", "hardware/fpga/common/pcie_twin.v",
                           "hardware/fpga/sim/pcie_host.sv",
                           "hardware/fpga/sim/ddr3_model.v", "hardware/fpga/sim/fc85_twin_sim.sv"]
+LEVELS = levels()
 
 
 def verilator_env():
@@ -283,15 +285,19 @@ def read_script(path):
     return out, sorted(bends, key=lambda x: x[0])
 
 
-def bend_writes(path):
+def bend_writes(path, level=False):
     """エミュレータが書いた「時刻 命令」の行から、模擬の bends.txt（時刻、番地、値）と、時刻ごとの設定を作る。"""
     b, was, rows, states = bendregs.Bends(), bendregs.Bends().regs(), [], []
+    if level:                                       # 音量の特性で数える bit は、設定と一緒に立てておく
+        rows.append("0 2 8\n")
+        was[2] |= 8
     with open(path, encoding="utf-8") as f:
         for ln in f:
             at, cmd = ln.rstrip("\n").split(" ", 1)
             if cmd.split()[0] != "dram":        # 記憶の崩れの温度と個体は、板にない（--script では dram temp -20 で止める）
                 b.command(cmd)
             now = b.regs()
+            now[2] |= 8 if level else 0
             rows += [f"{at} {k:x} {v:x}\n" for k, v in now.items() if was[k] != v]
             was = now
             states.append((int(at), dict(now)))
@@ -311,18 +317,24 @@ def check_mix(path, bends):
             outs = [o | x << k for o in outs for x in bits]
         return outs
 
-    ch, n, bad, used = [0] * 16, 0, 0, collections.Counter()
+    ch, n, bad, n_lev, used = [0] * 16, 0, 0, 0, collections.Counter()
     with open(path, encoding="ascii") as f:
         for ln in f:
             p = ln.split()
             sig, stb, ca, vol, sl, sr = int(p[0]), p[1] == "1", int(p[2], 16), int(p[3]), int(p[4]), int(p[5])
-            to, one = int(p[6], 16), int(p[7])
+            to, one, lev, wav = int(p[6], 16), int(p[7]), int(p[8]), int(p[9])
             n += 1
             if not stb:
                 ok = sum(ch[0::2]) == sl and sum(ch[1::2]) == sr
             else:
                 ok = False
-                ch[to] = (sig + 128 * vol) >> 1 if one else sig
+                if lev:
+                    ch[to] = (wav + 128 * one) * LEVELS[vol] >> 8 + one
+                else:
+                    ch[to] = (sig + 128 * vol) >> 1 if one else sig
+                n_lev += lev
+                if wav * vol != sig:
+                    bad += 1
                 if sum(ch[0::2]) == sl and sum(ch[1::2]) == sr:
                     for m in sorted(maps, key=lambda x: -used[x]):
                         if m[1] == one and to in routes(m[0], ca):
@@ -336,7 +348,8 @@ def check_mix(path, bends):
                 if bad > 100:
                     break
     print(f"S/H の和を数え直した DOC のサイクル {n}、食い違い {bad}（使った設定："
-          + "、".join(f"docca {m:04x} {'one' if o else 'both'} × {c}" for (m, o), c in used.most_common()) + "）")
+          + "、".join(f"docca {m:04x} {'one' if o else 'both'} × {c}" for (m, o), c in used.most_common())
+          + f"。音量の特性で数えた {n_lev}）")
 
 
 def emu_bus_trace(frames, cart=None, midi_in=None, doc=False, bends=None, bends_out=None):
@@ -520,7 +533,7 @@ def run_script(a):
     else:
         emu = emu_crcs(a.frames + 60, a.cart, at["midi"], at["sent"], at["dac"], a.doc,
                        at["doclog"] if a.doc else None, at["bends"], at["applied"], at["adplog"])
-    rows, states = bend_writes(at["applied"])
+    rows, states = bend_writes(at["applied"], a.level)
     files = {"bends.txt": rows, "midi_rx.txt": "".join(f"{t // 16} {b:02x}\n" for t, b in midi)}
     try:
         lines = run_sim(a.frames, ["midilog", "midirx", "bends", "adplog"] + (["btrace"] if a.bus else []) + (["doclog"] if a.doc else []) +
@@ -574,6 +587,7 @@ def main(argv=None):
                     help="試験のカートリッジ sim/miditest.s（ACIA の送受信）を差し、MIDI OUT を MIDI IN に戻す")
     ap.add_argument("--doc", action="store_true",
                     help="DOC 子基板を挿す（DR-264。--emu は本体 DAC の代わりに DOC の出力の列を比べる）")
+    ap.add_argument("--level", action="store_true", help="--script で、DOC の音量を ES5503 の特性で数える（DR-274。DOC の値はエミュレータのデジタルの和と合わなくなる）")
     ap.add_argument("--doclog", action="store_true",
                     help="DOC のサイクルごとの SIG・CSTRB・CA を build/sim/src/doclog.txt に出す（1 台だけ。--emu は最初に違う所も出す）")
     ap.add_argument("--doctest", action="store_true",

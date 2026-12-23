@@ -41,6 +41,7 @@
 #define MIDI_LEN 4096u
 #define BEND_LEN 4096u
 #define LEAD 720.0                              // MIDI IN and bends: from the host's time to the FPGA (15 ms)
+#define LEVEL 8u                                // register 2: the DOC's volume counts as in the chip (LINE OUT; doc_level.v)
 #define LATE 96.0                               // sent later than this after their time: counted
 
 typedef struct {
@@ -243,23 +244,37 @@ static BOOL Produce(struct Fc85 *m, ULONG k, BOOL silent)
         }
         m->in_to += n;
     }
-    for (ULONG i = 0; i < k; i++) {
-        double p = m->h + m->r * i, base = floor(p), f = (p - base) * PHASES;
-        int ph = (int)f;
-        float g = (float)(f - ph), l = 0, r = 0;
-        ULONG at = (ULONG)(ULONGLONG)base - (TAPS / 2 - 1), w = (m->out_r + m->out_n) % OUT_LEN;
-        for (int t = 0; t < TAPS; t++) {
-            float c = taps[ph][t] + (taps[ph + 1][t] - taps[ph][t]) * g;
-            const SHORT *s = m->in[(at + t) & (IN_LEN - 1)];
-            l += c * s[0];
-            r += c * s[1];
+    for (ULONG i = 0, n; i < k; i += n) {
+        SHORT s[256][2];
+        n = k - i < 256 ? k - i : 256;
+        for (ULONG j = 0; j < n; j++) {
+            double p = m->h + m->r * (i + j), base = floor(p), f = (p - base) * PHASES;
+            int ph = (int)f;
+            float g = (float)(f - ph), l = 0, r = 0;
+            ULONG at = (ULONG)(ULONGLONG)base - (TAPS / 2 - 1);
+            for (int t = 0; t < TAPS; t++) {
+                float c = taps[ph][t] + (taps[ph + 1][t] - taps[ph][t]) * g;
+                const SHORT *v = m->in[(at + t) & (IN_LEN - 1)];
+                l += c * v[0];
+                r += c * v[1];
+            }
+            s[j][0] = (SHORT)(l > 32767 ? 32767 : l < -32768 ? -32768 : lrintf(l));
+            s[j][1] = (SHORT)(r > 32767 ? 32767 : r < -32768 ? -32768 : lrintf(r));
         }
-        m->out[w][0] = (SHORT)(l > 32767 ? 32767 : l < -32768 ? -32768 : lrintf(l));
-        m->out[w][1] = (SHORT)(r > 32767 ? 32767 : r < -32768 ? -32768 : lrintf(r));
-        if (m->out_n < OUT_LEN)
-            m->out_n++;
-        else
-            m->out_r = (m->out_r + 1) % OUT_LEN;
+        if (!(m->flags & FC85_DIGITAL_AUDIO)) {
+            AcquireSRWLockExclusive(&m->plock);
+            panel_sound(m->panel, m->h + m->r * i, s, n);
+            ReleaseSRWLockExclusive(&m->plock);
+        }
+        for (ULONG j = 0; j < n; j++) {
+            ULONG w = (m->out_r + m->out_n) % OUT_LEN;
+            m->out[w][0] = s[j][0];
+            m->out[w][1] = s[j][1];
+            if (m->out_n < OUT_LEN)
+                m->out_n++;
+            else
+                m->out_r = (m->out_r + 1) % OUT_LEN;
+        }
     }
     EnterCriticalSection(&m->cs);
     m->h += m->r * k;
@@ -687,6 +702,8 @@ fc85_t *fc85_new(const uint8_t *boot, size_t boot_len, const uint8_t *chars, siz
         m->tv = calloc(PANEL_W * PANEL_H, sizeof(uint32_t));
         m->panel = panel_new();
         panel_regs(m->panel, m->regs);
+        if (!(flags & FC85_DIGITAL_AUDIO))
+            m->regs[2] |= LEVEL;
         m->unit = u;
         m->flags = flags;
         m->r = 1;
@@ -961,6 +978,8 @@ static char *Bend(struct Fc85 *m, const char *request)
         at = m->tn[(m->tn_r + m->tn_n - 1) % BEND_LEN].at;
     LeaveCriticalSection(&m->cs);
     a = panel_call(m->panel, request, at, regs);
+    if (a && !(m->flags & FC85_DIGITAL_AUDIO))
+        regs[2] |= LEVEL;
     if (a) {
         EnterCriticalSection(&m->cs);
         for (ULONG k = 0; k < PANEL_REGS; k++)

@@ -104,7 +104,7 @@ FC85_SOURCES = FX68K + [
     "hardware/fpga/common/staging_fpga.v", "hardware/fpga/common/vram_bram.v",
     "hardware/fpga/common/msm5205.v", "hardware/fpga/common/adpcm_dac.v",
     "hardware/fpga/common/temporal_fpga.v", "hardware/fpga/common/es5503.v",
-    "hardware/fpga/common/doc_fpga.v", "hardware/fpga/common/xcache.v", "hardware/fpga/common/xwave.v",
+    "hardware/fpga/common/doc_level.v", "hardware/fpga/common/doc_fpga.v", "hardware/fpga/common/xcache.v", "hardware/fpga/common/xwave.v",
     "hardware/fpga/common/xmem.v",
     "hardware/fpga/common/tmds_encoder.v", "hardware/fpga/tang20k/pll48.v",
     "hardware/fpga/tang20k/hdmi_fb.v", "hardware/fpga/common/fc85_unit.v", "hardware/fpga/common/fc85_core.v",

@@ -307,14 +307,14 @@ module fc85_unit #(
     // ---------------------------------------------------------------- ベンドの設定
     wire [23:0] doc_half;
     wire [19:0] adp_per, adp_map;
-    wire sig_one, fifo_or1, fifo_or0;
+    wire sig_one, sig_level, fifo_or1, fifo_or0;
     wire [15:0] ca_map, lf;
     wire [31:0] a_map, ad_map, cd_map;
     wire [74:0] ch_map;
     generate
         if (BEND != 0) begin : g_bend
             bend_regs bend (
-                .wclk(bw_clk), .we(bw_we), .wd(bw_d), .clk(sys), .doc_half(doc_half), .adp_per(adp_per), .sig_one(sig_one),
+                .wclk(bw_clk), .we(bw_we), .wd(bw_d), .clk(sys), .doc_half(doc_half), .adp_per(adp_per), .sig_one(sig_one), .sig_level(sig_level),
                 .fifo_or1(fifo_or1), .fifo_or0(fifo_or0), .ca_map(ca_map), .adp_map(adp_map), .a_map(a_map),
                 .ad_map(ad_map), .ch_map(ch_map), .cd_map(cd_map), .rom_we(rom_we), .rom_wd(rom_wd), .lf(lf)
             );
@@ -322,7 +322,7 @@ module fc85_unit #(
             assign doc_half = 24'd7560;
             assign adp_per = 20'd39375;
             assign adp_map = 20'h43210;
-            assign {sig_one, fifo_or1, fifo_or0} = 3'b000;
+            assign {sig_one, sig_level, fifo_or1, fifo_or0} = 4'b0000;
             assign ca_map = 16'h3210;
             assign a_map = 32'h76543210;
             assign ad_map = 32'h76543210;
@@ -535,7 +535,7 @@ module fc85_unit #(
                     .q2e(en16 & ~ph1 & ph0), .wphn(wphn), .l2n(p1_l2n), .opldn(opldn), .nxw(nxw), .abqn(abqn),
                     .pa(pa), .fd(fab_fd[7:0]), .p2rn(p2_rn), .u58(p2_q), .syn1(syn1), .syn2n(syn2n), .bwn(h_bwn),
                     .bcn(h_bcn), .rw(rw), .a(a[8:1]), .d(dout[15:8]), .rdata(doc_rdata), .irq(doc_irq),
-                    .doc_half(doc_half), .sig_one(sig_one), .ca_map(ca_map), .a_map(a_map), .ad_map(ad_map), .lf(lf),
+                    .doc_half(doc_half), .sig_one(sig_one), .sig_level(sig_level), .ca_map(ca_map), .a_map(a_map), .ad_map(ad_map), .lf(lf),
                     .w_v(dw_v), .w_need(dw_need), .w_osc(dw_osc), .w_adr(dw_adr), .n_v(dn_v), .n_adr(dn_adr),
                     .p_rd(dp_rd), .p_need(dp_need), .p_we(dp_we), .p_adr(dp_adr), .p_wd(dp_wd), .q(dw_q),
                     .sum_l(doc_l), .sum_r(doc_r), .chk_beat(doc_beat), .chk_q(doc_chk)

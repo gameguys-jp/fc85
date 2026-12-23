@@ -138,7 +138,8 @@ module pcie_app (
         if (!lk[2]) en <= 1'b0;
     end
     reg [17:0] ra = 0;                  // 読む語の番地（[19:2]）
-    reg [31:0] rd = 0;
+    reg [31:0] rl = 0, rd = 0;          // ここのレジスタの値（rl）と、窓を選んだ後の値
+    reg [1:0] rx = 2'b01;
     assign x_up = lk[2];
     assign x_wv = w_v;
     assign x_wa = w_a;
@@ -146,24 +147,25 @@ module pcie_app (
     assign x_ra = ra[3:0];              // x_rd は 2 周期後に出るので、rd には 3 周期で届く（CR・C1・C2 の間に間に合う）
     always @(posedge clk) begin
         case (ra[3:0])
-            4'h0: rd <= 32'h46433835;
-            4'h1: rd <= 32'h00020003;
-            4'h2: rd <= {30'd0, swap, en};
-            4'h3: rd <= {21'd0, a_act, act, 2'd0, lk[2], lt2};
-            4'h4: rd <= {base, 20'd0};
-            4'h5: rd <= base_hi;
-            4'h6: rd <= scratch;
-            4'h7: rd <= n_post;
-            4'h8: rd <= n_cpl;
-            4'h9: rd <= n_rx;
-            4'hA: rd <= a_tot;
-            4'hB: rd <= credp;
-            4'hC: rd <= crednp;
-            4'hD: rd <= credcpl;
-            4'hE: rd <= {19'd0, bd};
-            default: rd <= {24'd0, errs};
+            4'h0: rl <= 32'h46433835;
+            4'h1: rl <= 32'h00020003;
+            4'h2: rl <= {30'd0, swap, en};
+            4'h3: rl <= {21'd0, a_act, act, 2'd0, lk[2], lt2};
+            4'h4: rl <= {base, 20'd0};
+            4'h5: rl <= base_hi;
+            4'h6: rl <= scratch;
+            4'h7: rl <= n_post;
+            4'h8: rl <= n_cpl;
+            4'h9: rl <= n_rx;
+            4'hA: rl <= a_tot;
+            4'hB: rl <= credp;
+            4'hC: rl <= crednp;
+            4'hD: rl <= credcpl;
+            4'hE: rl <= {19'd0, bd};
+            default: rl <= {24'd0, errs};
         endcase
-        if (ra[17:4] != 14'd0) rd <= ra[17:4] == 14'd1 ? x_rd : 32'd0;
+        rx <= {ra[17:4] == 14'd1, ra[17:4] == 14'd0};
+        rd <= rx[1] ? x_rd : rx[0] ? rl : 32'd0;
     end
 
     // ---------------------------------------------------------------- 送る：語を 8 つまで並べて 1 拍にする

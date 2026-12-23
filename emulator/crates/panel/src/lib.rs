@@ -8,6 +8,8 @@
 //!   （`Panel::picture`。テレビの模型は `fc85_board::tv`）。`clock video` を変えても、板の中の ACRTC の速さは変わらない
 //!   （エミュレータでは、描画とフレームの速さも変わる）。
 //!
+//! - 音の帰還（`fb`）は、板から届いた音を LINE OUT のアナログの段に通すときに掛ける（`Panel::sound`、`line`）。
+//!
 //! どちらでもできないものは断る（`cannot`）。C から使う口は `ffi`（hardware/fpga/pcie_win の DLL に組み込む）。
 
 use fc85_board::analog::{LINE_FULL_SCALE, OUT_LOG_LEN, OutLog, SigWiring, TICK, TICKS_PER_SAMPLE};
@@ -20,6 +22,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 
 pub mod ffi;
+pub mod line;
 
 /// 板の register の数（番地 0〜10）。
 pub const REGS: usize = 11;
@@ -56,6 +59,7 @@ pub struct Panel {
     frame_at: f64,
     frame: Vec<u16>,
     out: Vec<u32>,
+    line: line::LineOut,
 }
 
 /// 線のつなぎ方の 4 bit の符号：0〜7 は線、8 は GND、9 は +5 V、10 は浮かせ（bend_regs.v の pin_map）。
@@ -91,7 +95,6 @@ fn cannot(b: &Bends) -> Option<&'static str> {
         (b.sync != SyncStages::default(), "sync"),
         (!b.acrtc_db.is_normal(), "acrtcbus"),
         (!b.dac.is_normal(), "dac"),
-        (b.fb.is_some(), "fb"),
         (b.vmix != 0, "vmix"),
         (b.vco.sc != 0 || b.vco.video != 0, "vco"),
     ]
@@ -197,6 +200,13 @@ impl Panel {
                 None
             };
         }
+    }
+
+    /// 板の音（48 kHz、L・R）を、時刻 `t` の設定で LINE OUT の音に置き換える。続けて呼ぶ。
+    pub fn sound(&mut self, t: f64, s: &mut [[i16; 2]]) {
+        self.advance(t);
+        let fb = self.shown.fb.filter(|_| self.shown.mode == Mode::Bend);
+        self.line.run(fb, s);
     }
 
     /// 時刻 `t` の設定で、板の絵がそのまま映るか（`picture` を呼ばなくてよい）。

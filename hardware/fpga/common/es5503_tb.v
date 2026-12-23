@@ -28,7 +28,7 @@ module es5503_tb;
         .clk(clk), .por(por), .rstn(rstn), .rise(rise), .fall(fall), .h_sel(op[17:16] != 0 && op[17:16] != 3),
         .h_rw(op[17]), .h_reg(op[15:8]), .h_wd(op[7:0]), .h_rd(h_rd), .w_osc(w_osc), .w_adr(w_adr),
         .w_need(w_need), .w_q(w_q), .n_v(n_v), .n_adr(n_adr),
-        .a_pin(a_pin), .a_osc(), .a_nx(), .a_bus(a_pin), .irq_n(), .o_vol(), .ca(ca), .stb(stb), .sig(sig), .irq(irq),
+        .a_pin(a_pin), .a_osc(), .a_nx(), .a_bus(a_pin), .irq_n(), .o_vol(), .o_wav(), .ca(ca), .stb(stb), .sig(sig), .irq(irq),
         .ad_in(op[31:24])
     );
     always @(posedge clk) w_q <= wave[w_adr];

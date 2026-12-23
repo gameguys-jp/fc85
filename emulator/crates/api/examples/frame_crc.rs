@@ -21,7 +21,7 @@
 //! ベンド（`sim.py --script`。DR-271）：環境変数 FC85_BENDS のファイルの行「68000 のクロック 命令」を、その時刻の後の最初の
 //! 命令の境で入れ、FC85_BENDS_OUT に「効いた時刻（1/15.12 GHz。基板の次のスロットの頭） 命令」を書く。FC85_DAC_OUT と使う。
 //! FC85_CHARS があれば、文字 ROM をそのファイルにする。FC85_ADPCM_LOG があれば、MSM5205 の 12 bit の値が変わるたびに
-//! 1 行を書く（sim.py --adplog）。
+//! 1 行を書く（sim.py --adplog）。FC85_LINE_OUT があれば、LINE OUT の音（48 kHz、16 bit、L・R の組）をそのまま書く。
 use std::io::Write;
 
 use fc85_api::{Area, Config, Machine};
@@ -111,6 +111,9 @@ fn main() {
     let mut adpcm_log = std::env::var("FC85_ADPCM_LOG").ok().map(|p| {
         std::io::BufWriter::new(std::fs::File::create(&p).unwrap_or_else(|e| panic!("{p}：{e}")))
     });
+    let mut line_out = std::env::var("FC85_LINE_OUT").ok().map(|p| {
+        std::io::BufWriter::new(std::fs::File::create(&p).unwrap_or_else(|e| panic!("{p}：{e}")))
+    });
     let mut signal = 0i16;
     let mut pic = Vec::new();
     for f in 0..frames {
@@ -187,6 +190,13 @@ fn main() {
             c = crc_word(c, rgb as u16);
         }
         println!("{f:5} {c:08x}");
+        let sound = m.take_audio(false);
+        if let Some(w) = line_out.as_mut() {
+            for (l, r) in sound {
+                w.write_all(&[l.to_le_bytes(), r.to_le_bytes()].concat())
+                    .expect("FC85_LINE_OUT");
+            }
+        }
         let sent = m.take_midi_out();
         if let Some(w) = midi_out.as_mut() {
             for b in sent {

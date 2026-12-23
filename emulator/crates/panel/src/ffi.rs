@@ -68,6 +68,19 @@ pub unsafe extern "C" fn panel_free_string(s: *mut c_char) {
     }
 }
 
+/// 板の音 n 標本（L、R の組）を、時刻 t の設定で LINE OUT の音に置き換える。
+///
+/// # Safety
+/// p は生きている `panel_new` の答え。s は n 組（2n 語）。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn panel_sound(p: *mut Panel, t: f64, s: *mut [i16; 2], n: usize) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: 上の約束
+        let (p, s) = unsafe { (&mut *p, std::slice::from_raw_parts_mut(s, n)) };
+        p.sound(t, s);
+    }));
+}
+
 /// 時刻 t の絵（342×262、0RGB）を out に書く。板の絵のままでよければ何も書かず 0 を返す。
 ///
 /// # Safety

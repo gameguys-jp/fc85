@@ -849,6 +849,63 @@ fn input_changes_raise_level_1() {
     assert_eq!(c.rw(0x26_0018), 2);
 }
 
+/// 映像の割込みは、S0 の 2 クロック前より前に立ったものだけが見える（DR-235）。68000 がほかの窓に触れて、基板が
+/// その先まで進んでいても同じ（DR-275）。
+#[test]
+fn a_video_interrupt_is_not_seen_before_it_rises() {
+    let mut c = Cpu::new();
+    c.acrtc_case_b();
+    c.ww(0x27_0022, VIRQ_VBL_EN);
+    let s = c.sys;
+    let mut probe = s.clone();
+    let mut at = c.clock;
+    while !probe.ports.acrtc.video.irq() {
+        at += 2;
+        assert!(at < c.clock + frame_clocks(), "割込みが来ない");
+        probe.sync(at);
+    }
+    let rise = probe.ports.acrtc.irq_rise_at();
+    // 取り込む時刻（S0 の 2 クロック前）が rise より後になる最初の S0
+    let first = rise / PERIOD_8M + 3;
+    for ahead in [first - 8, first, first + 6] {
+        for (s0, level) in [(first - 2, 0), (first - 1, 0), (first, 6), (first + 1, 6)] {
+            let mut c = s.clone();
+            c.sync(ahead);
+            assert_eq!(c.ipl(s0), level, "基板 {ahead}、S0 {s0}（最初は {first}）");
+        }
+    }
+}
+
+/// ACIA の割込みも、取り込む時刻より後の周期で立ったものは見えない（DR-275）。
+#[test]
+fn a_midi_interrupt_is_not_seen_before_it_rises() {
+    let mut c = Cpu::new();
+    for v in [0x03, 0x95] {
+        assert!(matches!(
+            c.wr(0x26_0014, Size::Byte, v),
+            BusReply::Ok { .. }
+        ));
+    }
+    c.sys.acia.receive(0x90);
+    let s = c.sys;
+    let mut probe = s.clone();
+    let mut rise = c.clock;
+    while !probe.acia.irq() {
+        rise += 2;
+        assert!(rise < c.clock + 3000, "割込みが来ない");
+        probe.sync(rise);
+    }
+    assert_eq!(rise % 16, 0, "ACIA の周期の終わり");
+    for ahead in [rise - 2, rise, rise + 2] {
+        for (s0, level) in [(rise, 0), (rise + 1, 0), (rise + 2, 5), (rise + 3, 5)] {
+            let mut c = s.clone();
+            c.sync(s0 - 4);
+            c.sync(ahead);
+            assert_eq!(c.ipl(s0), level, "基板 {ahead}、S0 {s0}（割込みは {rise}）");
+        }
+    }
+}
+
 #[test]
 fn levels_are_prioritized_by_the_74ls148() {
     let mut c = Cpu::new();

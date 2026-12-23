@@ -145,10 +145,10 @@ module fc85_twin_sim #(
                     #10000;
                     @(posedge tclk);
                     $display("BEND A %h %h %b %h %h %h %h %h %h", dut.u0.doc_half, dut.u0.adp_per,
-                             {dut.u0.fifo_or0, dut.u0.fifo_or1, dut.u0.sig_one}, dut.u0.ca_map, dut.u0.adp_map, dut.u0.a_map,
+                             {dut.u0.sig_level, dut.u0.fifo_or0, dut.u0.fifo_or1, dut.u0.sig_one}, dut.u0.ca_map, dut.u0.adp_map, dut.u0.a_map,
                              dut.u0.ad_map, dut.u0.ch_map, dut.u0.cd_map);
                     $display("BEND B %h %h %b %h %h %h %h %h %h", dut.u1.doc_half, dut.u1.adp_per,
-                             {dut.u1.fifo_or0, dut.u1.fifo_or1, dut.u1.sig_one}, dut.u1.ca_map, dut.u1.adp_map, dut.u1.a_map,
+                             {dut.u1.sig_level, dut.u1.fifo_or0, dut.u1.fifo_or1, dut.u1.sig_one}, dut.u1.ca_map, dut.u1.adp_map, dut.u1.a_map,
                              dut.u1.ad_map, dut.u1.ch_map, dut.u1.cd_map);
                 end
                 host.go = 1'b1;

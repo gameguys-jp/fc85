@@ -51,6 +51,7 @@ module doc_fpga (
     // ベンドの設定（bend_regs.v）
     input  wire [23:0]  doc_half,       // E の半周期（1/15.12 GHz。8 MHz で 7,560）
     input  wire         sig_one,
+    input  wire         sig_level,      // S/H に入れる値を、音量の特性（doc_level.v）で数える（DR-274）
     input  wire [15:0]  ca_map,
     input  wire [31:0]  a_map,
     input  wire [31:0]  ad_map,
@@ -181,6 +182,7 @@ module doc_fpga (
     wire stb, d_irq, d_irqn;
     wire signed [15:0] sig;
     wire [7:0] vol;
+    wire signed [7:0] wav;
     // 68000 の番地とデータは、窓を取るより前から変わらない
     reg [7:0] h_reg = 8'd0, h_wd = 8'd0;
     always @(posedge clk) begin
@@ -193,7 +195,7 @@ module doc_fpga (
         .h_sel(!bcn), .h_rw(rw), .h_reg(h_reg), .h_wd(h_wd), .h_rd(h_rd),
         .w_v(w_v), .w_osc(w_osc), .w_adr(w_adr), .w_need(w_need), .w_q(q_b), .n_v(n_v), .n_adr(n_adr),
         .a_pin(c_pin), .a_osc(c_osc), .a_nx(c_nx), .a_bus(c_bus),
-        .ca(ca), .stb(stb), .sig(sig), .irq(d_irq), .irq_n(d_irqn), .o_vol(vol), .ad_in(ADC_IDLE)
+        .ca(ca), .stb(stb), .sig(sig), .irq(d_irq), .irq_n(d_irqn), .o_vol(vol), .o_wav(wav), .ad_in(ADC_IDLE)
     );
     // 割込みは、変わった E の立下りのあるスロット（250 ns。時刻 0 から）の終わりから見える（doc.rs の irq_from）
     reg [3:0] c12 = 4'd0;
@@ -206,12 +208,18 @@ module doc_fpga (
 
     // ---------------------------------------------------------------- 出力段の S/H
     // 立下りの後の周期ごとに、チャネルと値を取り、前の値を読み、差をとり、書く（線の設定が途中で変わっても和がずれない）。
-    // SIG+ だけの配線（sig one。analog.rs の SigWiring::One）は (波形＋128)×音量 の半分
+    // SIG+ だけの配線（sig one。analog.rs の SigWiring::One）は (波形＋128)×音量 の半分。sig_level なら、音量の代わりに
+    // ES5503 の音量の特性の大きさ（doc.rs の sample_hold と同じ）を掛ける。0 なら単純な掛け算（DR-054 のデジタルの和）
     reg [15:0] ch [0:15] /* synthesis syn_ramstyle = "distributed_ram" */;
     reg [3:0] ci = 4'd0, cr = 4'd0, zc = 4'd0;
     reg signed [15:0] sg = 16'sd0, old = 16'sd0;
     reg signed [16:0] dif = 17'sd0;
-    reg one_q = 1'b0;                       // 記録のため（sim.py --doclog）
+    reg one_q = 1'b0, lev_q = 1'b0;         // 使った設定（lev_q は次の周期で使い、記録にも出す。sim.py --doclog）
+    wire signed [16:0] level;
+    doc_level lev (.vol(vol), .level(level));
+    reg signed [16:0] lv = 17'sd0;
+    reg signed [8:0] wq = 9'sd0;
+    wire signed [25:0] lp = wq * lv;
     wire [3:0] cm;
     pin_map #(.N(4)) mca (.m(ca_map), .v(ca), .z(zc), .q(cm));
     wire signed [16:0] one = $signed({sig[15], sig}) + $signed({2'b00, vol, 7'd0});
@@ -225,7 +233,11 @@ module doc_fpga (
             cr <= cm;
             sg <= sig_one ? one[16:1] : sig;
             one_q <= sig_one;
+            lev_q <= sig_level;
+            lv <= level;
+            wq <= sig_one ? $signed({1'b0, ~wav[7], wav[6:0]}) : $signed({wav[7], wav});
         end
+        if (n == 6'd1 && lev_q) sg <= one_q ? lp[24:9] : lp[23:8];
         old <= ch[cr];
         dif <= sg - old;
         if (ch_we) ch[por ? ci : cr] <= por ? 16'd0 : sg;

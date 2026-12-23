@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 import bendregs
+import doc_level
 import build
 
 
@@ -213,6 +214,16 @@ class Roms(unittest.TestCase):
             self.assertIsNone(build.make_rom(rom, d))
             with open(os.path.join(d, rom["hex"]), encoding="ascii") as f:
                 self.assertEqual(f.read().split(), ["5a"] * 32768)
+
+
+class DocLevel(unittest.TestCase):
+    def test_table(self):
+        t = doc_level.levels()
+        self.assertEqual((t[0], t[255]), (0, 255 * 256))
+        self.assertTrue(all(v < 0 for v in t[1:20]) and all(a <= b for a, b in zip(t[20:], t[21:])))
+        self.assertAlmostEqual(t[128] / 256, 106.2, delta=0.1)
+        with open(doc_level.OUT, encoding="utf-8") as f:
+            self.assertEqual(f.read(), doc_level.verilog())
 
 
 class BendRegs(unittest.TestCase):

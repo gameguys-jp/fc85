@@ -113,6 +113,7 @@ module pcie_ctl #(
     reg [2:0] wn = 3'd0;
     reg go = 1'b0, ovf = 1'b0;
     reg [15:0] n_ln = 16'd0, sc_n = 16'd0;
+    reg sc_nz = 1'b0;                           // sc_n が 0 でない
     reg [2:0] sc_o = 3'd0;                      // 出したまま返っていない読み
     // 満ちているかは 1 周期前の値を見る（FIFO が遠く、100 MHz に届かなかった）。続けては頼まないので、見る値は
     // それまでの頼みを全部含む。行を書く頼み（go）の直前の周期には、読む頼みを出さない
@@ -120,7 +121,7 @@ module pcie_ctl #(
     wire w_dat = w_v && w_a == 6'h14;
     wire last = w_dat && wn == 3'd7;
     wire put = go && !hfull_q;
-    wire get = !go && !last && !iss && sc_n != 16'd0 && !sc_o[2] && !hfull_q;
+    wire get = !go && !last && !iss && sc_nz && !sc_o[2] && !hfull_q;
     assign hwe = put || get;
     assign hwd = {!go, ma, sh};
     assign hrr = hrv;
@@ -137,7 +138,10 @@ module pcie_ctl #(
         if (hwe || go) ma <= ma + 17'd1;
         if (put) n_ln <= n_ln + 16'd1;
         if (go && hfull_q) ovf <= 1'b1;
-        if (get) sc_n <= sc_n - 16'd1;
+        if (get) begin
+            sc_n <= sc_n - 16'd1;
+            sc_nz <= sc_n[15:1] != 15'd0;
+        end
         sc_o <= sc_o + {2'd0, get} - {2'd0, hrv};
         if (hrv) acc <= {acc[254:0], acc[255]} ^ hrd;
         if (w_adr) begin
@@ -147,6 +151,7 @@ module pcie_ctl #(
         end
         if (w_scn) begin
             sc_n <= w_d[15:0];
+            sc_nz <= w_d[15:0] != 16'd0;
             acc <= 256'd0;
         end
     end
@@ -162,7 +167,7 @@ module pcie_ctl #(
             4'h1: r_d <= pad;
             4'h2: r_d <= {26'd0, f_drop, f_empty, f_full};
             4'h3: r_d <= {15'd0, ma};
-            4'h5: r_d <= {n_ln, 13'd0, ok_s[1], ovf, sc_n != 16'd0 || sc_o != 3'd0};
+            4'h5: r_d <= {n_ln, 13'd0, ok_s[1], ovf, sc_nz || sc_o != 3'd0};
             default: r_d <= ra[3] ? acc[32 * ra[2:0] +: 32] : 32'd0;
         endcase
     end

@@ -275,7 +275,11 @@ module acrtc_disp (
     // 次に頼む語。その語への書込みが SDRAM の前の列に残っている間（この周期に書く語も）は頼まない。頼んだ語より
     // 前の列の書込みは SDRAM に先に入るので、答えは頼んだ時点までの書込みを含む
     wire take_w = want_w && (!want_b || turn);
-    assign pq_addr = (take_w ? base_w : base_b) + {8'd0, take_w ? pkw : pkb};
+    // 語は 1 周期前に決めておく（番地の足し算と acrtc_draw.v の比べを続けると 48 MHz に届きにくい）。頼んだ後の値は、
+    // 次に頼めるようになる（答えが来る）までに新しくなる
+    reg pq_v = 1'b0, pq_w = 1'b0;
+    reg [15:0] pq_a = 0;
+    assign pq_addr = pq_a;
     wire pq_busy = pq_hit || (mirror_we && mirror_addr == pq_addr);
 
     // この tick の点
@@ -357,12 +361,15 @@ module acrtc_disp (
             else if (pf_seg) rkw <= rkw + 8'd1;
             else rkb <= rkb + 8'd1;
         end
-        if (!pf_req && !pf_ack && pkb == rkb && pkw == rkw && (want_b || want_w) && !pq_busy) begin
+        pq_v <= want_b || want_w;
+        pq_w <= take_w;
+        pq_a <= (take_w ? base_w : base_b) + {8'd0, take_w ? pkw : pkb};
+        if (!pf_req && !pf_ack && pkb == rkb && pkw == rkw && pq_v && !pq_busy) begin
             pf_req <= 1'b1;
-            pf_addr <= pq_addr;
-            pf_seg <= take_w;
+            pf_addr <= pq_a;
+            pf_seg <= pq_w;
             dirty <= 1'b0;
-            if (take_w) begin
+            if (pq_w) begin
                 pkw <= pkw + 8'd1;
                 turn <= 1'b0;
             end else begin
@@ -378,7 +385,7 @@ module acrtc_disp (
         attr_we <= 1'b0;
         if (tick) begin
             if (!str) begin
-                started <= 1'b0; dot <= 0; raster <= 0; nb <= 0; nw <= 0; q_st <= 2'd0; q_ws <= 1'b0;
+                started <= 1'b0; dot <= 0; raster <= 0; nb <= 0; nw <= 0; pq_v <= 1'b0; q_st <= 2'd0; q_ws <= 1'b0;
             end else if (wrap) begin
                 started <= 1'b1;
                 dot <= started ? 9'd0 : 9'd1;
@@ -420,7 +427,7 @@ module acrtc_disp (
                 q_nw <= (c_win == 2'd2) ? ((c_nw > 11'd128) ? 8'd128 : c_nw[7:0]) : 8'd0;
                 // 先読みを始め直す（まだ答えの来ない頼みが残っていれば、その答えは捨てる）
                 if (pf_req && !pf_ack) drop <= 1'b1;
-                nb <= 0; nw <= 0;
+                nb <= 0; nw <= 0; pq_v <= 1'b0;
                 pkb <= 0; rkb <= 0; pkw <= 0; rkw <= 0;
                 rdb <= 0; rdw <= 0; offb <= 0; offw <= 0; zc <= 0;
                 stb_v <= 1'b0; stw_v <= 1'b0;

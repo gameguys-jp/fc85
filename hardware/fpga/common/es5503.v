@@ -52,6 +52,7 @@ module es5503 (
     output reg  signed [15:0] sig = 16'sd0,
     output reg                irq = 1'b0,   // IRQ̄ が Low
     output wire               irq_n,        // 次の fall で irq が取る値（fall の周期には決まっている）
+    output reg signed [7:0]   o_wav = 8'sd0, // その波形の値（符号つき。鳴っていなければ 0）
     output reg  [7:0]         o_vol = 8'd0, // sig を出したオシレータの音量のレジスタ
     input  wire [7:0]         ad_in
 );
@@ -178,6 +179,8 @@ module es5503 (
     wire pd_x = pd || (end_x && ctl[3]);
     wire signed [7:0] wsg = {~wv[7], wv[6:0]};
     wire signed [16:0] prod = wsg * $signed({1'b0, vol});
+    wire mute = stp || (vis && (halted || wz || (mode == 2'd2 && !even)));
+    reg signed [7:0] wav_n = 8'sd0;
 
     // ホストの読出し
     reg [7:0] h_x;
@@ -281,8 +284,10 @@ module es5503 (
                 wv <= w_q;
                 w_v <= 1'b0;
             end
-            5'd13: sig_n <= (stp || (vis && (halted || wz || (mode == 2'd2 && !even)))) ? 16'sd0
-                          : vis ? prod[15:0] : sig_n;
+            5'd13: begin
+                sig_n <= mute ? 16'sd0 : vis ? prod[15:0] : sig_n;
+                wav_n <= mute ? 8'sd0 : vis ? wsg : wav_n;
+            end
             5'd14: if (vis) begin
                 ho <= halted;
                 ctl <= ctl_x;
@@ -328,6 +333,7 @@ module es5503 (
             ca <= vis ? ctl[7:4] : 4'hF;
             stb <= vis;
             sig <= sig_n;
+            o_wav <= wav_n;
             irq <= ia;
             o_vol <= vol;
         end

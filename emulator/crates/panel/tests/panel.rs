@@ -43,7 +43,6 @@ fn refused() {
         "fifo adpcm full=1",
         "fifo dsp_in full=1",
         "vmix 0.5",
-        "fb doc 10000 1e-7",
         "nonsense",
         "clock doc -3",
     ] {
@@ -203,4 +202,47 @@ fn sound_in_the_picture() {
     assert!((6..=9).contains(&turns), "{turns}");
     // 音が短くても落ちない（記録のない所は端の値）
     p.picture(&raw, 1.0, RATE, &tone[..5]);
+}
+
+/// LINE OUT の段：低い音は大きさが変わらず、15.9 kHz の LPF で高い音が下がる。帰還をつなぐと、音がなくても吠え、外すと止まる。
+#[test]
+fn line_out() {
+    let tone = |hz: f64| -> Vec<[i16; 2]> {
+        (0..9600)
+            .map(|k| {
+                let v = 8000.0 * (f64::from(k) * hz * std::f64::consts::TAU / RATE).sin();
+                [v as i16, (v / 2.0) as i16]
+            })
+            .collect()
+    };
+    let rms = |s: &[[i16; 2]], c: usize| {
+        let s = &s[4800..];
+        (s.iter().map(|v| f64::from(v[c]).powi(2)).sum::<f64>() / s.len() as f64).sqrt()
+    };
+    for (hz, low, high) in [
+        (200.0, 0.93, 1.03),
+        (1000.0, 0.93, 1.03),
+        (15000.0, 0.3, 0.75),
+    ] {
+        let a = tone(hz);
+        let mut b = a.clone();
+        let mut p = Panel::new();
+        for (k, s) in b.chunks_mut(97).enumerate() {
+            p.sound(97.0 * k as f64, s);
+        }
+        for c in 0..2 {
+            let g = rms(&b, c) / rms(&a, c);
+            assert!((low..high).contains(&g), "{hz} Hz: {g}");
+        }
+    }
+    let mut p = Panel::new();
+    p.command("mode bend", 0.0).unwrap();
+    p.command("fb doc 4000 0.0000001", 0.0).unwrap();
+    let mut s = vec![[0i16; 2]; 9600];
+    p.sound(0.0, &mut s);
+    assert!(rms(&s, 0) > 3000.0, "{}", rms(&s, 0));
+    p.command("fb off", 9600.0).unwrap();
+    let mut s = vec![[0i16; 2]; 48000];
+    p.sound(9600.0, &mut s);
+    assert!(s[47000..].iter().all(|v| v[0].abs() < 40), "{:?}", s[47000]);
 }
