@@ -492,6 +492,55 @@ class Benches(unittest.TestCase):
         self.assertNotIn("BAD", r.stdout)
         self.assertIn("OK 41", r.stdout)
 
+    def test_acia_reads_every_byte_of_a_burst(self):
+        """ACIA：続けて来る文字を、送る側と受ける側の時計が 3 % まで違っても、1 つも落とさず読む（DR-278）。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        e = build.env()
+        with tempfile.TemporaryDirectory() as d:
+            runs = []
+            for eps in (-2000, -112, 0, 112, 3000):
+                out = os.path.join(d, f"tb{eps}")
+                subprocess.run([t[0], "-g2012", "-P", f"acia_burst_tb.EPS={eps}", "-o", out, "common/acia_burst_tb.v",
+                                "common/acia.v"], cwd=build.HERE, env=e, check=True)
+                runs.append((eps, subprocess.Popen([t[1], "-n", out], cwd=build.HERE, env=e, stdout=subprocess.PIPE,
+                                                   text=True)))
+            for eps, r in runs:
+                got = r.communicate()[0]
+                self.assertEqual(r.returncode, 0, eps)
+                self.assertNotIn("BAD", got, eps)
+                self.assertIn("OK 128", got, eps)
+
+    def test_midi_retime_loses_nothing_while_the_clocks_stop(self):
+        """MIDI の線の渡し：2 台の時計が別々に止まっても（短い間は 25 %）、続く文字が全部、順に着く（DR-280）。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        e = build.env()
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "tb")
+            subprocess.run([t[0], "-g2012", "-o", out, "-P", "midi_retime_tb.LEN=80", "common/midi_retime_tb.v",
+                            "common/midi_retime.v", "common/uart_rx.v", "common/uart_tx.v"],
+                           cwd=build.HERE, env=e, check=True)
+            r = subprocess.run([t[1], "-n", out], cwd=build.HERE, env=e, capture_output=True, text=True, check=True)
+        self.assertNotIn("BAD", r.stdout)
+        self.assertIn("OK 160", r.stdout)
+
+    def test_sound_sum_keeps_the_sign(self):
+        """音の和：DOC・本体 DAC・ADPCM のどれが負でも、32 bit の整数の和を 16 bit に切った値になる（DR-279）。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        e = build.env()
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "tb")
+            subprocess.run([t[0], "-g2012", "-s", "snd_sum_tb", "-o", out, "common/snd_sum_tb.v", "common/fc85_unit.v"],
+                           cwd=build.HERE, env=e, check=True)
+            r = subprocess.run([t[1], "-n", out], cwd=build.HERE, env=e, capture_output=True, text=True, check=True)
+        self.assertNotIn("BAD", r.stdout)
+        self.assertIn("OK 166216", r.stdout)
+
     def test_acrtc_bridge_keeps_a_line_that_does_not_change(self):
         """port 1 のブリッジ：線が 142 ms（32 bit の時刻の半周）より長く変わらなくても、取る側の見る値が前の値に
         戻らない（DR-276）。"""

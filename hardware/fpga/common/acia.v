@@ -15,8 +15,10 @@
 // - 受信：線を縁ごとに見て、Low を見た縁を 1 つ目と数える。半ビットの縁で High なら始めからやり直す（偽の
 //   スタート）。データはビットの中央の縁で取り、1 文字の縁の数の縁で RDR に入れる（RDRF のままなら捨てて
 //   OVRN）。エミュレータでは、線に来た byte はその時刻の後の最初の縁から 1 文字の縁の数で RDR に入るので、Low を
-//   見た縁の 1 つ前の縁に線に来たのと同じになる。パリティとストップのビットは見ない（FE・PE は 0）。RDR に
-//   入れた次の縁から、次のスタートを探す [P]。
+//   見た縁の 1 つ前の縁に線に来たのと同じになる。パリティとストップのビットは見ない（FE・PE は 0）。
+//   次のスタートは、最後のビットの中央が High だったら、その次の縁から探す（ew・eb・en。DR-278）。送る側の時計の方が
+//   速いと、間を空けない次の文字は、1 文字の縁を数え終わる前に始まる。数え終わるまで待つと、続く文字のたびに読む
+//   位置が遅れ、やがて隣のビットを読む。時計が同じなら、次の文字は数え終わった次の縁に始まり、どちらでも同じになる。
 // - 受信の途中でマスタリセットを書かれた文字と、マスタリセットの間に始まった文字は、終わりまで数えるだけにして
 //   捨てる（sk。エミュレータと同じ。DR-277）。資料の部品は、リセットが解けた時に線が Low なら、そこをスタートと
 //   見る見込みで、MIDI のクロック F8 を FC（ストップ）と読み違えうる [V]。
@@ -65,6 +67,8 @@ module acia #(
     reg [7:0] rdr = 0, tdr = 0, tsr = 0, rsh = 0;
     reg rdrf = 1'b0, ovrn = 1'b0, tdf = 1'b0;
     reg tb = 1'b0, t64 = 1'b0, rb = 1'b0, r64 = 1'b0, sk = 1'b0;
+    reg ew = 1'b0, eb = 1'b0, es = 1'b0;     // 最後のビットの中央を過ぎた、次の文字が始まった、それを捨てる
+    reg [5:0] en = 0;                       // 次の文字が始まってからの縁の数
     reg [9:0] te = 0, tf = 0, re = 0, rf = 0;
     reg [2:0] tws = 0;
     reg [1:0] rsync = 2'b11;
@@ -117,7 +121,8 @@ module acia #(
 
     // ---------------------------------------------------------------- 次の状態（縁、続けてアクセス）
     reg [7:0] n_cr, n_rdr, n_tdr, n_tsr, n_rsh, n_q;
-    reg n_mr, n_rdrf, n_ovrn, n_tdf, n_tb, n_t64, n_rb, n_r64, n_sk;
+    reg n_mr, n_rdrf, n_ovrn, n_tdf, n_tb, n_t64, n_rb, n_r64, n_sk, n_ew, n_eb, n_es;
+    reg [5:0] n_en;
     reg [9:0] n_te, n_tf, n_re, n_rf;
     reg [2:0] n_tws;
     reg [9:0] e1;
@@ -126,6 +131,7 @@ module acia #(
     always @* begin
         n_cr = cr; n_mr = mr; n_rdr = rdr; n_tdr = tdr; n_tsr = tsr; n_rsh = rsh; n_q = q;
         n_rdrf = rdrf; n_ovrn = ovrn; n_tdf = tdf; n_tb = tb; n_t64 = t64; n_rb = rb; n_r64 = r64; n_sk = sk;
+        n_ew = ew; n_eb = eb; n_es = es; n_en = en;
         n_te = te; n_tf = tf; n_re = re; n_rf = rf; n_tws = tws;
         done_t = 1'b0; start_r = 1'b0;
         e1 = 10'd0; bi = 4'd0;
@@ -159,9 +165,23 @@ module acia #(
                     end else if (bi <= 4'd8) begin
                         n_rsh[bi - 4'd1] = rxs;
                     end
+                    if (bi == (r64 ? rf[9:6] : rf[7:4]) - 4'd1) n_ew = rxs;
+                end
+                if (eb) n_en = en + 6'd1;
+                else if (ew && !rxs) begin
+                    start_r = 1'b1;
+                    n_eb = 1'b1;
+                    n_en = 6'd1;
+                    n_es = mr;
                 end
                 if (e1 == rf) begin
-                    n_rb = 1'b0;
+                    n_rb = n_eb;                                 // 次の文字がもう始まっていれば、その続きを数える
+                    n_re = {4'd0, n_en};
+                    n_rf = mr ? LINE : fclk(cr[4:2], cr[1:0] == 2'b10);
+                    n_r64 = !mr && cr[1:0] == 2'b10;
+                    n_sk = n_es;
+                    n_ew = 1'b0;
+                    n_eb = 1'b0;
                     if (sk) ;                                    // 捨てる
                     else if (rdrf) n_ovrn = 1'b1;
                     else begin
@@ -192,7 +212,7 @@ module acia #(
                 if (din[1:0] == 2'b11) begin
                     n_mr = 1'b1;
                     n_rdrf = 1'b0; n_ovrn = 1'b0; n_tdf = 1'b0;
-                    n_tb = 1'b0; n_te = 10'd0; n_sk = 1'b1;
+                    n_tb = 1'b0; n_te = 10'd0; n_sk = 1'b1; n_es = 1'b1;
                 end else begin
                     n_mr = 1'b0;
                 end
@@ -215,11 +235,13 @@ module acia #(
     always @(posedge clk) begin
         cr <= n_cr; mr <= n_mr; rdr <= n_rdr; tdr <= n_tdr; tsr <= n_tsr; rsh <= n_rsh; q <= n_q;
         rdrf <= n_rdrf; ovrn <= n_ovrn; tdf <= n_tdf; tb <= n_tb; t64 <= n_t64; rb <= n_rb; r64 <= n_r64; sk <= n_sk;
+        ew <= n_ew; eb <= n_eb; es <= n_es; en <= n_en;
         te <= n_te; tf <= n_tf; re <= n_re; rf <= n_rf; tws <= n_tws;
         txd <= (!n_tb || n_te == 10'd0) ? 1'b1 :
                txbit(n_t64 ? (n_te - 10'd1) >> 6 : (n_te - 10'd1) >> 4, n_tsr, n_tws);
         if (por) begin
             cr <= 8'h00; mr <= 1'b1; rdrf <= 1'b0; ovrn <= 1'b0; tdf <= 1'b0; tb <= 1'b0; rb <= 1'b0;
+            ew <= 1'b0; eb <= 1'b0;
             txd <= 1'b1;
         end
     end

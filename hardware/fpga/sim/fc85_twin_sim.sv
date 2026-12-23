@@ -254,11 +254,18 @@ module fc85_twin_sim #(
         mb = $fopen("midi_b.txt", "w");
     end
     longint ka = 0, ja = 0, kb = 0, jb = 0;
+    longint nja = -1, njb = -1;             // 前の文字を受け終える前に始まった、次の文字の縁（DR-278）
     always @(posedge dut.u0.sys_o) begin
         if (dut.u0.t0) ka = 0;
         else if (dut.u0.io.g_acia.acia.tick) begin
-            if (dut.u0.io.g_acia.acia.rx_start) ja = ka;
-            if (ma != 0 && started && dut.u0.io.g_acia.acia.rx_done) $fdisplay(ma, "R %0d %02x", ja, dut.u0.io.g_acia.acia.rx_byte);
+            if (dut.u0.io.g_acia.acia.rx_start) begin
+                if (dut.u0.io.g_acia.acia.rb) nja = ka; else ja = ka;
+            end
+            if (dut.u0.io.g_acia.acia.rx_done) begin
+                if (ma != 0 && started) $fdisplay(ma, "R %0d %02x", ja, dut.u0.io.g_acia.acia.rx_byte);
+                if (nja >= 0) ja = nja;
+                nja = -1;
+            end
             if (ma != 0 && started && dut.u0.io.g_acia.acia.tx_done) $fdisplay(ma, "T %0d %02x", ka, dut.u0.io.g_acia.acia.tx_byte);
             ka = ka + 1;
         end
@@ -266,8 +273,14 @@ module fc85_twin_sim #(
     always @(posedge dut.u1.sys_o) begin
         if (dut.u1.t0) kb = 0;
         else if (dut.u1.io.g_acia.acia.tick) begin
-            if (dut.u1.io.g_acia.acia.rx_start) jb = kb;
-            if (mb != 0 && started && dut.u1.io.g_acia.acia.rx_done) $fdisplay(mb, "R %0d %02x", jb, dut.u1.io.g_acia.acia.rx_byte);
+            if (dut.u1.io.g_acia.acia.rx_start) begin
+                if (dut.u1.io.g_acia.acia.rb) njb = kb; else jb = kb;
+            end
+            if (dut.u1.io.g_acia.acia.rx_done) begin
+                if (mb != 0 && started) $fdisplay(mb, "R %0d %02x", jb, dut.u1.io.g_acia.acia.rx_byte);
+                if (njb >= 0) jb = njb;
+                njb = -1;
+            end
             if (mb != 0 && started && dut.u1.io.g_acia.acia.tx_done) $fdisplay(mb, "T %0d %02x", kb, dut.u1.io.g_acia.acia.tx_byte);
             kb = kb + 1;
         end

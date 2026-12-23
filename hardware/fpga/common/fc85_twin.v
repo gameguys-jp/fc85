@@ -6,7 +6,8 @@
 // 画面：台ごとの緩衝（video_fb.v）を、hdmi_fb の TWIN で左右に並べる（左が 1 台目）。
 // 音：2 台の標本を足し、16 bit に収まらなければ端で止める（1 台が黙っていれば、1 台のときと同じ値）。
 // MIDI：1 台目の MIDI OUT を 2 台目の MIDI IN に、2 台目の MIDI OUT を 1 台目の MIDI IN につなぐ（2 本のケーブルで
-// 互いにつないだ形。線は送る台の時計の register で、受ける台の ACIA が自分の時計で読む）。
+// 互いにつないだ形）。台の時計は別々に止まるので、台の出口と入口で 1 文字ずつ受けて送り直し（midi_retime.v）、外の線
+// （2 台の間、ctl_rxd、ctl_txd）はいつも実時間の 31,250 bit/s にする（DR-280）。
 // 状態の行（1 台目のフレームの終わりごと。UART_ASK と同じく、PC から 1 バイト受けるたびに送る・止めるを切り替える）：
 //   F C L H B P X Y  1 台目（fc85_core.v と同じ意味）
 //   M                1 台目の ACIA が送った数、送った byte の和、受けた数、受けた byte の和（各 16 bit。io_stub.v）
@@ -103,10 +104,15 @@ module fc85_twin #(
     wire [31:0] rom_xq;
     wire [29:0] crom_xa;
     wire [15:0] crom_xq;
+    wire [1:0] u_out, u_in;               // 台の側の線（台の時計）
     wire [1:0] midi_in = {midi[0] | !ctl_link, midi[1] | !ctl_link | ctl_cut} & ctl_rxd;
     wire rom_we;
     wire [31:0] rom_wd;
     assign ctl_txd = midi;
+    midi_retime mo0 (.ci(sys[0]), .rx(u_out[0]), .co(sysf), .tx(midi[0]));
+    midi_retime mo1 (.ci(sys[1]), .rx(u_out[1]), .co(sysf), .tx(midi[1]));
+    midi_retime mi0 (.ci(sysf), .rx(midi_in[0]), .co(sys[0]), .tx(u_in[0]));
+    midi_retime mi1 (.ci(sysf), .rx(midi_in[1]), .co(sys[1]), .tx(u_in[1]));
     // 2 つは同じ形（u0 が 1 台目、u1 が 2 台目。時間の制約が名前で時計を指すので、生成の繰返しにしない）
     fc85_unit #(
         .ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(1), .DSP(1), .FABRIC(1), .VRAM_BRAM(1), .AUDIO(1),
@@ -124,7 +130,7 @@ module fc85_twin #(
         .a_tog(a_tog[0]), .a_l(a_l[15:0]), .a_r(a_r[15:0]),
         .hold(ctl_hold[0]), .cart_in(ctl_cart[0]), .doc_in(ctl_doc[0]), .pad_a(ctl_pad[7:0]), .pad_b(ctl_pad[15:8]),
         .bw_clk(bw_clk), .bw_we(bw_we[0]), .bw_d(bw_d), .rom_we(rom_we), .rom_wd(rom_wd),
-        .midi_rxd(midi_in[0]), .midi_txd(midi[0]),
+        .midi_rxd(u_in[0]), .midi_txd(u_out[0]),
         .midi_cnt(midi_cnt[63:0]), .dac_n(dac_n[15:0]), .dac_crc(dac_crc[31:0]),
         .frame_end(frame_end[0]), .frames(frames[15:0]), .crc(crc[31:0]), .late(late[15:0]), .cmds(),
         .vwrites(), .stalls(), .dbg(), .mready(mready[0]), .str(str[0]), .haltedn(haltedn[0]), .por_o(),
@@ -147,7 +153,7 @@ module fc85_twin #(
         .a_tog(a_tog[1]), .a_l(a_l[31:16]), .a_r(a_r[31:16]),
         .hold(ctl_hold[1]), .cart_in(ctl_cart[1]), .doc_in(ctl_doc[1]), .pad_a(ctl_pad[23:16]), .pad_b(ctl_pad[31:24]),
         .bw_clk(bw_clk), .bw_we(bw_we[1]), .bw_d(bw_d), .rom_we(), .rom_wd(),
-        .midi_rxd(midi_in[1]), .midi_txd(midi[1]),
+        .midi_rxd(u_in[1]), .midi_txd(u_out[1]),
         .midi_cnt(midi_cnt[127:64]), .dac_n(dac_n[31:16]), .dac_crc(dac_crc[63:32]),
         .frame_end(frame_end[1]), .frames(frames[31:16]), .crc(crc[63:32]), .late(late[31:16]), .cmds(),
         .vwrites(), .stalls(), .dbg(), .mready(mready[1]), .str(str[1]), .haltedn(haltedn[1]), .por_o(),

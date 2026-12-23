@@ -52,7 +52,8 @@ REPLACED = {"hardware/fpga/tang20k/pll48.v", "hardware/fpga/tang20k/hdmi_fb.v"}
 SOURCES = ([s for s in build.DESIGNS["fc85_hdmi"]["sources"] if s not in REPLACED] +
            ["hardware/fpga/sim/sim_stubs.v", "hardware/fpga/sim/sdram_chip.v", "hardware/fpga/sim/xm_model.v",
             "hardware/fpga/sim/fc85_sim.sv"])
-TWIN_SOURCES = SOURCES + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
+TWIN_SOURCES = SOURCES + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/midi_retime.v",
+                          "hardware/fpga/common/fc85_twin.v",
                           "hardware/fpga/tang138k/xm_ddr3.v",
                           "hardware/fpga/common/pcie_tap.v", "hardware/fpga/common/pcie_app.v",
                           "hardware/fpga/common/pcie_ctl.v", "hardware/fpga/common/pcie_twin.v",
@@ -677,17 +678,19 @@ def main(argv=None):
             ok = got == [want[tag], bendtest_row(bendregs.Bends().regs())]
             print(f"{'  ' if ok else 'NG '}ベンドの設定が {tag} の台に着き、工場出荷に戻った：{ok}")
         rx, tx = read_midi(os.path.join(SIM, "src", "midi_a.txt")), read_midi(os.path.join(SIM, "src", "midi_b.txt"))
-        ab = [b for _, b in rx[1]][:len(tx[0])] == [b for _, b in tx[0]] and len(rx[1]) - len(tx[0]) <= 1
-        sent = len(files.get("pcin.txt", "").splitlines())
+        ab = [b for _, b in rx[1]][:len(tx[0])] == [b for _, b in tx[0]] and len(rx[1]) - len(tx[0]) <= 2
+        pcs = [int(ln.split()[1], 16) for ln in files.get("pcin.txt", "").splitlines() if ln.strip()]
+        sent = len(pcs)
+        same = [b for _, b in rx[0]] == pcs[:len(rx[0])]
         print(f"{'  ' if ab else 'NG '}A の OUT {len(rx[1])} byte → B の IN {len(tx[0])} byte：{ab}")
-        print(f"{'  ' if len(rx[0]) <= sent else 'NG '}A の IN {len(rx[0])} byte（PC から {sent}）、B の OUT {len(tx[1])} byte は A に戻らない")
+        print(f"{'  ' if same else 'NG '}A の IN {len(rx[0])} byte（PC から {sent}）が送った順のまま：{same}、B の OUT {len(tx[1])} byte は A に戻らない")
     if a.pcie:
-        # 台の MIDI OUT が、1 byte も欠けずに PC に着いたか（終わりぎわの 1 byte は届く途中のことがある）
+        # 台の MIDI OUT が、1 byte も欠けずに PC に着いたか（終わりぎわの 2 byte は届く途中のことがある）
         for m, name in (("midi_a", "1 台目"), ("midi_b", "2 台目")):
             with open(os.path.join(SIM, "src", "pc" + m + ".txt"), encoding="ascii") as f:
                 pc = f.read().split()
             sent = ["%02x" % b for _, b in midi_in[m][1]]
-            ok = pc == sent[:len(pc)] and len(sent) - len(pc) <= 1
+            ok = pc == sent[:len(pc)] and len(sent) - len(pc) <= 2
             print(f"{'  ' if ok else 'NG '}{name}：MIDI OUT が PC に着いた byte：{len(pc)}/{len(sent)}")
     if a.emu:
         def emulate(unit):

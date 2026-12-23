@@ -222,7 +222,7 @@ DESIGNS = {
     "fc85_twin_138k": {
         "board": "tang138k",
         "top": "fc85_twin_138k",
-        "sources": FC85_138K_CORE + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
+        "sources": FC85_138K_CORE + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/midi_retime.v", "hardware/fpga/common/fc85_twin.v",
                                      "hardware/fpga/tang138k/pll_ddr3.v",
                                      "hardware/fpga/tang138k/xm_ddr3.v", "hardware/fpga/tang138k/fc85_twin_138k.v"],
         "data": FX68K_DATA,
@@ -241,7 +241,7 @@ DESIGNS = {
     "fc85_twin_pcie_138k": {
         "board": "tang138k",
         "top": "fc85_twin_pcie_138k",
-        "sources": FC85_138K_CORE + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/fc85_twin.v",
+        "sources": FC85_138K_CORE + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/midi_retime.v", "hardware/fpga/common/fc85_twin.v",
                                      "hardware/fpga/tang138k/pll_ddr3.v",
                                      "hardware/fpga/tang138k/xm_ddr3.v", "hardware/fpga/common/pcie_tap.v",
                                      "hardware/fpga/common/pcie_app.v", "hardware/fpga/common/pcie_ctl.v",

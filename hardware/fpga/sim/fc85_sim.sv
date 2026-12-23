@@ -295,7 +295,7 @@ module fc85_sim #(
         rn = $fscanf(rf, "%d %h", rt, rb);
         rv = rn == 2;
     end
-    longint mk = 0, mj = 0;
+    longint mk = 0, mj = 0, nmj = -1;       // nmj：前の文字を受け終える前に始まった、次の文字の縁（DR-278）
     always @(posedge usys) begin
         if (dut.u.t0) mk = 0;
         else if (dut.u.io.g_acia.acia.tick) begin
@@ -309,9 +309,14 @@ module fc85_sim #(
                 dut.sim_rx <= rs[rc / 16];
                 rc = rc == 159 ? -1 : rc + 1;
             end
-            if (dut.u.io.g_acia.acia.rx_start) mj = mk;
-            if (mlog != 0 && dut.u.io.g_acia.acia.rx_done)
-                $fdisplay(mlog, "R %0d %02x", mj, dut.u.io.g_acia.acia.rx_byte);
+            if (dut.u.io.g_acia.acia.rx_start) begin
+                if (dut.u.io.g_acia.acia.rb) nmj = mk; else mj = mk;
+            end
+            if (dut.u.io.g_acia.acia.rx_done) begin
+                if (mlog != 0) $fdisplay(mlog, "R %0d %02x", mj, dut.u.io.g_acia.acia.rx_byte);
+                if (nmj >= 0) mj = nmj;
+                nmj = -1;
+            end
             if (mlog != 0 && dut.u.io.g_acia.acia.tx_done)
                 $fdisplay(mlog, "T %0d %02x", mk, dut.u.io.g_acia.acia.tx_byte);
             mk = mk + 1;

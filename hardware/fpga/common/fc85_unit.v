@@ -668,7 +668,6 @@ module fc85_unit #(
         dac_h <= dac_latch;
         adp_h <= adpcm_signal;
     end
-    wire signed [15:0] a_adp = {{4{adp_h[11]}}, adp_h[11:2], 2'b00};   // (signal≫2)≪3 の半分
     wire signed [15:0] a_dl = $signed({1'b0, dac_h[15:8], 7'd0}) - 16'sd16384;
     wire signed [15:0] a_dr = $signed({1'b0, dac_h[7:0], 7'd0}) - 16'sd16384;
     // DOC の平均（標本の周期の終わりに和を取り、次の標本の周期の頭で掛けておく：1 標本遅れる）。SIG+ だけの配線（sig one）では、
@@ -719,17 +718,17 @@ module fc85_unit #(
             assign a_wr = 18'sd0;
         end
     endgenerate
-    function signed [15:0] sat(input signed [17:0] v);
-        sat = v > 18'sd32767 ? 16'sd32767 : v < -18'sd32768 ? -16'sd32768 : v[15:0];
-    endfunction
     reg doc_f = 1'b0;
+    wire signed [15:0] s_l, s_r;
+    snd_sum suml (.doc_on(doc_f), .doc(a_wl), .dac(a_dl), .adp(adp_h), .q(s_l));
+    snd_sum sumr (.doc_on(doc_f), .doc(a_wr), .dac(a_dr), .adp(adp_h), .q(s_r));
     always @(posedge sysf) begin
         doc_f <= doc_on;
         if (a_cnt == 10'd999) begin
             a_cnt <= 0;
             a_tog <= ~a_tog;
-            a_l <= sat((doc_f ? a_wl : {{2{a_dl[15]}}, a_dl}) + a_adp);
-            a_r <= sat((doc_f ? a_wr : {{2{a_dr[15]}}, a_dr}) + a_adp);
+            a_l <= s_l;
+            a_r <= s_r;
         end else begin
             a_cnt <= a_cnt + 10'd1;
         end
@@ -756,6 +755,23 @@ module fc85_unit #(
         if (asn_d && !asn && fc[1:0] == 2'b10 && rw) pc <= {a, 1'b0};
         if (berrn_d && !berrn) berr <= berr + 16'd1;
     end
+endmodule
+
+// 音の和の片側（DR-054）：DOC（子基板があるとき）か本体 DAC に、ADPCM の (signal≫2)≪3 の半分を足し、16 bit に切る。
+// 足す値はどれも符号付きの 18 bit の線にしてから足す：連接（{…}）は符号なしで、式に 1 つ混ざると全体が符号なしに
+// なり、負の ADPCM が +65536 ずれて端に張り付く（DR-279。試験台は snd_sum_tb.v）
+module snd_sum (
+    input  wire               doc_on,
+    input  wire signed [17:0] doc,
+    input  wire signed [15:0] dac,
+    input  wire signed [11:0] adp,
+    output wire signed [15:0] q
+);
+    wire signed [17:0] main = {{2{dac[15]}}, dac};
+    wire signed [17:0] voice = {{6{adp[11]}}, adp[11:2], 2'b00};
+    wire signed [17:0] base = doc_on ? doc : main;
+    wire signed [18:0] v = base + voice;
+    assign q = v > 19'sd32767 ? 16'sd32767 : v < -19'sd32768 ? -16'sd32768 : v[15:0];
 endmodule
 
 `default_nettype wire
