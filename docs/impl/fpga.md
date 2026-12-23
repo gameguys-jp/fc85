@@ -79,7 +79,7 @@ GW2AR-18：LUT4 20,736、FF 15,552、ブロック RAM 46 個（828 Kbit、デー
 - ベンド点は、板の中の回路（`common/bend_regs.v`。DR-271）と、PC の DLL（`emulator/crates/panel`。DR-272〜274）に分かれる [P]。板の中：`clock doc`・`clock adpcm`・`docbus`・`docca`・`sig`・`adpcm`・`char`・`fifo dsp_in empty`。DLL：`rgb`・`vdata`・`amix`・`fb`・`clock video`・`clock sc`・`csync`。ほかは誤りを返す。エミュレータとの違い：
   - DOC の CLK は 12 MHz で頭打ち。11.5 MHz あたりから波形 RAM が間に合わなくなること（DR-083）と、下げたときに波形 RAM・DOC のレジスタが崩れること（DR-072、DR-074）は起きない。
   - CLK が 2 MHz 以下で 68000 のアクセスが時間切れになった後は、エミュレータと分かれる（OI-104。FPGA の方が回路の式に近い）。
-  - 浮かせた線の値は乱数で、エミュレータと同じ列にはならない。`clock video` を変えても、描画とフレームの速さは変わらない。音は、DLL が LINE OUT の段に通す（DR-274。旗 `FC85_DIGITAL_AUDIO` で切れる）。
+  - 浮かせた線の値は乱数で、エミュレータと同じ列にはならない。`clock video` を変えても、描画とフレームの速さは変わらない。`clock doc` を変える瞬間が DOC の時計の縁と重なると、最後の 1 周期を前と後のどちらの長さで数えるかがエミュレータと違うことがあり、その後の DOC の時刻が 1 µs より小さくずれる（同じ台本で、変える時刻を 0.2 ms・0.7 ms ずらすと 360 フレームが一致する。2026-12-24）[P]。音は、DLL が LINE OUT の段に通す（DR-274。旗 `FC85_DIGITAL_AUDIO` で切れる）。
 - 48 MHz に届きにくい道筋には 1 段入れてある（MSM5205 の計算、表示の先読みの番地、文字 ROM の値、PCI Express の読出しの選択）。値は変わらず、効く時刻が 1 周期（約 21 ns）遅れるだけ。模擬でエミュレータと画面・DOC・MIDI が一致する [P]。
 - ベンドの模擬は `sim.py --script <ファイル>`（行は「ms bend 命令」「ms midi 16 進…」「ms clock BPM 数」。1 台だけ。`--bus` でバスサイクルも比べる）。`0 bend dram temp -20` を入れて、エミュレータの側の記憶の崩れを止める。音量の特性は `--level`、ADPCM と文字 ROM は `--adptest`、PC からの ROM の書込み・ベンドの設定・片方向の MIDI は `--twin --pcie --bendtest --charrom <像>` [P]。
 - FPGA 版の描画（`common/acrtc_draw.v`）が持つコマンド：制御は ORG・WPR・WPTN・DWT・DMOD・DRD・CLR・SCPY・CPY、描画は AMOVE・RMOVE・ALINE・RLINE・ARCT・RRCT・APLL・RPLL・CRCL・ELPS・AFRCT・RFRCT・DOT。ほか（RPR、RPTN、RD・WT・MOD、SCLR、APLG・RPLG、円弧、PAINT、PTN、AGCPY・RGCPY）は、コマンドの誤り（CER）になる [O]。20K では 138K だけのもの（SCPY・CPY・APLL、DMA、長方形・楕円・点・相対）も外す。
