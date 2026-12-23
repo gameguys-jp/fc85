@@ -44,18 +44,18 @@ module fc85_twin_pcie_138k #(
     wire [23:0] tap_pal_rgb;
     wire [567:0] tap_snap;
     wire tap_a_tog, dbg_ask, dbg_tx;
-    wire [1:0] ctl_hold, ctl_cart, ctl_rxd, ctl_txd;
+    wire [1:0] ctl_hold, ctl_cart, ctl_doc, ctl_rxd, ctl_txd;
     wire [31:0] ctl_pad;
     wire ctl_link, tclk, hwe, hfull, hrv, hrr;
     wire [273:0] hwd;
     wire [255:0] hrd;
     wire [31:0] tap_a_l, tap_a_r;
-    fc85_twin #(.ROM_AW(ROM_AW), .CART_EXT(1)) tw (
+    fc85_twin #(.ROM_AW(ROM_AW), .CART_EXT(1), .DOC(1)) tw (
         .clk(clk), .uart_tx(uart_tx), .uart_rx(uart_rx),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .sysf_o(sysf), .xm_ok(xok), .xm_cv(xcv), .xm_cr(xcr), .xm_cw(xcw), .xm_ca(xca), .xm_cd(xcd), .xm_cm(xcm),
         .xm_rv(xrv), .xm_rr(xrr), .xm_rd(xrd), .xm_st(xst),
-        .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
+        .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_doc(ctl_doc), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
         .ctl_txd(ctl_txd),
         .tap_clk(tap_clk), .tap_px_we(tap_px_we), .tap_px_x(tap_px_x), .tap_px_y(tap_px_y), .tap_px_idx(tap_px_idx),
         .tap_pal_we(tap_pal_we), .tap_pal_idx(tap_pal_idx), .tap_pal_rgb(tap_pal_rgb), .tap_fe(tap_fe),
@@ -114,7 +114,7 @@ module fc85_twin_pcie_138k #(
         .tap_clk(tap_clk), .tap_px_we(tap_px_we), .tap_px_x(tap_px_x), .tap_px_y(tap_px_y), .tap_px_idx(tap_px_idx),
         .tap_pal_we(tap_pal_we), .tap_pal_idx(tap_pal_idx), .tap_pal_rgb(tap_pal_rgb), .tap_fe(tap_fe),
         .tap_snap(tap_snap), .tap_a_tog(tap_a_tog), .tap_a_l(tap_a_l), .tap_a_r(tap_a_r), .sysf(sysf),
-        .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
+        .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_doc(ctl_doc), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
         .ctl_txd(ctl_txd), .ddr_ok(xok),
         .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd),
         .clk(tclk), .rx_sop(rx_sop), .rx_data(rx_data), .rx_valid(rx_valid), .rx_bardec(rx_bardec), .rx_err(rx_err),

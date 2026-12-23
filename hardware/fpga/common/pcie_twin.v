@@ -23,6 +23,7 @@ module pcie_twin (
     // 2 台への指図（common/fc85_twin.v の ctl_*。pcie_ctl.v）と、DDR3 の口（tang138k/xm_ddr3.v の h*。時計は clk）
     output wire [1:0]   ctl_hold,
     output wire [1:0]   ctl_cart,
+    output wire [1:0]   ctl_doc,
     output wire [31:0]  ctl_pad,
     output wire         ctl_link,
     output wire [1:0]   ctl_rxd,
@@ -83,7 +84,7 @@ module pcie_twin (
     wire [31:0] x_wd, x_rd, m_w;
     pcie_ctl ctl (
         .clk(clk), .up(x_up), .w_v(x_wv), .w_a(x_wa), .w_d(x_wd), .r_a(x_ra), .r_d(x_rd), .m_take(m_take), .m_w(m_w),
-        .hold(ctl_hold), .cart(ctl_cart), .pad(ctl_pad), .link(ctl_link), .rxd(ctl_rxd), .txd(ctl_txd),
+        .hold(ctl_hold), .cart(ctl_cart), .doc(ctl_doc), .pad(ctl_pad), .link(ctl_link), .rxd(ctl_rxd), .txd(ctl_txd),
         .ddr_ok(ddr_ok), .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd)
     );
     pcie_app app (

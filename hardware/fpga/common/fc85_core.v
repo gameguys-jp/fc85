@@ -39,8 +39,9 @@ module fc85_core #(
     parameter integer XT = 0,          // 1 なら、Main RAM と Staging RAM を外の記憶に置き（xmem.v のキャッシュと
                                        // xm_* の口）、外れた行を待つ間 1 台の時計を止める（DR-253、DR-254。
                                        // FABRIC と VRAM_BRAM も 1 にする）
-    parameter integer MIDI_LOOP = 0    // 1 なら MIDI OUT の線を MIDI IN に戻す（模擬の試験。sim.py --midi）。0 なら
+    parameter integer MIDI_LOOP = 0,   // 1 なら MIDI OUT の線を MIDI IN に戻す（模擬の試験。sim.py --midi）。0 なら
                                        // MIDI IN は休み
+    parameter integer DOC = 0          // 1 なら DOC 子基板を挿す（doc_fpga.v。DR-264。FABRIC と AUDIO も 1 にする）
 ) (
     input  wire        clk,             // 板の水晶（20K は 27 MHz、138K は 50 MHz。pll48 と hdmi_fb が受ける）
     output wire [5:0]  led,
@@ -92,7 +93,8 @@ module fc85_core #(
     wire midi_txd;
     fc85_unit #(
         .ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(DRAW_EXT), .DSP(DSP), .FABRIC(FABRIC), .VRAM_BRAM(VRAM_BRAM),
-        .AUDIO(AUDIO), .TEMPORAL(TEMPORAL), .MAIN_BRAM(MAIN_BRAM), .XT(XT), .ROM_EXT(0)
+        .AUDIO(AUDIO), .TEMPORAL(TEMPORAL), .MAIN_BRAM(MAIN_BRAM), .XT(XT), .ROM_EXT(0),
+        .DOC(DOC)
     ) u (
         .sysf(sysf), .lock(lock), .sys_o(sys),
         .O_sdram_clk(O_sdram_clk), .O_sdram_cke(O_sdram_cke), .O_sdram_cs_n(O_sdram_cs_n),
@@ -104,7 +106,7 @@ module fc85_core #(
         .px_we(px_we), .px_x(px_x), .px_y(px_y), .px_idx(px_idx),
         .pal_we(pal_we), .pal_line(pal_line), .pal_idx(pal_idx), .pal_rgb(pal_rgb),
         .a_tog(a_tog), .a_l(a_l), .a_r(a_r),
-        .hold(1'b0), .cart_in(1'b0), .pad_a(8'd0), .pad_b(8'd0),
+        .hold(1'b0), .cart_in(1'b0), .doc_in(1'b1), .pad_a(8'd0), .pad_b(8'd0),
         .midi_rxd(MIDI_LOOP != 0 ? midi_txd : 1'b1), .midi_txd(midi_txd), .midi_cnt(),
         .frame_end(frame_end), .frames(frames), .crc(crc), .late(late), .cmds(cmds), .vwrites(vwrites),
         .stalls(stalls), .dbg(dbg), .mready(mready), .str(str), .haltedn(haltedn), .por_o(por), .berr(berr),

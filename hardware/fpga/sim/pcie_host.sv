@@ -209,7 +209,8 @@ module pcie_host #(
     endtask
     // boot µs だけカートリッジなしで動かし、1 台目を動かしたまま 2 台目に入れ、次に 1 台目にも入れて、同時に放す
     // （# の待ちの後は時計の縁にそろえる。終わりが縁と同じ時刻だと、put の書込みが消える）
-    task cart_start(input integer boot);
+    // doc なら、放すときに 2 台とも DOC 子基板を挿す（DR-264）
+    task cart_start(input integer boot, input doc);
         integer i;
         reg [31:0] v;
         begin
@@ -227,11 +228,11 @@ module pcie_host #(
             #100000;
             @(posedge clk);
             cart_load(0);
-            wr32(20'h40, {27'd0, 1'b1, have, 2'b11}, 1'b0);
+            wr32(20'h40, {25'd0, {2{doc}}, 1'b1, have, 2'b11}, 1'b0);
             #2000;
             @(posedge clk);
             started = 1'b1;
-            wr32(20'h40, {27'd0, 1'b1, have, 2'b00}, 1'b0);
+            wr32(20'h40, {25'd0, {2{doc}}, 1'b1, have, 2'b00}, 1'b0);
         end
     endtask
 endmodule

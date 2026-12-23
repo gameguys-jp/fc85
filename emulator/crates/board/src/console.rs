@@ -1739,6 +1739,12 @@ impl Bus for System {
         self.ports.settle_doc_irq();
         let mut l = self.irq_levels();
         let mut last = l;
+        // 68000 が DOC に触れた直後は、基板が t より先まで進んでいることがある。DOC の割込みは、変わった E の立下りの
+        // あるスロットの終わりに変わるとするので、その前ならまだ見えない（DR-265）
+        let doc_later = self.ports.doc && self.ports.doc_board.irq_later_than(t);
+        if doc_later {
+            l ^= 1 << 4;
+        }
         // 基板はスロットの単位で進む。t がスロットの途中なら、そのスロットも進め（終わりは次のバスサイクルの S0
         // を越えない）、映像の割込み（ACRTC の IRQ を含む）は立った 2CLK が t より前かを見る。ほかの要求は、
         // スロットの終わりで変わるとする
@@ -1751,7 +1757,7 @@ impl Bus for System {
                 l |= 1 << 6;
             }
         }
-        if self.ports.deferring() {
+        if self.ports.deferring() && !doc_later {
             self.lazy.until = self.ipl_stable_until();
             self.lazy.ipl = encode_ipl(last);
         }

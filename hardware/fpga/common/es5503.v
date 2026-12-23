@@ -29,6 +29,8 @@ module es5503 (
     input  wire [7:0]         h_wd,
     output reg  [7:0]         h_rd = 8'hFF, // fall の周期には決まっている
     // 波形：w_need の周期の終わりの縁で、番地 w_adr（オシレータ w_osc）の値 w_q を取る。番地は 3 周期前から出す
+    // （w_v の間）
+    output reg                w_v = 1'b0,
     output reg  [4:0]         w_osc = 5'd0,
     output reg  [15:0]        w_adr = 16'd0,
     output reg                w_need = 1'b0,
@@ -256,10 +258,14 @@ module es5503 (
             5'd8: if (vis) begin
                 w_osc <= n;
                 w_adr <= {(ptr & ~tmask) | (ofs[15:8] & tmask), ofs[7:0]};
+                w_v <= 1'b1;
             end
             5'd9: sum <= {1'b0, acc[23:17] & amask, acc[16:0]} + {9'd0, fr};
             5'd11: w_need <= vis;
-            5'd12: wv <= w_q;
+            5'd12: begin
+                wv <= w_q;
+                w_v <= 1'b0;
+            end
             5'd13: sig_n <= (stp || (vis && (halted || wz || (mode == 2'd2 && !even)))) ? 16'sd0
                           : vis ? prod[15:0] : sig_n;
             5'd14: if (vis) begin
@@ -325,6 +331,7 @@ module es5503 (
             stp <= 1'b1;
             stb <= 1'b0;
             ca <= 4'hF;
+            w_v <= 1'b0;
             w_need <= 1'b0;
             we_fl <= 1'b0; we_fh <= 1'b0; we_vol <= 1'b0; we_dat <= 1'b0; we_ptr <= 1'b0; we_ctl <= 1'b0;
             we_siz <= 1'b0; we_acc <= 1'b0; we_ph <= 1'b0; we_pd <= 1'b0;

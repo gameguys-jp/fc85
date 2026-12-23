@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // PC から 2 台への指図（DR-263）：台を止める・放す、カートリッジを外の記憶（DDR3）に置く、パッド、MIDI。
 // common/pcie_app.v が BAR0 の 0x40〜0x7F の読み書きをここに渡す。時計は TLP の時計 1 つ（clk、100 MHz）で、
-// 2 台へ行く線（hold・cart・pad・link・rxd）は受ける側が 2 段で受ける。
+// 2 台へ行く線（hold・cart・doc・pad・link・rxd）は受ける側が 2 段で受ける。
 //
 //   40 台：bit 1-0 止める（台ごと。1 の間は電源投入のリセット）、bit 3-2 カートリッジが差してある、
-//      bit 4 2 台の MIDI を互いにつなぐ（はじめは 1）
+//      bit 4 2 台の MIDI を互いにつなぐ（はじめは 1）、bit 6-5 DOC 子基板が挿してある（台ごと。DR-264）
 //   44 パッド：bit 7-0 1 台目の PORT_A、15-8 1 台目の B、23-16 2 台目の A、31-24 2 台目の B（押すと 1）。つながりが
 //      切れたら 0 に戻る
 //   48 MIDI IN：書くと bit 7-0 を bit 8 の台の列（64 byte）に入れ、31,250 bit/s で線に出す。読むと bit 1-0 満ちて
@@ -16,7 +16,8 @@
 //      bit 1 行を捨てた（速すぎた。0x4C を書くと 0 に戻る）、bit 2 DDR3 が使える、31-16 受けた行の数
 //   60〜7C 検査値（256 bit）：0 から始め、1 行ごとに 1 bit 左へ回して行の値と排他的論理和をとる。1 行なら行の値そのもの
 //
-// カートリッジと RAM を書き換えるのは、台を止めて 100 µs たってから（common/fc85_unit.v）。
+// カートリッジと RAM を書き換えるのと、カートリッジと DOC 子基板の bit を変えるのは、台を止めて 100 µs たってから
+// （common/fc85_unit.v）。
 // 台の MIDI OUT は、線を受けて 1 byte ずつ、音の 4 標本ごとの語（m_w。common/pcie_app.v が PC の記憶に置く）に入れる：
 // bit 7-0 と 15-8 が台ごとの byte、16・17 がその byte がある、19-18 MIDI IN の列が空、21-20 半分より多い、23-22 止めている。
 `default_nettype none
@@ -27,13 +28,14 @@ module pcie_ctl (
     input  wire         w_v,            // BAR0 への書込み（番地は語）
     input  wire [5:0]   w_a,
     input  wire [31:0]  w_d,
-    input  wire [3:0]   r_a,            // 0x40 からの語の番地。r_d は次の周期
+    input  wire [3:0]   r_a,            // 0x40 からの語の番地。r_d は 2 周期後
     output reg  [31:0]  r_d = 0,
     input  wire         m_take,         // m_w を取った
     output wire [31:0]  m_w,
     // 2 台
     output reg  [1:0]   hold = 2'b00,
     output reg  [1:0]   cart = 2'b00,
+    output reg  [1:0]   doc = 2'b00,
     output reg  [31:0]  pad = 32'd0,
     output reg          link = 1'b1,
     output wire [1:0]   rxd,
@@ -50,7 +52,7 @@ module pcie_ctl (
     // ---------------------------------------------------------------- 台とパッド
     wire w_ctl = w_v && w_a == 6'h10;
     always @(posedge clk) begin
-        if (w_ctl) {link, cart, hold} <= w_d[4:0];
+        if (w_ctl) {doc, link, cart, hold} <= w_d[6:0];
         if (!up) pad <= 32'd0;
         else if (w_v && w_a == 6'h11) pad <= w_d;
     end
@@ -100,23 +102,29 @@ module pcie_ctl (
     reg go = 1'b0, ovf = 1'b0;
     reg [15:0] n_ln = 16'd0, sc_n = 16'd0;
     reg [2:0] sc_o = 3'd0;                      // 出したまま返っていない読み
-    wire put = go && !hfull;
-    wire get = !go && sc_n != 16'd0 && !sc_o[2] && !hfull;
+    // 満ちているかは 1 周期前の値を見る（FIFO が遠く、100 MHz に届かなかった。LOG-127）。続けては頼まないので、見る値は
+    // それまでの頼みを全部含む。行を書く頼み（go）の直前の周期には、読む頼みを出さない
+    reg hfull_q = 1'b1, iss = 1'b0;
+    wire w_dat = w_v && w_a == 6'h14;
+    wire last = w_dat && wn == 3'd7;
+    wire put = go && !hfull_q;
+    wire get = !go && !last && !iss && sc_n != 16'd0 && !sc_o[2] && !hfull_q;
     assign hwe = put || get;
     assign hwd = {!go, ma, sh};
     assign hrr = hrv;
     wire w_adr = w_v && w_a == 6'h13;
-    wire w_dat = w_v && w_a == 6'h14;
     wire w_scn = w_v && w_a == 6'h15;
     always @(posedge clk) begin
-        go <= w_dat && wn == 3'd7;
+        hfull_q <= hfull;
+        iss <= hwe;
+        go <= last;
         if (w_dat) begin
             sh <= {w_d, sh[255:32]};
             wn <= wn + 3'd1;
         end
-        if (hwe || (go && hfull)) ma <= ma + 17'd1;
+        if (hwe || go) ma <= ma + 17'd1;
         if (put) n_ln <= n_ln + 16'd1;
-        if (go && hfull) ovf <= 1'b1;
+        if (go && hfull_q) ovf <= 1'b1;
         if (get) sc_n <= sc_n - 16'd1;
         sc_o <= sc_o + {2'd0, get} - {2'd0, hrv};
         if (hrv) acc <= {acc[254:0], acc[255]} ^ hrd;
@@ -133,15 +141,17 @@ module pcie_ctl (
 
     // ---------------------------------------------------------------- 読出し
     reg [1:0] ok_s = 2'b00;
+    reg [3:0] ra = 4'd0;
     always @(posedge clk) begin
+        ra <= r_a;
         ok_s <= {ok_s[0], ddr_ok};
-        case (r_a)
-            4'h0: r_d <= {27'd0, link, cart, hold};
+        case (ra)
+            4'h0: r_d <= {25'd0, doc, link, cart, hold};
             4'h1: r_d <= pad;
             4'h2: r_d <= {26'd0, f_drop, f_empty, f_full};
             4'h3: r_d <= {15'd0, ma};
             4'h5: r_d <= {n_ln, 13'd0, ok_s[1], ovf, sc_n != 16'd0 || sc_o != 3'd0};
-            default: r_d <= r_a[3] ? acc[32 * r_a[2:0] +: 32] : 32'd0;
+            default: r_d <= ra[3] ? acc[32 * ra[2:0] +: 32] : 32'd0;
         endcase
     end
 endmodule

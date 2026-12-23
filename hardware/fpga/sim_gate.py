@@ -3,9 +3,10 @@
 """Gowin が合成した後の回路表（.vg）を Verilator で模擬し、PC に着いたフレームをエミュレータと突き合わせる
 （設計 fc85_twin_pcie_138k。合成の道具の誤りを、板に載せる前に見つける。LOG-125）。
 
-  py hardware/fpga/sim_gate.py [フレーム数] --vg <build のフォルダか .vg> [--emu --cart <像> --cart-b <像>]
+  py hardware/fpga/sim_gate.py [フレーム数] --vg <build のフォルダか .vg> [--emu --doc --cart <像> --cart-b <像>]
 
-カートリッジ（--cart・--cart-b）は、PC の側の模型が DDR3 に入れてから 2 台を放す（DR-263）。--flip <n> は n 番目の LUT の真理値を 1 bit 変える（この模擬が誤りを
+カートリッジ（--cart・--cart-b）は、PC の側の模型が DDR3 に入れてから 2 台を放す（DR-263）。--doc は、放すときに DOC 子基板を挿す（DR-264）。
+--flip <n> は n 番目の LUT の真理値を 1 bit 変える（この模擬が誤りを
 見つけられるかを確かめる）。--dir <名前> は作業のフォルダを build/gate-<名前> にする。
 
 回路表は bit ごとに平らにして、LUT・FF・桁上がりを Verilog の式に戻す。暗号化された IP（DDR3 と PCI Express）は、
@@ -288,7 +289,7 @@ module gate_pcie (
         host.base = 64'h00000000_40000000;
         host.wr32(20'h10, 32'h40000000, 1'b0);
         host.wr32(20'h08, 32'd1, 1'b0);
-        host.cart_start(100);
+        host.cart_start(100, $test$plusargs("doc") != 0);
     end
     function [31:0] r(input [19:0] at, input integer k);
         r = host.mem[at[19:2] + k[17:0]];
@@ -760,6 +761,7 @@ def main(argv=None):
     ap.add_argument("--emu", action="store_true")
     ap.add_argument("--cart")
     ap.add_argument("--cart-b")
+    ap.add_argument("--doc", action="store_true", help="2 台に DOC 子基板を挿す")
     ap.add_argument("--dir", default="0")
     ap.add_argument("--flip", type=int, help="この番号の LUT の真理値を 1 bit 変える")
     ap.add_argument("--threads", type=int, default=4)
@@ -800,7 +802,8 @@ def main(argv=None):
         return 1
     exe = os.path.join(obj, "Vgate_top" + (".exe" if os.name == "nt" else ""))
     lines = []
-    p = subprocess.Popen([exe, f"+frames={a.frames}"] + (["+cart_a", "+cart_b"] if a.cart else []), cwd=out, env=sim.verilator_env(), stdout=subprocess.PIPE,
+    p = subprocess.Popen([exe, f"+frames={a.frames}"] + (["+cart_a", "+cart_b"] if a.cart else []) +
+                         (["+doc"] if a.doc else []), cwd=out, env=sim.verilator_env(), stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
     for ln in p.stdout:
         ln = ln.rstrip("\n")
@@ -820,7 +823,7 @@ def main(argv=None):
         units = (("A F ", "1 台目", "dac_a", a.cart), ("B F ", "2 台目", "dac_b", a.cart_b or a.cart))
 
         def emulate(u):
-            return sim.emu_crcs(a.frames + 60, u[3], dac_out=os.path.join(out, u[2] + ".txt"))
+            return sim.emu_crcs(a.frames + 60, u[3], dac_out=os.path.join(out, u[2] + ".txt"), doc=a.doc)
 
         with concurrent.futures.ThreadPoolExecutor() as pool:
             emus = list(pool.map(emulate, units))
@@ -829,7 +832,7 @@ def main(argv=None):
             got = [(int(ln.split()[2]), ln.split()[4]) for ln in mine]
             same = [n for n, c in got if 0 < n <= len(emu) and emu[n - 1] == c]
             print(f"{name}：エミュレータの CRC と一致したフレーム：{len(same)}/{len(got)}")
-            s, n = sim.compare_dac(mine, os.path.join(out, dac + ".txt"), name)
+            s, n = sim.compare_dac(mine, os.path.join(out, dac + ".txt"), name, "DOC" if a.doc else "本体 DAC")
             ok = ok and len(same) == len(got) and s == n
     print("RESULT " + ("PASS" if ok else "FAIL"))
     return 0 if ok else 1

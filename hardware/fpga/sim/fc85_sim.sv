@@ -20,7 +20,8 @@ module fc85_sim #(
     parameter integer AUDIO = 1,
     parameter integer TEMPORAL = 1,
     parameter integer XM = 0,
-    parameter integer MIDI_LOOP = 0    // MIDI OUT を MIDI IN に戻す（sim.py --midi）
+    parameter integer MIDI_LOOP = 0,   // MIDI OUT を MIDI IN に戻す（sim.py --midi）
+    parameter integer DOC = 0          // DOC 子基板を挿す（sim.py --doc）
 );
     reg clk = 1'b0;
     always #10 clk = ~clk;
@@ -40,7 +41,8 @@ module fc85_sim #(
     wire [255:0] xrd;
 
     fc85_core #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(DRAW_EXT), .DSP(DSP), .FABRIC(FABRIC),
-                .VRAM_BRAM(VRAM_BRAM), .AUDIO(AUDIO), .TEMPORAL(TEMPORAL), .XT(XM), .MIDI_LOOP(MIDI_LOOP)) dut (
+                .VRAM_BRAM(VRAM_BRAM), .AUDIO(AUDIO), .TEMPORAL(TEMPORAL), .XT(XM), .MIDI_LOOP(MIDI_LOOP),
+                .DOC(DOC)) dut (
         .clk(clk), .led(led), .uart_tx(uart_tx), .uart_rx(1'b1),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .O_sdram_clk(sclk), .O_sdram_cke(cke), .O_sdram_cs_n(cs_n), .O_sdram_cas_n(cas_n),
@@ -247,6 +249,18 @@ module fc85_sim #(
                     if (dlog != 0) $fdisplay(dlog, "A %0d %04X", da, dut.u.dac_latch);
                 end
             end
+        end
+    endgenerate
+
+    // +doclog で、DOC のサイクルごとに「SIG CSTRB CA」を doclog.txt に出す（sim.py --doclog。DR-264）
+    integer clog = 0;
+    initial if ($test$plusargs("doclog")) clog = $fopen("doclog.txt", "w");
+    generate
+        if (DOC != 0) begin : g_clog
+            always @(posedge usys)
+                if (clog != 0 && dut.u.run && dut.u.g_fab.g_doc.doc.n == 6'd4)
+                    $fdisplay(clog, "%0d %0d %x", dut.u.g_fab.g_doc.doc.sig, dut.u.g_fab.g_doc.doc.stb,
+                              dut.u.g_fab.g_doc.doc.ca);
         end
     endgenerate
 

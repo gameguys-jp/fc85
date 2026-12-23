@@ -6,10 +6,11 @@
 // - 書込みは 1 語ずつ：語を 16 回並べた値を、その語の byte だけを許して書く（wr_data_mask）。
 // - 頼みは台ごとに 48 MHz から 100 MHz に FIFO（common/afifo.v。16 段）で渡し、台ごとに 1 段の register に受けて、
 //   台ごとには出した順に行う。2 台の頼みが両方あれば、交互に取る。DDR3 の IP は頼みの順に読んだ行を返すので、読みの頼みを出すたびに台の番号を
-//   小さな列に入れ、返った行をその台の FIFO（4 段）に入れて 48 MHz に返す。xmem.v は読みを 2 つまでしか重ねない
-//   ので、返す側は満ちない。
+//   小さな列に入れ、返った行をその台の FIFO（4 段）に入れて 48 MHz に返す。xmem.v は読みを 3 つまで（DOC の波形 RAM が
+//   1 つ）しか重ねないので、返す側は満ちない。
 // - 較正の後、wr_data_mask の向き（1 が書かない byte か）を、使わないバーストに書いて読み返して確かめ（DR-252 では
-//   [V]）、それに合わせて全部の台の 2 つの記憶を 0 にしてから ok を立てる（エミュレータの記憶の初期値は 0）。
+//   [V]）、それに合わせて全部の台の RAM（Main、Staging、DOC の波形）を 0 にしてから ok を立てる（エミュレータの記憶の
+//   初期値は 0）。
 //   向きが確かめられなければ ok を立てない（st の bad）。ok は全部の台で同じ。
 // - HOST が 1 なら、PC からの口（h*。時計は hclk）で行をまるごと書く・読む（カートリッジを置くため。DR-263）。
 //   台の頼みがない周期にだけ取る。頼みは {読み, 番号 17 bit, 行 256 bit}（読みの行の値は見ない）で、hfull が 1 の
@@ -68,10 +69,10 @@ module xm_ddr3 #(
 
     // ------------------------------------------------------------ 頼みの列（台ごと）と、読んだ行を返す FIFO
     // 返す行の台：読みの頼みを出した順の列（clk_x1）
-    reg [1:0] tq [0:7];                         // {PC からの口, 台}
+    reg [1:0] tq [0:15];                        // {PC からの口, 台}
     integer i;
-    initial for (i = 0; i < 8; i = i + 1) tq[i] = 2'b00;
-    reg [2:0] tw = 0, tr = 0;
+    initial for (i = 0; i < 16; i = i + 1) tq[i] = 2'b00;
+    reg [3:0] tw = 0, tr = 0;
     wire t_u = tq[tr][0];
     wire t_h = tq[tr][1];
     // 読んだ行は、台の FIFO（afifo_wide）が 1 段の register に受けてから書く（状態の解読、台の列の選び、段の解読を、
@@ -130,7 +131,7 @@ module xm_ddr3 #(
     reg        pol = 1'b1;                      // 1：wr_data_mask の 1 が書かない byte
     reg        bad = 1'b0;
     reg        okx = 1'b0;
-    reg [12+UB:0] n = 0;                        // 0 にするバースト {台, 記憶, 行}
+    reg [13+UB:0] n = 0;                        // 0 にするバースト {台, 行}
     // 台ごとの頼みの 1 段（p_*）：FIFO の先頭を register に受けてから台を選ぶ（FIFO の読出しと台の選びとマスクの
     // 計算を 1 周期に重ねない。DR-255）
     reg [N-1:0] p_v = 0;
@@ -194,7 +195,7 @@ module xm_ddr3 #(
                 S_T3: begin h_v <= 1'b1; h_w <= 1'b1; h_u <= 1'b0; h_b <= TB; h_d <= TV; h_m <= 32'hFFFF_FFFC; end
                 S_T4: begin h_v <= 1'b1; h_w <= 1'b0; h_u <= 1'b0; h_b <= TB; end
                 S_CLR: begin
-                    h_v <= 1'b1; h_w <= 1'b1; h_u <= N > 1 && n[12 + UB]; h_b <= {3'd0, n[12:0]}; h_d <= 16'd0;
+                    h_v <= 1'b1; h_w <= 1'b1; h_u <= N > 1 && n[13 + UB]; h_b <= {2'd0, n[13:0]}; h_d <= 16'd0;
                     h_m <= pol ? 32'd0 : 32'hFFFF_FFFF;
                 end
                 S_RUN: if (want0 || want1) begin
@@ -210,9 +211,9 @@ module xm_ddr3 #(
         // 読みの頼みを出したら台を列に入れ、行が返ったら出す
         if (go && !h_w && s == S_RUN) begin
             tq[tw] <= {h_h, h_u};
-            tw <= tw + 3'd1;
+            tw <= tw + 4'd1;
         end
-        if (rd_data_valid && s == S_RUN) tr <= tr + 3'd1;
+        if (rd_data_valid && s == S_RUN) tr <= tr + 4'd1;
         // T1：全部 0（向きが 1 なら）。T2：全部 0（向きが 0 なら）。T3：向きが 1 なら語 0 だけ TV。T4：読む
         case (s)
             S_CAL: if (calib) s <= S_T1;

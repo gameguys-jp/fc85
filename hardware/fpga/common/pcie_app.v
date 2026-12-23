@@ -143,11 +143,11 @@ module pcie_app (
     assign x_wv = w_v;
     assign x_wa = w_a;
     assign x_wd = w_d;
-    assign x_ra = ra[3:0];              // x_rd は次の周期に出るので、rd には 2 周期で届く（CR と C1 の間に間に合う）
+    assign x_ra = ra[3:0];              // x_rd は 2 周期後に出るので、rd には 3 周期で届く（CR・C1・C2 の間に間に合う）
     always @(posedge clk) begin
         case (ra[3:0])
             4'h0: rd <= 32'h46433835;
-            4'h1: rd <= 32'h00020002;
+            4'h1: rd <= 32'h00020003;
             4'h2: rd <= {30'd0, swap, en};
             4'h3: rd <= {21'd0, a_act, act, 2'd0, lk[2], lt2};
             4'h4: rd <= {base, 20'd0};
@@ -204,7 +204,7 @@ module pcie_app (
 
     // ---------------------------------------------------------------- 順
     localparam [3:0] IDLE = 4'd0, C0 = 4'd1, C1 = 4'd2, CH = 4'd3, CR = 4'd4, CD = 4'd5, G0 = 4'd6, PH = 4'd7,
-                     PD = 4'd8, DR = 4'd9, AEND = 4'd10;
+                     PD = 4'd8, DR = 4'd9, AEND = 4'd10, C2 = 4'd11;
     reg [3:0] st = IDLE;
     reg [5:0] n = 0, len = 0;           // 語の数え
     reg [1:0] src = 0;                  // 0・1 台の画面、2 音、3 音の数
@@ -300,13 +300,14 @@ module pcie_app (
                 end
             end
             CR: st <= C1;               // rd に出るのを待つ
-            C1: st <= CD;
+            C1: st <= C2;
+            C2: st <= CD;
             CD: if (go) begin
                 pv <= 1'b1;
                 pf <= 1'b0;
                 pl <= n + 6'd1 == len;
                 pd <= bs(rd);
-                ra <= ra + 18'd1;
+                ra[9:0] <= ra[9:0] + 10'd1;     // 要求は 4 KB の境をまたがない
                 n <= n + 6'd1;
                 st <= n + 6'd1 == len ? IDLE : CR;
             end

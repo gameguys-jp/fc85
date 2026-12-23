@@ -19,7 +19,8 @@ module fc85_twin_sim #(
     parameter integer ROM_AW = 13,
     parameter integer CART_AW = 0,
     parameter integer CART_B_AW = 0,
-    parameter integer PCIE = 0
+    parameter integer PCIE = 0,
+    parameter integer DOC = 0           // DOC 子基板を 2 台に挿す（sim.py --doc。PCIE では PC の側から）
 );
     reg clk = 1'b0;
     always #10 clk = ~clk;
@@ -39,18 +40,19 @@ module fc85_twin_sim #(
     wire [567:0] tap_snap;
     wire tap_a_tog;
     wire [31:0] tap_a_l, tap_a_r;
-    wire [1:0] ctl_hold, ctl_cart, ctl_rxd, ctl_txd;
+    wire [1:0] ctl_hold, ctl_cart, ctl_doc, ctl_rxd, ctl_txd;
     wire [31:0] ctl_pad;
     wire ctl_link, tclk, hwe, hfull, hrv, hrr;
     wire [273:0] hwd;
     wire [255:0] hrd;
     wire started;                       // 比べるフレームが始まった
-    fc85_twin #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_B_AW(CART_B_AW), .CART_EXT(PCIE)) dut (
+    fc85_twin #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_B_AW(CART_B_AW), .CART_EXT(PCIE),
+                .DOC(DOC)) dut (
         .clk(clk), .uart_tx(uart_tx), .uart_rx(1'b1),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n),
         .sysf_o(sysf), .xm_ok(xok), .xm_cv(xcv), .xm_cr(xcr), .xm_cw(xcw), .xm_ca(xca), .xm_cd(xcd), .xm_cm(xcm),
         .xm_rv(xrv), .xm_rr(xrr), .xm_rd(xrd), .xm_st(xst),
-        .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
+        .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_doc(ctl_doc), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
         .ctl_txd(ctl_txd),
         .tap_clk(tap_clk), .tap_px_we(tap_px_we), .tap_px_x(tap_px_x), .tap_px_y(tap_px_y), .tap_px_idx(tap_px_idx),
         .tap_pal_we(tap_pal_we), .tap_pal_idx(tap_pal_idx), .tap_pal_rgb(tap_pal_rgb), .tap_fe(tap_fe),
@@ -71,7 +73,7 @@ module fc85_twin_sim #(
                 .tap_clk(tap_clk), .tap_px_we(tap_px_we), .tap_px_x(tap_px_x), .tap_px_y(tap_px_y), .tap_px_idx(tap_px_idx),
                 .tap_pal_we(tap_pal_we), .tap_pal_idx(tap_pal_idx), .tap_pal_rgb(tap_pal_rgb), .tap_fe(tap_fe),
                 .tap_snap(tap_snap), .tap_a_tog(tap_a_tog), .tap_a_l(tap_a_l), .tap_a_r(tap_a_r), .sysf(sysf),
-                .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
+                .ctl_hold(ctl_hold), .ctl_cart(ctl_cart), .ctl_doc(ctl_doc), .ctl_pad(ctl_pad), .ctl_link(ctl_link), .ctl_rxd(ctl_rxd),
                 .ctl_txd(ctl_txd), .ddr_ok(xok),
                 .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd),
                 .clk(tclk), .rx_sop(rx_sop), .rx_data(rx_data), .rx_valid(rx_valid), .rx_bardec(rx_bardec),
@@ -94,7 +96,7 @@ module fc85_twin_sim #(
                 host.wr32(20'h10, 32'h40000000, 1'b0);
                 host.wr32(20'h08, 32'd1, 1'b0);
                 if (!$value$plusargs("boot=%d", boot)) boot = 3000;
-                host.cart_start(boot);
+                host.cart_start(boot, DOC != 0);
                 if ($test$plusargs("pcmidi")) for (k = 0; k < 4000; k = k + 1) begin
                     // 長さの違う間を置いて、鍵を押す・離す
                     host.rd32(20'h48, v);
@@ -142,7 +144,7 @@ module fc85_twin_sim #(
                 $writememh("pcie_mem.hex", host.mem);
             end
         end else begin : g_nopcie
-            assign {ctl_hold, ctl_cart, ctl_pad, ctl_link, ctl_rxd} = {2'b00, 2'b00, 32'd0, 1'b1, 2'b11};
+            assign {ctl_hold, ctl_cart, ctl_doc, ctl_pad, ctl_link, ctl_rxd} = {2'b00, 2'b00, 2'b11, 32'd0, 1'b1, 2'b11};
             assign {tclk, hwe, hwd, hrr} = 0;
             assign started = 1'b1;
         end

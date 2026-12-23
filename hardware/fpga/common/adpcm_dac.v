@@ -34,6 +34,7 @@ module adpcm_dac (
     input  wire        rw,
     input  wire [15:0] din,
     input  wire        sel,         // ADPCM の窓（$230000〜）
+    input  wire        doc,         // DOC 子基板がある（本体 DAC の番地に答えない）
     output reg  [15:0] rdata = 16'd0,
     output wire        dtackn,
     output wire        irq,         // 半分空きの割込み（レベル 3。Fabric と同じ線）
@@ -92,7 +93,7 @@ module adpcm_dac (
     wire word = !udsn && !ldsn;
     wire [3:0] wo = a[4:1];
     wire ok = sel && word && a[15:5] == 11'd0 &&
-              (wo == 4'h0 || wo == 4'h1 || wo == 4'h8 || wo == 4'h9 || wo == 4'hA);
+              (wo == 4'h0 || wo == 4'h1 || (!doc && (wo == 4'h8 || wo == 4'h9 || wo == 4'hA)));
     reg go = 1'b0, dtk = 1'b0, rd_pend = 1'b0;
     reg [1:0] wl = 2'd0;
     reg [3:0] ro = 4'd0;

@@ -2,10 +2,11 @@
 //! 期待値は仕様書 §05、DR-016、DR-019、DR-035、台帳 HD68000.md §2.2、ES5503.md §2・§3 と、ブリッジの
 //! 模型（emulator.md §03）からの手計算で取る。
 
-use fc85_board::console::BERR_HALF_CLOCKS;
+use fc85_board::console::{BERR_HALF_CLOCKS, System};
 use fc85_board::doc::{HostDone, host_register};
 use fc85_board::fabric::{Decision, Fabric, HostReply};
 use fc85_board::ports::FabricPorts;
+use fc85_chips::hd68000::Bus;
 use fc85_core::time::{PERIOD_8M, PERIOD_16M, PERIOD_DOC_E, Time};
 
 const SRC: u16 = 0x00;
@@ -329,4 +330,39 @@ fn snapshot_round_trip_with_a_cpu_access_in_flight() {
     assert_eq!(done.0, done.1);
     assert_eq!(r.p, b.p);
     assert_eq!(r.p.doc_board.doc.read(0x10), 0x3C);
+}
+
+/// DOC の割込みは、変わった E の立下りのあるスロット（2 クロック）の終わりから見える。68000 が DOC に触れて基板が
+/// その先まで進んでいても同じ（DR-265）。68000 が見るのは、バスサイクルの S0 の 2 クロック前（DR-235）。
+#[test]
+fn the_irq_is_seen_from_the_end_of_the_slot() {
+    let mut s = System::new();
+    s.ports.doc = true;
+    // 波形 RAM は全部 0：オシレータ 0 は、訪れると止まって割込みを出す（ワンショット、IE）
+    let doc = &mut s.ports.doc_board.doc;
+    doc.set_decay(false);
+    for i in 0..32 {
+        doc.write(0xA0 + i, 0x01);
+    }
+    doc.write(0xA0, 0x0A);
+    doc.write(0xE1, 62);
+    let mut probe = s.clone();
+    let mut end = 0;
+    while !probe.ports.doc_board.doc.irq() {
+        end += 2;
+        assert!(end < 2000, "割込みが来ない");
+        probe.sync(end);
+    }
+    assert_eq!(end % 8, 2, "E の立下りのスロットの終わり");
+    for ahead in [end - 2, end, end + 2] {
+        for (at, level) in [(end + 1, 0), (end + 2, 4)] {
+            let mut c = s.clone();
+            c.sync(ahead);
+            assert_eq!(
+                c.ipl(at),
+                level,
+                "基板 {ahead}、S0 {at}（割込みは {end} から）"
+            );
+        }
+    }
 }

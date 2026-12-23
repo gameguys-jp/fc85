@@ -445,6 +445,10 @@ pub struct DocCycle {
     pub slot: Slot,
     /// リフレッシュの行（`Slot::Refresh` のとき。ほかは 0）。
     pub refresh_row: u8,
+    /// 出力段のピン（CSTRB̄、CA3–CA0、SIG）。DR-264。
+    pub strobe: bool,
+    pub channel: u8,
+    pub sig: i32,
     /// 続く E High の窓（E が上がる前は `None`）。
     pub high: Option<HighUse>,
 }
@@ -513,6 +517,9 @@ pub struct DocBoard {
     /// 次のスロットの P2R で U50 が取る値（答えが q1〜q3 の縁に来た。打ち切りで P2R が出なければ取らない）。
     #[serde(default)]
     u50_next: Option<u8>,
+    /// IRQ̄ の今の値が見える時刻：最後に変わった E の立下りのあるスロットの終わり（DR-265）。
+    #[serde(default)]
+    irq_from: Time,
     /// DOC のサイクルの数。
     pub cycles: u64,
     /// 最後に訪れたオシレータの読出しと、最後の SIG±。
@@ -655,6 +662,7 @@ impl DocBoard {
             reply_edge: 0,
             u50: 0,
             u50_next: None,
+            irq_from: 0,
             cycles: 0,
             last_osc: None,
             last_sig: 0,
@@ -861,6 +869,11 @@ impl DocBoard {
             Stage::Claimed if self.discard => 0b10,
             Stage::Claimed => 0b11,
         }
+    }
+
+    /// IRQ̄ の今の値が、時刻 `t` にはまだ見えないか（DR-265）。
+    pub fn irq_later_than(&self, t: Time) -> bool {
+        self.irq_from > t
     }
 
     /// 預かっているアクセスがあるか（書込みの窓がまだ）。
@@ -1100,6 +1113,7 @@ impl DocBoard {
             return;
         }
         let t = self.fall.take_before(Time::MAX).unwrap_or(t);
+        let irq = self.doc.irq();
         // 窓の終わり：読出しの値を取る
         if self.owned {
             self.owned = false;
@@ -1179,6 +1193,9 @@ impl DocBoard {
             time: &mut self.wave_time,
             now: t,
         });
+        if self.doc.irq() != irq {
+            self.irq_from = (t / SLOT + 1) * SLOT;
+        }
         if let Some(tr) = self.trace.as_mut() {
             tr.cycles.push(DocCycle {
                 fall: t,
@@ -1188,6 +1205,9 @@ impl DocBoard {
                 } else {
                     0
                 },
+                strobe: tick.strobe,
+                channel: tick.channel,
+                sig: tick.sig,
                 high: None,
             });
         }

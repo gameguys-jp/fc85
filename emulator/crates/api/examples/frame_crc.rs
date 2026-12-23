@@ -1,5 +1,5 @@
 //! フレームごとの画面の CRC：FPGA 版（hardware/fpga、docs/impl/fpga.md）が USB シリアルに出す値と突き合わせる。
-//! Boot ROM と文字 ROM（と、与えればカートリッジ。DOC 子基板はなし）で動かし、表示の範囲 256×192 の色（0RGB の
+//! Boot ROM と文字 ROM（と、与えればカートリッジ。DOC 子基板は環境変数 FC85_DOC があれば挿す）で動かし、表示の範囲 256×192 の色（0RGB の
 //! 12 bit を 16 bit の語にしたもの）を、左上から 1 ラインずつ CRC-32（多項式 04C11DB7、上の bit から、初めは
 //! FFFFFFFF、反転なし）にかけ、フレームの番号とともに出す。FPGA の common/frame_crc.v と同じ数え方。リポジトリの根で
 //! `cargo run --release --manifest-path emulator/Cargo.toml -p fc85-api --example frame_crc -- [フレーム数] [カートリッジ]`
@@ -11,9 +11,17 @@
 //! 本体 DAC：環境変数 FC85_DAC_OUT があれば、音声クロックの拍ごとの DAC のラッチの値（16 bit の語）を、時刻 0 から
 //! 256 拍ずつ同じ CRC-32 にかけ、ブロックごとに 1 行を書く。FPGA の common/dac_crc.v と同じ数え方。拍より短い間隔で
 //! 進めてラッチを見るので、CPU が DIRECT で書く値は、拍の時点の値と違うことがある。
+//!
+//! DOC 子基板（FC85_DOC）があれば、FC85_DAC_OUT は本体 DAC の代わりに、時刻 0 からの DOC のサイクルごとの 2 語（SIG と、
+//! CSTRB を bit 15・CA を bit 11–8 に置いた語）を 16,384 サイクルずつ同じ CRC にかけたもの。FPGA の common/doc_fpga.v の
+//! chk_q と同じ（DR-264）。FC85_DOC_LOG があれば、サイクルごとに「SIG CSTRB CA」の行を書く（sim.py --doclog）。FPGA には
+//! DOC のレジスタの崩れ（訪れないオシレータの保持時間。DR-074）を入れていないので、ここでも崩さない。FC85_DOC_DECAY が
+//! あれば崩す。
 use std::io::Write;
 
 use fc85_api::{Area, Config, Machine};
+use fc85_board::doc::{DocCycle, DocTrace};
+use fc85_core::time::PERIOD_DOC_E;
 
 fn crc_word(mut c: u32, d: u16) -> u32 {
     for k in (0..16).rev() {
@@ -32,6 +40,8 @@ const CPU_CLOCKS_PER_US: u64 = 8;
 const DAC_STEP_US: u64 = 20;
 /// 検査値の 1 ブロックの拍の数。
 const DAC_BLOCK: u64 = 256;
+/// DOC の検査値の 1 ブロックの DOC のサイクルの数。
+const DOC_BLOCK: u64 = 0x4000;
 
 fn main() {
     let frames: u64 = std::env::args()
@@ -48,10 +58,11 @@ fn main() {
         boot: Some(boot),
         chars: Some(chars),
         cart,
-        doc: false,
+        doc: std::env::var_os("FC85_DOC").is_some(),
         bends: vec![],
         line: true,
     };
+    let doc = config.doc;
     let mut m = Machine::new(config).expect("組立て");
     if let Ok(p) = std::env::var("FC85_MIDI_IN") {
         let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}：{e}"));
@@ -70,13 +81,53 @@ fn main() {
     let mut dac_out = std::env::var("FC85_DAC_OUT").ok().map(|p| {
         std::io::BufWriter::new(std::fs::File::create(&p).unwrap_or_else(|e| panic!("{p}：{e}")))
     });
+    let mut doc_log = std::env::var("FC85_DOC_LOG").ok().map(|p| {
+        std::io::BufWriter::new(std::fs::File::create(&p).unwrap_or_else(|e| panic!("{p}：{e}")))
+    });
     let (mut beats, mut dac_crc, mut missed) = (0u64, 0xFFFF_FFFFu32, 0u64);
+    if doc && std::env::var_os("FC85_DOC_DECAY").is_none() {
+        m.console.sys.ports.doc_board.doc.set_decay(false);
+    }
+    if doc && dac_out.is_some() {
+        m.console.sys.ports.doc_board.trace = Some(DocTrace::default());
+    }
     let mut pic = Vec::new();
     for f in 0..frames {
         if let Some(w) = dac_out.as_mut() {
             // フレームの終わりを DAC_STEP_US まで過ぎるが、次の表示はまだ始まっていない
             loop {
                 let done = m.run_us(DAC_STEP_US);
+                if let Some(t) = m.console.sys.ports.doc_board.trace.as_mut() {
+                    t.host.clear();
+                    let mut cycles: Vec<DocCycle> = t.cycles.drain(..).collect();
+                    // 組立ての中の CPU のリセットの間に済んだサイクル（走査の前）を補う
+                    if beats == 0
+                        && let Some(&first) = cycles.first()
+                    {
+                        for k in (0..first.fall / PERIOD_DOC_E).rev() {
+                            let fall = k * PERIOD_DOC_E;
+                            cycles.insert(0, DocCycle { fall, ..first });
+                        }
+                    }
+                    for c in cycles {
+                        beats += 1;
+                        if let Some(l) = doc_log.as_mut() {
+                            writeln!(l, "{} {} {:x}", c.sig, u8::from(c.strobe), c.channel)
+                                .expect("FC85_DOC_LOG");
+                        }
+                        dac_crc = crc_word(dac_crc, c.sig as u16);
+                        let pins = u16::from(c.strobe) << 15 | u16::from(c.channel & 15) << 8;
+                        dac_crc = crc_word(dac_crc, pins);
+                        if beats % DOC_BLOCK == 0 {
+                            writeln!(w, "{dac_crc:08x}").expect("FC85_DAC_OUT");
+                            dac_crc = 0xFFFF_FFFF;
+                        }
+                    }
+                    if done > 0 {
+                        break;
+                    }
+                    continue;
+                }
                 let dac = &m.console.sys.ports.main_dac;
                 missed += (dac.beats - beats).saturating_sub(1);
                 while beats < dac.beats {

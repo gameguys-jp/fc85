@@ -100,7 +100,7 @@ BOOL UnitOpen(void)
         UnitClose();
         return Fail("the board does not hold the fc85 design (register 0 reads %08lX)", id);
     }
-    ctl = UnitRead(0x40) & 0x1F;
+    ctl = UnitRead(0x40) & 0x7F;
     pads = UnitRead(0x44);
     return TRUE;
 }
@@ -283,6 +283,35 @@ BOOL UnitPads(int unit, UCHAR a, UCHAR b)
     return UnitWrite(0x44, v);
 }
 
+// Zeros the wave RAM of the DOC sub-board (64 KB of DDR3, 2,048 lines from line 2000): it starts as it does at power on.
+static BOOL ClearWave(int unit)
+{
+    if (!UnitWrite(0x4C, (ULONG)unit << 16 | 0x2000))
+        return FALSE;
+    for (ULONG k = 0; k < 2048 * 8; k++)
+        if (!UnitWrite(0x50, 0))
+            return FALSE;
+    if (UnitRead(0x54) & 2)
+        return Fail("the FPGA dropped lines of the wave RAM");
+    return TRUE;
+}
+
+BOOL UnitDoc(ULONG units, BOOL on)
+{
+    units &= 3;
+    if ((ctl & units) != units)
+        return Fail("a unit must be held while its DOC board is put in or taken out");
+    Sleep(1);
+    for (int u = 0; u < 2; u++)
+        if (units >> u & 1 && !ClearWave(u))
+            return FALSE;
+    if (!Ctl(on ? ctl | units << 5 : ctl & ~(units << 5)))
+        return FALSE;
+    if ((UnitRead(0x40) ^ ctl) & 0x60)
+        return Fail("this FPGA image has no DOC board");
+    return TRUE;
+}
+
 // Writes the megabyte (FF after the image) as 32,768 lines of 32 bytes, lets the FPGA read them back, and compares the
 // check value: rotate left by one, XOR with the line. A word holds the 68000's words 2k (low half) and 2k + 1.
 BOOL UnitCart(int unit, const UCHAR *image, ULONG n)
@@ -294,9 +323,11 @@ BOOL UnitCart(int unit, const UCHAR *image, ULONG n)
         return Fail("the cartridge is larger than 1 MB");
     if (!Ctl(ctl & ~(4ul << unit)))
         return FALSE;
+    Sleep(1);                                   // the unit's writes must have gone (100 us)
+    if (!ClearWave(unit))
+        return FALSE;
     if (!n)
         return TRUE;
-    Sleep(1);                                   // the unit's writes must have gone (100 us)
     if (!UnitWrite(0x4C, (ULONG)unit << 16 | 0x8000))
         return FALSE;
     for (ULONG at = 0; at < UNIT_CART_BYTES; at += 32) {

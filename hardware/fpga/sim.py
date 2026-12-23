@@ -59,12 +59,12 @@ def verilator_env():
     return e
 
 
-def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False):
+def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False, doc=False):
     """写して Verilator で組む。実行ファイルの道と、動かすフォルダを返す。t20k なら、口を 20K の組立てと同じにする
     （描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric を外し、VRAM を SDRAM に置く）。xm なら Main RAM と
     Staging RAM を外の記憶の模型に置く。twin なら 2 台（fc85_twin_sim）を組み、cart_b があれば 2 台目に差す。
     midi なら 1 台の MIDI OUT を MIDI IN に戻す。pcie なら 2 台の画面と音を PCI Express の模型に送り、カートリッジは
-    PC の側の模型が DDR3 に入れる（DR-263）。"""
+    PC の側の模型が DDR3 に入れる（DR-263）。doc なら DOC 子基板を挿す（DR-264）。"""
     src = os.path.join(SIM, "src")
     names = build.stage(TWIN_SOURCES if twin else SOURCES, src)
     build.stage(build.DESIGNS["fc85_hdmi"].get("data", []), src)
@@ -86,6 +86,8 @@ def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=
         params.append(("MIDI_LOOP", 1))
     if pcie:
         params.append(("PCIE", 1))
+    if doc:
+        params.append(("DOC", 1))
     top = "fc85_twin_sim" if twin else "fc85_sim"
     obj = os.path.join(SIM, "obj_twin" if twin else "obj_dir")
     args = [build.tool("verilator_bin"), "--binary", "--timing", "-j", "0", "--top-module", top,
@@ -116,8 +118,9 @@ def write_cart(image, path):
         f.writelines("%02x%02x%02x%02x\n" % (b[i + 2], b[i + 3], b[i], b[i + 1]) for i in range(0, len(b), 4))
 
 
-def run_sim(frames, plus=(), cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False):
-    exe, src = compile_sim(cart, t20k, xm, twin, midi, cart_b, pcie)
+def run_sim(frames, plus=(), cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False,
+            doc=False):
+    exe, src = compile_sim(cart, t20k, xm, twin, midi, cart_b, pcie, doc)
     if pcie and cart:
         plus = [*plus, "cart_a", "cart_b"]
     r = subprocess.run([exe, f"+frames={frames}"] + [f"+{p}" for p in plus], cwd=src, env=verilator_env(),
@@ -131,14 +134,20 @@ def run_sim(frames, plus=(), cart=None, t20k=False, xm=False, twin=False, midi=F
     return lines
 
 
-def emu_crcs(frames, cart=None, midi_in=None, midi_out=None, dac_out=None):
+def emu_crcs(frames, cart=None, midi_in=None, midi_out=None, dac_out=None, doc=False, doc_log=None):
     """エミュレータの例 frame_crc のフレームごとの CRC。midi_in（「68000 のクロック byte」の行のファイル）があれば
-    MIDI IN の線に置き、midi_out があれば ACIA が送り終えた byte を同じ形で、dac_out があれば本体 DAC の値の列の
-    ブロックごとの検査値を書かせる。"""
+    MIDI IN の線に置き、midi_out があれば ACIA が送り終えた byte を同じ形で、dac_out があれば本体 DAC の値の列
+    （doc で DOC 子基板を挿したときは DOC の出力の列）のブロックごとの検査値を書かせる。"""
     env = dict(os.environ)
     env.pop("FC85_MIDI_IN", None)
     env.pop("FC85_MIDI_OUT", None)
     env.pop("FC85_DAC_OUT", None)
+    env.pop("FC85_DOC", None)
+    env.pop("FC85_DOC_LOG", None)
+    if doc:
+        env["FC85_DOC"] = "1"
+    if doc_log:
+        env["FC85_DOC_LOG"] = os.path.abspath(doc_log)
     if midi_in:
         env["FC85_MIDI_IN"] = os.path.abspath(midi_in)
     if midi_out:
@@ -188,28 +197,44 @@ def compare_midi(tx, emu_out, name=""):
     return n, len(bad)
 
 
-def compare_dac(lines, emu_dac, name=""):
+def compare_dac(lines, emu_dac, name="", what="本体 DAC"):
     """模擬のフレームの行の D（本体 DAC の値の列の、終わったブロックの数と最後のブロックの検査値）を、エミュレータの
     列（dac_out のファイル。n 行目が n 番目のブロック）と比べる。"""
     with open(emu_dac, encoding="utf-8") as f:
         emu = ["00000000"] + f.read().split()
     hdl = [(int(m.group(1)), m.group(2)) for m in (re.search(r" D (\d+) ([0-9a-f]{8})$", ln) for ln in lines) if m]
     same = sum(1 for n, c in hdl if n < len(emu) and emu[n] == c)
-    print(f"{name + '：' if name else ''}本体 DAC の値の列が一致したフレーム：{same}/{len(hdl)}"
+    print(f"{name + '：' if name else ''}{what} の値の列が一致したフレーム：{same}/{len(hdl)}"
           f"（{hdl[-1][0] if hdl else 0} ブロックまで）")
     return same, len(hdl)
 
 
-def emu_bus_trace(frames, cart=None, midi_in=None):
+def compare_doclog(emu_path, hdl_path):
+    """DOC のサイクルごとの SIG・CSTRB・CA を順に比べ、最初に違う所を出す。"""
+    with open(emu_path, encoding="ascii") as f:
+        a = f.read().splitlines()
+    with open(hdl_path, encoding="ascii") as f:
+        b = f.read().splitlines()
+    n = min(len(a), len(b))
+    k = next((i for i in range(n) if a[i] != b[i]), None)
+    print(f"比べた DOC のサイクル {n}（エミュレータ {len(a)}、模擬 {len(b)}）" +
+          ("、すべて同じ" if k is None else f"、最初に違うのは {k} 番目\n  エミュレータ {a[max(0, k - 2):k + 6]}\n"
+           f"  模擬 {b[max(0, k - 2):k + 6]}"))
+
+
+def emu_bus_trace(frames, cart=None, midi_in=None, doc=False):
     """エミュレータの試験 hostbus_trace を回し、筋書き bios の記録の道を返す（数秒）。bios は模擬より 1 フレーム
     長く記録する（FPGA のフレーム n はエミュレータのフレーム n−1）。cart があれば、bios でカートリッジを差す。
-    midi_in があれば、その byte を MIDI IN の線に置く。"""
+    midi_in があれば、その byte を MIDI IN の線に置く。doc なら DOC 子基板を挿す。"""
     out = os.path.join(SIM, "htrace")
     os.makedirs(out, exist_ok=True)
     env = dict(os.environ, FC85_HOSTBUS_TRACE=out, FC85_HOSTBUS_BIOS_FRAMES=str(frames + 1))
     env.pop("FC85_HOSTBUS_QUICK", None)
     env.pop("FC85_HOSTBUS_BIOS_CART", None)
     env.pop("FC85_HOSTBUS_BIOS_MIDI", None)
+    env.pop("FC85_HOSTBUS_BIOS_DOC", None)
+    if doc:
+        env["FC85_HOSTBUS_BIOS_DOC"] = "1"
     if cart:
         env["FC85_HOSTBUS_BIOS_CART"] = os.path.abspath(cart)
     if midi_in:
@@ -346,6 +371,12 @@ def main(argv=None):
                     help="2 台（fc85_twin）を 1 つの DDR3 の口と IP の模型で動かす（DR-255）")
     ap.add_argument("--midi", action="store_true",
                     help="試験のカートリッジ sim/miditest.s（ACIA の送受信）を差し、MIDI OUT を MIDI IN に戻す")
+    ap.add_argument("--doc", action="store_true",
+                    help="DOC 子基板を挿す（DR-264。--emu は本体 DAC の代わりに DOC の出力の列を比べる）")
+    ap.add_argument("--doclog", action="store_true",
+                    help="DOC のサイクルごとの SIG・CSTRB・CA を build/sim/src/doclog.txt に出す（1 台だけ。--emu は最初に違う所も出す）")
+    ap.add_argument("--doctest", action="store_true",
+                    help="試験のカートリッジ sim/doctest.s（DOC の port 2・レジスタ・割込み）を差す（--doc を含む）")
     ap.add_argument("--cart-b", help="--twin の 2 台目に差すイメージ（なければ --cart と同じ）")
     ap.add_argument("--pcie", action="store_true",
                     help="--twin の画面と音を PCI Express で PC の側の模型に送り、着いた画面の CRC を数え直す（DR-262）")
@@ -367,12 +398,15 @@ def main(argv=None):
         a.cart = build_test_cart("fabtest")
     if a.midi:
         a.cart = build_test_cart("miditest")
+    if a.doctest:
+        a.cart = build_test_cart("doctest")
+        a.doc = True
     midi = a.midi or a.twin             # ACIA の線の記録を取り、エミュレータに渡す
     try:
         lines = run_sim(a.frames, (["vlog"] if a.vlog else []) + (["btrace"] if a.btrace or a.bus else []) +
-                        (["midilog"] if midi else []) + (["dsplog"] if a.dsplog else []) +
+                        (["midilog"] if midi else []) + (["dsplog"] if a.dsplog else []) + (["doclog"] if a.doclog else []) +
                         (["pcmidi"] if a.pcmidi else []) + ([f"boot={a.boot}"] if a.boot is not None else []), a.cart, a.t20k, a.xm, a.twin, a.midi,
-                        a.cart_b, a.pcie)
+                        a.cart_b, a.pcie, a.doc)
     except build.BuildError as e:
         print(e, file=sys.stderr)
         return 1
@@ -408,7 +442,8 @@ def main(argv=None):
         def emulate(unit):
             _, _, m, cart = unit
             return emu_crcs(a.frames + 60, cart, midi_in[m][0] if midi else None,
-                            os.path.join(SIM, m + "_out.txt") if midi else None, os.path.join(SIM, m + "_dac.txt"))
+                            os.path.join(SIM, m + "_out.txt") if midi else None, os.path.join(SIM, m + "_dac.txt"),
+                            a.doc, os.path.join(SIM, "doclog_emu.txt") if a.doclog else None)
 
         with concurrent.futures.ThreadPoolExecutor() as pool:
             emus = list(pool.map(emulate, units))
@@ -419,11 +454,14 @@ def main(argv=None):
             bad = next((i for i, c in enumerate(hdl) if i >= len(emu) or emu[i] != c), None)
             print(f"{name + '：' if name else ''}エミュレータの CRC と一致したフレーム：{len(same)}/{len(hdl)}" +
                   (f"（最初に違うのは FPGA のフレーム {bad + 1}）" if bad is not None else ""))
-            compare_dac([ln for ln in lines if ln.startswith(tag)], os.path.join(SIM, m + "_dac.txt"), name)
+            compare_dac([ln for ln in lines if ln.startswith(tag)], os.path.join(SIM, m + "_dac.txt"), name,
+                        "DOC" if a.doc else "本体 DAC")
+            if a.doclog:
+                compare_doclog(os.path.join(SIM, "doclog_emu.txt"), os.path.join(SIM, "src", "doclog.txt"))
             if midi:
                 compare_midi(midi_in[m][1], os.path.join(SIM, m + "_out.txt"), name)
     if a.bus:
-        emu = emu_bus_trace(a.frames, a.cart, midi_in["midi"][0] if a.midi else None)
+        emu = emu_bus_trace(a.frames, a.cart, midi_in["midi"][0] if a.midi else None, a.doc)
         hdl = os.path.join(SIM, "src", "btrace.txt")
         compare_bus(emu, hdl)
         compare_fab(emu[:-len(".trace")] + ".fab", hdl)

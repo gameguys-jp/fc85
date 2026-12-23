@@ -72,7 +72,7 @@ module cpu_test #(
         .bct_clk8(), .bct_f1(), .bct_f0(), .bct_xwn(), .stg_q(16'hFFFF), .fab_rq0n(1'b1), .fab_rq9n(1'b1),
         .fab_opw(1'b1), .fab_pa(15'd0), .cra_fdoen(), .cra_rboen(), .crom_fq(),
         .cart_in(1'b0), .cart_xa(), .cart_xneed(), .cart_xq(16'hFFFF),
-        .dtackn(dtackn), .berrn(berrn), .vpan(vpan), .iackn(iackn), .haltedn(haltedn)
+        .dtackn(dtackn), .berrn(berrn), .vpan(vpan), .iackn(iackn), .haltedn(haltedn), .brgn(1'b1)
     );
 
     wire midi_stb, vblank;

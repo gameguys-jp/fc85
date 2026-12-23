@@ -14,7 +14,8 @@ module uart_rx #(parameter integer DIV = 234) (
     wire r = s[1];
 
     reg [3:0] n = 0;            // 0：待ち、1：開始、2〜9：データ、10：止め
-    reg [15:0] t = 0;
+    localparam integer TW = $clog2(DIV);
+    reg [TW-1:0] t = 0;
     reg [7:0] sh = 0;
     always @(posedge clk) begin
         valid <= 1'b0;
@@ -24,7 +25,7 @@ module uart_rx #(parameter integer DIV = 234) (
                 t <= DIV / 2;   // 開始のビットの真ん中
             end
         end else if (t != 0) begin
-            t <= t - 16'd1;
+            t <= t - 1'b1;
         end else begin
             t <= DIV - 1;
             if (n == 1) begin

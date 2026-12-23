@@ -44,6 +44,7 @@ BOOL UnitSound(int unit, ULONG from, ULONG n, SHORT *lr);
 BOOL UnitHold(ULONG units);                     // stop them (power-on reset). Their pictures stop
 BOOL UnitRelease(ULONG units);                  // start them, all at the same clock
 BOOL UnitLink(BOOL on);                         // MIDI OUT of each unit to MIDI IN of the other
+BOOL UnitDoc(ULONG units, BOOL on);             // DOC sub-board in or out. The units must be held
 BOOL UnitCart(int unit, const UCHAR *image, ULONG n);   // the unit must be held. n = 0: no cartridge
 BOOL UnitPads(int unit, UCHAR a, UCHAR b);      // 1 = pressed
 int UnitMidiIn(int unit, const UCHAR *b, int n);        // bytes taken (the FPGA queues 64)

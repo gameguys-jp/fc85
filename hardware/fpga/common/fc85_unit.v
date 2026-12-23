@@ -7,6 +7,8 @@
 // CART_EXT が 1 なら（XT のときだけ）カートリッジも外の記憶に置き（DR-263）、cart_in が 1 の間だけ差してある。hold が
 // 1 の間は 1 台を電源投入のリセットに止める。止めて 4,096 周期（85 µs）の後から、離すまで、キャッシュをない事に
 // するので、外の記憶の中身（カートリッジと RAM）は、止めている間に外から書き換えてよい。
+// DOC が 1 なら DOC 子基板（doc_fpga.v。FABRIC と AUDIO も 1 にする）を置き、doc_in が 1 の間だけ挿してある（DR-264）。
+// 波形 RAM は、XT なら外の記憶、ほかはブロック RAM。
 // 画面は video_out の書く側（px_*・pal_*。1 台の時計）を出し、音は止めない 48 MHz で 48 kHz の標本（a_*）にして出す。
 `default_nettype none
 
@@ -23,7 +25,8 @@ module fc85_unit #(
     parameter integer MAIN_BRAM = 0,
     parameter integer XT = 0,
     parameter integer ROM_EXT = 0,
-    parameter integer CART_EXT = 0
+    parameter integer CART_EXT = 0,
+    parameter integer DOC = 0
 ) (
     input  wire         sysf,           // 止めない 48 MHz
     input  wire         lock,           // その PLL が引き込んだ
@@ -70,13 +73,15 @@ module fc85_unit #(
     // 外からの指図（ほかの時計の register から。止まっている値として扱い、ここで 2 段に受ける）
     input  wire         hold,           // 1 台を止める
     input  wire         cart_in,        // カートリッジが差してある（CART_EXT。変えるのは hold の間）
+    input  wire         doc_in,         // DOC 子基板が挿してある（DOC。変えるのは hold の間）
     input  wire [7:0]   pad_a,          // パッド（押すと 1。io_stub.v）
     input  wire [7:0]   pad_b,
     // MIDI の線（ACIA。common/acia.v。1 台の時計で読み書きする。High が休み）
     input  wire         midi_rxd,
     output wire         midi_txd,
     output wire [63:0]  midi_cnt,       // 観察：{送った数、その和、受けた数、その和}（io_stub.v）
-    output wire [15:0]  dac_n,          // 観察：本体 DAC の値の列の、終わったブロックの数と検査値（dac_crc.v）
+    output wire [15:0]  dac_n,          // 観察：本体 DAC（DOC 子基板があれば DOC の出力）の値の列の、終わったブロックの
+                                        // 数と検査値（dac_crc.v）
     output wire [31:0]  dac_crc,
     // 観察（1 台の時計）
     output wire         frame_end,
@@ -111,12 +116,13 @@ module fc85_unit #(
     assign sys_o = sys;
 
     // 外からの指図を受ける。inv は、止めてから十分に後（1 台の回路が止まり、書込みの列も空）で立てる
-    reg [1:0] hold_s = 2'b00, cart_s = 2'b00, hold_f = 2'b00;
+    reg [1:0] hold_s = 2'b00, cart_s = 2'b00, doc_s = 2'b00, hold_f = 2'b00;
     reg [11:0] hold_n = 12'd0;
     reg inv = 1'b0;
     always @(posedge sys) begin
         hold_s <= {hold_s[0], hold};
         cart_s <= {cart_s[0], cart_in};
+        doc_s <= {doc_s[0], doc_in};
     end
     always @(posedge sysf) begin
         hold_f <= {hold_f[0], hold};
@@ -125,6 +131,7 @@ module fc85_unit #(
         inv <= &hold_n;
     end
     wire cart_on = CART_EXT != 0 ? cart_s[1] : CART_AW != 0;
+    wire doc_on = DOC != 0 && doc_s[1];
 
     // リセット：PLL が引き込み、SDRAM の初期化が済んでから 68000 を放す
     reg [3:0] mrst_cnt = 4'd15;
@@ -166,17 +173,24 @@ module fc85_unit #(
     wire [18:0] cart_xa;
     wire cart_xneed;
     wire [15:0] cart_xq;
+    // DOC の波形 RAM（doc_fpga.v）
+    wire dw_v, dw_need, dn_v, dp_rd, dp_need, dp_we;
+    wire [4:0] dw_osc;
+    wire [15:0] dw_adr, dn_adr, dp_adr;
+    wire [7:0] dp_wd, dw_q;
     generate
         if (XT != 0) begin : g_xmem
             // Main RAM と Staging RAM は外の記憶（xmem.v のキャッシュの向こう）。68000 の側の頼みは Main RAM だけ
             // （Staging RAM は FABRIC の staging_fpga.v から。VRAM はブロック RAM なので、mem_arb の s_* は 68000 の
             // c_* と同じ。外れの判定の道を短くするため、c_* から直に取る）
-            xmem #(.CART(CART_EXT)) xm (
+            xmem #(.CART(CART_EXT), .DOC(DOC)) xm (
                 .clk(sysf), .uclk(sys), .go(go), .inv(inv),
                 .m_req(c_req), .m_we(c_we), .m_addr(c_addr[15:0]), .m_wdata(c_wdata), .m_wmask(c_wmask),
                 .m_ack(s_ack), .m_rdata(s_rdata),
                 .s_adr(stg_xa), .s_need(stg_xneed), .s_weu(stg_xweu), .s_wel(stg_xwel), .s_wd(stg_xwd),
                 .s_q(stg_xq), .c_adr(cart_xa), .c_need(cart_xneed), .c_q(cart_xq),
+                .dw_v(dw_v), .dw_need(dw_need), .dw_osc(dw_osc), .dw_adr(dw_adr), .dn_v(dn_v), .dn_adr(dn_adr),
+                .dp_rd(dp_rd), .dp_need(dp_need), .dp_we(dp_we), .dp_adr(dp_adr), .dp_wd(dp_wd), .d_q(dw_q),
                 .xm_cv(xm_cv), .xm_cr(xm_cr), .xm_cw(xm_cw), .xm_ca(xm_ca), .xm_cd(xm_cd), .xm_cm(xm_cm),
                 .xm_rv(xm_rv), .xm_rr(xm_rr), .xm_rd(xm_rd), .n_fill(xm_fills), .n_stop(xm_stops),
                 .dbg(xm_dbg)
@@ -228,6 +242,19 @@ module fc85_unit #(
             assign xm_fills = 32'd0;
             assign xm_stops = 32'd0;
             assign xm_dbg = 96'd0;
+            if (DOC != 0) begin : g_wram
+                reg [7:0] wram [0:65535] /* synthesis syn_ramstyle = "block_ram" */;
+                reg [7:0] wq = 8'd0;
+                integer wi;
+                initial for (wi = 0; wi < 65536; wi = wi + 1) wram[wi] = 8'd0;
+                always @(posedge sys) begin
+                    if (dp_we) wram[dp_adr] <= dp_wd;
+                    wq <= wram[dw_v ? dw_adr : dp_adr];
+                end
+                assign dw_q = wq;
+            end else begin : g_nowram
+                assign dw_q = 8'd0;
+            end
         end
     endgenerate
 
@@ -268,12 +295,13 @@ module fc85_unit #(
     wire bct_clk8, bct_f1, bct_f0, bct_xwn, stg_rd, cra_fdoen, cra_rboen, fab_rq0n, fab_rq9n, fab_opw;
     wire [15:0] stg_q, fab_pa;
     wire [7:0] crom_fq;
+    wire doc_brgn;
     fc85_host #(.ROM_AW(ROM_AW), .CART_AW(CART_AW), .CART_HEX(CART_HEX), .STG_EXT(FABRIC != 0), .ROM_EXT(ROM_EXT),
               .CART_EXT(CART_EXT)) host (
         .clk(sys), .por(por), .en16(en16), .hsync(hsync_la),
         .a(a), .asn(asn), .udsn(udsn), .ldsn(ldsn), .rw(rw), .dout(dout), .fc(fc), .win_n(win_n), .prgsn(prgsn),
         .cpu_rise(cpu_rise), .q0(q0), .t0(t0), .run(run), .resn(resn), .prstn(prstn), .io_rdata(io_rdata),
-        .iodtkn(iodtkn),
+        .iodtkn(iodtkn), .brgn(doc_brgn),
         .iovpan(iovpan), .irqn(irqn),
         .mem_req(c_req), .mem_ref_ok(s_ref_ok), .mem_ok2(c_ok2), .mem_we(c_we), .mem_addr(c_addr),
         .mem_wdata(c_wdata), .mem_wmask(c_wmask), .mem_busy(c_busy), .mem_ack(c_ack), .mem_rdata(s_rdata),
@@ -292,7 +320,7 @@ module fc85_unit #(
     wire midi_stb;
     wire [7:0] midi_byte;
     io_stub #(.STUB_VIDEO(0), .STUB_DSP(DSP == 0), .STUB_FABRIC(FABRIC == 0), .STUB_ADPCM(AUDIO == 0),
-              .STUB_TEMPORAL(TEMPORAL == 0), .ACIA(1)) io (
+              .STUB_TEMPORAL(TEMPORAL == 0), .STUB_DOC(DOC == 0), .ACIA(1)) io (
         .clk(sys), .prstn(prstn), .por(por), .t0(t0), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn), .udsn(udsn),
         .ldsn(ldsn), .rw(rw), .din(dout), .win_n(win_n), .rdata(stub_rdata), .iodtkn(stub_dtkn), .iovpan(iovpan),
         .irqn(stub_irqn), .hsync(), .vblank(), .line(), .midi_stb(midi_stb), .midi_byte(midi_byte),
@@ -384,6 +412,18 @@ module fc85_unit #(
         end
     endgenerate
 
+    // DOC の窓（$210000〜$2101FF）：上位の byte だけのアクセスに、子基板があるときだけ答える（ほかはバスエラー。
+    // console.rs の doc）。HACK が取り込むのは S4 の立上り（AS が下がった後の最初の CPU の立上り）から。書込みの UDS・LDS は
+    // その縁で出るので、次の周期から見る
+    reg doc_seen = 1'b0;
+    always @(posedge sys) if (asn) doc_seen <= 1'b0; else if (cpu_rise) doc_seen <= 1'b1;
+    wire dcsn = !(doc_on && !win_n[1] && a[15:9] == 7'd0 && !asn && ldsn && (!udsn || (!rw && !doc_seen)) &&
+                  (doc_seen || cpu_rise));
+    wire [7:0] doc_rdata;
+    wire doc_irq, doc_beat;
+    wire [15:0] doc_chk;
+    wire signed [18:0] doc_l, doc_r;
+
     wire [15:0] fab_rdata;
     wire fab_dtkn, fab_irqn3;
     generate
@@ -398,11 +438,13 @@ module fc85_unit #(
             // port 1：ACRTC のブリッジ（acrtc_bridge.v）と B 基板の P1A（PAL。tests/fabric_hdl/fabric_pal.v）。
             // ブリッジのラッチは RHN の間、A の FD に出す（DR-248）
             wire p1_rhn, p1_dts, p1_dnf, p1_dackn, p1_rn, p1_mn, rdy1, abqn, wphn, opldn, opvd, nxlg, nxp0, ph1, ph0;
+            wire p1_l2n, nxw, oe2n, p2_rn, syn1, syn2n, h_bwn, h_bcn;
+            wire [7:0] p2_q;
             wire [15:0] p1_q;
             pal_p1a p1a (
                 .clk(sys), .ce(en16), .WPHN(wphn), .OPLDN(opldn), .OPVD(opvd), .NXLG(nxlg), .NXP0(nxp0),
                 .DTS(p1_dts), .DNF(p1_dnf), .ABQN(abqn), .DACKN(p1_dackn), .PNDN(), .DNMN(), .P1RN(p1_rn),
-                .P1MN(p1_mn), .L2N()
+                .P1MN(p1_mn), .L2N(p1_l2n)
             );
             acrtc_bridge bridge (
                 .clk(sys), .t0(t0), .en16(en16), .even(cpu_rise), .q2e(en16 & ~ph1 & ph0), .clk8(bct_clk8),
@@ -421,9 +463,10 @@ module fc85_unit #(
                 .cpu_rd(stg_rd), .x_adr(stg_xa), .x_need(stg_xneed), .x_weu(stg_xweu), .x_wel(stg_xwel),
                 .x_wd(stg_xwd), .x_q(stg_xq)
             );
-            // B 基板の側で FD に出すポート：port 4 の U51–U52（OE4N）、port 7 の Temporal RAM（T7RN。上位は 0）。
-            // A 基板のポート（0、9）は U45–U47 を通す
-            wire [15:0] b_fd = !fab_oe4n ? p4_q : (TEMPORAL != 0 && !fab_t7rn) ? {8'h00, tmp_fq} : 16'd0;
+            // B 基板の側で FD に出すポート：port 4 の U51–U52（OE4N）、port 7 の Temporal RAM（T7RN。上位は 0）、DOC
+            // 子基板の port 2 の U58（OE2N。上位は 0）。A 基板のポート（0、9）は U45–U47 を通す
+            wire [15:0] b_fd = !fab_oe4n ? p4_q : (TEMPORAL != 0 && !fab_t7rn) ? {8'h00, tmp_fq}
+                               : (DOC != 0 && !oe2n) ? {8'h00, p2_q} : 16'd0;
             wire [15:0] fd_in = {!abhn ? a_rd[15:8] : b_fd[15:8],
                                  !abln ? a_rd[7:0] : !absn ? a_rd[15:8] : b_fd[7:0]};
             // トリガ：1 VBlank、2 HBlank（vtrig。q1 の縁で取る）、3 音声クロック、5 ADPCM の V̄C̄K̄
@@ -431,21 +474,37 @@ module fc85_unit #(
                 .clk(sys), .en16(en16), .en16p(en16p), .resn(resn), .cpu_a(a[11:1]), .cpu_rw(rw),
                 .cpu_fcsn(win_n[5]), .cpu_udsn(udsn), .cpu_ldsn(ldsn), .cpu_d(dout), .cpu_q(fab_rdata),
                 .cpu_rden(), .dtackn(fab_dtkn), .irq3n(fab_irqn3),
-                .fd_in(fd_in), .fd_out(fd_out), .fd_wen(fd_wen), .fd(fab_fd), .pa(pa), .docpresn(1'b1), .doc(),
-                .presn(8'hFF), .rdy1(rdy1), .rdy2(AUDIO != 0 ? adp_ir2 : 1'b1), .ir3(p3_ir), .or4(p4_or),
+                .fd_in(fd_in), .fd_out(fd_out), .fd_wen(fd_wen), .fd(fab_fd), .pa(pa), .docpresn(!doc_on), .doc(),
+                .presn(8'hFF), .rdy1(rdy1), .rdy2(AUDIO != 0 ? adp_ir2 || doc_on : 1'b1), .ir3(p3_ir), .or4(p4_or),
                 .ir5(AUDIO != 0 ? adp_ir5 : 1'b1), .or10(1'b0), .xrdy(1'b0),
                 .trig({AUDIO != 0 && adp_vck, 1'b0, audio_level, 1'b0, 1'b0}), .vtrig({hblank, vblank}),
-                .p1rn(p1_rn), .p2rn(1'b1),
+                .p1rn(p1_rn), .p2rn(p2_rn),
                 .p1mn(p1_mn), .abqn(abqn), .id(), .waudn(), .rstn(), .port_rst(fab_prst), .slot_end(fab_slot_end),
                 .sclk(), .lclk(), .wphn(wphn), .ph1(ph1), .ph0(ph0), .opldn(opldn), .opvd(opvd), .nxlg(nxlg),
-                .nxp0(nxp0), .nxw(), .opp(),
+                .nxp0(nxp0), .nxw(nxw), .opp(),
                 .rq0n(fab_rq0n), .rq9n(fab_rq9n), .abhn(abhn), .abln(abln), .absn(absn), .t67n(), .xsn(),
                 .opw(fab_opw),
                 .sid(fab_sid), .si3(fab_si3), .si5(fab_si5), .so4(fab_so4), .oe4n(fab_oe4n), .t6wn(fab_t6wn),
                 .t7rn(fab_t7rn),
-                .oe2n(), .syn1(1'b0), .syn2n(1'b1), .dcsn(1'b1), .bwn(), .bcn(), .b374oen(), .brgn(),
-                .opword(opword)
+                .oe2n(oe2n), .syn1(syn1), .syn2n(syn2n), .dcsn(dcsn), .bwn(h_bwn), .bcn(h_bcn), .b374oen(),
+                .brgn(doc_brgn), .opword(opword)
             );
+            if (DOC != 0) begin : g_doc
+                doc_fpga doc (
+                    .clk(sys), .t0(t0), .run(run), .por(por), .prstn(prstn), .en16(en16), .on(doc_on),
+                    .q2e(en16 & ~ph1 & ph0), .wphn(wphn), .l2n(p1_l2n), .opldn(opldn), .nxw(nxw), .abqn(abqn),
+                    .pa(pa), .fd(fab_fd[7:0]), .p2rn(p2_rn), .u58(p2_q), .syn1(syn1), .syn2n(syn2n), .bwn(h_bwn),
+                    .bcn(h_bcn), .rw(rw), .a(a[8:1]), .d(dout[15:8]), .rdata(doc_rdata), .irq(doc_irq),
+                    .w_v(dw_v), .w_need(dw_need), .w_osc(dw_osc), .w_adr(dw_adr), .n_v(dn_v), .n_adr(dn_adr),
+                    .p_rd(dp_rd), .p_need(dp_need), .p_we(dp_we), .p_adr(dp_adr), .p_wd(dp_wd), .q(dw_q),
+                    .sum_l(doc_l), .sum_r(doc_r), .chk_beat(doc_beat), .chk_q(doc_chk)
+                );
+            end else begin : g_nodoc
+                assign p2_rn = 1'b1;
+                assign p2_q = 8'd0;
+                assign syn1 = 1'b0;
+                assign syn2n = 1'b1;
+            end
         end else begin : g_nofab
             assign br_block = 1'b0;
             assign br_dack = 1'b0;
@@ -474,6 +533,21 @@ module fc85_unit #(
             assign fab_rdata = 16'd0;
             assign fab_dtkn = 1'b1;
             assign fab_irqn3 = 1'b1;
+            assign doc_brgn = 1'b1;
+        end
+        if (FABRIC == 0 || DOC == 0) begin : g_nodocsig
+            assign doc_rdata = 8'hFF;
+            assign doc_irq = 1'b0;
+            assign doc_beat = 1'b0;
+            assign doc_chk = 16'd0;
+            assign doc_l = 19'sd0;
+            assign doc_r = 19'sd0;
+            assign {dw_v, dw_need, dn_v, dp_rd, dp_need, dp_we} = 6'd0;
+            assign dw_osc = 5'd0;
+            assign dw_adr = 16'd0;
+            assign dn_adr = 16'd0;
+            assign dp_adr = 16'd0;
+            assign dp_wd = 8'd0;
         end
     endgenerate
 
@@ -485,7 +559,7 @@ module fc85_unit #(
         if (AUDIO != 0) begin : g_audio
             adpcm_dac adp (
                 .clk(sys), .t0(t0), .run(run), .prstn(prstn), .cpu_rise(cpu_rise), .q0(q0), .a(a), .asn(asn),
-                .udsn(udsn), .ldsn(ldsn), .rw(rw), .din(dout), .sel(~win_n[3]), .rdata(adp_rdata),
+                .udsn(udsn), .ldsn(ldsn), .rw(rw), .din(dout), .sel(~win_n[3]), .doc(doc_on), .rdata(adp_rdata),
                 .dtackn(adp_dtkn), .irq(adp_irq), .si2(fab_slot_end & fab_sid), .si5(fab_slot_end & fab_si5),
                 .fd(fab_fd), .mr2(fab_prst[2]), .mr5(fab_prst[5]), .ir2(adp_ir2), .ir5(adp_ir5), .beat(beat),
                 .vck(), .vck_trig(adp_vck), .adpcm_signal(adpcm_signal), .dac_latch(dac_latch),
@@ -530,14 +604,18 @@ module fc85_unit #(
         else if (FABRIC != 0 && !win_n[5]) io_rdata = fab_rdata;
         else if (AUDIO != 0 && !win_n[3]) io_rdata = adp_rdata;
         else if (TEMPORAL != 0 && !win_n[4]) io_rdata = tmp_rdata;
+        else if (DOC != 0 && !win_n[1]) io_rdata = {doc_rdata, 8'hFF};
     end
     assign iodtkn = stub_dtkn & ac_dtkn & vo_dtkn & dsp_dtkn & fab_dtkn & adp_dtkn & tmp_dtkn;
-    assign irqn = {stub_irqn[7], stub_irqn[6] & vo_irqn6, stub_irqn[5:4], stub_irqn[3] & fab_irqn3 & !adp_irq,
+    assign irqn = {stub_irqn[7], stub_irqn[6] & vo_irqn6, stub_irqn[5], stub_irqn[4] & !(doc_irq && doc_on),
+                   stub_irqn[3] & fab_irqn3 & !adp_irq,
                    stub_irqn[2] & dsp_irqn2, stub_irqn[1]};
 
     // ---------------------------------------------------------------- 音
-    // 48 kHz（48 MHz の 1,000 周期ごと）に、エミュレータの console.rs の mix と同じ式で混ぜる（DOC 子基板はないので
-    // 本体 DAC。上位の byte が L、下位が R で、各 (u8−128)≪7。ADPCM は DAC の符号（signal≫2）≪3 の半分を両方に）。
+    // 48 kHz（48 MHz の 1,000 周期ごと）に、エミュレータの console.rs の mix と同じ式で混ぜる（DOC 子基板がなければ
+    // 本体 DAC。上位の byte が L、下位が R で、各 (u8−128)≪7。あれば DOC のチャネルの S/H の、偶数（L）と奇数（R）の和を
+    // 1,000 周期で平均して 4 で割る。ADPCM は DAC の符号（signal≫2）≪3 の半分を両方に）。平均は 1,000 周期の和の
+    // 1049÷2^22（≒1÷3,998）倍。
     // 標本は止めない時計（sysf）で取る：1 台の時計を止めている間は、止まった値を取る（DR-253）。1 台の時計の
     // register は、DCE の分だけ遅れた縁で変わるので、間の立下りで受けてから使う（値は同じで、保持の余裕が半周期。
     // DR-258）
@@ -551,19 +629,69 @@ module fc85_unit #(
     wire signed [15:0] a_adp = {{4{adp_h[11]}}, adp_h[11:2], 2'b00};   // (signal≫2)≪3 の半分
     wire signed [15:0] a_dl = $signed({1'b0, dac_h[15:8], 7'd0}) - 16'sd16384;
     wire signed [15:0] a_dr = $signed({1'b0, dac_h[7:0], 7'd0}) - 16'sd16384;
+    // DOC の平均（標本の周期の終わりに和を取り、次の標本の周期の頭で掛けておく：1 標本遅れる）
+    wire signed [17:0] a_wl, a_wr;
+    generate
+        if (DOC != 0) begin : g_mix
+            reg signed [18:0] dl_h = 19'sd0, dr_h = 19'sd0;
+            reg signed [28:0] al = 29'sd0, ar = 29'sd0, tl = 29'sd0, tr = 29'sd0;
+            reg signed [39:0] ml1 = 40'sd0, ml2 = 40'sd0, mr1 = 40'sd0, mr2 = 40'sd0, ml = 40'sd0, mr = 40'sd0;
+            always @(negedge sysf) begin
+                dl_h <= doc_l;
+                dr_h <= doc_r;
+            end
+            always @(posedge sysf) begin
+                al <= (a_cnt == 10'd0 ? 29'sd0 : al) + dl_h;
+                ar <= (a_cnt == 10'd0 ? 29'sd0 : ar) + dr_h;
+                if (a_cnt == 10'd0) begin
+                    tl <= al;
+                    tr <= ar;
+                end
+                ml1 <= (tl <<< 10) + tl;            // 1025
+                ml2 <= (tl <<< 4) + (tl <<< 3);     // 24
+                ml <= ml1 + ml2;
+                mr1 <= (tr <<< 10) + tr;
+                mr2 <= (tr <<< 4) + (tr <<< 3);
+                mr <= mr1 + mr2;
+            end
+            assign a_wl = ml[39:22];
+            assign a_wr = mr[39:22];
+        end else begin : g_nomix
+            assign a_wl = 18'sd0;
+            assign a_wr = 18'sd0;
+        end
+    endgenerate
+    function signed [15:0] sat(input signed [17:0] v);
+        sat = v > 18'sd32767 ? 16'sd32767 : v < -18'sd32768 ? -16'sd32768 : v[15:0];
+    endfunction
+    reg doc_f = 1'b0;
     always @(posedge sysf) begin
+        doc_f <= doc_on;
         if (a_cnt == 10'd999) begin
             a_cnt <= 0;
             a_tog <= ~a_tog;
-            a_l <= a_dl + a_adp;
-            a_r <= a_dr + a_adp;
+            a_l <= sat((doc_f ? a_wl : {{2{a_dl[15]}}, a_dl}) + a_adp);
+            a_r <= sat((doc_f ? a_wr : {{2{a_dr[15]}}, a_dr}) + a_adp);
         end else begin
             a_cnt <= a_cnt + 10'd1;
         end
     end
 
     // ---------------------------------------------------------------- 観察
-    dac_crc dcrc (.clk(sys), .rst(!run), .beat(dac_beat), .q(dac_latch), .count(dac_n), .crc(dac_crc));
+    wire [15:0] main_n, docc_n;
+    wire [31:0] main_crc, docc_crc;
+    dac_crc dcrc (.clk(sys), .rst(!run), .beat(dac_beat), .q(dac_latch), .count(main_n), .crc(main_crc));
+    generate
+        if (DOC != 0) begin : g_docc
+            dac_crc #(.BLOCK(15)) ocrc (.clk(sys), .rst(!run), .beat(doc_beat), .q(doc_chk), .count(docc_n),
+                                        .crc(docc_crc));
+        end else begin : g_nodocc
+            assign docc_n = 16'd0;
+            assign docc_crc = 32'd0;
+        end
+    endgenerate
+    assign dac_n = doc_on ? docc_n : main_n;
+    assign dac_crc = doc_on ? docc_crc : main_crc;
     reg asn_d = 1'b1, berrn_d = 1'b1;
     always @(posedge sys) begin
         asn_d <= asn; berrn_d <= berrn;

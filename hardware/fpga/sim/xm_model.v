@@ -22,9 +22,9 @@ module xm_model #(
     input  wire         rr,
     output wire [255:0] rd
 );
-    reg [15:0] mem [0:131071];
+    reg [15:0] mem [0:262143];
     integer i;
-    initial for (i = 0; i < 131072; i = i + 1) mem[i] = 16'd0;
+    initial for (i = 0; i < 262144; i = i + 1) mem[i] = 16'd0;
     reg [31:0] lfsr = 32'h1985_0601;
     reg [31:0] now = 0;
     reg [255:0] qd [0:7];
@@ -35,15 +35,15 @@ module xm_model #(
     assign rd = qd[qr[2:0]];
     reg [255:0] line;
     integer k;
-    always @* for (k = 0; k < 16; k = k + 1) line[16 * k +: 16] = mem[{ca[16:4], k[3:0]}];
+    always @* for (k = 0; k < 16; k = k + 1) line[16 * k +: 16] = mem[{ca[17:4], k[3:0]}];
     always @(posedge clk) begin
         now <= now + 32'd1;
         lfsr <= {lfsr[30:0], lfsr[31] ^ lfsr[21] ^ lfsr[1] ^ lfsr[0]};
         if (now == OKD) ok <= 1'b1;
         if (cv && cr) begin
             if (cw) begin
-                if (cm[1]) mem[ca[16:0]][15:8] <= cd[15:8];
-                if (cm[0]) mem[ca[16:0]][7:0] <= cd[7:0];
+                if (cm[1]) mem[ca[17:0]][15:8] <= cd[15:8];
+                if (cm[0]) mem[ca[17:0]][7:0] <= cd[7:0];
             end else begin
                 qd[qw[2:0]] <= line;
                 qt[qw[2:0]] <= now + LMIN + (lfsr[15:8] % (LMAX - LMIN + 1));

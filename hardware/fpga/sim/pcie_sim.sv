@@ -188,7 +188,7 @@ module pcie_sim;
     wire [7:0] rx_valid, tx_valid;
     wire [5:0] rx_bardec;
     reg linkup = 1'b0;
-    wire [1:0] hold, cart, rxd;
+    wire [1:0] hold, cart, doc, rxd;
     wire [31:0] pad;
     wire link, xok, hwe, hfull, hrv, hrr;
     wire [273:0] hwd;
@@ -197,7 +197,7 @@ module pcie_sim;
         .tap_clk(uc), .tap_px_we(px_we), .tap_px_x(px_x), .tap_px_y(px_y), .tap_px_idx(px_idx), .tap_pal_we(pal_we),
         .tap_pal_idx(pal_idx), .tap_pal_rgb(pal_rgb), .tap_fe(fe), .tap_snap(snap),
         .sysf(clk48), .tap_a_tog(tog), .tap_a_l(a_l), .tap_a_r(a_r),
-        .ctl_hold(hold), .ctl_cart(cart), .ctl_pad(pad), .ctl_link(link), .ctl_rxd(rxd), .ctl_txd({rxd[0], rxd[1]}),
+        .ctl_hold(hold), .ctl_cart(cart), .ctl_doc(doc), .ctl_pad(pad), .ctl_link(link), .ctl_rxd(rxd), .ctl_txd({rxd[0], rxd[1]}),
         .ddr_ok(xok), .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd),
         .clk(clk), .rx_sop(rx_sop), .rx_data(rx_data), .rx_valid(rx_valid), .rx_bardec(rx_bardec), .rx_err(8'd0),
         .rx_masknp(masknp), .tx_sop(tx_sop), .tx_eop(tx_eop), .tx_data(tx_data), .tx_valid(tx_valid), .tx_wait(tx_wait),
@@ -395,13 +395,13 @@ module pcie_sim;
             do host.rd32(20'h54, v); while (!v[2]);
             mrun = 1'b1;
             // 台とパッド
-            for (i = 0; i < 32; i = i + 1) begin
+            for (i = 0; i < 128; i = i + 1) begin
                 host.wr32(20'h40, i, 1'b0);
                 j = $urandom;
                 host.wr32(20'h44, j, 1'b0);
                 expect32(20'h40, i);
                 expect32(20'h44, j);
-                if ({link, cart, hold} != i[4:0] || pad != j) bad("台とパッドの線");
+                if ({doc, link, cart, hold} != i[6:0] || pad != j) bad("台とパッドの線");
             end
             host.wr32(20'h40, 32'h10, 1'b0);
             // 台が使っている間に、カートリッジの置き場に書いて読む
@@ -496,7 +496,7 @@ module pcie_sim;
         repeat (10) @(posedge clk);
         // ---- register と、いろいろな読出し
         expect32(20'h00, 32'h46433835);
-        expect32(20'h04, 32'h00020002);
+        expect32(20'h04, 32'h00020003);
         expect32(20'h0C, 32'h00000030);
         host.wr32(20'h18, 32'h01234567, 1'b0);
         expect32(20'h18, 32'h01234567);

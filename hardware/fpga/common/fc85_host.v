@@ -15,7 +15,7 @@
 // - Boot ROM は 2^ROM_AW 語だけをブロック RAM に置き、その先は消した EPROM と同じ FFFF を読む。
 // - カートリッジ：CART_AW が 0 なら差していない（CARTPN＝1）。1 以上なら差してあり（CARTPN＝0）、2^CART_AW 語を
 //   ブロック RAM に置き、その先の窓は FFFF を読む（エミュレータの console.rs と同じ）。書込みは捨てる。
-// - ACRTC・DOC のブリッジの時間切れの線（BRGN）は 1。
+// - ACRTC のブリッジの時間切れの線（BRGN）は 1。DOC のもの（brgn）は fabric_fpga.v から（DR-264）。
 // - STG_EXT が 1 なら、Staging RAM は外（staging_fpga.v。Data Fabric の port 0 と分ける）に置き、読出しは stg_q
 //   （CPU の読出しのラッチ）を取る。SDRAM は使わない。文字 ROM の調停（CRA）には Data Fabric の RQ0N・RQ9N・OPW を
 //   入れ、FD のラッチの /OE（FDOEN）を出す。port 9 には、MS の間 Fabric の PA で読んだ文字 ROM の値（crom_fq）と、
@@ -60,6 +60,7 @@ module fc85_host #(
     output wire        prstn,      // RESET 命令（周辺へ）
     input  wire [15:0] io_rdata,
     input  wire        iodtkn,
+    input  wire        brgn,       // DOC のブリッジが受けて待っている（時間切れを DTACK にする。DR-079）
     input  wire        iovpan,
     input  wire [7:1]  irqn,
     // SDRAM の口（sdram.v）
@@ -209,7 +210,7 @@ module fc85_host #(
     wire c63n = ~(tmo[5:0] == 6'd63);
     wire f1, f0, asqn, bct_dtkn, xwn;
     hb_bct u6 (
-        .clk(clk), .ce(cpu_rise), .ASN(asn), .RW(rw), .W1N(w1n), .STGN(stgn), .C63N(c63n), .BRGN(1'b1),
+        .clk(clk), .ce(cpu_rise), .ASN(asn), .RW(rw), .W1N(w1n), .STGN(stgn), .C63N(c63n), .BRGN(brgn),
         .RESN(resn), .F1(f1), .F0(f0), .ASQN(asqn), .DTKN(bct_dtkn), .BERRN(berrn), .XWN(xwn));
     // 文字 ROM の調停（STG_EXT＝0 なら Fabric の port 0・9 は動かない）
     wire cra_ms, cra_k1n, cra_k0, cra_aq, cra_cle, cra_dtkn;

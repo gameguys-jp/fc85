@@ -694,9 +694,14 @@ fn scenarios(quick: bool) -> Vec<Scenario> {
     // Boot ROM で起動する（はじめは表示が止まっていて見張りだけ、BIOS が ACRTC を動かすと HSYNC）。
     // FPGA の模擬と突き合わせるときは、長さを FC85_HOSTBUS_BIOS_FRAMES で変え、FC85_HOSTBUS_BIOS_CART で
     // カートリッジ（絶対の道）を差す（hardware/fpga/sim.py）。FC85_HOSTBUS_BIOS_MIDI のファイルの行「68000 の
-    // クロック byte（16 進）」は、始めに MIDI IN の線に置く（sim.py --midi）
+    // クロック byte（16 進）」は、始めに MIDI IN の線に置く（sim.py --midi）。FC85_HOSTBUS_BIOS_DOC があれば DOC
+    // 子基板を挿す（sim.py --doc。DR-264）。FPGA に入れていないレジスタの崩れは止める
     let bios_cart = std::env::var("FC85_HOSTBUS_BIOS_CART").ok();
     if let Some(mut c) = boot(bios_cart.as_deref()) {
+        c.sys.ports.doc = std::env::var_os("FC85_HOSTBUS_BIOS_DOC").is_some();
+        if c.sys.ports.doc {
+            c.sys.ports.doc_board.doc.set_decay(false);
+        }
         if let Ok(p) = std::env::var("FC85_HOSTBUS_BIOS_MIDI") {
             let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}：{e}"));
             for line in text.lines() {

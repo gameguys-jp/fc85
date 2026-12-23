@@ -2,7 +2,8 @@
 // 1 台の Main RAM と Staging RAM を外の記憶（138K の DDR3）に置く（DR-253、DR-254）。記憶ごとのキャッシュ
 // （xcache.v。Main RAM は 16 KiB、Staging RAM は 8 KiB）、記憶ごとの書込みの列、外れた行を外から読んで入れる
 // 手順を持ち、1 台の時計を進めてよいか（go。fc85_core.v の DCE の CE）を出す。CART が 1 なら、カートリッジの ROM
-// （読むだけ。1 MB まで）も外の記憶に置き、8 KiB のキャッシュを足す（DR-263）。
+// （読むだけ。1 MB まで）も外の記憶に置き、8 KiB のキャッシュを足す（DR-263）。DOC が 1 なら、DOC 子基板の波形 RAM も
+// 外の記憶に置く（xwave.v。DR-264）。
 // - go が 0 になるのは：読む値を使う縁で行がない（外れ）、書込みの列が満ちているのに書く、行を入れている間。
 //   止めている間、1 台の側の入力は変わらない。機械の中から見た時刻と順序は、ブロック RAM のときと同じ。
 // - 書込みは列に入れて外に流す（1 台は止めない）。外れた行を読むのは列を流し終えてから（外の記憶は頼みを
@@ -11,13 +12,15 @@
 // 外の記憶の口（xm_*。止めない 48 MHz の側）：
 //   頼み：xm_cv が 1 で xm_cr が 1 の縁で 1 つ渡る。xm_cw が 1 なら書込み（語の番地 xm_ca、値 xm_cd、byte の
 //   許可 xm_cm＝{上位, 下位}）、0 なら行の読出し（xm_ca の下位 4 bit は 0）。xm_ca は 20 bit の語の番地で、
-//   Main RAM は 00000 から（16 bit）、Staging RAM は 10000 から（15 bit）、カートリッジは 80000 から（19 bit）。
+//   Main RAM は 00000 から（16 bit）、Staging RAM は 10000 から（15 bit）、DOC の波形 RAM は 20000 から（15 bit）、
+//   カートリッジは 80000 から（19 bit）。口は Main RAM・Staging RAM・カートリッジの手順が先で、波形 RAM は空いた周期に使う。
 //   読んだ行：xm_rv が 1 で xm_rr が 1 の縁で 1 つ受ける。語 k は xm_rd[16k+15:16k]。頼みの順に返す。
 `default_nettype none
 
 module xmem #(
     parameter integer PF = 1,           // 先読み
-    parameter integer CART = 0          // カートリッジも外の記憶に置く
+    parameter integer CART = 0,         // カートリッジも外の記憶に置く
+    parameter integer DOC = 0           // DOC の波形 RAM も外の記憶に置く
 ) (
     input  wire         clk,            // 止めない 48 MHz
     input  wire         uclk,           // 1 台の時計（clk を go で止めたもの）
@@ -42,6 +45,19 @@ module xmem #(
     input  wire [18:0]  c_adr,
     input  wire         c_need,
     output wire [15:0]  c_q,
+    // DOC の波形 RAM（DOC。xwave.v）
+    input  wire         dw_v,
+    input  wire         dw_need,
+    input  wire [4:0]   dw_osc,
+    input  wire [15:0]  dw_adr,
+    input  wire         dn_v,
+    input  wire [15:0]  dn_adr,
+    input  wire         dp_rd,
+    input  wire         dp_need,
+    input  wire         dp_we,
+    input  wire [15:0]  dp_adr,
+    input  wire [7:0]   dp_wd,
+    output wire [7:0]   d_q,
     // 外の記憶
     output reg          xm_cv,
     input  wire         xm_cr,
@@ -141,7 +157,47 @@ module xmem #(
 
     // ------------------------------------------------------------ 1 台の時計
     wire stop_w = (m_wr && m_full) || (s_wr && s_full);
-    assign go = !(m_miss || s_miss || c_miss || stop_w || st != E_IDLE);
+    wire d_stop;
+    assign go = !(m_miss || s_miss || c_miss || stop_w || d_stop || st != E_IDLE);
+
+    // ------------------------------------------------------------ DOC の波形 RAM
+    // 読みの頼みを出した順に、どちらの頼みか（1 が波形 RAM）を列に入れ、返った行の行き先を決める
+    wire d_cv, d_cw, d_cr, d_rr;
+    wire [19:0] d_ca;
+    wire [15:0] d_cd;
+    wire [1:0] d_cm;
+    wire d_head;
+    generate
+        if (DOC != 0) begin : g_doc
+            reg [3:0] oq = 4'd0;
+            reg [1:0] ow = 2'd0, ord = 2'd0;
+            assign d_head = oq[ord];
+            always @(posedge clk) begin
+                if (xm_cv && xm_cr && !xm_cw) begin
+                    oq[ow] <= d_cr;
+                    ow <= ow + 2'd1;
+                end
+                if (xm_rv && xm_rr) ord <= ord + 2'd1;
+            end
+            xwave dw (
+                .clk(clk), .uclk(uclk), .inv(inv), .w_v(dw_v), .w_need(dw_need), .w_osc(dw_osc), .w_adr(dw_adr),
+                .n_v(dn_v), .n_adr(dn_adr), .p_rd(dp_rd), .p_need(dp_need), .p_we(dp_we), .p_adr(dp_adr), .p_wd(dp_wd),
+                .q(d_q), .stop(d_stop),
+                .c_v(d_cv), .c_w(d_cw), .c_ca(d_ca), .c_cd(d_cd), .c_cm(d_cm), .c_r(d_cr),
+                .r_v(xm_rv && d_head), .r_d(xm_rd), .r_r(d_rr)
+            );
+        end else begin : g_nodoc
+            assign d_head = 1'b0;
+            assign d_cv = 1'b0;
+            assign d_cw = 1'b0;
+            assign d_ca = 20'd0;
+            assign d_cd = 16'd0;
+            assign d_cm = 2'b00;
+            assign d_rr = 1'b0;
+            assign d_q = 8'd0;
+            assign d_stop = 1'b0;
+        end
+    endgenerate
 
     // ------------------------------------------------------------ 外の記憶への頼みと、行を入れる手順
     always @* begin
@@ -162,9 +218,12 @@ module xmem #(
             xm_cv = 1'b1;
             xm_ca = ec == CRT ? {1'b1, nxt, 4'd0} : ec == STG ? {5'b00010, nxt[10:0], 4'd0}
                                                              : {4'b0000, nxt[11:0], 4'd0};
+        end else if (DOC != 0) begin
+            xm_cv = d_cv; xm_cw = d_cw; xm_ca = d_ca; xm_cd = d_cd; xm_cm = d_cm;
         end
     end
-    assign xm_rr = st == E_WAIT;
+    assign d_cr = xm_cr && d_cv && !((st == E_IDLE && !(m_empty && s_empty)) || st == E_RD1 || st == E_RD2);
+    assign xm_rr = d_head ? d_rr : st == E_WAIT;
     wire f_have = ec == CRT ? c_have : ec == STG ? s_have : m_have;
     wire f_way = ec == CRT ? c_way : ec == STG ? s_way : m_way;
     wire pf_go = PF != 0 && nxt_in && !f_have;
@@ -202,7 +261,7 @@ module xmem #(
                 st <= pf_go ? E_RD2 : E_WAIT;
             end
             E_RD2: if (xm_cr) st <= E_WAIT;
-            E_WAIT: if (xm_rv) begin
+            E_WAIT: if (xm_rv && !d_head) begin
                 fbuf <= xm_rd;
                 fk <= 4'd0;
                 fway <= f_way;
