@@ -742,7 +742,10 @@ def emit(flat, out, flip=None):
     have = {str(o) for o in drive} | {str(p["CLKOUT"][0]) for t, _, p, _ in other if t == "DCE"} | {str(o) for o in luts}
     loose = [g for g in used if g not in have]
     if loose:
-        raise build.BuildError(f"出す所のない線が {len(loose)} 本ある（例 n{loose[0]}）")
+        g = int(loose[0])
+        by = [f"{c[1]}.{k}" for c in flat.cells for k, v in c[2].items() if g in map(root, v)]
+        by += [f"{x[0]}.{k}" for x in flat.stubs for k, v in x[2].items() if g in map(root, v)]
+        raise build.BuildError(f"出す所のない線が {len(loose)} 本ある（例 n{g}：{'、'.join(by[:6])}）")
     with open(os.path.join(out, "gate.v"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(text) + "\n" + LIB)
     return count, len(luts), chains, len(regs)
