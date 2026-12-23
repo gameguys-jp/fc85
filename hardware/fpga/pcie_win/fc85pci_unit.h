@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // fc85pci_unit: two fc85 units on the FPGA (design fc85_twin_pcie_138k) seen from a user program, through fc85pci.sys.
 // The layout of the block and the registers are written at the top of common/pcie_app.v and common/pcie_ctl.v.
-// Not thread safe: one thread at a time. Every function that can fail returns FALSE or a negative number; the reason is in
-// UnitError().
+// Threads may call it at the same time, except UnitOpen, UnitStart and UnitClose, and except that one unit's pictures, MIDI IN and
+// MIDI OUT belong to one thread each and only one cartridge is written at a time. Every function that can fail returns FALSE or a
+// negative number; the reason is in UnitError() (of the same thread).
 #pragma once
 #include <windows.h>
 

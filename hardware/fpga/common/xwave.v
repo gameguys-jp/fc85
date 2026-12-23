@@ -63,7 +63,7 @@ module xwave (
     reg        p_ok = 1'b0;
 
     // ------------------------------------------------------------ 書込みの列（4 つ）
-    reg [23:0] wq [0:3] /* synthesis syn_ramstyle = "registers" */;
+    reg [23:0] wq [0:3] /* synthesis syn_ramstyle = "distributed_ram" */;
     reg [2:0]  wwp = 3'd0, wrp = 3'd0;
     wire       w_empty = wwp == wrp;
     wire       w_full = (wwp - wrp) == 3'd4;

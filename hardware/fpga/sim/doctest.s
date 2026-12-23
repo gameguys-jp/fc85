@@ -3,7 +3,8 @@
 ;     割込みはワンショットだけに許し、レベル 4 の処理が DOC_IRQ を読んで和にし、IE を落とす。
 ;   - Fabric のチャネル 0 で port 0 → port 2（波形 RAM への書込み）、チャネル 1 で port 2 → port 0（読出し）を同時に
 ;     動かす。読む番地は書いた番地のすぐ後ろ。多くのオシレータが同じ 2 KB を読んでいる間に書き換える。
-;   - その間、68000 は DOC のレジスタと A/D を読み続ける（68000 のブリッジと P2A が E High の窓を取り合う）。
+;   - その間、68000 は DOC のレジスタと A/D を読み続ける（68000 のブリッジと P2A が E High の窓を取り合う）。Main RAM も
+;     飛び飛びに読む（外の記憶の版で、波形の行の読みと、キャッシュに外れた行の読みを重ねる。LOG-128）。
 ; 読んだ値の和を画面に出す（値の食い違いは画面の CRC に出る）。DOC の出力はサイクルごとに比べる（sim.py --doclog）。
 ; ROUNDS 回ごとに RESET 命令を実行し、Boot ROM の始めから起動し直す（DOC の RES）。
 ; 値はすべて試験のためのもので、機械の仕様ではない。
@@ -241,6 +242,12 @@ wait_done:
         ADDQ.W  #2,D2
         ANDI.W  #$00FE,D2
         MOVE.B  DOC_ADC,D0
+        ADD.W   D0,v_regs
+        MOVE.W  D1,D0
+        MULU    #$4E2A,D0               ; 1 回ごとに約 20 KB 先
+        ANDI.L  #$0001FFFE,D0
+        LEA     MAIN_RAM,A1
+        MOVE.W  0(A1,D0.L),D0
         ADD.W   D0,v_regs
         MOVE.W  FAB_STATUS(A0),D0
         BTST    #3,D0                   ; ERROR

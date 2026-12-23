@@ -21,9 +21,12 @@ static BOOL flip;                               // registers read with their byt
 static ULONG block;                             // offset of the 1 MB block in the DMA buffer
 static UCHAR *saved;                            // UnitUseFile: the block
 static DWORD crc_table[256];
+static SRWLOCK regs = SRWLOCK_INIT;             // guards ctl and pads
 static ULONG ctl;                               // what was written to register 40
 static ULONG pads;
-static char why[160];
+static __declspec(thread) char why[160];
+static ULONG old_rec[2][4];                     // word 1 of the records a unit had left when it was held
+static BOOL old_is[2][4];
 
 const char *UnitError(void)
 {
@@ -202,6 +205,9 @@ int UnitNextFrame(int unit, ULONG last, UNIT_FRAME *f)
         if (!Get(unit * 0x40000u + s * 0x10000u + 0xC000u, r, sizeof(r)))
             return -1;
         ULONG n = r[1] >> 16;
+        if (old_is[unit][s] && r[1] == old_rec[unit][s])
+            continue;                           // from before the last power-on
+        old_is[unit][s] = FALSE;
         if (r[0] != FC85_ID || r[11] != ((n << 16) | (~n & 0xFFFF)) || ((n - 1) & 3) != s)
             continue;
         // Oldest unseen first; more than 3 behind means it was overwritten.
@@ -255,32 +261,43 @@ BOOL UnitSound(int unit, ULONG from, ULONG n, SHORT *lr)
 
 // ---------------------------------------------------------------- the units
 
-static BOOL Ctl(ULONG v)
+static BOOL Ctl(ULONG clear, ULONG set)
 {
-    ctl = v;
-    return UnitWrite(0x40, v);
+    BOOL ok;
+    AcquireSRWLockExclusive(&regs);
+    ctl = (ctl & ~clear) | set;
+    ok = UnitWrite(0x40, ctl);
+    ReleaseSRWLockExclusive(&regs);
+    return ok;
 }
 
 BOOL UnitHold(ULONG units)
 {
-    return Ctl(ctl | (units & 3));
+    return Ctl(0, units & 3);
 }
 
+// The pictures from before stay in the memory until new ones cover them, with higher numbers: remember them, to pass them over.
 BOOL UnitRelease(ULONG units)
 {
-    return Ctl(ctl & ~(units & 3));
+    for (ULONG u = 0; u < 2; u++)
+        for (ULONG s = 0; s < 4 && (units & ctl) >> u & 1; s++)
+            old_is[u][s] = Get(u * 0x40000u + s * 0x10000u + 0xC004u, &old_rec[u][s], 4);
+    return Ctl(units & 3, 0);
 }
 
 BOOL UnitLink(BOOL on)
 {
-    return Ctl(on ? ctl | 0x10 : ctl & ~0x10ul);
+    return Ctl(0x10, on ? 0x10 : 0);
 }
 
 BOOL UnitPads(int unit, UCHAR a, UCHAR b)
 {
-    ULONG v = (pads & ~(0xFFFFul << (unit * 16))) | (((ULONG)b << 8 | a) << (unit * 16));
-    pads = v;
-    return UnitWrite(0x44, v);
+    BOOL ok;
+    AcquireSRWLockExclusive(&regs);
+    pads = (pads & ~(0xFFFFul << (unit * 16))) | (((ULONG)b << 8 | a) << (unit * 16));
+    ok = UnitWrite(0x44, pads);
+    ReleaseSRWLockExclusive(&regs);
+    return ok;
 }
 
 // Zeros the wave RAM of the DOC sub-board (64 KB of DDR3, 2,048 lines from line 2000): it starts as it does at power on.
@@ -305,9 +322,9 @@ BOOL UnitDoc(ULONG units, BOOL on)
     for (int u = 0; u < 2; u++)
         if (units >> u & 1 && !ClearWave(u))
             return FALSE;
-    if (!Ctl(on ? ctl | units << 5 : ctl & ~(units << 5)))
+    if (!Ctl(units << 5, on ? units << 5 : 0))
         return FALSE;
-    if ((UnitRead(0x40) ^ ctl) & 0x60)
+    if ((UnitRead(0x40) ^ ctl) & units << 5)
         return Fail("this FPGA image has no DOC board");
     return TRUE;
 }
@@ -321,7 +338,7 @@ BOOL UnitCart(int unit, const UCHAR *image, ULONG n)
         return Fail("the unit must be held while its cartridge changes");
     if (n > UNIT_CART_BYTES)
         return Fail("the cartridge is larger than 1 MB");
-    if (!Ctl(ctl & ~(4ul << unit)))
+    if (!Ctl(4ul << unit, 0))
         return FALSE;
     Sleep(1);                                   // the unit's writes must have gone (100 us)
     if (!ClearWave(unit))
@@ -359,7 +376,7 @@ BOOL UnitCart(int unit, const UCHAR *image, ULONG n)
     for (ULONG k = 0; k < 8; k++)
         if (UnitRead(0x60 + k * 4) != acc[k])
             return Fail("the cartridge reads back differently");
-    return Ctl(ctl | (4ul << unit));
+    return Ctl(0, 4ul << unit);
 }
 
 int UnitMidiIn(int unit, const UCHAR *b, int n)

@@ -16,8 +16,8 @@ module afifo #(
     output wire [W-1:0] rq,
     output wire         empty
 );
-    // 読出しは番地の register の時計に寄せない（書く時計が別なので、寄せると書いた値が遅れて見える）
-    reg [W-1:0] mem [0:(1<<AW)-1] /* synthesis syn_ramstyle = "registers" */;
+    // 読出しが非同期の分散 RAM に置く（ブロック RAM では、読出しが番地の register の時計に寄り、書いた値が遅れて見える）
+    reg [W-1:0] mem [0:(1<<AW)-1] /* synthesis syn_ramstyle = "distributed_ram" */;
     reg [AW:0] wb = 0, wg = 0, rb = 0, rg = 0;      // 番地（2 進）と Gray 符号
     reg [AW:0] rg1 = 0, rg2 = 0;                    // 読む側の Gray を書く側の時計で
     reg [AW:0] wg1 = 0, wg2 = 0;                    // 書く側の Gray を読む側の時計で
@@ -45,7 +45,7 @@ module afifo #(
     assign rq = mem[rb[AW-1:0]];
 endmodule
 
-// 幅の広い語（DDR3 の 1 行）を渡す、4 段の FIFO。書く側は、段ごとの書込みの許可を register に置いてから、次の縁で
+// 幅の広い語（DDR3 の 1 行）を渡す、4 段の FIFO（分散 RAM）。書く側は、許可と段の番号を register に置いてから、次の縁で
 // 書く（許可の解読を、W bit に広がる線の道から外す。DR-258）。満ちているときの we は無視しない（使う側が 4 つより
 // 重ねないか、full を見る。full は読む側の番地が届くまで遅れて下がるだけで、早く下がることはない）。
 module afifo_wide #(
@@ -60,8 +60,10 @@ module afifo_wide #(
     output wire [W-1:0] rq,
     output wire         empty
 );
-    reg [W-1:0] m0 = 0, m1 = 0, m2 = 0, m3 = 0, d = 0;
-    reg [3:0] en = 4'd0;                            // この周期の縁で d を書く段
+    reg [W-1:0] mem [0:3] /* synthesis syn_ramstyle = "distributed_ram" */;
+    reg [W-1:0] d = 0;
+    reg en = 1'b0;                                  // この周期の縁で d を段 wi に書く
+    reg [1:0] wi = 2'd0;
     reg [1:0] wn = 2'd0;                            // 次に受ける語の段
     reg [2:0] wb = 0, wg = 0, rb = 0, rg = 0;       // 書き終えた・読んだ数（2 進）と Gray 符号
     reg [2:0] wg1 = 0, wg2 = 0;                     // 書く側の Gray を読む側の時計で
@@ -74,14 +76,12 @@ module afifo_wide #(
         rg1 <= rg;
         rg2 <= rg1;
         if (we) wa <= wa + 3'd1;
-        en <= we ? (4'd1 << wn) : 4'd0;
+        en <= we;
+        wi <= wn;
         if (we) wn <= wn + 2'd1;
         d <= wd;
-        if (en[0]) m0 <= d;
-        if (en[1]) m1 <= d;
-        if (en[2]) m2 <= d;
-        if (en[3]) m3 <= d;
-        if (en != 4'd0) begin
+        if (en) begin
+            mem[wi] <= d;
             wb <= wbn;
             wg <= wbn ^ (wbn >> 1);
         end
@@ -94,7 +94,7 @@ module afifo_wide #(
             rg <= rbn ^ (rbn >> 1);
         end
     end
-    assign rq = rb[1] ? (rb[0] ? m3 : m2) : (rb[0] ? m1 : m0);
+    assign rq = mem[rb[1:0]];
 endmodule
 
 `default_nettype wire

@@ -168,16 +168,17 @@ module acrtc_draw #(
     // |F| を最も小さくする 8 近傍の 1 歩を、2 段に分ける。1 段目：進む向き（接線の大きい方の軸が major）と、
     // 2 つの候補の F（fb は主の軸だけ動く、fa は両方動く）。1 歩は ±1 なので、掛け算をせず符号で足し引きする。
     function [42:0] cstep1(input [15:0] x16, input [15:0] y16, input [19:0] f, input ccw_);
-        reg signed [19:0] x, y, x2, y2, ax, ay, fb, fa;
+        reg signed [19:0] x, y, x2, y2, fb, fa;
         reg major, txp, tx0, typ, ty0, s1n, s2n, s2z;
         begin
             x = {{4{x16[15]}}, x16};
             y = {{4{y16[15]}}, y16};
             x2 = x <<< 1;
             y2 = y <<< 1;
-            ax = y[19] ? -y : y;                        // |tx|（tx＝±y）
-            ay = x[19] ? -x : x;                        // |ty|（ty＝±x）
-            major = ax >= ay;
+            // |y| ≥ |x|：絶対値を作ってから比べると長いので、負なら 1 の補数にした値と符号を並べて比べる（|v|＝補数＋符号。
+            // y が負、x が正で等しいときだけ外れるので、x＋y＝0 を足す）
+            major = {y16[14:0] ^ {15{y16[15]}}, y16[15]} >= {x16[14:0] ^ {15{x16[15]}}, x16[15]} ||
+                    (y16[15] && !x16[15] && (x16 ^ y16) == {x16[14:0] | y16[14:0], 1'b0});
             tx0 = y == 0;
             ty0 = x == 0;
             txp = ccw_ ? y[19] : (!y[19] && !tx0);      // tx＞0（左回りは tx＝−y）
@@ -340,7 +341,7 @@ module acrtc_draw #(
     // ELPS：b·x²＋a·y²＝b·dX²。追跡 conic_tr を 2 つ、描く点（et）と数える点（ec）に使う
     reg [15:0] e_kx = 0, e_ky = 0;
     reg [31:0] e_kr = 0;             // b·dX
-    wire is_elps = EXT != 0 && cmd == C_ELPS;
+    reg is_elps = 1'b0;              // cmd が C_ELPS（EXT）
     wire e_init = sq == SQ_EXEC2 && is_elps;
     wire [15:0] et_u, et_v, ec_u, ec_v;
     wire [1:0] et_q, ec_q;
@@ -539,6 +540,7 @@ module acrtc_draw #(
     reg signed [16:0] e_ldx = 0, e_ldy = 0;
     wire [16:0] adx = e_ldx[16] ? -e_ldx : e_ldx;
     wire [16:0] ady = e_ldy[16] ? -e_ldy : e_ldy;
+    wire e_len0 = e_ldx == 0 && e_ldy == 0;
     wire e_xmaj = adx >= ady;
     wire [16:0] lmax = e_xmaj ? adx : ady;
     // CLR・DWT・CPY の矩形：AX、AY（CLR は p1・p2、DWT は p0・p1、CPY・SCPY は p2・p3）
@@ -586,7 +588,7 @@ module acrtc_draw #(
         oq_push = 1'b0; oq_pop = 1'b0;
         oq_prmw = 1'b0; oq_pro = 1'b0; oq_ps = 1'b0; oq_pid = 1'b0; oq_pq = 1'b0;
         oq_pa = 0; oq_pm = 0; oq_pd = 0; oq_po = 0;
-        mq_push = 1'b0; mq_pwe = 1'b0; mq_pa = 0; mq_pd = 0;
+        mq_push = 1'b0; mq_pwe = 1'b0; mq_pa = oq_a0; mq_pd = w_merge;
 
         // ---- 4 分の 1 周の数え
         if (q_run) begin
@@ -792,6 +794,7 @@ module acrtc_draw #(
                     EX_IDLE: begin
                         op <= wf_q0;
                         cmd_r <= q_cmd;
+                        is_elps <= EXT != 0 && q_cmd == C_ELPS;
                         clr_ced <= 1'b1;
                         cmds <= cmds + 16'd1;
                         credit <= 1'b0;
@@ -1001,15 +1004,16 @@ module acrtc_draw #(
                         ops_active <= 1'b1; sym <= 1'b0;
                     end
                     C_ALINE, C_APLL: if (cmd == C_ALINE || pl_seg) begin
-                        if (lmax == 0) begin
+                        // 線の値は、長さが 0 で使わないときも入れる（長さの判定を、値の書込みの許可の道から外す）
+                        lx <= cpx; ly <= cpy; lx1 <= p0; ly1 <= p1;
+                        ladx <= adx; lady <= ady; ll <= lmax; lk <= 0; lxmaj <= e_xmaj;
+                        lsx <= (e_ldx == 0) ? 16'd0 : e_ldx[16] ? 16'hFFFF : 16'd1;
+                        lsy <= (e_ldy == 0) ? 16'd0 : e_ldy[16] ? 16'hFFFF : 16'd1;
+                        lerr <= e_xmaj ? ({2'b0, ady, 1'b0} - {3'b0, adx}) : ({2'b0, adx, 1'b0} - {3'b0, ady});
+                        if (e_len0) begin
                             cpx <= p0; cpy <= p1;
                             busy <= ((cmd == C_APLL) ? 7'd16 : 7'd18) - {6'd0, credit};
                         end else begin
-                            lx <= cpx; ly <= cpy; lx1 <= p0; ly1 <= p1;
-                            ladx <= adx; lady <= ady; ll <= lmax; lk <= 0; lxmaj <= e_xmaj;
-                            lsx <= (e_ldx == 0) ? 16'd0 : e_ldx[16] ? 16'hFFFF : 16'd1;
-                            lsy <= (e_ldy == 0) ? 16'd0 : e_ldy[16] ? 16'hFFFF : 16'd1;
-                            lerr <= e_xmaj ? ({2'b0, ady, 1'b0} - {3'b0, adx}) : ({2'b0, adx, 1'b0} - {3'b0, ady});
                             gm <= G_LINE; gen_done <= 1'b0; gph <= 2'd0;
                             ops_active <= 1'b1; sym <= 1'b0;
                         end
@@ -1026,12 +1030,12 @@ module acrtc_draw #(
                         lx <= cpx; ly <= cpy; lx1 <= cpx; ly1 <= cpy;
                         ladx <= adx; lady <= ady; lk <= 0; lerr <= 0;
                         rsxn <= e_ldx[16]; rsyn <= e_ldy[16];
-                        rs <= {1'b0, adx == 0};
-                        lxmaj <= adx != 0;
-                        ll <= (adx != 0) ? adx : ady;
-                        lsx <= (adx == 0) ? 16'd0 : e_ldx[16] ? 16'hFFFF : 16'd1;
-                        lsy <= (adx != 0) ? 16'd0 : e_ldy[16] ? 16'hFFFF : 16'd1;
-                        if (lmax == 0) busy <= 7'd54 - {6'd0, credit};
+                        rs <= {1'b0, e_ldx == 0};
+                        lxmaj <= e_ldx != 0;
+                        ll <= (e_ldx != 0) ? adx : ady;
+                        lsx <= (e_ldx == 0) ? 16'd0 : e_ldx[16] ? 16'hFFFF : 16'd1;
+                        lsy <= (e_ldx != 0) ? 16'd0 : e_ldy[16] ? 16'hFFFF : 16'd1;
+                        if (e_len0) busy <= 7'd54 - {6'd0, credit};
                         else begin
                             gm <= G_LINE; gen_done <= 1'b0; gph <= 2'd0;
                             ops_active <= 1'b1; sym <= 1'b0;
@@ -1189,7 +1193,7 @@ module acrtc_draw #(
                             half <= 1'b0;
                             phase <= 1'b0;
                             mirror_we <= 1'b1; mirror_addr <= oq_a0; mirror_data <= w_merge;
-                            mq_push = 1'b1; mq_pwe = 1'b1; mq_pa = oq_a0; mq_pd = w_merge;
+                            mq_push = 1'b1; mq_pwe = 1'b1;
                             oq_pop = 1'b1;
                             vwrites <= vwrites + 16'd1;
                             if (sym) begin ca <= ca + (is_elps ? 4'sd6 : 4'sd4); cb <= cb + {32'd0, sb}; end

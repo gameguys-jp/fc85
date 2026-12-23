@@ -10,7 +10,10 @@
 // clk は止めない 48 MHz で、1 台の時計 uclk は clk を go で止めたもの（DCE）。1 台の側の口（語の RAM の口 A）は
 // uclk で動かし、入れる口（口 B）と札は clk で動かす（2 つの口を同じ時計で書くと、合成が 1 つの口にまとめて、
 // go が RAM の番地の選びに入る）。LRU は、1 台の縁で使った組を uclk で取り、次の clk の縁で書く。
-// inv（clk）が 1 の間、全部の行をない事にする（外の記憶の中身を外から書き換えた後。DR-263）。
+// 札と LRU は分散 RAM に置き、引く口は 1 つ：f_sel が 1 の間（1 台の時計を止めている間だけ）は入れる側の f_line、ほかは
+// 1 台の adr を引く（flip-flop に置いて 2 つの口で引くと、2 台で LUT 約 19,000 と FF 約 13,000 を食った。DR-266）。
+// inv（clk）が 1 になると、下がった後の 2^SW 周期で、全部の行をない事にする（外の記憶の中身を外から書き換えた後。
+// DR-263）。その間は 1 台がリセットの中にいて、読まない（fc85_unit.v の por）。電源投入の後も同じ。
 `default_nettype none
 
 module xcache #(
@@ -30,6 +33,7 @@ module xcache #(
     output wire [15:0]   q,
     output wire          miss,
     // 入れる側（xmem.v）
+    input  wire          f_sel,         // f_line を引く（miss は意味を持たない）
     input  wire [AW-5:0] f_line,        // 調べる・入れる行
     output wire          f_have,        // f_line の行がある
     output wire          f_way,         // f_line の組で入れる側（空きか、最後に使っていない方）
@@ -38,18 +42,17 @@ module xcache #(
     input  wire [3:0]    f_word,
     input  wire [15:0]   f_data,
     input  wire          f_tag_we,      // f_line の行を f_wway に入れ終えた
-    output wire [2*AW-2*SW-7:0] d_tags      // 観察：adr の組の札 {組 0, 組 1}
+    output wire [2*AW-2*SW-7:0] d_tags      // 観察：引いている組の札 {組 0, 組 1}
 );
     localparam integer TW = AW - 4 - SW;    // 札の幅
     localparam integer DW = SW + 4;         // 1 組の語の番地の幅
     localparam integer NS = 1 << SW;
 
-    // 札（{有効, 札}）と LRU（1：組 1 を最後に使った）。札は書く側（clk）と引く番地の側（1 台の register）の時計が
-    // 違い、1 台を止めている間に書いた札をすぐ引く。合成が RAM にして読出しを番地の register の時計に寄せると、
-    // 止めている間は古い札が見えるので、flip-flop に置く（syn_ramstyle）
-    reg [TW:0] tag0 [0:NS-1] /* synthesis syn_ramstyle = "registers" */;
-    reg [TW:0] tag1 [0:NS-1] /* synthesis syn_ramstyle = "registers" */;
-    reg        lru  [0:NS-1] /* synthesis syn_ramstyle = "registers" */;
+    // 札（{有効, 札}）と LRU（1：組 1 を最後に使った）。読出しは非同期で、書いた値は次の周期に見える。ブロック RAM に
+    // すると、合成が読出しを番地の register（1 台の時計）に寄せ、止めている間は古い札が見える（LOG-115）
+    reg [TW:0] tag0 [0:NS-1] /* synthesis syn_ramstyle = "distributed_ram" */;
+    reg [TW:0] tag1 [0:NS-1] /* synthesis syn_ramstyle = "distributed_ram" */;
+    reg        lru  [0:NS-1] /* synthesis syn_ramstyle = "distributed_ram" */;
     integer i;
     initial for (i = 0; i < NS; i = i + 1) begin
         tag0[i] = 0;
@@ -57,44 +60,40 @@ module xcache #(
         lru[i] = 1'b0;
     end
 
-    wire [SW-1:0] set = adr[SW+3:4];
-    wire [TW-1:0] tg = adr[AW-1:SW+4];
+    wire [AW-5:0] ln = f_sel ? f_line : adr[AW-1:4];
+    wire [SW-1:0] set = ln[SW-1:0];
+    wire [TW-1:0] tg = ln[AW-5:SW];
     wire [TW:0] t0 = tag0[set];
     wire [TW:0] t1 = tag1[set];
     wire h0 = t0[TW] && t0[TW-1:0] == tg;
     wire h1 = t1[TW] && t1[TW-1:0] == tg;
     assign miss = need && !(h0 || h1);
+    assign f_have = h0 || h1;
+    assign f_way = !t0[TW] ? 1'b0 : !t1[TW] ? 1'b1 : !lru[set];
     assign d_tags = {t0, t1};
 
     wire [SW-1:0] fs = f_line[SW-1:0];
     wire [TW-1:0] ft = f_line[AW-5:SW];
-    wire [TW:0] e0 = tag0[fs];
-    wire [TW:0] e1 = tag1[fs];
-    assign f_have = (e0[TW] && e0[TW-1:0] == ft) || (e1[TW] && e1[TW-1:0] == ft);
-    assign f_way = !e0[TW] ? 1'b0 : !e1[TW] ? 1'b1 : !lru[fs];
-
+    reg [SW:0] sc = 0;                      // ない事にした組の数
+    wire sweep = !sc[SW];
+    wire [SW-1:0] wa = f_tag_we ? fs : sc[SW-1:0];
     always @(posedge clk) begin
-        if (f_tag_we) begin
-            if (f_wway) tag1[fs] <= {1'b1, ft};
-            else tag0[fs] <= {1'b1, ft};
-        end
-        if (inv) for (i = 0; i < NS; i = i + 1) begin
-            tag0[i][TW] <= 1'b0;
-            tag1[i][TW] <= 1'b0;
-        end
+        if (inv) sc <= 0;
+        else if (sweep && !f_tag_we) sc <= sc + 1'b1;
+        if (f_tag_we ? !f_wway : sweep) tag0[wa] <= {f_tag_we, ft};
+        if (f_tag_we ? f_wway : sweep) tag1[wa] <= {f_tag_we, ft};
     end
     // LRU：1 台の縁（uclk）で使った組を取り、その次の clk の縁で書く（go_d：直前の clk の縁が 1 台の縁だった）
     reg lu_v = 1'b0, lu_w = 1'b0, go_d = 1'b0;
     reg [SW-1:0] lu_s = 0;
     always @(posedge uclk) begin
         lu_v <= (h0 || h1) && (need || we_h || we_l);
-        lu_s <= set;
+        lu_s <= adr[SW+3:4];
         lu_w <= h1;
     end
     always @(posedge clk) begin
         go_d <= go;
-        if (f_tag_we) lru[fs] <= f_wway;
-        else if (go_d && lu_v) lru[lu_s] <= lu_w;
+        if (f_tag_we || (go_d && lu_v)) lru[f_tag_we ? fs : lu_s] <= f_tag_we ? f_wway : lu_w;
     end
 
     // 語：組ごと、byte ごとの RAM。口 A は 1 台（uclk の縁で読み書き）、口 B は入れる側（clk。書くだけ）。口 A は

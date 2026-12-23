@@ -1,0 +1,34 @@
+; every function of emulator/crates/capi/include/fc85emu.h
+LIBRARY fc85emu
+EXPORTS
+    fc85_abi_version
+    fc85_version
+    fc85_audio_rate
+    fc85_frame_rate
+    fc85_screen_width
+    fc85_screen_height
+    fc85_last_error
+    fc85_new
+    fc85_free
+    fc85_load_cart
+    fc85_reset
+    fc85_set_input
+    fc85_run_frames
+    fc85_run_us
+    fc85_frame
+    fc85_time_us
+    fc85_midi_in
+    fc85_midi_out
+    fc85_screen
+    fc85_screen_rgba
+    fc85_audio
+    fc85_audio_in
+    fc85_save_state
+    fc85_load_state
+    fc85_free_bytes
+    fc85_peek
+    fc85_poke
+    fc85_call
+    fc85_free_string
+    fc85_alloc
+    fc85_dealloc

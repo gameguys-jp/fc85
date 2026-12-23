@@ -86,7 +86,11 @@ module xmem #(
     wire [14:0] nxt = eline + 15'd1;
     wire        nxt_in = ec == CRT ? (eline != 15'h7FFF) : ec == STG ? (eline[10:0] != 11'h7FF)
                                                          : (eline[11:0] != 12'hFFF);    // 次の行が記憶の中
-    wire [14:0] f_line = (st == E_RD1 || second) ? nxt : eline;
+    // 札を引く行の選びは、状態から解かずに register に置く（f_sel は st が E_IDLE でない間、f_nx は次の行を調べる・待つ・
+    // 入れる間）。先読みするかも 1 段の register に受ける（状態から札の比較を経て状態に戻る道が 48 MHz に届かなかった）
+    reg         f_sel = 1'b0, f_nx = 1'b0;
+    reg         pf_q = 1'b0;
+    wire [14:0] f_line = f_nx ? nxt : eline;
     wire        f_we = st == E_FILL;
     wire        f_tag_we = f_we && fk == 4'd15;
 
@@ -99,13 +103,13 @@ module xmem #(
     xcache #(.AW(16), .SW(8)) cm (
         .clk(clk), .uclk(uclk), .go(go), .inv(inv), .adr(m_addr), .need(m_rd), .we_h(m_wr && m_wmask[1]), .we_l(m_wr && m_wmask[0]),
         .wd(m_wdata), .q(m_rdata), .miss(m_miss),
-        .f_line(f_line[11:0]), .f_have(m_have), .f_way(m_way), .f_we(f_we && ec == MAIN), .f_wway(fway), .f_word(fk),
+        .f_sel(f_sel), .f_line(f_line[11:0]), .f_have(m_have), .f_way(m_way), .f_we(f_we && ec == MAIN), .f_wway(fway), .f_word(fk),
         .f_data(fbuf[15:0]), .f_tag_we(f_tag_we && ec == MAIN), .d_tags(m_tags)
     );
     xcache #(.AW(15), .SW(7)) cs (
         .clk(clk), .uclk(uclk), .go(go), .inv(inv), .adr(s_adr), .need(s_need), .we_h(s_weu), .we_l(s_wel), .wd(s_wd), .q(s_q),
         .miss(s_miss),
-        .f_line(f_line[10:0]), .f_have(s_have), .f_way(s_way), .f_we(f_we && ec == STG), .f_wway(fway),
+        .f_sel(f_sel), .f_line(f_line[10:0]), .f_have(s_have), .f_way(s_way), .f_we(f_we && ec == STG), .f_wway(fway),
         .f_word(fk), .f_data(fbuf[15:0]), .f_tag_we(f_tag_we && ec == STG), .d_tags(s_tags)
     );
     wire c_miss, c_have, c_way;
@@ -114,7 +118,7 @@ module xmem #(
             xcache #(.AW(19), .SW(7)) cc (
                 .clk(clk), .uclk(uclk), .go(go), .inv(inv), .adr(c_adr), .need(c_need), .we_h(1'b0), .we_l(1'b0),
                 .wd(16'd0), .q(c_q), .miss(c_miss),
-                .f_line(f_line), .f_have(c_have), .f_way(c_way), .f_we(f_we && ec == CRT), .f_wway(fway),
+                .f_sel(f_sel), .f_line(f_line), .f_have(c_have), .f_way(c_way), .f_we(f_we && ec == CRT), .f_wway(fway),
                 .f_word(fk), .f_data(fbuf[15:0]), .f_tag_we(f_tag_we && ec == CRT), .d_tags()
             );
         end else begin : g_nocart
@@ -133,9 +137,9 @@ module xmem #(
     assign dbg = {st, ec[0], m_miss, s_miss, m_rd, s_need, eline[11:0], m_addr, ec[1], s_adr, m_tags, s_tags, n_mf, n_sf};
 
     // ------------------------------------------------------------ 書込みの列（記憶ごとに 8 つ）
-    // 入れる時計（uclk）と読む時計（clk）が違うので flip-flop に置く（xcache.v の札と同じ）
-    reg [33:0] mq [0:7] /* synthesis syn_ramstyle = "registers" */;     // {番地, 値, byte の許可}
-    reg [32:0] sq [0:7] /* synthesis syn_ramstyle = "registers" */;
+    // 入れる時計（uclk）と読む時計（clk）が違うので、読出しが非同期の分散 RAM に置く（xcache.v の札と同じ）
+    reg [33:0] mq [0:7] /* synthesis syn_ramstyle = "distributed_ram" */;     // {番地, 値, byte の許可}
+    reg [32:0] sq [0:7] /* synthesis syn_ramstyle = "distributed_ram" */;
     reg [3:0]  mwp = 0, mrp = 0, swp = 0, srp = 0;
     wire m_empty = mwp == mrp;
     wire s_empty = swp == srp;
@@ -158,7 +162,7 @@ module xmem #(
     // ------------------------------------------------------------ 1 台の時計
     wire stop_w = (m_wr && m_full) || (s_wr && s_full);
     wire d_stop;
-    assign go = !(m_miss || s_miss || c_miss || stop_w || d_stop || st != E_IDLE);
+    assign go = !(m_miss || s_miss || c_miss || stop_w || d_stop || f_sel);
 
     // ------------------------------------------------------------ DOC の波形 RAM
     // 読みの頼みを出した順に、どちらの頼みか（1 が波形 RAM）を列に入れ、返った行の行き先を決める
@@ -215,7 +219,7 @@ module xmem #(
             xm_ca = ec == CRT ? {1'b1, eline, 4'd0} : ec == STG ? {5'b00010, eline[10:0], 4'd0}
                                                                : {4'b0000, eline[11:0], 4'd0};
         end else if (st == E_RD2) begin
-            xm_cv = 1'b1;
+            xm_cv = pf_q;
             xm_ca = ec == CRT ? {1'b1, nxt, 4'd0} : ec == STG ? {5'b00010, nxt[10:0], 4'd0}
                                                              : {4'b0000, nxt[11:0], 4'd0};
         end else if (DOC != 0) begin
@@ -241,6 +245,7 @@ module xmem #(
         s_miss_d <= s_miss && st == E_IDLE;
         c_miss_d <= c_miss && st == E_IDLE;
         if (stop_d) n_stop <= n_stop + 32'd1;
+        if (st == E_RD1) pf_q <= pf_go;
         case (st)
             E_IDLE: begin
                 if (!m_empty) begin
@@ -248,19 +253,22 @@ module xmem #(
                 end else if (!s_empty) begin
                     if (xm_cr) srp <= srp + 4'd1;
                 end else if (m_miss_d) begin
-                    ec <= MAIN; eline <= {3'd0, m_addr[15:4]}; st <= E_RD1;
+                    ec <= MAIN; eline <= {3'd0, m_addr[15:4]}; st <= E_RD1; f_sel <= 1'b1; f_nx <= 1'b1;
                 end else if (s_miss_d) begin
-                    ec <= STG; eline <= {4'd0, s_adr[14:4]}; st <= E_RD1;
+                    ec <= STG; eline <= {4'd0, s_adr[14:4]}; st <= E_RD1; f_sel <= 1'b1; f_nx <= 1'b1;
                 end else if (c_miss_d) begin
-                    ec <= CRT; eline <= c_adr[18:4]; st <= E_RD1;
+                    ec <= CRT; eline <= c_adr[18:4]; st <= E_RD1; f_sel <= 1'b1; f_nx <= 1'b1;
                 end
             end
             E_RD1: if (xm_cr) begin
-                pf2 <= pf_go;
                 second <= 1'b0;
-                st <= pf_go ? E_RD2 : E_WAIT;
+                f_nx <= 1'b0;
+                st <= E_RD2;
             end
-            E_RD2: if (xm_cr) st <= E_WAIT;
+            E_RD2: if (xm_cr || !pf_q) begin
+                pf2 <= pf_q;
+                st <= E_WAIT;
+            end
             E_WAIT: if (xm_rv && !d_head) begin
                 fbuf <= xm_rd;
                 fk <= 4'd0;
@@ -274,9 +282,12 @@ module xmem #(
                     n_fill <= n_fill + 32'd1;
                     if (pf2 && !second) begin
                         second <= 1'b1;
+                        f_nx <= 1'b1;
                         st <= E_WAIT;
                     end else begin
                         second <= 1'b0;
+                        f_nx <= 1'b0;
+                        f_sel <= 1'b0;
                         st <= E_IDLE;
                     end
                 end
