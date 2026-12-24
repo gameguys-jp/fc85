@@ -144,27 +144,31 @@ void UnitClose(void)
     h = INVALID_HANDLE_VALUE;
 }
 
-// The byte order of the data on the FPGA's PCIe block is not in its manual: start, look at the first record, and turn it
-// round if the letters come out backwards. A record comes only from a unit that runs, so both are looked at.
+// The byte order of the data on the FPGA's PCIe block is not in its manual: start, look at the number of sound samples, and
+// turn it round if it comes out backwards. It counts up from 0 by 4 even while both units are held, which is how a program
+// that ended leaves them, so the pictures are not waited for.
 BOOL UnitStart(void)
 {
     ULONG mode = FC85PCI_STREAM_ON;
     for (int turn = 0; turn < 2; turn++) {
         DWORD n;
         ULONG zero = 0, w = 0;
+        if (!Stream(FC85PCI_STREAM_OFF))
+            return FALSE;
+        Sleep(2);                                   // what is on the way arrives before the memory is cleared
         DeviceIoControl(h, IOCTL_FC85PCI_CLEAR_DMA, &zero, sizeof(zero), NULL, 0, &n, NULL);
         if (!Stream(mode))
             return FALSE;
         for (int t = 0; t < 100 && !w; t++) {
             Sleep(5);
-            for (ULONG s = 0; s < 8 && !w; s++)
-                Get((s >> 2) * 0x40000u + (s & 3) * 0x10000u + 0xC000u, &w, 4);
+            if (!Get(COUNT_AT, &w, 4))
+                return FALSE;
         }
-        if (w == FC85_ID)
-            return TRUE;
-        if (_byteswap_ulong(w) != FC85_ID)
-            return Fail("no picture arrives (first word %08lX, state %08lX, writes sent %lu)", w, UnitRead(FC85_REG_STATE),
-                        UnitRead(0x1C));
+        if (w && w < 0x10000u)
+            return TRUE;                            // 1.3 s of samples; turned round, the low half is 0
+        if (!w || _byteswap_ulong(w) >= 0x10000u)
+            return Fail("nothing arrives from the board (sample count %08lX, state %08lX, writes sent %lu)", w,
+                        UnitRead(FC85_REG_STATE), UnitRead(0x1C));
         mode |= FC85PCI_STREAM_SWAP;
     }
     return Fail("the byte order of the pictures cannot be found");
