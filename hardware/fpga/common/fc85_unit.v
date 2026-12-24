@@ -28,9 +28,10 @@ module fc85_unit #(
     parameter integer ROM_EXT = 0,
     parameter integer CART_EXT = 0,
     parameter integer DOC = 0,
-    parameter integer BEND = 0
+    parameter integer BEND = 0,
+    parameter integer PACE = 0          // XT のとき：sysf は 50 MHz で、1 台の時計を平均 48 MHz に間引く（xmem.v。DR-283）
 ) (
-    input  wire         sysf,           // 止めない 48 MHz
+    input  wire         sysf,           // 止めない 48 MHz（PACE なら 50 MHz）
     input  wire         lock,           // その PLL が引き込んだ
     output wire         sys_o,          // 1 台の時計（XT のときは外の記憶を待つ間止まる）
     output wire         O_sdram_clk,
@@ -191,7 +192,7 @@ module fc85_unit #(
             // Main RAM と Staging RAM は外の記憶（xmem.v のキャッシュの向こう）。68000 の側の頼みは Main RAM だけ
             // （Staging RAM は FABRIC の staging_fpga.v から。VRAM はブロック RAM なので、mem_arb の s_* は 68000 の
             // c_* と同じ。外れの判定の道を短くするため、c_* から直に取る）
-            xmem #(.CART(CART_EXT), .DOC(DOC)) xm (
+            xmem #(.CART(CART_EXT), .DOC(DOC), .PACE(PACE)) xm (
                 .clk(sysf), .uclk(sys), .go(go), .inv(inv),
                 .m_req(c_req), .m_we(c_we), .m_addr(c_addr[15:0]), .m_wdata(c_wdata), .m_wmask(c_wmask),
                 .m_ack(s_ack), .m_rdata(s_rdata),
@@ -660,8 +661,12 @@ module fc85_unit #(
     // 1049÷2^22（≒1÷3,998）倍。
     // 標本は止めない時計（sysf）で取る：1 台の時計を止めている間は、止まった値を取る（DR-253）。1 台の時計の
     // register は、DCE の分だけ遅れた縁で変わるので、間の立下りで受けてから使う（値は同じで、保持の余裕が半周期。
-    // DR-258）
-    reg [9:0] a_cnt = 0;
+    // DR-258）。PACE のとき（50 MHz）は、標本の周期を 1,042・1,042・1,041 の繰返しにして 48 kHz ちょうどにし、平均は
+    // 初めの 1,000 周期で取る（標本ごとに大きさが変わらない。DR-283）
+    reg [10:0] a_cnt = 0;
+    reg [1:0] a_ph = 0;
+    wire [10:0] a_last = PACE == 0 ? 11'd999 : a_ph == 2'd2 ? 11'd1040 : 11'd1041;
+    wire a_in = PACE == 0 || a_cnt < 11'd1000;
     reg [15:0] dac_h = 16'd0;
     reg signed [11:0] adp_h = 12'sd0;
     always @(negedge sysf) begin
@@ -684,9 +689,11 @@ module fc85_unit #(
                 dr_h <= doc_r;
             end
             always @(posedge sysf) begin
-                al <= (a_cnt == 10'd0 ? 29'sd0 : al) + dl_h;
-                ar <= (a_cnt == 10'd0 ? 29'sd0 : ar) + dr_h;
-                if (a_cnt == 10'd0) begin
+                if (a_in) begin
+                    al <= (a_cnt == 11'd0 ? 29'sd0 : al) + dl_h;
+                    ar <= (a_cnt == 11'd0 ? 29'sd0 : ar) + dr_h;
+                end
+                if (a_cnt == 11'd0) begin
                     tl <= al;
                     tr <= ar;
                 end
@@ -704,7 +711,7 @@ module fc85_unit #(
             reg signed [17:0] yl = 18'sd0, yr = 18'sd0;
             always @(posedge sysf) begin
                 one_s <= {one_s[0], sig_one};
-                if (a_cnt == 10'd998) begin
+                if (a_cnt == 11'd998) begin
                     el <= one_s[1] ? el + xl : 28'sd0;
                     er <= one_s[1] ? er + xr : 28'sd0;
                 end
@@ -724,13 +731,14 @@ module fc85_unit #(
     snd_sum sumr (.doc_on(doc_f), .doc(a_wr), .dac(a_dr), .adp(adp_h), .q(s_r));
     always @(posedge sysf) begin
         doc_f <= doc_on;
-        if (a_cnt == 10'd999) begin
+        if (a_cnt == a_last) begin
             a_cnt <= 0;
+            a_ph <= a_ph == 2'd2 ? 2'd0 : a_ph + 2'd1;
             a_tog <= ~a_tog;
             a_l <= s_l;
             a_r <= s_r;
         end else begin
-            a_cnt <= a_cnt + 10'd1;
+            a_cnt <= a_cnt + 11'd1;
         end
     end
 

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // Tang Mega 138K Dock：50 MHz → 48 MHz（GW5A の PLL。比較 50 MHz、VCO 50×24＝1200 MHz、÷25）。48 MHz は fc85 の
 // 16 MHz のちょうど 3 倍。tang20k/pll48.v と同じ口（common/fc85_core.v が使う。DR-250）。
+// 2 台の版は ODIV を 24 にして 50 MHz を出し、1 台の時計を 48 MHz に間引く（common/fc85_twin.v。DR-283）。
 `default_nettype none
 
-module pll48 (
+module pll48 #(
+    parameter integer ODIV = 25
+) (
     input  wire clkin,
     output wire clkout,
     output wire lock
@@ -13,7 +16,7 @@ module pll48 (
         .IDIV_SEL(1),
         .FBDIV_SEL(1),
         .MDIV_SEL(24),
-        .ODIV0_SEL(25),
+        .ODIV0_SEL(ODIV),
         .CLKOUT0_EN("TRUE"),
         .CLKOUT1_EN("FALSE"), .CLKOUT2_EN("FALSE"), .CLKOUT3_EN("FALSE"), .CLKOUT4_EN("FALSE"),
         .CLKOUT5_EN("FALSE"), .CLKOUT6_EN("FALSE")

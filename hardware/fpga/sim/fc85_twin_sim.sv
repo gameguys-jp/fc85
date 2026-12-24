@@ -238,6 +238,20 @@ module fc85_twin_sim #(
         end
     end
     always @(posedge clk) if (done0 && done1) $finish;
+    // 1 台の時計が実時間に付いているか（DR-283）：止めない 50 MHz の 25 周期に 24 回。ずれは、まだ返していない待ちだけ
+    longint nf = 0, n0 = 0, n1 = 0;
+    int top0 = 0, top1 = 0;
+    always @(posedge dut.u0.sys_o) n0 = n0 + 1;
+    always @(posedge dut.u1.sys_o) n1 = n1 + 1;
+    always @(negedge sysf) begin
+        nf = nf + 1;
+        if (int'(dut.u0.g_xmem.xm.g_pace.lag) > top0) top0 = int'(dut.u0.g_xmem.xm.g_pace.lag);
+        if (int'(dut.u1.g_xmem.xm.g_pace.lag) > top1) top1 = int'(dut.u1.g_xmem.xm.g_pace.lag);
+    end
+    mix_check #("A") mc0 (.clk(sysf), .on(dut.u0.doc_on && started), .tog(dut.u0.a_tog), .doc(dut.u0.doc_l), .adp(dut.u0.adpcm_signal), .q(dut.u0.a_l));
+    mix_check #("B") mc1 (.clk(sysf), .on(dut.u1.doc_on && started), .tog(dut.u1.a_tog), .doc(dut.u1.doc_l), .adp(dut.u1.adpcm_signal), .q(dut.u1.a_l));
+    final $display("  実時間からの遅れ（µs）：終わりに A %.2f、B %.2f。いちばん遅れたとき A %.1f、B %.1f", real'(nf * 24 - n0 * 25) / 1200.0,
+                   real'(nf * 24 - n1 * 25) / 1200.0, top0 / 48.0, top1 / 48.0);
     // 台が動き出さなければ、いつまでも終わらない：予定の時間を大きく過ぎたら打ち切る
     initial begin
         #1;
@@ -285,6 +299,42 @@ module fc85_twin_sim #(
             kb = kb + 1;
         end
     end
+endmodule
+
+// 48 kHz の標本（L）が、DOC の和の平均になっているか（DR-283）：標本の周期の全部で平均した値（回路は初めの 1,000 周期で
+// 平均し、1 標本遅れて出す）に ADPCM を足したものと比べ、大きさの比と差を出す
+module mix_check #(parameter string NAME = "A") (
+    input wire clk, input wire on, input wire tog,
+    input wire signed [18:0] doc, input wire signed [11:0] adp, input wire signed [15:0] q
+);
+    reg t = 1'b0;
+    real s = 0, m = 0, w, ee = 0, qe = 0, dd = 0;
+    int n = 0, k = 0, lo = 1000000, hi = 0;
+    longint cyc = 0;
+    always @(negedge clk) begin
+        if (tog != t) begin
+            t = tog;
+            w = m * 0.2501 + real'(int'(adp) >>> 2) * 4.0;
+            if (on && k > 4 && w < 32000.0 && w > -32000.0) begin
+                ee += w * w;
+                qe += w * real'(q);
+                dd += (w - real'(q)) * (w - real'(q));
+            end
+            if (on) begin
+                k++;
+                cyc += longint'(n);
+                if (n < lo && k > 1) lo = n;
+                if (n > hi && k > 1) hi = n;
+            end
+            m = n != 0 ? s / n : 0;
+            s = 0;
+            n = 0;
+        end
+        s += real'(doc);
+        n++;
+    end
+    final if (k > 5) $display("  %s の音：%0d 標本（周期 %0d〜%0d、平均 %.4f）、大きさの比 %.4f、実効値 %.1f、差 %.2f", NAME, k, lo, hi, real'(cyc) / k,
+                              ee > 0 ? qe / ee : 0.0, $sqrt(ee / k), $sqrt(dd / k));
 endmodule
 
 `default_nettype wire

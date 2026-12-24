@@ -2,7 +2,8 @@
 // fc85 の 2 台（DR-255）。全部入りの 1 台（common/fc85_unit.v。fc85_ddr3_138k と同じ口）を 2 つ置き、どちらも
 // Main RAM と Staging RAM を外の記憶（xm_* の口を台ごとに。138K は tang138k/xm_ddr3.v が 1 つの DDR3 で受ける）
 // に置く。Boot ROM と文字 ROM は 2 台で 1 つ（common/rom_share.v）。48 MHz の PLL も 1 つで、1 台の時計は台ごとに
-// 止まる。
+// 止まる。止めない側は 50 MHz で、1 台の時計は平均でちょうど 48 MHz になるように間引く（外の記憶を待って止めた分は、
+// 間引きを減らして返す。xmem.v の PACE。DR-283）。
 // 画面：台ごとの緩衝（video_fb.v）を、hdmi_fb の TWIN で左右に並べる（左が 1 台目）。
 // 音：2 台の標本を足し、16 bit に収まらなければ端で止める（1 台が黙っていれば、1 台のときと同じ値）。
 // MIDI：1 台目の MIDI OUT を 2 台目の MIDI IN に、2 台目の MIDI OUT を 1 台目の MIDI IN につなぐ（2 本のケーブルで
@@ -40,7 +41,7 @@ module fc85_twin #(
     output wire         tmds_clk_n,
     output wire [2:0]   tmds_d_p,
     output wire [2:0]   tmds_d_n,
-    // 外の記憶（台 u は bit u など。形は tang138k/xm_ddr3.v）。止めない 48 MHz（sysf_o）の側
+    // 外の記憶（台 u は bit u など。形は tang138k/xm_ddr3.v）。止めない 50 MHz（sysf_o）の側
     output wire         sysf_o,
     input  wire         xm_ok,
     output wire [1:0]   xm_cv,
@@ -85,7 +86,7 @@ module fc85_twin #(
     input  wire         dbg_tx
 );
     wire sysf, lock;
-    pll48 pll (.clkin(clk), .clkout(sysf), .lock(lock));
+    pll48 #(.ODIV(24)) pll (.clkin(clk), .clkout(sysf), .lock(lock));
     assign sysf_o = sysf;
 
     // ------------------------------------------------------------ 2 台
@@ -109,15 +110,15 @@ module fc85_twin #(
     wire rom_we;
     wire [31:0] rom_wd;
     assign ctl_txd = midi;
-    midi_retime mo0 (.ci(sys[0]), .rx(u_out[0]), .co(sysf), .tx(midi[0]));
-    midi_retime mo1 (.ci(sys[1]), .rx(u_out[1]), .co(sysf), .tx(midi[1]));
-    midi_retime mi0 (.ci(sysf), .rx(midi_in[0]), .co(sys[0]), .tx(u_in[0]));
-    midi_retime mi1 (.ci(sysf), .rx(midi_in[1]), .co(sys[1]), .tx(u_in[1]));
+    midi_retime #(.CO(1600)) mo0 (.ci(sys[0]), .rx(u_out[0]), .co(sysf), .tx(midi[0]));
+    midi_retime #(.CO(1600)) mo1 (.ci(sys[1]), .rx(u_out[1]), .co(sysf), .tx(midi[1]));
+    midi_retime #(.CI(1600)) mi0 (.ci(sysf), .rx(midi_in[0]), .co(sys[0]), .tx(u_in[0]));
+    midi_retime #(.CI(1600)) mi1 (.ci(sysf), .rx(midi_in[1]), .co(sys[1]), .tx(u_in[1]));
     // 2 つは同じ形（u0 が 1 台目、u1 が 2 台目。時間の制約が名前で時計を指すので、生成の繰返しにしない）
     fc85_unit #(
         .ROM_AW(ROM_AW), .CART_AW(CART_AW), .DRAW_EXT(1), .DSP(1), .FABRIC(1), .VRAM_BRAM(1), .AUDIO(1),
         .TEMPORAL(1), .MAIN_BRAM(1), .XT(1), .ROM_EXT(1), .CART_EXT(CART_EXT),
-        .DOC(DOC), .BEND(BEND)
+        .DOC(DOC), .BEND(BEND), .PACE(1)
     ) u0 (
         .sysf(sysf), .lock(lock), .sys_o(sys[0]),
         .O_sdram_clk(), .O_sdram_cke(), .O_sdram_cs_n(), .O_sdram_cas_n(), .O_sdram_ras_n(),
@@ -139,7 +140,7 @@ module fc85_twin #(
     fc85_unit #(
         .ROM_AW(ROM_AW), .CART_AW(CART_B_AW), .CART_HEX("cart_b.hex"), .DRAW_EXT(1), .DSP(1), .FABRIC(1),
         .VRAM_BRAM(1), .AUDIO(1), .TEMPORAL(1), .MAIN_BRAM(1), .XT(1), .ROM_EXT(1), .CART_EXT(CART_EXT),
-        .DOC(DOC), .BEND(BEND)
+        .DOC(DOC), .BEND(BEND), .PACE(1)
     ) u1 (
         .sysf(sysf), .lock(lock), .sys_o(sys[1]),
         .O_sdram_clk(), .O_sdram_cke(), .O_sdram_cs_n(), .O_sdram_cas_n(), .O_sdram_ras_n(),
@@ -190,7 +191,7 @@ module fc85_twin #(
     function signed [15:0] clip(input signed [16:0] v);
         clip = (v > 17'sd32767) ? 16'sh7FFF : (v < -17'sd32768) ? 16'sh8000 : v[15:0];
     endfunction
-    // 2 台の標本は同じ止めない 48 MHz の同じ周期に置かれる（fc85_unit.v の a_cnt）。足した値を置いてから返す
+    // 2 台の標本は同じ止めない時計の同じ周期に置かれる（fc85_unit.v の a_cnt）。足した値を置いてから返す
     always @(posedge sysf) begin
         tog_d <= a_tog[0];
         if (tog_d != a_tog[0]) begin
@@ -218,19 +219,19 @@ module fc85_twin #(
     wire ask = rxv && rxb != "p";
     assign dbg_ask = rxv && rxb == "p";
     assign uart_tx = st_tx && dbg_tx;
-    uart_rx #(.DIV(417)) urx (.clk(sysf), .rx(uart_rx), .data(rxb), .valid(rxv));
+    uart_rx #(.DIV(434)) urx (.clk(sysf), .rx(uart_rx), .data(rxb), .valid(rxv));
     always @(posedge sysf) begin
         fe_d <= fe_h;
         if (ask) talk <= ~talk;
-        send <= talk && (fe || quiet == 25'd24_000_000);
-        quiet <= (fe || quiet == 25'd24_000_000) ? 25'd0 : quiet + 25'd1;
+        send <= talk && (fe || quiet == 25'd25_000_000);
+        quiet <= (fe || quiet == 25'd25_000_000) ? 25'd0 : quiet + 25'd1;
     end
     status_uart #(
         .LEN(184),                  // CR LF と合わせて 16.16 ms で、1 フレーム（16.69 ms）に収まる
         .TPL({"F%%%% C%%%%%%%% L%%%% H% B%%%% P%%%%%% X%%%%%%%% Y%%%%%%%% M%%%%%%%%%%%%%%%% D%%%%%%%%%%%% ",
               "f%%%% c%%%%%%%% l%%%% h% b%%%% p%%%%%% x%%%%%%%% y%%%%%%%% m%%%%%%%%%%%%%%%% d%%%%%%%%%%%% Z%"}),
         .NDIG(143),
-        .DIV(417)
+        .DIV(434)
     ) st (
         .clk(sysf), .send(send),
         .v({frames[15:0], crc[31:0], late[15:0], 1'b0, mready[0], str[0], ~haltedn[0], berr[15:0], pc[23:0],

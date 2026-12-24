@@ -59,7 +59,7 @@ module pcie_138k (
     // 観察の行
     input  wire [127:0] dbg_h,
     input  wire [63:0]  dbg_n,
-    input  wire         sysf,           // UART の側（48 MHz）
+    input  wire         sysf,           // UART の側（50 MHz）
     input  wire         dbg_ask,
     output wire         dbg_tx
 );
@@ -135,7 +135,7 @@ module pcie_138k (
         .TPL({"PCIE S%% V%%%%%%%% U%% R%% T%% K% B%%%% N%%%% %%%% %%%%%%%% ",
               "H%%%%%%%% %%%%%%%% %%%%%%%% %%%%%%%% C%%%%%%%% W%"}),
         .NDIG(78),
-        .DIV(417)
+        .DIV(434)
     ) st (
         .clk(sysf), .send(dbg_ask),
         .v({3'd0, lt3, seen, ups, replays, timeouts, 3'd0, ref_ok, 3'd0, busdev, dbg_n, dbg_h, credp, 3'd0, wt}),

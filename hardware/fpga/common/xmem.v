@@ -15,12 +15,15 @@
 //   Main RAM は 00000 から（16 bit）、Staging RAM は 10000 から（15 bit）、DOC の波形 RAM は 20000 から（15 bit）、
 //   カートリッジは 80000 から（19 bit）。口は Main RAM・Staging RAM・カートリッジの手順が先で、波形 RAM は空いた周期に使う。
 //   読んだ行：xm_rv が 1 で xm_rr が 1 の縁で 1 つ受ける。語 k は xm_rd[16k+15:16k]。頼みの順に返す。
+// PACE が 1 なら clk は 50 MHz で、25 周期に 1 回だけ 1 台を止めて、平均を 48 MHz にする。外の記憶を待って止めた周期は
+// 数えておき、その分は間引く番に止めずに返す（待っても、1 台は実時間から遅れたままにならない。DR-283）。
 `default_nettype none
 
 module xmem #(
     parameter integer PF = 1,           // 先読み
     parameter integer CART = 0,         // カートリッジも外の記憶に置く
-    parameter integer DOC = 0           // DOC の波形 RAM も外の記憶に置く
+    parameter integer DOC = 0,          // DOC の波形 RAM も外の記憶に置く
+    parameter integer PACE = 0          // clk は 50 MHz で、1 台を平均 48 MHz に間引く
 ) (
     input  wire         clk,            // 止めない 48 MHz
     input  wire         uclk,           // 1 台の時計（clk を go で止めたもの）
@@ -70,7 +73,7 @@ module xmem #(
     input  wire [255:0] xm_rd,
     // 数え（累計）
     output reg  [31:0]  n_fill = 0,     // 外から読んで入れた行（先読みも）
-    output reg  [31:0]  n_stop = 0,     // 1 台の時計を止めた周期
+    output reg  [31:0]  n_stop = 0,     // 外の記憶を待って 1 台の時計を止めた周期
     output wire [95:0]  dbg             // 観察（板で外れの様子を見る）
 );
     localparam [2:0] E_IDLE = 3'd0, E_RD1 = 3'd1, E_RD2 = 3'd2, E_WAIT = 3'd3, E_FILL = 3'd4;
@@ -163,7 +166,29 @@ module xmem #(
     // ------------------------------------------------------------ 1 台の時計
     wire stop_w = (m_wr && m_full) || (s_wr && s_full);
     wire d_stop;
-    assign go = !(m_miss || s_miss || c_miss || stop_w || d_stop || f_sel);
+    wire hold = m_miss || s_miss || c_miss || stop_w || d_stop || f_sel;    // 外の記憶を待つ
+    reg stop_d = 1'b0;                  // 前の周期に hold で止めた
+    wire pace;                          // 実時間に合わせて間引く周期
+    assign go = !(hold || pace);
+    generate
+        if (PACE != 0) begin : g_pace
+            reg [4:0]  pn = 5'd0;
+            reg        p_q = 1'b0, p_d = 1'b0;
+            reg [16:0] lag = 17'd0;     // 返していない周期（約 2.6 ms で頭打ち）
+            wire due = pn == 5'd24;
+            wire add = stop_d && !p_d;  // 間引く番と重なった待ちは、間引きに数える
+            assign pace = p_q;
+            always @(posedge clk) begin
+                pn <= due ? 5'd0 : pn + 5'd1;
+                p_q <= due && !add && lag == 17'd0;
+                p_d <= p_q;
+                if (add && !due && !(&lag)) lag <= lag + 17'd1;
+                if (!add && due && lag != 17'd0) lag <= lag - 17'd1;
+            end
+        end else begin : g_nopace
+            assign pace = 1'b0;
+        end
+    endgenerate
 
     // ------------------------------------------------------------ DOC の波形 RAM
     // 読みの頼みを出した順に、どちらの頼みか（1 が波形 RAM）を列に入れ、返った行の行き先を決める
@@ -235,14 +260,13 @@ module xmem #(
 
     // 止めた周期は 1 周期遅れて数える（go を数えの足し算の桁上げに入れない。2 台の版で、1 台の番地から go を
     // 経て数えに入る道が 48 MHz に届かなかった。LOG-117）
-    reg stop_d = 1'b0;
     // 外れは 1 段の register に受けてから手順を始める（1 台の番地から、札の比較を経て手順の状態に入る道が 48 MHz に
     // 届かなかった。DR-258）。外れた周期から 1 台の時計は止まっているので、番地は次の周期も同じ。入れ終わった
     // 周期の値は使わない（札はその縁で変わる）。Main RAM とカートリッジは、need から 1 段で届くので、間の立下りで
     // 受けた need を使う（xcache.v の miss_h）
     reg m_miss_d = 1'b0, s_miss_d = 1'b0, c_miss_d = 1'b0;
     always @(posedge clk) begin
-        stop_d <= !go;
+        stop_d <= hold;
         m_miss_d <= m_miss_h && st == E_IDLE;
         s_miss_d <= s_miss && st == E_IDLE;
         c_miss_d <= c_miss_h && st == E_IDLE;

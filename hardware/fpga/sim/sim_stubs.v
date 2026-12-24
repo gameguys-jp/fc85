@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CERN-OHL-P-2.0
 // 模擬（sim.py）のための代わりの部品：Gowin の部品と、HDMI の出力の側。
-//   pll48：入力をそのまま 48 MHz として出す（模擬のクロックは 48 MHz で与える）。
+//   pll48：入力をそのまま 48 MHz（2 台の版は 50 MHz）として出す（模擬のクロックをその速さとみなす）。
 //   ODDR：D0 を立上りから、D1 を立下りから出す（sdram.v の SDRAM のクロック）。
 //   hdmi_fb：何もしない（画面は CRC で見る）。
 //   DCE：Gowin のクロックの止め口。CE を CLKIN が Low の間に取り（ここでは立下りで取る）、CLKOUT は CLKIN と
@@ -17,7 +17,9 @@ module DCE (
     assign CLKOUT = CLKIN & ce_r;
 endmodule
 
-module pll48 (
+module pll48 #(
+    parameter integer ODIV = 25
+) (
     input  wire clkin,
     output wire clkout,
     output wire lock

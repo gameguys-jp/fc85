@@ -557,7 +557,7 @@ def emit(flat, out, flip=None):
             if "LOCK" in p:
                 name[p["LOCK"][0]] = "1'b1"
             o = p["CLKOUT0"][0]
-            if od == 25:                # 48 MHz（模擬は 1 周期 20 ns で与える）
+            if od in (24, 25):          # 止めない時計（50 MHz か 48 MHz。模擬は 1 周期 20 ns で与える）
                 alias[o] = p["CLKIN"][0]
             elif od == 8:               # TLP の時計
                 decl.append("reg tclk = 1'b0; always #5 tclk = ~tclk;")
