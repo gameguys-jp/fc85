@@ -208,17 +208,19 @@ class BoardModel:
     def init_state(self):
         if self.net is None:
             return self.base.init_state()
-        self.past, self.pend = [], None
         if self.local is None:
             try:
+                if self.pend is not None:         # 板は計算の間、便りを聞かない
+                    self._answer()
                 self.port.clear()
                 self.port.write(b"Z")
                 if self.port.read(1, 1.0) != b"K":
                     raise OSError("状態を 0 に戻せない")
+                self.past = []
                 return "board"
             except OSError as e:
                 self._fail(e)
-        self.local = self.net.zero()
+        self.past, self.pend, self.local = [], None, self.net.zero()
         return "local"
 
     def _ask(self, xq):

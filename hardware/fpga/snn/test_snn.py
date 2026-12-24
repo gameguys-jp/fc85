@@ -59,8 +59,58 @@ class Silent:
     def read(self, n, timeout): return b""
 
 
+class Board:
+    """板の代役。本物と同じく、答えを返し終えるまでに届いた便りは聞かない。"""
+    def __init__(self, net): self.net, self.mem, self.out, self.steps, self.deaf = net, np.zeros(1 << 20, np.uint16), b"", 0, 0
+    def clear(self): pass
+    def read(self, n, timeout): r, self.out = self.out[:n], self.out[n:]; return r
+
+    def write(self, b):
+        le = lambda p: int.from_bytes(p, "little")
+        if self.out:
+            self.deaf += 1
+        elif b[:1] == b"I":
+            self.out = b"N"
+        elif b[:1] == b"Z":
+            self.st, self.out = self.net.zero(), b"K"
+        elif b[:1] == b"C":
+            self.out = b"K" + L.csum(self.mem[le(b[1:4]):le(b[1:4]) + le(b[4:7])]).to_bytes(4, "little")
+        elif b[:1] == b"W":
+            w = np.frombuffer(b[6:], "<u2")
+            self.mem[le(b[1:4]):le(b[1:4]) + len(w)] = w
+            self.out = b"K" + L.csum(w).to_bytes(4, "little")
+        elif b[:1] == b"S":
+            s, raw, self.st = self.net.step(np.frombuffer(b[1:-1], "<i2").astype(np.int64), self.st)
+            self.steps += 1
+            r = b"S" + np.packbits(s.astype(np.uint8), bitorder="little").tobytes() \
+                + b"".join(int(v).to_bytes(3, "little", signed=True) for v in raw) + bytes(3)
+            self.out = r + bytes([-sum(r) & 255])
+
+
 @unittest.skipIf(np is None, "numpy がない")
 class Host(unittest.TestCase):
+    def test_asks_ahead_and_survives_a_reset(self):
+        base = base_of()
+        base.events_to_input = lambda k: np.eye(L.NEV)[k % L.NEV]
+        net = L.IntNet(base)
+        b = Board(net)
+        m = L.BoardModel(base, b, log=lambda s: None)
+        def play(state, n):                                         # 作り手と同じ順：刻み → 次の入力を決める
+            prev, got = np.zeros(L.NEV), []
+            for t in range(n):
+                pos = np.zeros(L.NPOS)
+                pos[t % 16] = pos[16 + t // 16 % 4] = 1
+                lg, s, state = m.step(np.concatenate([prev, pos, np.full(26, 0.5)]), state)
+                got.append(np.concatenate(s))
+                prev = m.events_to_input(int(lg.argmax()))
+            return got
+        first = play(m.init_state(), 70)
+        self.assertEqual(b.steps, 71)                               # 1 刻みに 1 回だけ頼み、最後に 1 つ先
+        again = play(m.init_state(), 70)                            # 先に頼んだ答えが残ったまま状態を 0 に戻す
+        self.assertIsNone(m.failed)
+        self.assertEqual(b.deaf, 0)
+        self.assertTrue(np.array_equal(first, again))
+
     def test_other_models(self):
         base, log = base_of(), []
         base.l1.w_rec[3, 4] = 2.5
