@@ -527,6 +527,20 @@ class Benches(unittest.TestCase):
         self.assertNotIn("BAD", r.stdout)
         self.assertIn("OK 160", r.stdout)
 
+    def test_midi_out_reaches_the_pc_whenever_it_comes(self):
+        """PC へ送る MIDI OUT：語を写すのと同じ周期に着いた byte も、次の語で届く（DR-282）。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        e = build.env()
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "tb")
+            subprocess.run([t[0], "-g2012", "-o", out, "common/pcie_midi_out_tb.v", "common/pcie_ctl.v",
+                            "common/uart_rx.v", "common/uart_tx.v"], cwd=build.HERE, env=e, check=True)
+            r = subprocess.run([t[1], "-n", out], cwd=build.HERE, env=e, capture_output=True, text=True, check=True)
+        self.assertNotIn("BAD", r.stdout)
+        self.assertIn("OK 18", r.stdout)
+
     def test_sound_sum_keeps_the_sign(self):
         """音の和：DOC・本体 DAC・ADPCM のどれが負でも、32 bit の整数の和を 16 bit に切った値になる（DR-279）。"""
         t = iverilog()

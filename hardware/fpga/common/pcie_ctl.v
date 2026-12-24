@@ -82,6 +82,7 @@ module pcie_ctl #(
             reg [6:0] wp = 7'd0, rp = 7'd0;
             wire [6:0] n = wp - rp;
             wire busy, got;
+            reg got_q = 1'b0;
             wire [7:0] gb;
             wire go = !busy && n != 7'd0;
             assign f_full[u] = n[6];
@@ -95,7 +96,10 @@ module pcie_ctl #(
                 if (w_ctl) f_drop[u] <= 1'b0;
                 else if (w_midi && w_d[8] == u && f_full[u]) f_drop[u] <= 1'b1;
                 if (go) rp <= rp + 7'd1;
-                if (m_take) mo_v[u] <= 1'b0;
+                // m_w は m_take が立つ 1 周期前に写された。その周期に着いた byte は写しに入っていないので、
+                // 消さずに次の語へ回す（DR-282）
+                got_q <= got;
+                if (m_take && !got_q) mo_v[u] <= 1'b0;
                 if (got) begin
                     mo_v[u] <= 1'b1;
                     mo_b[8 * u +: 8] <= gb;
