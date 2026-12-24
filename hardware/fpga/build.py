@@ -158,6 +158,14 @@ DESIGNS = {
                     "hardware/fpga/tang20k/sdram_test.v"],
         "freq": 48,
     },
+    # SNN の 1 刻みを計算する（OI-159）。重みは入れず、PC から UART で送る
+    "snn_20k": {
+        "board": "tang20k",
+        "top": "snn_20k",
+        "sources": ["hardware/fpga/common/uart_rx.v", "hardware/fpga/common/uart_tx.v", "hardware/fpga/common/sdram.v",
+                    "hardware/fpga/common/snn_core.v", "hardware/fpga/tang20k/pll48.v", "hardware/fpga/tang20k/snn_20k.v"],
+        "freq": 48,
+    },
     # 段 2：68000 と CPU・メモリ部で BIOS を動かす（周辺は仮の答え）
     "cpu_test": {
         "board": "tang20k",
@@ -233,7 +241,7 @@ DESIGNS = {
         "gowin_ip": [DDR3_IP],
         "cst": ["hardware/fpga/tang138k/hdmi.cst", "hardware/fpga/tang138k/ddr3.cst"],
         "sdc": "hardware/fpga/tang138k/fc85_twin.sdc",
-        "freq": 48,
+        "freq": 50,
         "freq_by": {"div5": 74.17, "clk400": 400, "sysclk": 100},
     },
     # 2 台に、PCI Express で PC に画面と音を送る回路を足す（DR-262）。Gowin の Standard 版で組む。カートリッジは PC が
@@ -253,7 +261,7 @@ DESIGNS = {
         "gowin_ip": [DDR3_IP, PCIE_IP],
         "cst": ["hardware/fpga/tang138k/hdmi.cst", "hardware/fpga/tang138k/ddr3.cst"],
         "sdc": ["hardware/fpga/tang138k/fc85_twin.sdc", "hardware/fpga/tang138k/pcie.sdc"],
-        "freq": 48,
+        "freq": 50,
         "freq_by": {"div5": 74.17, "clk400": 400, "sysclk": 100, "tlp100": 100, "pcieref": 100},
     },
     # DDR3（1 GiB）の全体に書いて読み返すのを繰り返す。状態の行は PC から 1 バイト受けたときだけ返す（DR-252）
