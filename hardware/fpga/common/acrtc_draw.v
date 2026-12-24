@@ -166,8 +166,10 @@ module acrtc_draw #(
 
     // ---------------------------------------------------------------- 円の追跡の 1 歩（F＝x²＋y²−r²）
     // |F| を最も小さくする 8 近傍の 1 歩を、2 段に分ける。1 段目：進む向き（接線の大きい方の軸が major）と、
-    // 2 つの候補の F（fb は主の軸だけ動く、fa は両方動く）。1 歩は ±1 なので、掛け算をせず符号で足し引きする。
-    function [42:0] cstep1(input [15:0] x16, input [15:0] y16, input [19:0] f, input ccw_);
+    // 2 つの候補の F（fb は主の軸だけ動く、fa は両方動く）。1 歩は ±1 なので、掛け算をせず符号で足し引きする。f1・f2 は
+    // F＋1 と F＋2。符号の反転（−v）は、Gowin の合成が桁上げの回路を使わず LUT を 1 bit ずつ並べるので、2 つの値の
+    // 足し引きの形で書く（この道が 50 MHz に届かなかった。DR-283）
+    function [42:0] cstep1(input [15:0] x16, input [15:0] y16, input [19:0] f1, input [19:0] f2, input ccw_);
         reg signed [19:0] x, y, x2, y2, fb, fa;
         reg major, txp, tx0, typ, ty0, s1n, s2n, s2z;
         begin
@@ -187,14 +189,16 @@ module acrtc_draw #(
                 s1n = !txp;
                 s2z = ty0 && tx0;
                 s2n = ty0 ? (!y[19] && !tx0) : !typ;
-                fb = $signed(f) + (s1n ? -x2 : x2) + 20'sd1;            // F(x+s1, y)
-                fa = s2z ? fb : fb + (s2n ? -y2 : y2) + 20'sd1;         // F(x+s1, y+s2)
+                fb = s1n ? $signed(f1) - x2 : $signed(f1) + x2;          // F(x+s1, y)
+                fa = s1n ? $signed(f2) - x2 : $signed(f2) + x2;
+                fa = s2z ? fb : s2n ? fa - y2 : fa + y2;       // F(x+s1, y+s2)
             end else begin
                 s1n = !typ;
                 s2z = tx0 && ty0;
                 s2n = tx0 ? (!x[19] && !ty0) : !txp;
-                fb = $signed(f) + (s1n ? -y2 : y2) + 20'sd1;            // F(x, y+s1)
-                fa = s2z ? fb : fb + (s2n ? -x2 : x2) + 20'sd1;         // F(x+s2, y+s1)
+                fb = s1n ? $signed(f1) - y2 : $signed(f1) + y2;          // F(x, y+s1)
+                fa = s1n ? $signed(f2) - y2 : $signed(f2) + y2;
+                fa = s2z ? fb : s2n ? fa - x2 : fa + x2;       // F(x+s2, y+s1)
             end
             cstep1 = {major, s1n, s2n, fb, fa};
         end
@@ -206,8 +210,8 @@ module acrtc_draw #(
         reg [15:0] nx, ny;
         begin
             {major, s1n, s2n, fb, fa} = c;
-            afa = fa[19] ? -fa : fa;
-            afb = fb[19] ? -fb : fb;
+            afa = (fa[19] ? 20'sd0 : fa) - (fa[19] ? fa : 20'sd0);
+            afb = (fb[19] ? 20'sd0 : fb) - (fb[19] ? fb : 20'sd0);
             ta = afa < afb;
             if (major) begin
                 nx = s1n ? x16 - 16'd1 : x16 + 16'd1;
@@ -319,7 +323,7 @@ module acrtc_draw #(
     reg [3:0] sv_ppx = 0, sv_pzcx = 0;
     // 円
     reg signed [15:0] ccx = 0, ccy = 0, cqx = 0, cqy = 0, cr = 0;
-    reg [19:0] cf = 0;
+    reg [19:0] cf1 = 1, cf2 = 2;    // 円の F＋1 と F＋2
     reg ccw = 1'b1;
     reg [42:0] c1g = 0;
     reg [51:0] cn_r = 0;
@@ -538,8 +542,8 @@ module acrtc_draw #(
     wire signed [16:0] ldy = is_rel ? {p1[15] ^ (cpy[15] == p1[15] && rl_y[15] != p1[15]), p1}
                                     : $signed({p1[15], p1}) - $signed({cpy[15], cpy});
     reg signed [16:0] e_ldx = 0, e_ldy = 0;
-    wire [16:0] adx = e_ldx[16] ? -e_ldx : e_ldx;
-    wire [16:0] ady = e_ldy[16] ? -e_ldy : e_ldy;
+    wire [16:0] adx = (e_ldx[16] ? 17'd0 : e_ldx) - (e_ldx[16] ? e_ldx : 17'd0);    // 絶対値（cstep1 と同じ理由の形）
+    wire [16:0] ady = (e_ldy[16] ? 17'd0 : e_ldy) - (e_ldy[16] ? e_ldy : 17'd0);
     wire e_len0 = e_ldx == 0 && e_ldy == 0;
     wire e_xmaj = adx >= ady;
     wire [16:0] lmax = e_xmaj ? adx : ady;
@@ -547,8 +551,9 @@ module acrtc_draw #(
     wire is_cpy = cmd == C_CPY || cmd == C_SCPY;
     wire [15:0] w_ax = (cmd == C_CLR) ? p1 : is_cpy ? p2 : p0;
     wire [15:0] w_ay = (cmd == C_CLR) ? p2 : is_cpy ? p3 : p1;
-    wire [16:0] w_w = (w_ax[15] ? -{1'b1, w_ax} : {1'b0, w_ax}) + 17'd1;
-    wire [16:0] w_h = (w_ay[15] ? -{1'b1, w_ay} : {1'b0, w_ay}) + 17'd1;
+    // 絶対値＋1：負なら 1−v、ほかは v−(−1)
+    wire [16:0] w_w = (w_ax[15] ? 17'd1 : {1'b0, w_ax}) - {1'b1, w_ax | {16{!w_ax[15]}}};
+    wire [16:0] w_h = (w_ay[15] ? 17'd1 : {1'b0, w_ay}) - {1'b1, w_ay | {16{!w_ay[15]}}};
     // w_h×10 を 1 周期前に作っておく（SQ_PRIME の cost の和で使う。p0〜p3・cmd は SQ_START でしか変わらないので、
     // SQ_EXEC3 から SQ_PRIME の間は同じ値。138K の Gowin で 48 MHz に間に合わせるため。DR-250）
     reg [20:0] w_h10 = 0;
@@ -556,9 +561,9 @@ module acrtc_draw #(
     // CPY・SCPY の差：元は AX・AY の向き（+Y は画面の上で −MW）、先は DSD（bit 1 が X−、bit 0 が Y−）
     wire [19:0] c_mw = {8'd0, mw_rwp};
     wire [19:0] c_sx = w_ax[15] ? 20'hFFFFF : 20'd1;
-    wire [19:0] c_sy = w_ay[15] ? c_mw : -c_mw;
+    wire [19:0] c_sy = (w_ay[15] ? c_mw : 20'd0) - (w_ay[15] ? 20'd0 : c_mw);
     wire [19:0] c_dx = op[9] ? 20'hFFFFF : 20'd1;
-    wire [19:0] c_dy = op[8] ? c_mw : -c_mw;
+    wire [19:0] c_dy = (op[8] ? c_mw : 20'd0) - (op[8] ? 20'd0 : c_mw);
     reg [33:0] prod = 0;                            // CLR の語の数、AFRCT の点の数
     reg [17:0] rc_h = 0;                            // ARCT の点の数の半分
     wire pcost6 = op[2];                            // OPM≥4 なら点ごとに 6
@@ -673,7 +678,7 @@ module acrtc_draw #(
                     p_rowlast <= gm == G_RECT && ri == rww - 17'd1;
                     p_lastlr <= (gm == G_LINE) ? lk == ll - 17'd1 :
                                 (gm == G_RECT) ? (ri == rww - 17'd1 && rj == rhh - 17'd1) : 1'b0;
-                    c1g <= cstep1(cqx, cqy, cf, ccw);
+                    c1g <= cstep1(cqx, cqy, cf1, cf2, ccw);
                     gph <= 2'd1;
                 end
                 2'd1: begin
@@ -752,7 +757,8 @@ module acrtc_draw #(
                                 if (g_last) begin
                                     gm <= G_NONE; gen_done <= 1'b1;
                                 end
-                                cqx <= cn_r[51:36]; cqy <= cn_r[35:20]; cf <= cn_r[19:0];
+                                cqx <= cn_r[51:36]; cqy <= cn_r[35:20];
+                                cf1 <= cn_r[19:0] + 20'd1; cf2 <= cn_r[19:0] + 20'd2;
                             end
                             G_ELPS: if (EXT != 0 && g_last) begin
                                 gm <= G_NONE; gen_done <= 1'b1;
@@ -1066,7 +1072,7 @@ module acrtc_draw #(
                             busy <= 7'd66 - {6'd0, credit};
                         end else begin
                             ccx <= cpx; ccy <= cpy;
-                            cqx <= {3'd0, p0[12:0]}; cqy <= 0; cf <= 0; cr <= {3'd0, p0[12:0]};
+                            cqx <= {3'd0, p0[12:0]}; cqy <= 0; cf1 <= 20'd1; cf2 <= 20'd2; cr <= {3'd0, p0[12:0]};
                             ccw <= !op[8];
                             qx <= {3'd0, p0[12:0]}; qy <= 0; qf <= 0; qc <= 0;
                             q_run <= 1'b1; q_done <= 1'b0;

@@ -61,8 +61,15 @@ module acrtc_bridge (
         tabs <= t0 ? 64'd0 : tabs + 64'd315;
         if (t0) tvalid <= 1'b1;
     end
-    wire [31:0] tq = tabs[31:0] + 32'd315;                      // en16 の周期の縁
-    wire [31:0] te = tabs[31:0] + 32'd2816 - {20'd0, nco};      // tick の周期の 2CLK の立上り
+    // tabs に決まった数を足した値は、1 周期前に作って register に置く（値は同じ。tabs は 1 周期に 315 進む。DR-283）
+    reg [31:0] tq = 32'd315;                    // en16 の周期の縁：tabs＋315
+    reg [31:0] tb = 32'd2816, tk = 32'd2211;    // tabs＋2816、その 605 前
+    always @(posedge clk) begin
+        tq <= t0 ? 32'd315 : tabs[31:0] + 32'd630;
+        tb <= t0 ? 32'd2816 : tabs[31:0] + 32'd3131;
+        tk <= t0 ? 32'd2211 : tabs[31:0] + 32'd2526;
+    end
+    wire [31:0] te = tb - {20'd0, nco};         // tick の周期の 2CLK の立上り
 
     // 線：値、前の値、変わった時刻
     reg dq_l = 1'b0, dq_p = 1'b0, dt_l = 1'b0, dt_p = 1'b0, dn_l = 1'b0, dn_p = 1'b0, dk_l = 1'b0, dk_p = 1'b0;
@@ -159,7 +166,7 @@ module acrtc_bridge (
     assign dnf = val(dn_l, dn_p, dn_at, xb, b_done);
     wire rdy_in = val(dq_l, dq_p, dq_at, xa, b_dreq);
     // ACRTC は立上りの tDAKS（605）前の DACK を取る
-    assign dack = val(dk_l, dk_p, dk_at, te - 32'd605, 1'b0);
+    assign dack = val(dk_l, dk_p, dk_at, tk - {20'd0, nco}, 1'b0);
 
     // ---------------------------------------------------------------- ABR（16 MHz の縁）
     reg fs = 1'b0, fsd = 1'b0, fo = 1'b0, cq = 1'b0;
