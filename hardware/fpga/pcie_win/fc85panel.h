@@ -20,7 +20,8 @@ void panel_regs(PANEL *p, uint32_t *regs);
 char *panel_call(PANEL *p, const char *request, double at, uint32_t *regs);
 void panel_free_string(char *s);
 // The board's sound (48 kHz, left and right) becomes that of LINE OUT, with the settings of the time t. Called for all of it in turn.
-void panel_sound(PANEL *p, double t, int16_t (*s)[2], size_t n);
+// raw: the picture of now (as for panel_picture, or NULL) and key: its number, for the picture's signal in the sound (vmix).
+void panel_sound(PANEL *p, double t, int16_t (*s)[2], size_t n, const uint8_t *raw, uint64_t key);
 // raw: 192 lines of 256 bytes as the board sends them. t: the time, rate: its units per second. out: PANEL_W x PANEL_H, 0RGB.
 // sound: n samples (left, 48 kHz) up to the end of the picture's last line, for the sound mixed into the picture (n may be 0).
 // 0 and nothing written: no bend of the picture, show the board's own.

@@ -263,7 +263,7 @@ static BOOL Produce(struct Fc85 *m, ULONG k, BOOL silent)
         }
         if (!(m->flags & FC85_DIGITAL_AUDIO)) {
             AcquireSRWLockExclusive(&m->plock);
-            panel_sound(m->panel, m->h + m->r * i, s, n);
+            panel_sound(m->panel, m->h + m->r * i, s, n, m->pic[m->cur]->raw, m->frames);
             ReleaseSRWLockExclusive(&m->plock);
         }
         for (ULONG j = 0; j < n; j++) {

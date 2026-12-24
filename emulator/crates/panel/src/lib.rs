@@ -8,12 +8,13 @@
 //!   （`Panel::picture`。テレビの模型は `fc85_board::tv`）。`clock video` を変えても、板の中の ACRTC の速さは変わらない
 //!   （エミュレータでは、描画とフレームの速さも変わる）。
 //!
-//! - 音の帰還（`fb`）は、板から届いた音を LINE OUT のアナログの段に通すときに掛ける（`Panel::sound`、`line`）。
+//! - 音の帰還（`fb`）と、映像を音に入れるケーブル（`vmix`、`cable`）は、板から届いた音を LINE OUT のアナログの段に通すときに
+//!   掛ける（`Panel::sound`、`line`）。`vmix` は板の DOC の A/D には入らない。
 //!
 //! どちらでもできないものは断る（`cannot`）。C から使う口は `ffi`（hardware/fpga/pcie_win の DLL に組み込む）。
 
 use fc85_board::analog::{LINE_FULL_SCALE, OUT_LOG_LEN, OutLog, SigWiring, TICK, TICKS_PER_SAMPLE};
-use fc85_board::bend::{Bends, Clocks, FifoPins, Mode, Pin, SyncStages, Wire};
+use fc85_board::bend::{Bends, Clocks, CsyncPins, FifoPins, Mode, Pin, SyncStages, Wire};
 use fc85_board::dram::DramEnv;
 use fc85_board::tv::{RgbMix, Signal, Tv};
 use fc85_board::video::{RASTER_H, RASTER_W, VideoBend};
@@ -21,6 +22,7 @@ use fc85_core::time::{PERIOD_21M, Time, UNITS_PER_SECOND};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
+pub mod cable;
 pub mod ffi;
 pub mod line;
 
@@ -60,6 +62,9 @@ pub struct Panel {
     frame: Vec<u16>,
     out: Vec<u32>,
     line: line::LineOut,
+    /// `vmix` のケーブルと、それに入れた絵の番号・同期の線（設定が変わって入れ直すときは `None`）。
+    cable: Box<cable::Cable>,
+    wired: Option<(u64, CsyncPins)>,
 }
 
 /// 線のつなぎ方の 4 bit の符号：0〜7 は線、8 は GND、9 は +5 V、10 は浮かせ（bend_regs.v の pin_map）。
@@ -95,7 +100,6 @@ fn cannot(b: &Bends) -> Option<&'static str> {
         (b.sync != SyncStages::default(), "sync"),
         (!b.acrtc_db.is_normal(), "acrtcbus"),
         (!b.dac.is_normal(), "dac"),
-        (b.vmix != 0, "vmix"),
         (b.vco.sc != 0 || b.vco.video != 0, "vco"),
     ]
     .into_iter()
@@ -194,6 +198,7 @@ impl Panel {
             }
         }
         if moved {
+            self.wired = None;
             self.lines = if self.shown.mode == Mode::Bend {
                 VideoBend::new(self.shown.vdata.active(), self.shown.rgb.active(), None)
             } else {
@@ -202,29 +207,28 @@ impl Panel {
         }
     }
 
-    /// 板の音（48 kHz、L・R）を、時刻 `t` の設定で LINE OUT の音に置き換える。続けて呼ぶ。
-    pub fn sound(&mut self, t: f64, s: &mut [[i16; 2]]) {
+    /// 板の音（48 kHz、L・R）を、時刻 `t` の設定で LINE OUT の音に置き換える。続けて呼ぶ。`pic` は今の絵の記録
+    /// （`picture` の `raw`）とその番号で、`vmix` だけが使う（番号が変わったら読む）。
+    pub fn sound(&mut self, t: f64, s: &mut [[i16; 2]], pic: Option<(&[u8], u64)>) {
         self.advance(t);
-        let fb = self.shown.fb.filter(|_| self.shown.mode == Mode::Bend);
-        self.line.run(fb, s);
+        let on = self.shown.mode == Mode::Bend;
+        let fb = self.shown.fb.filter(|_| on);
+        let (gain, pins) = (self.shown.vmix, self.shown.csync);
+        let mut cable = None;
+        if let Some((raw, key)) = pic.filter(|_| on && gain != 0) {
+            if self.wired != Some((key, pins)) {
+                self.wired = Some((key, pins));
+                self.raster(raw);
+                self.cable.load(&self.frame, pins);
+            }
+            self.cable.set(gain, self.shown.clocks.video_period());
+            cable = Some(&mut *self.cable);
+        }
+        self.line.run(fb, cable, s);
     }
 
-    /// 時刻 `t` の設定で、板の絵がそのまま映るか（`picture` を呼ばなくてよい）。
-    pub fn plain(&mut self, t: f64) -> bool {
-        self.advance(t);
-        self.shown.mode == Mode::Normal
-            || (self.lines.is_none()
-                && self.shown.clocks.video.is_none()
-                && self.shown.clocks.sc.is_none()
-                && self.shown.amix == [0; 3]
-                && self.shown.csync == Default::default())
-    }
-
-    /// 板の絵の記録 `raw`（`LINE_BYTES`×`PIC_H`）に、時刻 `t`（秒なら `rate`＝1）の設定を掛けた、テレビの絵
-    /// （`RASTER_W`×`RASTER_H`、0RGB）。`sound` は、板の音の L（48 kHz）で、最後が絵の下の端のライン（191）の
-    /// 終わりの時刻（`amix` だけが使う。`SOUND` より前は見ない）。
-    pub fn picture(&mut self, raw: &[u8], t: f64, rate: f64, sound: &[i16]) -> &[u32] {
-        self.advance(t);
+    /// 板の絵の記録に線のベンドを掛けて、画面の全体（0RGB の 12 bit）を `frame` に作る。
+    fn raster(&mut self, raw: &[u8]) {
         self.frame.clear();
         self.frame.resize(RASTER_W * RASTER_H, 0);
         for (y, l) in raw.chunks_exact(LINE_BYTES).take(PIC_H).enumerate() {
@@ -245,6 +249,25 @@ impl Panel {
                 }
             }
         }
+    }
+
+    /// 時刻 `t` の設定で、板の絵がそのまま映るか（`picture` を呼ばなくてよい）。
+    pub fn plain(&mut self, t: f64) -> bool {
+        self.advance(t);
+        self.shown.mode == Mode::Normal
+            || (self.lines.is_none()
+                && self.shown.clocks.video.is_none()
+                && self.shown.clocks.sc.is_none()
+                && self.shown.amix == [0; 3]
+                && self.shown.csync == Default::default())
+    }
+
+    /// 板の絵の記録 `raw`（`LINE_BYTES`×`PIC_H`）に、時刻 `t`（秒なら `rate`＝1）の設定を掛けた、テレビの絵
+    /// （`RASTER_W`×`RASTER_H`、0RGB）。`sound` は、板の音の L（48 kHz）で、最後が絵の下の端のライン（191）の
+    /// 終わりの時刻（`amix` だけが使う。`SOUND` より前は見ない）。
+    pub fn picture(&mut self, raw: &[u8], t: f64, rate: f64, sound: &[i16]) -> &[u32] {
+        self.advance(t);
+        self.raster(raw);
         let b = &self.shown;
         let on = b.mode == Mode::Bend;
         let p21 = if on {
@@ -339,4 +362,4 @@ impl Panel {
 }
 
 /// HSYNC の幅（ドット。BIOS の設定。テレビの模型では、混ぜた音のクランプの時刻に使う）。
-const HSYNC_DOTS: u16 = 25;
+const HSYNC_DOTS: u16 = 26;

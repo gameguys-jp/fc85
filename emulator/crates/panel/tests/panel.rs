@@ -1,6 +1,10 @@
 //! 板のベンド点（DR-271、DR-272）：register の値、断るもの、絵に掛けるもの。
 
+use fc85_board::bend::video_period_of;
+use fc85_board::console::System;
 use fc85_board::video::{RASTER_H, RASTER_W};
+use fc85_chips::hd68000::{Bus, BusReply, Size, fc};
+use fc85_core::time::{PERIOD_2CLK, UNITS_PER_SECOND};
 use fc85panel::{LINE_BYTES, PIC_H, Panel, REGS};
 
 /// `hardware/fpga/sim/bend_cases.txt`：命令の列（; 区切り）と register の値。Python の側（hardware/fpga/bendregs.py。模擬が
@@ -42,7 +46,6 @@ fn refused() {
         "dac D0=1",
         "fifo adpcm full=1",
         "fifo dsp_in full=1",
-        "vmix 0.5",
         "nonsense",
         "clock doc -3",
     ] {
@@ -228,7 +231,7 @@ fn line_out() {
         let mut b = a.clone();
         let mut p = Panel::new();
         for (k, s) in b.chunks_mut(97).enumerate() {
-            p.sound(97.0 * k as f64, s);
+            p.sound(97.0 * k as f64, s, None);
         }
         for c in 0..2 {
             let g = rms(&b, c) / rms(&a, c);
@@ -239,10 +242,127 @@ fn line_out() {
     p.command("mode bend", 0.0).unwrap();
     p.command("fb doc 4000 0.0000001", 0.0).unwrap();
     let mut s = vec![[0i16; 2]; 9600];
-    p.sound(0.0, &mut s);
+    p.sound(0.0, &mut s, None);
     assert!(rms(&s, 0) > 3000.0, "{}", rms(&s, 0));
     p.command("fb off", 9600.0).unwrap();
     let mut s = vec![[0i16; 2]; 48000];
-    p.sound(9600.0, &mut s);
+    p.sound(9600.0, &mut s, None);
     assert!(s[47000..].iter().all(|v| v[0].abs() < 40), "{:?}", s[47000]);
+}
+
+/// 周波数 f の振幅（ゲルツェルの方法。48 kHz の標本）。
+fn level(v: &[i16], f: f64) -> f64 {
+    let w = std::f64::consts::TAU * f / RATE;
+    let (mut s1, mut s2) = (0.0, 0.0);
+    for &x in v {
+        let s0 = f64::from(x) + 2.0 * w.cos() * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    2.0 * (s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2).sqrt() / v.len() as f64
+}
+
+/// 音のない板に `raw` の絵を出し、命令 `cmds` で 0.4 秒鳴らした L の、終わりの 0.2 秒（約 12 フレーム）。
+fn buzz(raw: &[u8], cmds: &[&str]) -> Vec<i16> {
+    let mut p = Panel::new();
+    for c in cmds {
+        p.command(c, 0.0).unwrap();
+    }
+    let mut s = vec![[0i16; 2]; 19_200];
+    for (k, s) in s.chunks_mut(96).enumerate() {
+        p.sound(96.0 * k as f64, s, Some((raw, k as u64 / 8)));
+    }
+    s[9_600..].iter().map(|v| v[0]).collect()
+}
+
+/// `vmix`：水平の周波数の唸り。大きさは利得に比例し、映像のクロックで高さが変わり、通常モードと `off` では鳴らない。
+#[test]
+fn the_picture_in_the_sound() {
+    let line = UNITS_PER_SECOND as f64 / (342 * PERIOD_2CLK) as f64;
+    let raw = stripes();
+    let full = buzz(&raw, &["mode bend", "vmix on"]);
+    let half = buzz(&raw, &["mode bend", "vmix 0.5"]);
+    assert!(level(&full, line) > 1000.0, "{}", level(&full, line));
+    assert!((level(&half, line) / level(&full, line) - 0.5).abs() < 0.02);
+    let high = buzz(&raw, &["mode bend", "vmix on", "clock video 23000000"]);
+    let p21 = video_period_of(Some(23_000_000_000)); // 時刻の単位に丸めた周期
+    let up = UNITS_PER_SECOND as f64 / (342 * 4 * p21) as f64;
+    assert!(level(&high, up) > 20.0 * level(&high, line));
+    for c in [&["vmix on"][..], &["mode bend", "vmix off"][..]] {
+        assert!(buzz(&raw, c).iter().all(|v| *v == 0), "{c:?}");
+    }
+    // 止めたクロックでは唸らない
+    let still = buzz(&raw, &["mode bend", "vmix on", "clock video 0"]);
+    assert!(level(&still, line) < 1.0);
+}
+
+/// エミュレータと同じ絵を出して、水平・垂直の周波数とその倍音の大きさを比べる。
+#[test]
+fn the_picture_in_the_sound_as_in_the_emulator() {
+    let mut sys = System::new();
+    let mut clock = 0u64;
+    let mut ww = |sys: &mut System, a: u32, v: u16| match sys.write(
+        clock,
+        a,
+        fc::SUPERVISOR_DATA,
+        Size::Word,
+        v,
+    ) {
+        BusReply::Ok { waits, .. } => clock += 4 + u64::from(waits),
+        r => panic!("{a:#x}: {r:?}"),
+    };
+    for i in 0..16u16 {
+        ww(&mut sys, 0x27_0000 + 2 * u32::from(i), i * 0x111);
+    }
+    // 左上が明るく、右下が暗い絵
+    let pen = |x4: usize, y: usize| (15 - (x4 / 8 + y / 24).min(15)) as u16 * 0x1111;
+    for (w, v) in sys.ports.acrtc.vram.0.iter_mut().enumerate() {
+        *v = pen(w % 64, w / 64 % 256);
+    }
+    // 台帳 HD63484.md §3.4 の案B（同期は BIOS と同じ）
+    for (r, v) in [
+        (0x82, 0xAA0D),
+        (0x84, 0x127F),
+        (0x86, 0x0106),
+        (0x88, 0x2703),
+        (0x8A, 0x00C0),
+        (0xCA, 0x0040),
+        (0xCC, 0x0000),
+        (0xCE, 0x0000),
+        (0x02, 0x2200),
+        (0x04, 0xC008),
+    ] {
+        ww(&mut sys, 0x20_0000, r);
+        ww(&mut sys, 0x20_0002, v);
+    }
+    sys.ports.main_dac.direct = true;
+    sys.ports.main_dac.latch = 0x8080;
+    sys.bend("mode bend").unwrap();
+    sys.bend("vmix 0.5").unwrap();
+    sys.sync(clock + 3_200_000);
+    let n = sys.line_out.len();
+    let want: Vec<i16> = sys.line_out[n - 9_600..].iter().map(|v| v.0).collect();
+    let mut raw = stripes();
+    for (y, l) in raw.chunks_exact_mut(LINE_BYTES).enumerate() {
+        for (x4, w) in l[..128].chunks_exact_mut(2).enumerate() {
+            w.copy_from_slice(&pen(x4, y).to_le_bytes());
+        }
+    }
+    let got = buzz(&raw, &["mode bend", "vmix 0.5"]);
+    let line = UNITS_PER_SECOND as f64 / (342 * PERIOD_2CLK) as f64;
+    let field = line / 262.0;
+    for f in [
+        field,
+        2.0 * field,
+        3.0 * field,
+        5.0 * field,
+        line - field,
+        line,
+        line + field,
+    ] {
+        let (a, b) = (level(&want, f), level(&got, f));
+        println!("{f:.1} Hz: {a:.1} {b:.1}");
+        assert!((a - b).abs() < 0.03 * a + 3.0, "{f:.1} Hz: {a:.1} {b:.1}");
+    }
+    assert!(level(&want, line) > 500.0 && level(&want, field) > 100.0);
 }

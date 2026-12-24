@@ -20,7 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .collect();
     let t = std::time::Instant::now();
-    p.sound(0.0, &mut s);
+    p.sound(0.0, &mut s, None);
     println!(
         "{} 標本（{:.1} 秒）を {:.1} ms",
         s.len(),

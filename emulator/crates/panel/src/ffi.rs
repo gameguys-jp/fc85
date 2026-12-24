@@ -68,16 +68,28 @@ pub unsafe extern "C" fn panel_free_string(s: *mut c_char) {
     }
 }
 
-/// 板の音 n 標本（L、R の組）を、時刻 t の設定で LINE OUT の音に置き換える。
+/// 板の音 n 標本（L、R の組）を、時刻 t の設定で LINE OUT の音に置き換える。raw は今の絵の記録、key はその番号。
 ///
 /// # Safety
-/// p は生きている `panel_new` の答え。s は n 組（2n 語）。
+/// p は生きている `panel_new` の答え。s は n 組（2n 語）。raw は 192 ラインの記録（256 byte ずつ）か NULL。
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn panel_sound(p: *mut Panel, t: f64, s: *mut [i16; 2], n: usize) {
+pub unsafe extern "C" fn panel_sound(
+    p: *mut Panel,
+    t: f64,
+    s: *mut [i16; 2],
+    n: usize,
+    raw: *const u8,
+    key: u64,
+) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: 上の約束
         let (p, s) = unsafe { (&mut *p, std::slice::from_raw_parts_mut(s, n)) };
-        p.sound(t, s);
+        let pic = (!raw.is_null()).then(|| {
+            // SAFETY: 上の約束
+            let raw = unsafe { std::slice::from_raw_parts(raw, LINE_BYTES * PIC_H) };
+            (raw, key)
+        });
+        p.sound(t, s, pic);
     }));
 }
 

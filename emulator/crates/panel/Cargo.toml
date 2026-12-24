@@ -13,3 +13,6 @@ crate-type = ["staticlib", "rlib"]
 serde_json.workspace = true
 fc85-core = { path = "../core" }
 fc85-board = { path = "../board" }
+
+[dev-dependencies]
+fc85-chips = { path = "../chips" }

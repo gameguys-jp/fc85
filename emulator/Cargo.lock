@@ -527,6 +527,7 @@ name = "fc85-panel"
 version = "0.1.0"
 dependencies = [
  "fc85-board",
+ "fc85-chips",
  "fc85-core",
  "serde_json",
 ]

@@ -5,6 +5,7 @@
 //! ミキサ、結合容量）に通す。違うのは ADPCM の LPF（3.4 kHz）を通らないことと、飽和の時点だけ。
 //! 48 kHz の値は 4 倍の補間で 192 kHz の刻みにする。
 
+use crate::cable::Cable;
 use fc85_board::analog::{Analog, Feedback, Inputs, TICKS_PER_SAMPLE};
 use std::sync::OnceLock;
 
@@ -55,8 +56,8 @@ impl Default for LineOut {
 }
 
 impl LineOut {
-    /// 標本（L、R）をその場で置き換える。`fb` は帰還のつなぎ。
-    pub fn run(&mut self, fb: Option<Feedback>, s: &mut [[i16; 2]]) {
+    /// 標本（L、R）をその場で置き換える。`fb` は帰還のつなぎ、`cable` は AUDIO IN に挿した VIDEO OUT。
+    pub fn run(&mut self, fb: Option<Feedback>, mut cable: Option<&mut Cable>, s: &mut [[i16; 2]]) {
         self.analog.set_feedback(fb);
         let t = taps();
         for v in s {
@@ -72,6 +73,7 @@ impl LineOut {
                 // 板の和は SIG の和の 1/4（DR-054）。段の入力の単位は、その 2 倍の Q16
                 let inp = Inputs {
                     doc: x.map(|x| x * (4.0 * 2.0 * 65536.0)),
+                    line: cable.as_mut().map(|c| [c.volts(); 2]),
                     ..Inputs::default()
                 };
                 if let Some((l, r)) = self.analog.tick(&inp) {
