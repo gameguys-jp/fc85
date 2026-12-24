@@ -31,9 +31,19 @@ def csum(words):
 
 
 class IntNet:
-    """8 bit の重みと整数の状態。base は l1・l2（w_in・w_rec・b・alpha・rho・beta）と w_out・b_out を持つもの。"""
+    """8 bit の重みと整数の状態。base は l1・l2（w_in・w_rec・b・alpha・rho・beta）と w_out・b_out を持つもの。
+    回路の大きさと違えば ValueError。範囲（1.0 ＝ 2^shift の 8 bit）を越えて丸めた重みは notes に書く。"""
 
     def __init__(self, base):
+        self.notes = []
+        for k, w, want in (("1 層の入力", base.l1.w_in, (NX, N)), ("1 層の再帰", base.l1.w_rec, (N, N)),
+                           ("2 層の入力", base.l2.w_in, (N + NX, N)), ("2 層の再帰", base.l2.w_rec, (N, N)), ("出力", base.w_out, (2 * N, NOUT))):
+            if np.shape(w) != want:
+                raise ValueError(f"モデルの大きさが回路と違う：{k}が {np.shape(w)}、回路は {want}")
+        for (n, k), w in zip(SHIFT.items(), (base.l1.w_in, base.l1.w_rec, base.l2.w_in, base.l2.w_rec, base.w_out)):
+            over = int((np.abs(w) > 127.5 / 2 ** k).sum())
+            if over:
+                self.notes.append(f"{n} の重み {over} 個が範囲 ±{128 / 2 ** k:g} を越え、丸めた（最大 {np.abs(w).max():.2f}）")
         q = lambda w, k: np.clip(np.rint(np.asarray(w, float) * 2.0 ** SHIFT[k]), -128, 127)
         c = lambda w, s: np.rint(np.asarray(w, float) * 2.0 ** s).astype(np.int64)
         self.w = {"l1_in": q(base.l1.w_in, "l1_in"), "l1_rec": q(base.l1.w_rec, "l1_rec"),
@@ -146,8 +156,15 @@ class BoardModel:
 
     def __init__(self, base, port, log=print, timeout=0.25):
         self.base, self.port, self.log, self.timeout = base, port, log, timeout
-        self.net = IntNet(base)
         self.failed, self.local, self.pend, self.past, self.knobs, self.ms = None, None, None, [], None, []
+        try:
+            self.net = IntNet(base)
+        except ValueError as e:             # 回路に合わないモデル：元の模型をそのまま使う
+            self.net, self.failed = None, str(e)
+            log(f"SNN の板を使わず、PC で続ける：{e}")
+            return
+        for s in self.net.notes:
+            log(s)
         try:
             port.clear()
             port.write(b"I")
@@ -189,6 +206,8 @@ class BoardModel:
         self.local, self.pend = st, None
 
     def init_state(self):
+        if self.net is None:
+            return self.base.init_state()
         self.past, self.pend = [], None
         if self.local is None:
             try:
@@ -216,6 +235,8 @@ class BoardModel:
 
     def step(self, x, state=None):
         """つまみのほか（前の音と小節の位置）が先に頼んだものと同じなら、その答えを使う。"""
+        if self.net is None:
+            return self.base.step(x, state)
         t = time.perf_counter()
         xq = self.net.quant(x)
         self.knobs = xq[NEV + NPOS:].copy()
@@ -244,7 +265,7 @@ class BoardModel:
 
     def events_to_input(self, *a):
         ev = self.base.events_to_input(*a)
-        if self.local is None and self.knobs is not None and self.pend is None:
+        if self.net is not None and self.local is None and self.knobs is not None and self.pend is None:
             p = self.last[NEV:NEV + NPOS]
             i, j = int(np.argmax(p[:16])) + 1, int(np.argmax(p[16:]))
             pos = np.zeros(NPOS, np.int64)

@@ -52,6 +52,31 @@ def inputs(n):
     return out
 
 
+class Silent:
+    """答えない板。"""
+    def clear(self): pass
+    def write(self, b): pass
+    def read(self, n, timeout): return b""
+
+
+@unittest.skipIf(np is None, "numpy がない")
+class Host(unittest.TestCase):
+    def test_other_models(self):
+        base, log = base_of(), []
+        base.l1.w_rec[3, 4] = 2.5
+        m = L.BoardModel(base, Silent(), log=log.append)            # 範囲を越える重みは知らせ、答えない板では PC で続ける
+        self.assertEqual(len(m.net.notes), 1)
+        self.assertIsNotNone(m.failed)
+        s = m.init_state()
+        lg, spikes, s = m.step(np.zeros(L.NX), s)
+        self.assertEqual((lg.shape, spikes[0].shape), ((L.NOUT,), (L.N,)))
+        base.l1.w_rec = np.zeros((256, 256))                        # 大きさの違うモデル：元の模型に任せる
+        base.init_state, base.step = lambda: "s", lambda x, s: ("元の模型", s)
+        m = L.BoardModel(base, Silent(), log=log.append)
+        self.assertIn("(256, 256)", m.failed)
+        self.assertEqual(m.step(None, m.init_state()), ("元の模型", "s"))
+
+
 @unittest.skipIf(np is None, "numpy がない")
 class Circuit(unittest.TestCase):
     def test_board_matches_integer_model(self):
