@@ -158,7 +158,7 @@
 6. 電源ユニットと RF ユニットは別の箱。
 7. 筐体で決めること：外形と意匠、試作機と量産で外形を共有するか、蓋の形と開け方。
 
-筐体の外観の大枠は [design/enclosure.md](../design/enclosure.md) に置く（[仮]、DR-038）。
+筐体の外観は [design/enclosure.md](../design/enclosure.md) に置く（DR-038、DR-286）。
 
 ## 09　決めたことと見積りの区別
 

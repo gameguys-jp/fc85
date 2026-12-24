@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""ロゴ、書体、本体の正面図のファイルを作る。
+"""ロゴ、書体、本体の正面図と四面図のファイルを作る。
 
     py tools/design/assets.py                  docs/design/ の SVG と TTF を作り直す
     py tools/design/assets.py --screens <dir>  check_screens.py --png が残した画面から、文書に載せる絵を作る
 
 字と印は lettering.py の骨組み（直線と円弧）だけから作る。依存：shapely、fontTools、Pillow。
-決めたことは docs/design/look.md。
+決めたことは docs/design/look.md と enclosure.md。筐体の 3D の絵は case.py。
 """
 
 import argparse
@@ -13,14 +13,14 @@ import pathlib
 import sys
 
 from shapely.affinity import scale, translate
-from shapely.geometry import Point, box
-from shapely.ops import unary_union
+from shapely.geometry import box
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import case_dims as c  # noqa: E402
 from lettering import DAKU, G, HANDAKU, SMALL, mark, path, shape, text, wordmark  # noqa: E402
-from look import BOOT_STEPS, wave  # noqa: E402
+from look import BOOT_STEPS  # noqa: E402
 
 DOCS = HERE.parent.parent / 'docs' / 'design'
 IMG, FONTS = DOCS / 'img', DOCS / 'fonts'
@@ -109,53 +109,113 @@ def symbol(left, right, bg):
     return svg(20, 20, pt(h, left) + pt(v, right), '丸のマーク', 4, bg)
 
 
-# ------------------------------------------------------------------ 本体の正面（mm）
+# ------------------------------------------------------------------ 本体の正面と四面図（mm。寸法は case_dims.py）
+
+BODY, DARK, DOOR, METAL, LAMP_ON = '#d8d5c6', '#15151b', '#2b2b33', '#c9c9c6', '#ffcc66'
+
+
+def rect(x0, x1, y0, y1, fill, r=0.0, more=''):
+    return f'<rect x="{x0:.2f}" y="{y0:.2f}" width="{x1 - x0:.2f}" height="{y1 - y0:.2f}" rx="{r}" fill="{fill}"{more}/>'
+
+
+def dot(x, y, r, fill, more=''):
+    return f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{r}" fill="{fill}"{more}/>'
+
+
+def lab(tx, x, y, size, col, anchor=0.5):
+    """本体に印刷する字。y は字の上端。"""
+    p, w = text(tx, THIN, 2.4)
+    k = size / (10 + THIN)
+    return pt(translate(scale(p, k, k, origin=(0, 0)), x - anchor * w * k, y), col)
+
+
+def front():
+    """正面の絵の部品。上の縁が y=0。"""
+    z = lambda v: c.H - v
+    g0, g1, zc = z(c.G0), z(c.G1), z(c.ZC)
+    x0, x1 = c.SLOT[0] + .5, c.SLOT[1] - .5
+    o = [rect(x, x + 30, c.H - 1, c.H + c.FOOT, '#101012', 1) for x in (23, c.W - 53)]
+    o += [rect(c.RS, c.W - c.RS, g1 - 1, g0 + 1, DARK), rect(0, c.W, 0, g1, BODY, 2), rect(0, c.W, g0, c.H, BODY, 2),
+          rect(x0, x1, g1 + 1.3, g0 - 1.3, DOOR, .8), rect(x0, x1, g0 - 1.3 - c.EDGE, g0 - 1.3, BLUE, .4), dot(c.RESET, zc, 2.6, DOOR)]
+    for x in c.PADS:
+        o += [dot(x + s * 16.6, zc, 2.5, METAL) for s in (-1, 1)]
+        o.append(f'<path d="M{x - 12.7:.2f} {zc - 4.5:.2f}h25.4l-1.6 9h-22.2z" fill="{METAL}" stroke="{METAL}" stroke-width="1" stroke-linejoin="round"/>'
+                 f'<path d="M{x - 11.8:.2f} {zc - 3.7:.2f}h23.6l-1.4 7.4h-20.8z" fill="{DARK}"/>')
+        o += [dot(x + (i - (n - 1) / 2) * 2.76, zc - d, .55, '#d9a441') for d, n in ((1.4, 8), (-1.4, 7)) for i in range(n)]
+    o += [rect(*c.LAMP, zc - 7, zc + 7, LAMP_ON, .7), rect(*c.POWER, zc - 7, zc + 7, RED, 1.4)]
+    lt, h, v, w, _ = wordmark(BOLD)
+    x, base, width = c.LOGO
+    k = width / w
+    o += [pt(translate(scale(p, k, k, origin=(0, 0)), x, z(base) - 10 * k), col) for p, col in ((lt, INK), (h, BLUE), (v, RED))]
+    o += [lab(t, x, g1 - 4.5, 1.9, INK) for t, x in (('RESET', c.RESET), ('CONTROL A', c.PADS[0]), ('CONTROL B', c.PADS[1]), ('POWER', sum(c.POWER) / 2))]
+    return o
+
 
 def panel():
-    o = ['<rect x="0" y="0" width="430" height="95" rx="2.5" fill="#d9d8cc"/>',
-         '<rect x="4" y="4" width="422" height="87" rx="1.2" fill="#2b2b36"/>']
-    cx, cy, r = 215, 32, 20
-    t = 0.2 * r
-    disc = Point(cx, cy).buffer(r + 3, 64)
-    left = unary_union([box(4, cy + k * 2 * t - t / 2, cx, cy + k * 2 * t + t / 2) for k in (-2, -1, 0, 1, 2)]).difference(disc)
-    bars, n = [], 26
-    for i in range(n):
-        x = cx + (i + 3) * 2 * t
-        if x + t > 424:
-            break
-        hh = r * wave(i, n)
-        bars.append(box(x, cy - hh, x + t, cy + hh))
-    h, v = mark(cx, cy, r)
-    o += [pt(left, BLUE), pt(unary_union(bars), RED), pt(unary_union([h, v]), PAPER)]
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {c.W:.0f} {c.H + c.FOOT:.0f}" width="1290" role="img" '
+            f'aria-label="本体の正面図">{"".join(front())}</svg>\n')
 
-    def lab(tx, x, y, size, col=PAPER, anchor=0.0):
-        p, w = text(tx, THIN, 2.4)
-        k = size / (10 + THIN)
-        o.append(pt(translate(scale(p, k, k, origin=(0, 0)), x - anchor * w * k, y), col))
-    o.append('<rect x="20" y="60" width="110" height="22" rx="1" fill="#17171f"/>'
-             '<rect x="21.5" y="61.5" width="107" height="17.5" rx=".8" fill="#3b3b48"/>'
-             '<rect x="21.5" y="61.5" width="107" height="1.2" fill="#55556a"/>'
-             '<rect x="66" y="75.6" width="18" height="1.6" rx=".8" fill="#17171f"/>')
-    lab('カートリッジ', 22, 85, 3.1)
-    lt, h, v, w, _ = wordmark(BOLD)
-    k = 96 / w
-    o += [pt(translate(scale(p, k, k, origin=(0, 0)), cx - 48, 65), PAPER) for p in (lt, h, v)]
-    lab('ホームスタジオ メディオトロン', cx, 80.5, 3.4, '#b9b9c4', 0.5)
-    for x, name in ((300, 'A'), (344, 'B')):
-        o.append(f'<rect x="{x}" y="62" width="36" height="13" rx="3" fill="#17171f"/>'
-                 f'<path d="M{x + 5} 64.6h26l-2.4 7.8h-21.2z" fill="#d9d8cc"/><path d="M{x + 7} 66h22l-1.6 5h-18.8z" fill="#2b2b36"/>')
-        o.append(''.join(f'<circle cx="{x + 10 + j * 2.3:.1f}" cy="67.4" r=".55" fill="#ffcc22"/>' for j in range(8)) +
-                 ''.join(f'<circle cx="{x + 11.1 + j * 2.3:.1f}" cy="69.6" r=".55" fill="#ffcc22"/>' for j in range(7)))
-        lab('コントローラ ' + name, x + 18, 79, 3.1, PAPER, 0.5)
-    o.append('<rect x="392" y="60" width="13" height="16" rx="1.4" fill="#17171f"/>'
-             '<rect x="393.4" y="61.4" width="10.2" height="7" rx=".8" fill="#ff5533"/>'
-             '<rect x="393.4" y="68.4" width="10.2" height="6.2" rx=".8" fill="#c43a1e"/>'
-             '<circle cx="414" cy="63.5" r="1.7" fill="#ffcc22"/><rect x="410" y="69.5" width="8" height="6" rx="1.2" fill="#d9d8cc"/>')
-    lab('デンゲン', 398.5, 79, 2.7, PAPER, 0.5)
-    lab('リセット', 414.5, 79, 2.7, PAPER, 0.5)
-    o.append('<rect x="28" y="95" width="34" height="7" fill="#2b2b36"/><rect x="368" y="95" width="34" height="7" fill="#2b2b36"/>')
-    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 430 102" width="1290" role="img" '
-            f'aria-label="本体の正面図">{"".join(o)}</svg>\n')
+
+def outline():
+    """四面図（第三角法）。上面図の下に正面図、その左に左側面図、下に背面図。"""
+    tx, px, top, fy, by = 380, 40, 50, 400, 560          # 上面・正面・背面図の左端、側面図の左端、それぞれの上端
+    line = ' stroke="#222" stroke-width="1"'
+    o = [f'<rect width="860" height="720" fill="#fff"/>']
+
+    def say(x, y, s, size=8, anchor='middle', col='#222', bold=False):
+        o.append(f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" text-anchor="{anchor}" fill="{col}"{" font-weight=" + chr(34) + "bold" + chr(34) if bold else ""}>{s}</text>')
+
+    def group(x, y, parts):
+        o.append(f'<g transform="translate({x} {y})">{"".join(parts)}</g>')
+    y = lambda v: c.D - v
+    lx0, lx1, ly0, ly1 = c.LID
+    group(tx, top, [rect(0, c.W, 0, c.D, '#eceadf', 5, line), rect(lx0, lx1, y(ly1), y(ly0), '#f5f3ea', 3, ' stroke="#222" stroke-width=".7"')] +
+          [rect(a, b, y(e), y(d), DARK, 2) for a, b, d, e in c.TOP_SLOTS] +
+          [dot(a, y(b), 2.6, '#777') for a in (lx0 + 7, lx1 - 7) for b in (ly0 + 7, ly1 - 7)] +
+          [rect(30, 130, y(c.RF + 104), y(c.RF + 4), 'none', 2, ' stroke="#555" stroke-width=".7" stroke-dasharray="4,2"')])
+    say(tx + (lx0 + lx1) / 2, top + y((ly0 + ly1) / 2) + 3, '点検蓋 180×135')
+    say(tx + 105, top + y(139), '通風口（排気。Data Fabric の上）')
+    say(tx + 80, top + y(62), 'カートリッジ', 7.5, col='#555')
+    say(tx + 80, top + y(52), '（差した状態）', 7.5, col='#555')
+    group(tx, fy, [rect(-.5, c.W + .5, -.5, c.H + .5, 'none', 2, line)] + front())
+    z = lambda v: c.H - v
+    s = lambda v: c.D - v                                 # 左から見ると、後ろが左、前が右
+    group(px, fy, [rect(s(b), s(a), c.H - 1, c.H + c.FOOT, '#101012', 1) for a, b in ((23, 53), (c.D - 53, c.D - 23))] +
+          [rect(s(c.YB), s(c.RF), z(c.G1) - 1, z(c.G0) + 1, DARK), rect(0, c.D, 0, z(c.G1), '#eceadf', 2, line), rect(0, c.D, z(c.G0), c.H, '#eceadf', 2, line)] +
+          [rect(s(f + c.FIN), s(f), z(c.G1), z(c.G0), '#55555f') for f in c.FINS_LEFT] +
+          [rect(s(c.EXP_SIDE[1]), s(c.EXP_SIDE[0]), z(c.G1) + 1.5, z(c.G0) - 1.5, DOOR, .5)])
+    say(px + s(sum(c.EXP_SIDE) / 2), fy + z(c.G0) + 10, '拡張の蓋', 7)
+    say(px + s(210), fy + z(c.G0) + 10, 'ひだの間が吸気口', 7)
+    m = lambda v: c.W - v                                 # 後ろから見ると左右が逆
+    ports = [rect(-.5, c.W + .5, -.5, c.H + .5, 'none', 2, line)] + [rect(x, x + 30, c.H - 1, c.H + c.FOOT, '#101012', 1) for x in (23, c.W - 53)]
+    ports += [rect(0, c.W, z(c.G1) - 2, c.H, BODY, 2), rect(8, c.W - 8, z(c.G1) - 1, z(c.BACK_Z), DARK), rect(0, c.W, 0, z(c.G1), BODY, 2)]
+    ports += [rect(m(b), m(a), z(e), z(d), DARK, 2) for a, b, d, e in c.BACK_SLOTS]
+    ports.append(rect(m(c.EXP_BACK[1]), m(c.EXP_BACK[0]), z(c.G1) + 4.5, z(c.BACK_Z) - 5, DOOR, 1.5))
+    for x, r, col in [(x, 9, '#3a3a42') for _, x in c.MIDI] + [(c.DC_IN, 8.4, METAL)]:
+        ports.append(dot(m(x), z(c.DIN_Z), r, col))
+    for x, col in [(c.VIDEO, '#ffcc22')] + [(x, k) for _, a, b in c.AUDIO for x, k in ((a, '#e2e0d3'), (b, '#c13a2a'))]:
+        ports += [dot(m(x), z(c.RCA_Z), 4.9, col), dot(m(x), z(c.RCA_Z), 2.2, DARK)]
+    names = [*c.MIDI, ('VIDEO OUT', c.VIDEO), ('DC IN', c.DC_IN)] + [(t, (a + b) / 2) for t, a, b in c.AUDIO]
+    ports += [lab(t, m(x), z(c.BACK_Z) - 3.8, 2.0, PAPER) for t, x in names] + [lab('EXPANSION', m(sum(c.EXP_BACK) / 2), z(29.5), 2.2, PAPER)]
+    group(tx, by, ports)
+    for x, yy, t in ((tx + c.W / 2, top - 8, '上面図'), (tx + c.W / 2, fy + 116, '正面図'), (px + c.D / 2, fy + 116, '左側面図'),
+                     (tx + c.W / 2, by + 116, '背面図（後ろから見る。左右が正面図と逆になる）')):
+        say(x, yy, t, 9, bold=True)
+    for x, a, b, t in ((tx + c.W + 12, top, top + c.D, '310'), (tx + c.W + 12, fy, fy + c.H, '95')):
+        o.append(f'<path d="M{x} {a}V{b}" stroke="#444" stroke-width=".6"/>')
+        say(x + 4, (a + b) / 2 + 3, t, 8, 'start')
+    o.append(f'<path d="M{tx} {fy - 14}H{tx + c.W}" stroke="#444" stroke-width=".6"/>')
+    say(tx + c.W / 2, fy - 18, '430')
+    v = c.vents()
+    say(20, 50, '主な寸法（mm）', 9, 'start', bold=True)
+    for i, t in enumerate(('幅 430 × 奥行き 310 × 高さ 95（足 7 を除く。確定）', '上の箱 48、すきま 22、下の箱 25', 'すきまの奥まり：前 12、左右 8、後ろ 18.5',
+                           '点検蓋 180×135、差込み口 110×22', '基板 400×270 を 2 枚重ね（spec/board.md）',
+                           f'排気：上面 {v["top"]:.0f} ＋ 背面 {v["back"]:.0f} cm²', f'吸気：右 {v["right"]:.0f} ＋ 左 {v["left"]:.0f} cm² と、底面（約 {v["under"]:.0f} cm² まで）',
+                           '量産計画：幅と奥行きは同じ、高さ 約 60')):
+        say(28, 70 + 17 * i, t, 8.5, 'start')
+    say(20, 706, '外寸と面ごとの配置は [確定]、ほかの寸法は [仮]。コントローラの端子の形は仮のもの。', 8.5, 'start', '#444')
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 720" width="860" role="img" aria-label="筐体の四面図" '
+            f'font-family="\'Noto Sans JP\', \'Hiragino Sans\', \'Yu Gothic\', \'Meiryo\', sans-serif">{"".join(o)}</svg>\n')
 
 
 # ------------------------------------------------------------------ 文書に載せる画面
@@ -184,7 +244,7 @@ def screens(src):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='ロゴ、書体、本体の正面図のファイルを作る')
+    ap = argparse.ArgumentParser(description='ロゴ、書体、本体の正面図と四面図のファイルを作る')
     ap.add_argument('--screens', metavar='DIR', help='check_screens.py --png の出力先')
     a = ap.parse_args()
     if a.screens:
@@ -193,7 +253,8 @@ def main():
     font('Mediotron Sans', 'Regular', THIN)
     font('Mediotron Sans', 'Bold', BOLD)
     for name, s in (('logo', logo(INK, BLUE, RED, PAPER)), ('logo-dark', logo(PAPER, PAPER, PAPER, '#111122')),
-                    ('logo-kana', logo_kana(INK, PAPER)), ('logo-symbol', symbol(BLUE, RED, PAPER)), ('front-panel', panel())):
+                    ('logo-kana', logo_kana(INK, PAPER)), ('logo-symbol', symbol(BLUE, RED, PAPER)), ('front-panel', panel()),
+                    ('enclosure', outline())):
         (IMG / f'{name}.svg').write_text(s, encoding='utf-8', newline='\n')
 
 
