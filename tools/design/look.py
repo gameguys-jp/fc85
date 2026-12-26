@@ -36,6 +36,7 @@ BLACK, PAPER, INK, GREY, PALE, BLUE, SKY, RED, PEACH, YELLOW, MID, GREEN, NAVY, 
 PLAY_PAL = ['112', '026', 'EED', '8BE', 'F53', 'F53', '15B', '15B', 'FC2', 'FC2', '3AE', '3AE', '334', 'EED', '99A', 'FC2']
 
 MOJI = '3t<02q<R".".".".'   # 「株式会社〓〓〓〓」の JIS の 2 バイトの列を、切替えの符号なしで読んだもの
+NAME = '%a%G%#%*%H%m%s'     # 「メディオトロン」を同じ決まりで読んだもの（DR-289）
 
 
 def rgb(pal):
@@ -129,15 +130,29 @@ def wave(i, n, ph=0.0):
 _word = {}
 
 
-def draw_wordmark(s, cx, y, k, c):
+def garble(m, y):
+    """名前の絵 m（上の端が y）を、番地の線を 2 組取り違えて読んだ形にする（DR-289）。横は 8 画素の升を 2 つ隣と
+    入れ替え、縦は 16 段の番号の bit 1 と bit 3 を入れ替える。"""
+    x0, x1 = 40, 216
+    out = m.copy()
+    x = np.arange(x0, x1)
+    sx = (x - x0 ^ 16) + x0
+    out[:, x0:x1] = np.where(sx < x1, m[:, np.minimum(sx, x1 - 1)], False)
+    r = np.arange(16)
+    out[y:y + 16] = out[y + (r & 5 | (r >> 1 & 1) << 3 | (r >> 3 & 1) << 1)]
+    return out
+
+
+def draw_wordmark(s, cx, y, k, c, right=256):
+    """名前を描く。right より左だけ（1 段に描く矩形を減らすため）。"""
     if k not in _word:
         letters, _, _, w, _ = wordmark(1.9)
         t = Screen(0)
         kx = k * 7 / 8
         t.shape(letters, round(cx - w * kx / 2), y, kx, k, 1)
-        _word[k] = t.a.astype(bool)
-    s.a[_word[k]] = c
-    s.mark(cx, y + round(5 * k), 2, c, c)
+        t.mark(cx, y + round(5 * k), 2, 1, 1)
+        _word[k] = garble(t.a.astype(bool), y)
+    s.a[_word[k] & (np.arange(256) < right)] = c
 
 
 def boot(step):
@@ -159,9 +174,9 @@ def boot(step):
     if u >= 0.45:
         s.mark(cx, cy, t, PAPER, PAPER, rows=[], cols=range(min(3, int((u - 0.45) / 0.04) + 1)))
     if u >= 0.82:
-        draw_wordmark(s, 128, 137, 1.62, PAPER)
+        draw_wordmark(s, 128, 137, 1.62, PAPER, 256 if u >= 0.84 else 128)
     if step >= BOOT_STEPS:
-        s.text(100, 160, 'メディオトロン', GREY)
+        s.text(72, 160, NAME, GREY)
         s.text(8, 180, '1985', GREY)
         s.text(120, 180, MOJI, GREY)
     return s
@@ -179,7 +194,7 @@ WHAT = {(2, 0): ('おとで', '画を', 'うごかす'), (3, 0): ('MIDIで', '�
 def header(s, right):
     s.rect(0, 0, 256, 24, INK)
     s.mark(18, 12, 2, PAPER, PAPER)
-    s.text(36, 8, 'メディオトロン', PAPER)
+    s.text(36, 8, NAME, PAPER)
     s.text(248 - 8 * len(right), 8, right, PALE)
 
 

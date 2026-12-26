@@ -26,6 +26,11 @@ acrtc_init:
         MOVE.W  #ACRTC_B_MW,ACRTC_DATA
         MOVE.W  #0,ACRTC_DATA
         MOVE.W  #0,ACRTC_DATA
+        MOVE.W  #ACRTC_CDR,ACRTC_AR     ; rE8・rEA：カーソルと拡大を止める。RESET でも消えず、前のカートリッジの
+        MOVE.W  #0,ACRTC_DATA           ; 設定が残る（DR-290）
+        MOVE.W  #0,ACRTC_DATA
+        MOVE.W  #ACRTC_BCR,ACRTC_AR     ; 点滅も止める
+        MOVE.W  #0,ACRTC_DATA
         MOVE.W  #ACRTC_DCR,ACRTC_AR     ; 基本画面だけを出す。電源投入時の DCR は不定（DR-071）
         MOVE.W  #ACRTC_DCR_BASE,ACRTC_DATA
         MOVE.W  #ACRTC_CCR,ACRTC_AR

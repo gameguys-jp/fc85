@@ -474,6 +474,43 @@ fn an_unclaimed_doc_interrupt_does_not_halt_the_bios() {
 }
 
 #[test]
+fn the_bios_clears_a_cursor_left_by_the_last_cartridge() {
+    // DR-290：グラフィックカーソル（r98〜r9C、rE8）・点滅（r90）・拡大（rEA）は RESET で消えず、電源投入時の値も
+    // 不定。前のカートリッジの設定が残っていても、起動の画面は残っていないときと同じになる
+    let mut frames = Vec::new();
+    for left in [false, true] {
+        let Some(mut c) = boot(true) else {
+            eprintln!("firmware/boot/build/boot.bin がないので飛ばす");
+            return;
+        };
+        if left {
+            let a = &mut c.sys.ports.acrtc.acrtc;
+            for (r, v) in [
+                (0x90, 0x1100),
+                (0x98, (34 << 8) | 32),
+                (0x9A, 60),
+                (0x9C, 140),
+                (0xE8, 0x8800),
+                (0xEA, 0x1100),
+            ] {
+                a.write(false, r);
+                a.write(true, v);
+            }
+        }
+        for _ in 0..200 {
+            c.run_frame();
+        }
+        frames.push(c.sys.ports.acrtc.video.frame.clone());
+    }
+    let differ = frames[0]
+        .iter()
+        .zip(&frames[1])
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(differ, 0, "前の設定が画面に残っている");
+}
+
+#[test]
 fn stopping_the_video_clock_does_not_halt_the_bios() {
     // DR-079：映像のクロックを止めると、描画中の 68000 の ACRTC へのアクセスは時間切れになり、DTACK で
     // 終わる（書込みは届かない）。VBlank が来ないので BIOS は待ち、戻すと数え続ける。止めた 0.25 秒の

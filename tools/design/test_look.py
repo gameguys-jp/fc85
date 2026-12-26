@@ -41,6 +41,11 @@ class LookData(unittest.TestCase):
         raw = "株式会社〓〓〓〓".encode("iso2022_jp")
         self.assertEqual(raw[3:-3].decode("ascii"), self.look.MOJI)
 
+    def test_product_name_is_mojibake(self):
+        # 「メディオトロン」を社名と同じ決まりで読む（DR-289）
+        raw = "メディオトロン".encode("iso2022_jp")
+        self.assertEqual(raw[3:-3].decode("ascii"), self.look.NAME)
+
     def test_screens_use_drawn_glyphs(self):
         for name, (screen, _) in self.look.pictures().items():
             for _, _, s, _ in screen.items:
