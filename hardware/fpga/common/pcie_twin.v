@@ -34,6 +34,11 @@ module pcie_twin #(
     input  wire [1:0]   ctl_txd,
     output wire [1:0]   bw_we,          // ベンドの設定（時計は clk）
     output wire [35:0]  bw_d,
+    output wire [31:0]  vid,            // NTSC の出力（common/ntsc_out.v）
+    input  wire [31:0]  vst,
+    output wire [63:0]  fx,             // USB-A の先の板へ渡す値（common/usb_fx.v）
+    output wire         fx_t,
+    input  wire [31:0]  ust,
     input  wire         ddr_ok,
     output wire         hwe,
     output wire [273:0] hwd,
@@ -91,7 +96,7 @@ module pcie_twin #(
     pcie_ctl #(.ROM_AW(ROM_AW), .BEND(BEND)) ctl (
         .clk(clk), .up(x_up), .w_v(x_wv), .w_a(x_wa), .w_d(x_wd), .r_a(x_ra), .r_d(x_rd), .m_take(m_take), .m_w(m_w),
         .hold(ctl_hold), .cart(ctl_cart), .doc(ctl_doc), .pad(ctl_pad), .link(ctl_link), .cut(ctl_cut), .bw_we(bw_we), .bw_d(bw_d),
-        .rxd(ctl_rxd), .txd(ctl_txd),
+        .rxd(ctl_rxd), .txd(ctl_txd), .vid(vid), .vst(vst), .fx(fx), .fx_t(fx_t), .ust(ust),
         .ddr_ok(ddr_ok), .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd)
     );
     pcie_app app (

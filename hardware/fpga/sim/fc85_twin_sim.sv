@@ -14,6 +14,8 @@
 // +romload で、2 台を放す前に文字 ROM を書き換える。+cut で、2 台目の OUT → 1 台目の IN を切る。+pbends で、2 台を放す前に
 // pbends.txt の行「番地 値」（16 進。BAR0 の 80〜FC）を書き、10 µs 後の 2 台の設定を BEND の行に出し、pfactory.txt で戻す（DR-271）。
 // +pcin で、放した後に pcin.txt の行「µs byte」を 1 台目の MIDI IN に送る。
+// NTSC＝1（sim.py --ntsc）なら、NTSC の出力（common/ntsc_out.v。設計 fc85_twin_ntsc_138k と同じ形）を 74.1667 MHz で動かし、
+// DDR3 の画の読み（1 ラインごとに 24 行）を 2 台の読み書きと競わせる。終わりに、出したフィールドと間に合わなかったラインの数を出す。
 // 観察は台ごとの 1 台の時計の縁で取る。2 台とも +frames=<数> のフレームに着いたら終える。
 `timescale 1ns/1ps
 `default_nettype none
@@ -23,6 +25,7 @@ module fc85_twin_sim #(
     parameter integer CART_AW = 0,
     parameter integer CART_B_AW = 0,
     parameter integer PCIE = 0,
+    parameter integer NTSC = 0,
     parameter integer DOC = 0           // DOC 子基板を 2 台に挿す（sim.py --doc。PCIE では PC の側から）
 );
     reg clk = 1'b0;
@@ -202,7 +205,25 @@ module fc85_twin_sim #(
     wire [28:0] addr;
     wire [255:0] wr_data, rd_data;
     wire [31:0] wr_mask;
-    xm_ddr3 #(.N(2), .HOST(PCIE)) xm (
+    reg vclk = 1'b0;
+    wire vwe, vfull, vrv, vrr;
+    wire [16:0] vwa;
+    wire [255:0] vrd;
+    generate
+        if (NTSC != 0) begin : g_ntsc
+            wire [31:0] st;
+            always #6.7415 vclk = ~vclk;
+            ntsc_out nt (.clk(vclk), .ctl({8'd77, 7'd1, 17'h02800}), .st(st), .we(vwe), .wa(vwa), .full(vfull), .rv(vrv), .rr(vrr),
+                         .rd(vrd), .q());
+            integer n = 0;
+            always @(posedge vclk) if (vrr) n = n + 1;
+            final $display("  NTSC フィールド %0d、読んだ行 %0d、間に合わなかったライン %0d", st[15:0], n, st[23:16]);
+        end else begin : g_nontsc
+            assign {vwe, vwa, vrr} = 0;
+        end
+    endgenerate
+    xm_ddr3 #(.N(2), .HOST(PCIE), .VID(NTSC)) xm (
+        .vclk(vclk), .vwe(vwe), .vwa(vwa), .vfull(vfull), .vrv(vrv), .vrr(vrr), .vrd(vrd),
         .clk48(sysf), .ok(xok), .cv(xcv), .cr(xcr), .cw(xcw), .ca(xca), .cd(xcd), .cm(xcm),
         .rv(xrv), .rr(xrr), .rd(xrd), .st(xst),
         .hclk(tclk), .hwe(hwe), .hwd(hwd), .hfull(hfull), .hrv(hrv), .hrr(hrr), .hrd(hrd),

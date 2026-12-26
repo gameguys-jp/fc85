@@ -18,6 +18,8 @@ typedef struct _DEV {
     WDFDMAENABLER Dma;
     WDFCOMMONBUFFER Common;
     FC85PCI_INFO Info;
+    WDFFILEOBJECT Streamer;                     // the handle that started the stream
+    ULONG RowAt, WordN, Word[8];                // where the FPGA's registers 4C and 50 stand for the programs that use them
 } DEV;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEV, GetDev)
 
@@ -143,7 +145,8 @@ NTSTATUS EvtPrepare(WDFDEVICE d, WDFCMRESLIST Raw, WDFCMRESLIST Tr)
             return s;
         RtlZeroMemory(WdfCommonBufferGetAlignedVirtualAddress(v->Common), FC85PCI_DMA_BYTES);
     }
-    v->Info.Version = 1;
+    v->Info.Version = 2;
+    v->RowAt = v->WordN = 0;
     v->Info.BarCount = v->BarCount;
     v->Info.DmaLogical = (ULONGLONG)WdfCommonBufferGetAlignedLogicalAddress(v->Common).QuadPart;
     v->Info.DmaBytes = FC85PCI_DMA_BYTES;
@@ -221,7 +224,61 @@ NTSTATUS EvtD0Exit(WDFDEVICE d, WDF_POWER_DEVICE_STATE Next)
 
 VOID EvtCleanup(WDFFILEOBJECT File)
 {
-    StopStream(GetDev(WdfFileObjectGetDevice(File)));
+    DEV *v = GetDev(WdfFileObjectGetDevice(File));
+    if (v->Streamer != File)
+        return;
+    v->Streamer = NULL;
+    StopStream(v);
+}
+
+// Follows what a program writes to the registers that put rows in the FPGA's memory.
+static VOID FollowRows(DEV *v, ULONG off, ULONG raw)
+{
+    BOOLEAN flip;
+    if (off == FC85_REG_WORD) {
+        v->Word[v->WordN++] = raw;
+        if (v->WordN == 8) {
+            v->WordN = 0;
+            v->RowAt++;
+        }
+    } else if ((off == FC85_REG_ROW || off == FC85_REG_ROWS) && IsFc85(v, &flip)) {
+        ULONG x = flip ? RtlUlongByteSwap(raw) : raw;
+        if (off == FC85_REG_ROW) {
+            v->RowAt = x;
+            v->WordN = 0;
+        } else
+            v->RowAt += x & 0xFFFF;                 // the FPGA reads that many rows
+    }
+}
+
+static NTSTATUS PutRows(DEV *v, const FC85PCI_ROWS *r, size_t len)
+{
+    const ULONG *w = (const ULONG *)(r + 1);
+    volatile ULONG *to;
+    ULONG k, x;
+    BOOLEAN flip;
+    if (r->Count == 0 || r->Count > FC85PCI_ROWS_MAX || r->First < FC85PCI_ROW_FIRST || r->First >= FC85PCI_ROW_END ||
+        r->Count > FC85PCI_ROW_END - r->First || len != sizeof(*r) + (size_t)r->Count * 32)
+        return STATUS_INVALID_PARAMETER;
+    if (!IsFc85(v, &flip))
+        return STATUS_DEVICE_NOT_READY;
+    x = READ_REGISTER_ULONG((volatile ULONG *)(v->Bar[0] + FC85_REG_ROWS));
+    if ((flip ? RtlUlongByteSwap(x) : x) & 3)       // reading rows back, or dropped rows not seen yet
+        return STATUS_DEVICE_BUSY;
+    PutReg(v, FC85_REG_ROW, r->First, flip);
+    to = (volatile ULONG *)(v->Bar[0] + FC85_REG_WORD);
+    if (flip)
+        for (k = 0; k < r->Count * 8; k++)
+            *to = RtlUlongByteSwap(w[k]);
+    else
+        for (k = 0; k < r->Count * 8; k++)
+            *to = w[k];
+    KeMemoryBarrier();
+    x = READ_REGISTER_ULONG((volatile ULONG *)(v->Bar[0] + FC85_REG_ROWS));     // returns when the writes have arrived
+    PutReg(v, FC85_REG_ROW, v->RowAt & 0x1FFFF, flip);
+    for (k = 0; k < v->WordN; k++)
+        WRITE_REGISTER_ULONG((volatile ULONG *)(v->Bar[0] + FC85_REG_WORD), v->Word[k]);
+    return (flip ? RtlUlongByteSwap(x) : x) & 2 ? STATUS_DATA_OVERRUN : STATUS_SUCCESS;
 }
 
 static BOOLEAN GoodReg(DEV *v, const FC85PCI_REG *r)
@@ -239,7 +296,6 @@ VOID EvtIoctl(WDFQUEUE Queue, WDFREQUEST Req, size_t OutLen, size_t InLen, ULONG
     PVOID in, out;
     FC85PCI_REG r;
     ULONG off;
-    UNREFERENCED_PARAMETER(InLen);
 
     switch (Code) {
     case IOCTL_FC85PCI_INFO:
@@ -261,6 +317,8 @@ VOID EvtIoctl(WDFQUEUE Queue, WDFREQUEST Req, size_t OutLen, size_t InLen, ULONG
         }
         if (Code == IOCTL_FC85PCI_WRITE32) {
             WRITE_REGISTER_ULONG((volatile ULONG *)(v->Bar[r.Bar] + r.Offset), r.Value);
+            if (r.Bar == 0)
+                FollowRows(v, r.Offset, r.Value);
             break;
         }
         s = WdfRequestRetrieveOutputBuffer(Req, sizeof(r), &out, NULL);
@@ -296,6 +354,7 @@ VOID EvtIoctl(WDFQUEUE Queue, WDFREQUEST Req, size_t OutLen, size_t InLen, ULONG
             break;
         off = *(ULONG *)in;
         if (!(off & FC85PCI_STREAM_ON)) {
+            v->Streamer = NULL;
             StopStream(v);
             break;
         }
@@ -304,9 +363,15 @@ VOID EvtIoctl(WDFQUEUE Queue, WDFREQUEST Req, size_t OutLen, size_t InLen, ULONG
             break;
         s = StartStream(v, off, &off);
         if (NT_SUCCESS(s)) {
+            v->Streamer = WdfRequestGetFileObject(Req);
             *(ULONG *)out = off;
             done = sizeof(ULONG);
         }
+        break;
+    case IOCTL_FC85PCI_ROWS:
+        s = WdfRequestRetrieveInputBuffer(Req, sizeof(FC85PCI_ROWS), &in, NULL);
+        if (NT_SUCCESS(s))
+            s = PutRows(v, (const FC85PCI_ROWS *)in, InLen);
         break;
     case IOCTL_FC85PCI_CONFIG:
         s = WdfRequestRetrieveOutputBuffer(Req, 256, &out, NULL);

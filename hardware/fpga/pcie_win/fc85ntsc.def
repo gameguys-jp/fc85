@@ -1,0 +1,12 @@
+; the functions of CompositeSim's runtime (ABI 1) that a host needs. The name of the library comes from /OUT
+EXPORTS
+    csrt_abi_version
+    csrt_chain_new
+    csrt_chain_free
+    csrt_chain_size
+    csrt_chain_pixel_size
+    csrt_chain_set_pixels
+    csrt_chain_submit
+    csrt_chain_map_rgba
+    csrt_chain_set_param
+    csrt_chain_info

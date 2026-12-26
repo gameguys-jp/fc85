@@ -264,6 +264,29 @@ DESIGNS = {
         "freq": 50,
         "freq_by": {"div5": 74.17, "clk400": 400, "sysclk": 100, "tlp100": 100, "pcieref": 100},
     },
+    # 上の版に、PC から受けた画を NTSC のコンポジット信号で PMOD に出す回路を足す（common/ntsc_out.v）
+    "fc85_twin_ntsc_138k": {
+        "board": "tang138k",
+        "top": "fc85_twin_ntsc_138k",
+        "sources": FC85_138K_CORE + ["hardware/fpga/common/rom_share.v", "hardware/fpga/common/midi_retime.v", "hardware/fpga/common/fc85_twin.v",
+                                     "hardware/fpga/tang138k/pll_ddr3.v",
+                                     "hardware/fpga/tang138k/xm_ddr3.v", "hardware/fpga/common/pcie_tap.v",
+                                     "hardware/fpga/common/pcie_app.v", "hardware/fpga/common/pcie_ctl.v",
+                                     "hardware/fpga/common/pcie_twin.v", "hardware/fpga/tang138k/pcie_138k.v",
+                                     "hardware/fpga/common/ntsc_enc.v", "hardware/fpga/common/ntsc_bars.v",
+                                     "hardware/fpga/common/ntsc_out.v", "hardware/fpga/common/usb_fx.v",
+                                     "hardware/fpga/tang138k/fc85_twin_ntsc_138k.v"],
+        "data": FX68K_DATA,
+        "gen": GEN_TEMPORAL,
+        "roms": [ROM_BOOT, ROM_CHAR],
+        "gowin_ip": [DDR3_IP, PCIE_IP],
+        "cst": ["hardware/fpga/tang138k/hdmi.cst", "hardware/fpga/tang138k/ddr3.cst",
+                "hardware/fpga/tang138k/ntsc.cst"],
+        "sdc": ["hardware/fpga/tang138k/fc85_twin.sdc", "hardware/fpga/tang138k/pcie.sdc",
+                "hardware/fpga/tang138k/ntsc.sdc"],
+        "freq": 50,
+        "freq_by": {"pix74": 74.17, "usb48": 48, "clk400": 400, "sysclk": 100, "tlp100": 100, "pcieref": 100},
+    },
     # DDR3（1 GiB）の全体に書いて読み返すのを繰り返す。状態の行は PC から 1 バイト受けたときだけ返す（DR-252）
     "ddr3_test_138k": {
         "board": "tang138k",
@@ -285,6 +308,15 @@ DESIGNS = {
         "cst": "hardware/fpga/tang138k/sdram.cst",    # 板の制約に足す
         "sdc": "hardware/fpga/tang138k/sdram.sdc",
         "freq_by": {"clk50": 50},
+    },
+    # USB-A のホスト（common/usb_fx.v）だけの試し。状態は UART に、1 文字送るたびに出す・止める
+    "usb_test_138k": {
+        "board": "tang138k",
+        "top": "usb_test_138k",
+        "sources": ["hardware/fpga/common/uart_tx.v", "hardware/fpga/common/uart_rx.v", "hardware/fpga/common/status_uart.v",
+                    "hardware/fpga/common/usb_fx.v", "hardware/fpga/tang138k/pll48.v", "hardware/fpga/tang138k/usb_test_138k.v"],
+        "cst": "hardware/fpga/tang138k/usb_test.cst",
+        "freq": 48,
     },
     # 68000 だけを合成して大きさを見る（--synth）
     "fx68k": {

@@ -18,6 +18,8 @@ module hdmi_fb #(
     input  wire        clk27,           // 板の水晶（138K は 50 MHz）
     output wire        clk_px,
     output wire        lock,
+    output wire        clk_x5_o,        // NTSC の出力（common/ntsc_out.v）が使う時計とリセット
+    output wire        rst_o,
     output wire [7:0]  rx,
     output wire [7:0]  ry,
     input  wire [3:0]  r_idx,
@@ -36,6 +38,7 @@ module hdmi_fb #(
     output wire [2:0]  tmds_d_n
 );
     wire clk_x5;
+    assign clk_x5_o = clk_x5;
     PLL #(
         .FCLKIN("50"),
         .IDIV_SEL(1),               // 比較 50 MHz
@@ -62,6 +65,7 @@ module hdmi_fb #(
 
     reg [3:0] rst_cnt = 4'd15;
     wire rst = rst_cnt != 0;
+    assign rst_o = rst;
     always @(posedge clk_px) if (!lock) rst_cnt <= 4'd15; else if (rst) rst_cnt <= rst_cnt - 4'd1;
 
     // 1280×720p：横 1280+110+40+220＝1650、縦 720+5+5+20＝750、同期は正。SC は拡大の倍率、X0・X1・Y0 は画面の左上

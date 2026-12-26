@@ -81,6 +81,10 @@ module fc85_twin #(
     output wire         tap_a_tog,
     output wire [31:0]  tap_a_l,
     output wire [31:0]  tap_a_r,
+    // HDMI の画素クロックと 5 倍のクロック、リセット（NTSC の出力が使う）
+    output wire         vclk_o,
+    output wire         vclk5_o,
+    output wire         vrst_o,
     // 外の回路の観察の行（使わなければ dbg_tx は 1）
     output wire         dbg_ask,
     input  wire         dbg_tx
@@ -201,8 +205,9 @@ module fc85_twin #(
         end
     end
 
+    assign vclk_o = clk_px;
     hdmi_fb #(.TWIN(1)) hdmi (
-        .clk27(clk), .clk_px(clk_px), .lock(hdmi_lock), .rx(rx), .ry(ry), .r_idx(r_idx0),
+        .clk27(clk), .clk_px(clk_px), .lock(hdmi_lock), .clk_x5_o(vclk5_o), .rst_o(vrst_o), .rx(rx), .ry(ry), .r_idx(r_idx0),
         .rp_line(rp_line), .rp_idx(rp_idx0), .rp_rgb(rp_rgb0), .rp_rgb_b(rp_rgb1), .border(12'h000),
         .a_tog(a_tg), .a_l(m_l), .a_r(m_r), .frame_end(),
         .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n)

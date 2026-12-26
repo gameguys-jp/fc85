@@ -139,6 +139,7 @@ module pcie_app (
     end
     reg [17:0] ra = 0;                  // 読む語の番地（[19:2]）
     reg [31:0] rl = 0, rd = 0;          // ここのレジスタの値（rl）と、窓を選んだ後の値
+    reg [31:0] rg = 0, rh = 0, c1 = 0, c2 = 0, c3 = 0;
     reg [1:0] rx = 2'b01;
     assign x_up = lk[2];
     assign x_wv = w_v;
@@ -146,24 +147,21 @@ module pcie_app (
     assign x_wd = w_d;
     assign x_ra = ra[3:0];              // x_rd は 2 周期後に出るので、rd には 3 周期で届く（CR・C1・C2 の間に間に合う）
     always @(posedge clk) begin
-        case (ra[3:0])
-            4'h0: rl <= 32'h46433835;
-            4'h1: rl <= 32'h00020003;
-            4'h2: rl <= {30'd0, swap, en};
-            4'h3: rl <= {21'd0, a_act, act, 2'd0, lk[2], lt2};
-            4'h4: rl <= {base, 20'd0};
-            4'h5: rl <= base_hi;
-            4'h6: rl <= scratch;
-            4'h7: rl <= n_post;
-            4'h8: rl <= n_cpl;
-            4'h9: rl <= n_rx;
-            4'hA: rl <= a_tot;
-            4'hB: rl <= credp;
-            4'hC: rl <= crednp;
-            4'hD: rl <= credcpl;
-            4'hE: rl <= {19'd0, bd};
-            default: rl <= {24'd0, errs};
+        // 番地は次の語まで動かないので、選ぶのは 2 周期に分ける（SerDes から遠い信号の数も 1 度受ける）
+        c1 <= credp;
+        c2 <= crednp;
+        c3 <= credcpl;
+        case (ra[2:0])
+            3'd0: {rh, rg} <= {n_cpl, 32'h46433835};
+            3'd1: {rh, rg} <= {n_rx, 32'h00020003};
+            3'd2: {rh, rg} <= {a_tot, 30'd0, swap, en};
+            3'd3: {rh, rg} <= {c1, 21'd0, a_act, act, 2'd0, lk[2], lt2};
+            3'd4: {rh, rg} <= {c2, base, 20'd0};
+            3'd5: {rh, rg} <= {c3, base_hi};
+            3'd6: {rh, rg} <= {19'd0, bd, scratch};
+            default: {rh, rg} <= {24'd0, errs, n_post};
         endcase
+        rl <= ra[3] ? rh : rg;
         rx <= {ra[17:4] == 14'd1, ra[17:4] == 14'd0};
         rd <= rx[1] ? x_rd : rx[0] ? rl : 32'd0;
     end

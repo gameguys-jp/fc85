@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: CERN-OHL-P-2.0
+// USB のホストの 2 組のピン（usb_test_138k）。初めの組は回路図の USB1。どこにもつながっていなかった
+IO_LOC  "usb_dp" M15;
+IO_PORT "usb_dp" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "usb_dn" M16;
+IO_PORT "usb_dn" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+// 回路図の USB2（SW4 を通る）。板の USB-A はこちら（ntsc.cst）
+IO_LOC  "usb2_dp" H13;
+IO_PORT "usb2_dp" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "usb2_dn" G13;
+IO_PORT "usb2_dn" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;

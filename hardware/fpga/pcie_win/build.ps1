@@ -43,6 +43,11 @@ if ($LASTEXITCODE) { 'the library failed'; exit 1 }
 Copy-Item "$o\pkg\fc85emu.dll" "$o\pkg\fc85hw.dll" -Force
 & "$bin\cl.exe" /nologo /utf-8 /W4 /WX /O2 /MT /DUNICODE "/I$capi" "/I$sdk\Include\$v\um" "/I$sdk\Include\$v\shared" "/I$sdk\Include\$v\ucrt" "/I$vc\include" "/Fo$o\\" "/Fe$o\fc85hw_test.exe" fc85hw.c fc85hw_test.c /link "/LIBPATH:$sdk\Lib\$v\um\x64" "/LIBPATH:$sdk\Lib\$v\ucrt\x64" "/LIBPATH:$vc\lib\x64" winmm.lib $panel
 if ($LASTEXITCODE) { 'the test of the library failed'; exit 1 }
+# The picture of a host as an NTSC signal (fc85ntsc.c), and its test
+& "$bin\cl.exe" /nologo /utf-8 /W4 /WX /O2 /MT /LD /DUNICODE "/I$sdk\Include\$v\um" "/I$sdk\Include\$v\shared" "/I$sdk\Include\$v\ucrt" "/I$vc\include" "/Fo$o\\" "/Fe$o\pkg\fc85ntsc.dll" fc85ntsc.c /link /DEF:fc85ntsc.def "/IMPLIB:$o\fc85ntsc.lib" "/LIBPATH:$sdk\Lib\$v\um\x64" "/LIBPATH:$sdk\Lib\$v\ucrt\x64" "/LIBPATH:$vc\lib\x64" cfgmgr32.lib ws2_32.lib
+if ($LASTEXITCODE) { 'the NTSC library failed'; exit 1 }
+& "$bin\cl.exe" /nologo /utf-8 /W4 /WX /O2 /MT /DUNICODE "/I$sdk\Include\$v\um" "/I$sdk\Include\$v\shared" "/I$sdk\Include\$v\ucrt" "/I$vc\include" "/Fo$o\\" "/Fe$o\fc85ntsc_test.exe" fc85ntsc.c fc85ntsc_test.c /link "/LIBPATH:$sdk\Lib\$v\um\x64" "/LIBPATH:$sdk\Lib\$v\ucrt\x64" "/LIBPATH:$vc\lib\x64" cfgmgr32.lib ws2_32.lib
+if ($LASTEXITCODE) { 'the test of the NTSC library failed'; exit 1 }
 if ($dll) { exit 0 }
 Copy-Item fc85pci.inf "$o\pkg\" -Force
 "--- infverif"

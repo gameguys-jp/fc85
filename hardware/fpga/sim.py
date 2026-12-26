@@ -58,6 +58,8 @@ TWIN_SOURCES = SOURCES + ["hardware/fpga/common/rom_share.v", "hardware/fpga/com
                           "hardware/fpga/common/pcie_tap.v", "hardware/fpga/common/pcie_app.v",
                           "hardware/fpga/common/pcie_ctl.v", "hardware/fpga/common/pcie_twin.v",
                           "hardware/fpga/sim/pcie_host.sv",
+                          "hardware/fpga/common/ntsc_enc.v", "hardware/fpga/common/ntsc_bars.v",
+                          "hardware/fpga/common/ntsc_out.v",
                           "hardware/fpga/sim/ddr3_model.v", "hardware/fpga/sim/fc85_twin_sim.sv"]
 LEVELS = levels()
 
@@ -71,7 +73,7 @@ def verilator_env():
     return e
 
 
-def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False, doc=False, bend=False):
+def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False, doc=False, bend=False, ntsc=False):
     """写して Verilator で組む。実行ファイルの道と、動かすフォルダを返す。t20k なら、口を 20K の組立てと同じにする
     （描画の CPY・SCPY・APLL、DSP 子基板、Data Fabric を外し、VRAM を SDRAM に置く）。xm なら Main RAM と
     Staging RAM を外の記憶の模型に置く。twin なら 2 台（fc85_twin_sim）を組み、cart_b があれば 2 台目に差す。
@@ -98,6 +100,8 @@ def compile_sim(cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=
         params.append(("MIDI_LOOP", 1))
     if pcie:
         params.append(("PCIE", 1))
+    if ntsc:
+        params.append(("NTSC", 1))
     if doc:
         params.append(("DOC", 1))
     if bend:
@@ -133,8 +137,8 @@ def write_cart(image, path):
 
 
 def run_sim(frames, plus=(), cart=None, t20k=False, xm=False, twin=False, midi=False, cart_b=None, pcie=False,
-            doc=False, files=None, extra=None):
-    exe, src = compile_sim(cart, t20k, xm, twin, midi, cart_b, pcie, doc, files is not None)
+            doc=False, files=None, extra=None, ntsc=False):
+    exe, src = compile_sim(cart, t20k, xm, twin, midi, cart_b, pcie, doc, files is not None, ntsc)
     for fname, text in {**(files or {}), **(extra or {})}.items():
         with open(os.path.join(src, fname), "w", encoding="ascii", newline="\n") as f:
             f.write(text)
@@ -597,6 +601,8 @@ def main(argv=None):
     ap.add_argument("--cart-b", help="--twin の 2 台目に差すイメージ（なければ --cart と同じ）")
     ap.add_argument("--pcie", action="store_true",
                     help="--twin の画面と音を PCI Express で PC の側の模型に送り、着いた画面の CRC を数え直す（DR-262）")
+    ap.add_argument("--ntsc", action="store_true",
+                    help="--twin で、NTSC の出力（common/ntsc_out.v）の DDR3 の読みを 2 台と競わせる")
     ap.add_argument("--pcmidi", action="store_true", help="--pcie で、PC の側から 2 台目の MIDI IN に送る（DR-263）")
     ap.add_argument("--boot", type=int, help="--pcie で、カートリッジを入れる前に動かす時間（µs。既定 3000）")
     ap.add_argument("--adptest", action="store_true",
@@ -646,7 +652,7 @@ def main(argv=None):
                         (["midilog"] if midi else []) + (["dsplog"] if a.dsplog else []) + (["doclog"] if a.doclog else []) +
                         (["pcmidi"] if a.pcmidi else []) + ([f"boot={a.boot}"] if a.boot is not None else []) +
                         (["romload", "cut", "pbends"] if a.bendtest else []) + (["pcin"] if a.pcin else []), a.cart, a.t20k, a.xm, a.twin, a.midi,
-                        a.cart_b, a.pcie, a.doc, extra=files)
+                        a.cart_b, a.pcie, a.doc, extra=files, ntsc=a.ntsc)
     except build.BuildError as e:
         print(e, file=sys.stderr)
         return 1

@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: CERN-OHL-P-2.0
+// Tang Mega 138K Dock の PMOD1 の口（NTSC の出力。fc85_twin_ntsc_138k の頭）。
+// 口の並びは、端から 3V3、GND、IO6、IO4、IO2、IO0（基板から遠い側の列。近い側は 3V3、GND、IO7、IO5、IO3、IO1）。
+// PMOD0 の IO0〜3 と PMOD1 の IO0・1 は、起動の設定と兼ねるピンなので使わない。
+// 出典：Sipeed の Tang Mega NEO Dock 138K の回路図（31005 版）の 6・7・19 枚目と、板の裏の印刷。
+IO_LOC  "cvbs" AA19;       // PMOD1 IO6
+IO_PORT "cvbs" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=24 BANK_VCCIO=3.3;   // 相手は 75 Ω が 2 つ（Unit RCA と受け側）
+IO_LOC  "cvbs_g" AB21;     // PMOD1 IO2
+IO_PORT "cvbs_g" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=24 BANK_VCCIO=3.3;
+// USB-A の口（J18）。板に 15 kΩ の引下げがある。回路図（31005 版の 9 枚目）では 1 番目の組（M15・M16）に見えるが、
+// 板で測ると、使わないと書かれた 2 番目の組（スイッチ SW4 を通る）につながっていた（2026-12-26）
+IO_LOC  "usb_dp" H13;
+IO_PORT "usb_dp" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "usb_dn" G13;
+IO_PORT "usb_dn" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+// PCIe の IP の中の仲介（u_upar_arbiter）と、設定の書き直し（reinit）のレジスタを、つなぐ先のそばに置く。任せると仲介の
+// レジスタだけ約 60 列離れて置かれ、配線の往復で 100 MHz に 0.1〜0.2 ns 届かないことがあった（合格した像では C146〜148）。
+GROUP upar_grp = {"pcie/serdes/upar_arbiter_wrap_SerDes_Top_inst/u_upar_arbiter/*"};
+GRP_LOC upar_grp R[2:20]C[134:150];
+GROUP reinit_grp = {"pcie/reinit/post_*" "pcie/reinit/replays_*" "pcie/reinit/st_*" "pcie/reinit/hold_reset*" "pcie/reinit/wait_*"};
+GRP_LOC reinit_grp R[2:20]C[126:150];
+// 送り手（pcie_app）は範囲を決めない。R[2:24]C[90:165] に入れると 9 個が収まらず、配線が 50 分たっても終わらなかった

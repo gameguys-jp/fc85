@@ -15,6 +15,8 @@
 // - HOST が 1 なら、PC からの口（h*。時計は hclk）で行をまるごと書く・読む（カートリッジを置くため。DR-263）。
 //   台の頼みがない周期にだけ取る。頼みは {読み, 番号 17 bit, 行 256 bit}（読みの行の値は見ない）で、hfull が 1 の
 //   ときは入れない。読んだ行は hrv が 1 で hrr が 1 の縁で 1 つ受ける（読みは 4 つまでしか重ねない）。
+// - VID が 1 なら、画面の読み口（v*。時計は vclk）で行を読む（NTSC の出力。common/ntsc_out.v）。台も PC も頼んで
+//   いない周期にだけ取る。頼みは番号 17 bit で、vfull が 1 のときは入れない。読みは 4 つまでしか重ねない。
 // 台 u の口は、cv・cr・cw・rv・rr の bit u、ca の [20u+19:20u]、cd の [16u+15:16u]、cm の [2u+1:2u]、rd の
 // [256u+255:256u]。
 // st（48 MHz に写したもの）：{較正済み, ok, 向き（1：マスクの 1 が書かない byte）, 確かめられない}
@@ -22,7 +24,8 @@
 
 module xm_ddr3 #(
     parameter integer N = 1,            // 台の数（1 か 2）
-    parameter integer HOST = 0          // PC からの口を置く
+    parameter integer HOST = 0,         // PC からの口を置く
+    parameter integer VID = 0           // 画面の読み口を置く
 ) (
     // fc85 の側（止めない 48 MHz）
     input  wire           clk48,
@@ -45,6 +48,14 @@ module xm_ddr3 #(
     output wire           hrv,
     input  wire           hrr,
     output wire [255:0]   hrd,
+    // 画面の読み口（VID）
+    input  wire           vclk,
+    input  wire           vwe,
+    input  wire [16:0]    vwa,
+    output wire           vfull,
+    output wire           vrv,
+    input  wire           vrr,
+    output wire [255:0]   vrd,
     // DDR3 の IP の側（clk_out、100 MHz）
     input  wire           clk_x1,
     input  wire           calib,
@@ -69,12 +80,13 @@ module xm_ddr3 #(
 
     // ------------------------------------------------------------ 頼みの列（台ごと）と、読んだ行を返す FIFO
     // 返す行の台：読みの頼みを出した順の列（clk_x1）
-    reg [1:0] tq [0:15];                        // {PC からの口, 台}
+    reg [2:0] tq [0:15];                        // {画面の読み口, PC からの口, 台}
     integer i;
-    initial for (i = 0; i < 16; i = i + 1) tq[i] = 2'b00;
+    initial for (i = 0; i < 16; i = i + 1) tq[i] = 3'b000;
     reg [3:0] tw = 0, tr = 0;
     wire t_u = tq[tr][0];
     wire t_h = tq[tr][1];
+    wire t_d = tq[tr][2];
     // 読んだ行は、台の FIFO（afifo_wide）が 1 段の register に受けてから書く（状態の解読、台の列の選び、段の解読を、
     // 256 bit に広がる書込みの許可の道から外す。DR-256、DR-258）
     wire        r_v = rd_data_valid && s == S_RUN;
@@ -89,7 +101,7 @@ module xm_ddr3 #(
                 .rclk(clk_x1), .re(c_re[u]), .rq(c_q[39 * u +: 39]), .empty(c_empty[u])
             );
             afifo_wide #(.W(256)) rf (
-                .wclk(clk_x1), .we(r_v && !t_h && (N == 1 || t_u == u)), .wd(rd_data), .full(),
+                .wclk(clk_x1), .we(r_v && !t_h && !t_d && (N == 1 || t_u == u)), .wd(rd_data), .full(),
                 .rclk(clk48), .re(rr[u]), .rq(rd[256 * u +: 256]), .empty(r_empty[u])
             );
         end
@@ -125,6 +137,32 @@ module xm_ddr3 #(
         end
     endgenerate
 
+    // 画面の読み口：番号を FIFO（4 段）で渡し、1 段の register（vp_*）に受ける
+    wire vp_re;
+    reg vp_v = 1'b0;
+    reg [16:0] vp_a = 0;
+    generate
+        if (VID != 0) begin : g_vid
+            wire ve, vre;
+            wire [16:0] vq;
+            afifo #(.W(17), .AW(2)) vf (
+                .wclk(vclk), .we(vwe), .wd(vwa), .full(vfull), .rclk(clk_x1), .re(vp_re), .rq(vq), .empty(ve)
+            );
+            afifo_wide #(.W(256)) vb (
+                .wclk(clk_x1), .we(r_v && t_d), .wd(rd_data), .full(), .rclk(vclk), .re(vrr), .rq(vrd), .empty(vre)
+            );
+            assign vrv = !vre;
+            always @(posedge clk_x1) if (vp_re) begin
+                vp_v <= !ve;
+                vp_a <= vq;
+            end
+        end else begin : g_novid
+            assign vfull = 1'b0;
+            assign vrv = 1'b0;
+            assign vrd = 256'd0;
+        end
+    endgenerate
+
     // ------------------------------------------------------------ DDR3 への頼み（clk_x1）
     // 次に出す頼みを 1 段の register（h_*）に置き、IP には register から渡す（FIFO の読出しとマスクの計算を、
     // IP への道から外す）
@@ -152,6 +190,7 @@ module xm_ddr3 #(
     reg        h_v = 1'b0, h_w = 1'b0;
     reg        h_u = 1'b0;                      // 台（N が 1 なら 0）
     reg        h_h = 1'b0;                      // PC からの口の頼み（書く値は hp_d）
+    reg        h_d2 = 1'b0;                     // 画面の読み口の頼み
     reg [15:0] h_b = 0;
     reg [15:0] h_d = 0;
     reg [31:0] h_m = 0;
@@ -167,6 +206,8 @@ module xm_ddr3 #(
     // hp は、h に移した頼みが IP に渡るまで変えない
     wire wanth = HOST != 0 && hp_v && !(h_v && h_h);
     assign hp_re = !hp_v || (go && h_h);
+    wire takev = ld && s == S_RUN && !want0 && !want1 && !wanth && vp_v;
+    assign vp_re = !vp_v || takev;
     // 1 段が空くか、h に取られたら、FIFO の先頭を受ける
     wire [N-1:0] p_ld;
     generate
@@ -187,6 +228,7 @@ module xm_ddr3 #(
         if (ld) begin
             h_v <= 1'b0;
             h_h <= 1'b0;
+            h_d2 <= 1'b0;
             case (s)
                 S_T1: begin h_v <= 1'b1; h_w <= 1'b1; h_u <= 1'b0; h_b <= TB; h_d <= 16'd0; h_m <= 32'd0; end
                 S_T2: begin
@@ -204,13 +246,15 @@ module xm_ddr3 #(
                 end else if (wanth) begin
                     h_v <= 1'b1; h_h <= 1'b1; h_w <= !hp_a[17]; h_u <= hp_a[16]; h_b <= hp_a[15:0];
                     h_m <= pol ? 32'd0 : 32'hFFFF_FFFF;
+                end else if (VID != 0 && vp_v) begin
+                    h_v <= 1'b1; h_d2 <= 1'b1; h_w <= 1'b0; h_u <= vp_a[16]; h_b <= vp_a[15:0];
                 end
                 default: ;
             endcase
         end
         // 読みの頼みを出したら台を列に入れ、行が返ったら出す
         if (go && !h_w && s == S_RUN) begin
-            tq[tw] <= {h_h, h_u};
+            tq[tw] <= {h_d2, h_h, h_u};
             tw <= tw + 4'd1;
         end
         if (rd_data_valid && s == S_RUN) tr <= tr + 4'd1;

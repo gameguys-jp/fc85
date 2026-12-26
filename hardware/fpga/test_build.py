@@ -512,6 +512,19 @@ class Benches(unittest.TestCase):
                 self.assertNotIn("BAD", got, eps)
                 self.assertIn("OK 128", got, eps)
 
+    def test_usb_host_opens_passes_and_recovers(self):
+        """全速の USB ホスト（usb_fx.v）が、USB シリアルの機器の模型を開き、値を渡し、返事の化け・無言・抜き挿しから戻る。"""
+        t = iverilog()
+        if t is None:
+            self.skipTest("Icarus Verilog がない")
+        e = build.env()
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "tb")
+            subprocess.run([t[0], "-g2012", "-s", "usb_fx_tb", "-Pusb_fx_tb.PPM=2500", "-o", out, "common/usb_fx_tb.sv",
+                            "common/usb_fx.v"], cwd=build.HERE, env=e, check=True)
+            r = subprocess.run([t[1], "-n", out], cwd=build.HERE, env=e, capture_output=True, text=True, check=True)
+        self.assertIn("RESULT PASS", r.stdout)
+
     def test_midi_retime_loses_nothing_while_the_clocks_stop(self):
         """MIDI の線の渡し：2 台の時計が別々に止まっても（短い間は 25 %）、続く文字が全部、順に着く（DR-280）。"""
         t = iverilog()

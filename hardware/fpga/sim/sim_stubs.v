@@ -47,6 +47,8 @@ module hdmi_fb #(
     input  wire        clk27,
     output wire        clk_px,
     output wire        lock,
+    output wire        clk_x5_o,
+    output wire        rst_o,
     output wire [7:0]  rx,
     output wire [7:0]  ry,
     input  wire [3:0]  r_idx,
@@ -66,6 +68,8 @@ module hdmi_fb #(
 );
     assign clk_px = 1'b0;
     assign lock = 1'b1;
+    assign clk_x5_o = 1'b0;
+    assign rst_o = 1'b0;
     assign rx = 0;
     assign ry = 0;
     assign rp_line = 0;
